@@ -167,6 +167,19 @@ export function ancestry(byId: ReadonlyMap<NodeId, VaultNode>, id: NodeId | null
   return chain;
 }
 
+/**
+ * The given ids without those inside another given folder: an action on all of them acts on
+ * these, and the vault keeps the rest where they are.
+ */
+export function outermost(nodes: readonly VaultNode[], ids: readonly NodeId[]): NodeId[] {
+  const given = new Set(ids);
+  const byId = indexById(nodes);
+  return ids.filter((id: NodeId) => {
+    const parent = byId.get(id)?.parent ?? null;
+    return !ancestry(byId, parent).some((folder: FolderNode) => given.has(folder.id));
+  });
+}
+
 /** The given ids plus everything inside them. */
 export function withDescendants(nodes: readonly VaultNode[], ids: Iterable<NodeId>): Set<NodeId> {
   const children = groupByParent(nodes);

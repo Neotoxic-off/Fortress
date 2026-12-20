@@ -606,7 +606,13 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
     assert_eq!(reply.status, 200);
     assert_eq!(
         reply.json::<Value>()?,
-        json!({ "theme": "graphite", "viewMode": "grid", "contentProtection": true, "autoLockMinutes": 5 })
+        json!({
+            "theme": "graphite",
+            "viewMode": "grid",
+            "contentProtection": true,
+            "sort": { "key": "name", "direction": "ascending" },
+            "autoLockMinutes": 5
+        })
     );
     Ok(())
 }
@@ -614,7 +620,13 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
 #[tokio::test]
 async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestResult {
     let server = Server::start(VaultState::Locked).await?;
-    let wanted = json!({ "theme": "midnight", "viewMode": "list", "contentProtection": false, "autoLockMinutes": 15 });
+    let wanted = json!({
+        "theme": "midnight",
+        "viewMode": "list",
+        "contentProtection": false,
+        "sort": { "key": "size", "direction": "descending" },
+        "autoLockMinutes": 15
+    });
     let reply = server.put("/api/preferences", wanted.clone()).await?;
     let saved = ConfigStore::new(server.scratch.0.join("config.json"))
         .load()?
@@ -632,7 +644,13 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
 #[tokio::test]
 async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
-    let bad = json!({ "theme": "neon", "viewMode": "grid", "contentProtection": true, "autoLockMinutes": 5 });
+    let bad = json!({
+        "theme": "neon",
+        "viewMode": "grid",
+        "contentProtection": true,
+        "sort": { "key": "name", "direction": "ascending" },
+        "autoLockMinutes": 5
+    });
     let reply = server.put("/api/preferences", bad).await?;
     assert_eq!(reply.status, 400);
     assert_eq!(
@@ -665,7 +683,13 @@ async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
     let write = server
         .send(Call {
             cookie: None,
-            json: Some(json!({ "theme": "rose", "viewMode": "grid", "contentProtection": false, "autoLockMinutes": 5 })),
+            json: Some(json!({
+                "theme": "rose",
+                "viewMode": "grid",
+                "contentProtection": false,
+                "sort": { "key": "name", "direction": "ascending" },
+                "autoLockMinutes": 5
+            })),
             ..server.call("PUT", "/api/preferences")
         })
         .await?;
@@ -679,7 +703,13 @@ async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
 async fn index_page_carries_the_saved_theme() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
     let before = String::from_utf8(server.get("/").await?.body)?;
-    let wanted = json!({ "theme": "sage", "viewMode": "grid", "contentProtection": true, "autoLockMinutes": 5 });
+    let wanted = json!({
+        "theme": "sage",
+        "viewMode": "grid",
+        "contentProtection": true,
+        "sort": { "key": "name", "direction": "ascending" },
+        "autoLockMinutes": 5
+    });
     server.put("/api/preferences", wanted).await?;
     let after = String::from_utf8(server.get("/").await?.body)?;
     assert!(before.contains("<html lang=\"en\" data-theme=\"graphite\">"));
@@ -690,7 +720,13 @@ async fn index_page_carries_the_saved_theme() -> TestResult {
 #[tokio::test]
 async fn setup_keeps_the_saved_preferences() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
-    let wanted = json!({ "theme": "rose", "viewMode": "list", "contentProtection": true, "autoLockMinutes": 5 });
+    let wanted = json!({
+        "theme": "rose",
+        "viewMode": "list",
+        "contentProtection": true,
+        "sort": { "key": "name", "direction": "ascending" },
+        "autoLockMinutes": 5
+    });
     server.put("/api/preferences", wanted).await?;
     server
         .post(
@@ -1140,7 +1176,7 @@ impl Server {
 #[tokio::test]
 async fn preferences_with_an_unoffered_auto_lock_are_refused() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
-    let bad = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "autoLockMinutes": 10 });
+    let bad = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "sort": { "key": "name", "direction": "ascending" }, "autoLockMinutes": 10 });
     let reply = server.put("/api/preferences", bad).await?;
     assert_eq!(reply.status, 400);
     assert_eq!(
@@ -1173,7 +1209,7 @@ async fn silent_window_within_the_delay_and_grace_keeps_the_vault_open() -> Test
 #[tokio::test]
 async fn silent_window_follows_the_saved_auto_lock_delay() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
-    let one_minute = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "autoLockMinutes": 1 });
+    let one_minute = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "sort": { "key": "name", "direction": "ascending" }, "autoLockMinutes": 1 });
     server.put("/api/preferences", one_minute).await?;
     server.last_request_was(Duration::from_secs(2 * 60 + 1))?;
     let locked = server.state.lock_if_abandoned(Instant::now());

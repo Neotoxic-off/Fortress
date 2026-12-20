@@ -51,6 +51,32 @@ pub enum ViewMode {
     List,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SortKey {
+    #[default]
+    Name,
+    Modified,
+    Size,
+    Kind,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SortDirection {
+    #[default]
+    Ascending,
+    Descending,
+}
+
+/// The order of the items in a folder; folders always come first.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sort {
+    pub key: SortKey,
+    pub direction: SortDirection,
+}
+
 /// Minutes without use before the vault locks itself: one of `AUTO_LOCK_CHOICES`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -93,6 +119,7 @@ pub struct Preferences {
     pub theme: Theme,
     pub view_mode: ViewMode,
     pub content_protection: bool,
+    pub sort: Sort,
     pub auto_lock_minutes: AutoLockMinutes,
 }
 
@@ -102,6 +129,7 @@ impl Default for Preferences {
             theme: Theme::default(),
             view_mode: ViewMode::default(),
             content_protection: true,
+            sort: Sort::default(),
             auto_lock_minutes: AutoLockMinutes::default(),
         }
     }
@@ -117,28 +145,33 @@ pub struct Config {
     pub preferences: Preferences,
 }
 
-/// Saved preferences that no longer parse fall back to the defaults, so the vault location
-/// still loads and the app still starts.
+/// Saved preferences load field by field over the defaults: a field that is missing (saved
+/// before it existed), unknown or no longer valid falls back alone, so the others, the vault
+/// location and the app start still hold.
 fn lenient_preferences<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Preferences, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(with_defaults(value).unwrap_or_else(|error| {
-        journal::error(&format!("saved preferences ignored: {error}"));
-        Preferences::default()
-    }))
+    let saved = serde_json::Value::deserialize(deserializer)?;
+    Ok(parse_saved_preferences(saved))
 }
 
-/// A field added since the file was saved takes its default; the saved ones keep their values.
-fn with_defaults(saved: serde_json::Value) -> serde_json::Result<Preferences> {
-    let serde_json::Value::Object(saved_fields) = saved else {
-        return Preferences::deserialize(saved);
+fn parse_saved_preferences(saved: serde_json::Value) -> Preferences {
+    let mut kept = Preferences::default();
+    let serde_json::Value::Object(fields) = saved else {
+        journal::error("saved preferences ignored: not an object");
+        return kept;
     };
-    let mut merged = serde_json::to_value(Preferences::default())?;
-    if let serde_json::Value::Object(fields) = &mut merged {
-        fields.extend(saved_fields);
+    for (key, value) in fields {
+        let Ok(serde_json::Value::Object(mut candidate)) = serde_json::to_value(kept) else {
+            return kept;
+        };
+        candidate.insert(key.clone(), value);
+        match Preferences::deserialize(serde_json::Value::Object(candidate)) {
+            Ok(preferences) => kept = preferences,
+            Err(error) => journal::error(&format!("saved preference {key} ignored: {error}")),
+        }
     }
-    Preferences::deserialize(merged)
+    kept
 }
 
 pub struct ConfigStore {
@@ -254,6 +287,10 @@ mod tests {
                 theme: Theme::Midnight,
                 view_mode: ViewMode::List,
                 content_protection: false,
+                sort: Sort {
+                    key: SortKey::Size,
+                    direction: SortDirection::Descending,
+                },
                 auto_lock_minutes: AutoLockMinutes(15),
             },
         };
@@ -278,28 +315,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn load_of_preferences_saved_before_a_new_field_keeps_them_and_defaults_the_new_one()
-    -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("config.json");
-        let saved = r#"{"theme":"rose","viewMode":"list","contentProtection":false}"#;
-        fs::write(&path, format!(r#"{{ "preferences": {saved} }}"#))?;
-        let config = ConfigStore::new(path).load()?.ok_or("no config")?;
-        assert_eq!(
-            config.preferences,
-            Preferences {
-                theme: Theme::Rose,
-                view_mode: ViewMode::List,
-                content_protection: false,
-                auto_lock_minutes: AutoLockMinutes::default(),
-            }
-        );
-        Ok(())
-    }
-
     macro_rules! bad_saved_preferences_tests {
-        ($($name:ident: $preferences:expr,)*) => {$(
+        ($($name:ident: $preferences:expr => $expected:expr,)*) => {$(
             #[test]
             fn $name() -> TestResult {
                 let scratch = ScratchDir::new()?;
@@ -308,20 +325,44 @@ mod tests {
                 fs::write(&path, json)?;
                 let config = ConfigStore::new(path).load()?.ok_or("no config")?;
                 assert_eq!(config.vault_path, Some(PathBuf::from("D:/Vault")));
-                assert_eq!(config.preferences, Preferences::default());
+                assert_eq!(config.preferences, $expected);
                 Ok(())
             }
         )*};
     }
 
+    /// Rose, list, capture off, sorted by name.
+    fn saved_rose() -> Preferences {
+        Preferences {
+            theme: Theme::Rose,
+            view_mode: ViewMode::List,
+            content_protection: false,
+            sort: Sort::default(),
+            auto_lock_minutes: AutoLockMinutes::default(),
+        }
+    }
+
     bad_saved_preferences_tests! {
-        load_with_an_unknown_saved_theme_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"neon","viewMode":"grid","contentProtection":false}"#,
-        load_with_an_unknown_saved_auto_lock_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"autoLockMinutes":7}"#,
-        load_with_an_extra_saved_field_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"autoLockMinutes":5,"x":1}"#,
-        load_with_null_saved_preferences_keeps_the_vault_and_uses_defaults: "null",
+        load_with_an_unknown_saved_theme_keeps_the_other_preferences:
+            r#"{"theme":"neon","viewMode":"list","contentProtection":false}"#
+            => Preferences { theme: Theme::Graphite, ..saved_rose() },
+        load_with_an_unknown_saved_sort_key_keeps_the_other_preferences:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"colour","direction":"descending"}}"#
+            => saved_rose(),
+        load_with_an_extra_saved_sort_field_keeps_the_other_preferences:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"size","direction":"ascending","x":1}}"#
+            => saved_rose(),
+        load_with_an_extra_saved_field_keeps_the_other_preferences:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"x":1}"#
+            => saved_rose(),
+        load_with_an_unoffered_saved_auto_lock_keeps_the_other_preferences:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"autoLockMinutes":7}"#
+            => saved_rose(),
+        load_with_a_saved_auto_lock_keeps_it:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"autoLockMinutes":30}"#
+            => Preferences { auto_lock_minutes: AutoLockMinutes(30), ..saved_rose() },
+        load_with_null_saved_preferences_keeps_the_vault_and_uses_defaults:
+            "null" => Preferences::default(),
     }
 
     #[test]
@@ -347,39 +388,72 @@ mod tests {
 
     preference_tests! {
         preferences_with_every_field_are_valid:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"autoLockMinutes":30}"# => true,
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"modified","direction":"descending"},"autoLockMinutes":30}"# => true,
         preferences_with_an_unknown_theme_are_invalid:
-            r#"{"theme":"neon","viewMode":"grid","contentProtection":true,"autoLockMinutes":5}"# => false,
+            r#"{"theme":"neon","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5}"# => false,
         preferences_with_a_capitalized_theme_are_invalid:
-            r#"{"theme":"Rose","viewMode":"grid","contentProtection":true,"autoLockMinutes":5}"# => false,
+            r#"{"theme":"Rose","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5}"# => false,
         preferences_with_an_unknown_view_mode_are_invalid:
-            r#"{"theme":"sage","viewMode":"table","contentProtection":true,"autoLockMinutes":5}"# => false,
+            r#"{"theme":"sage","viewMode":"table","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5}"# => false,
         preferences_with_a_text_flag_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":"yes","autoLockMinutes":5}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":"yes","sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5}"# => false,
         preferences_with_a_missing_field_are_invalid:
             r#"{"theme":"sage","viewMode":"grid","contentProtection":true}"# => false,
         preferences_with_an_extra_field_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"autoLockMinutes":5,"x":1}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"x":1}"# => false,
+        preferences_with_an_unknown_sort_key_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"colour","direction":"ascending"},"autoLockMinutes":5}"# => false,
+        preferences_with_an_unknown_sort_direction_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"up"},"autoLockMinutes":5}"# => false,
+        preferences_with_a_sort_without_direction_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size"},"autoLockMinutes":5}"# => false,
+        preferences_with_an_extra_sort_field_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"ascending","x":1},"autoLockMinutes":5}"# => false,
+        preferences_with_a_text_sort_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":"size","autoLockMinutes":5}"# => false,
+        preferences_without_an_auto_lock_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"}}"# => false,
         preferences_with_a_one_minute_auto_lock_are_valid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"autoLockMinutes":1}"# => true,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":1}"# => true,
         preferences_with_a_zero_minute_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"autoLockMinutes":0}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":0}"# => false,
         preferences_with_an_unoffered_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"autoLockMinutes":10}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":10}"# => false,
         preferences_with_a_fractional_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"autoLockMinutes":5.5}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5.5}"# => false,
         preferences_with_a_text_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"autoLockMinutes":"5"}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":"5"}"# => false,
         preferences_with_a_huge_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"autoLockMinutes":300}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":300}"# => false,
     }
 
     #[test]
-    fn auto_lock_delay_is_the_minutes_in_seconds() -> TestResult {
+    fn auto_lock_delay_is_the_minutes_as_a_duration() -> TestResult {
         assert_eq!(
             AutoLockMinutes::try_from(15)?.delay(),
             Duration::from_mins(15)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn load_of_preferences_saved_before_sorting_keeps_them_and_sorts_by_name() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let path = scratch.0.join("config.json");
+        let saved = r#"{"theme":"rose","viewMode":"list","contentProtection":false}"#;
+        fs::write(
+            &path,
+            format!(r#"{{ "vaultPath": "D:/Vault", "preferences": {saved} }}"#),
+        )?;
+        let config = ConfigStore::new(path).load()?.ok_or("no config")?;
+        let expected = Preferences {
+            theme: Theme::Rose,
+            view_mode: ViewMode::List,
+            content_protection: false,
+            sort: Sort::default(),
+            auto_lock_minutes: AutoLockMinutes::default(),
+        };
+        assert_eq!(config.preferences, expected);
         Ok(())
     }
 

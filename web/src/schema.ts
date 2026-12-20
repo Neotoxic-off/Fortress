@@ -1,6 +1,7 @@
 import type { ViewMode } from "./grid.js";
 import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
 import type { FileNode, FolderNode, VaultNode } from "./model.js";
+import { SORT_DIRECTIONS, SORT_KEYS, type SortOrder } from "./sort.js";
 import { THEMES, type ThemeName } from "./theme.js";
 
 export interface Status {
@@ -41,6 +42,7 @@ export interface Preferences {
   readonly viewMode: ViewMode;
   readonly contentProtection: boolean;
   readonly autoLockMinutes: AutoLockMinutes;
+  readonly sort: SortOrder;
 }
 
 const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
@@ -179,6 +181,15 @@ export function parsePreferences(value: unknown): Preferences {
     viewMode: read("viewMode", oneOf(VIEW_MODES)),
     contentProtection: read("contentProtection", isBoolean),
     autoLockMinutes: read("autoLockMinutes", oneOf(AUTO_LOCK_MINUTES)),
+    sort: parseSort(isObject(value) ? value["sort"] : undefined),
+  };
+}
+
+function parseSort(value: unknown): SortOrder {
+  const read = fields(value, "The sort order");
+  return {
+    key: read("key", oneOf(SORT_KEYS)),
+    direction: read("direction", oneOf(SORT_DIRECTIONS)),
   };
 }
 

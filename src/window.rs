@@ -10,7 +10,7 @@ use image::ImageFormat;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tao::window::{Icon, Theme, WindowBuilder};
+use tao::window::{Fullscreen, Icon, Theme, WindowBuilder};
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
@@ -48,6 +48,23 @@ impl PageEvent {
 enum NativeEvent {
     Page(PageEvent),
     ContentProtection(bool),
+    FullScreen(bool),
+}
+
+/// The page asks for full screen (the photo viewer) with one of these IPC messages.
+fn full_screen_request(message: &str) -> Option<bool> {
+    match message {
+        "fullScreen:on" => Some(true),
+        "fullScreen:off" => Some(false),
+        _ => None,
+    }
+}
+
+fn on_page_message(proxy: &EventLoopProxy<NativeEvent>, message: &str) {
+    match full_screen_request(message) {
+        Some(on) => send(proxy, NativeEvent::FullScreen(on)),
+        None => journal::error("unknown page message ignored"),
+    }
 }
 
 fn send(proxy: &EventLoopProxy<NativeEvent>, event: NativeEvent) {
@@ -191,6 +208,9 @@ impl NativeWindow {
                 Event::UserEvent(NativeEvent::ContentProtection(protected)) => {
                     window.set_content_protection(protected);
                 }
+                Event::UserEvent(NativeEvent::FullScreen(on)) => {
+                    window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+                }
                 Event::WindowEvent {
                     event: WindowEvent::CloseRequested,
                     ..
@@ -213,6 +233,7 @@ fn configure_webview(
         grants,
         ..
     } = launch;
+    let page_proxy = proxy.clone();
     without_browser_features(builder)
         .with_url(start_url)
         // InPrivate: WebView2 keeps no history, cache or download list on disk.
@@ -222,6 +243,7 @@ fn configure_webview(
         .with_navigation_handler(move |url| is_own_page(&url, &origin))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_download_started_handler(|_, path| ask_where_to_save(path))
+        .with_ipc_handler(move |request| on_page_message(&page_proxy, request.body()))
         .with_drag_drop_handler(move |event| {
             on_drag_drop(&proxy, &grants, event);
             true
@@ -322,6 +344,21 @@ mod tests {
         remove_crash_reports(&scratch.0);
         assert!(scratch.0.exists());
         Ok(())
+    }
+
+    #[test]
+    fn full_screen_request_reads_only_the_known_messages() {
+        assert_eq!(
+            [
+                "fullScreen:on",
+                "fullScreen:off",
+                "fullScreen:maybe",
+                "",
+                "FULLSCREEN:ON"
+            ]
+            .map(full_screen_request),
+            [Some(true), Some(false), None, None, None]
+        );
     }
 
     #[test]

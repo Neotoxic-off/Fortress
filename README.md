@@ -84,10 +84,21 @@ video.</sub>
   is gone), and Delete Permanently or Empty Trash, after a confirmation, overwrites their
   encrypted data with zeros and removes it. That is the only way to destroy an item.
 - **Grid and list views**, multi-select, context menu, rename, move, move to Trash, new folders,
-  search by name.
+  search by name. Drag items onto a folder, in the grid or the sidebar, to move them there, or
+  onto the Trash. After Move to Trash or a move, the toast offers **Undo** (or Ctrl+Z while it
+  shows).
+- **Sort** by name, kind, date modified or size, either way, from the list column headers or the
+  Sort By button; folders stay first.
+- **Keyboard:** arrows, Home and End move between items (Shift extends the selection, Ctrl moves
+  without selecting, Ctrl+Space toggles the item), Enter opens, Space previews and closes the
+  preview, Backspace or Alt+Left goes back, Delete moves to Trash, F2 renames, Ctrl+Z undoes.
+- **Photo viewer:** double-click switches between fit and 100%, Ctrl+wheel or + and - zoom
+  around the pointer, drag to pan, 0 fits again, F toggles full screen, S or the play button
+  starts a slideshow (4 seconds a photo; any key or click stops it).
 - **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
-  grid or list view, the capture setting and the auto-lock delay are saved in `%APPDATA%\Fortress\config.json`,
-  next to the vault location, so they hold across launches and show on the lock screen too.
+  grid or list view, the sort order, the capture setting and the auto-lock delay are saved in
+  `%APPDATA%\Fortress\config.json`, next to the vault location, so they hold across launches
+  and show on the lock screen too.
 - **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
   Privacy.

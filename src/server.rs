@@ -57,6 +57,7 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "browser.js",
     "dialogs.js",
     "dom.js",
+    "drag.js",
     "grid.js",
     "idle.js",
     "imports.js",
@@ -64,6 +65,7 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "markdown.js",
     "menu.js",
     "model.js",
+    "navigation.js",
     "onboarding.js",
     "password.js",
     "preferences.js",
@@ -73,10 +75,13 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "settings.js",
     "shortcuts.js",
     "sidebar.js",
+    "sort.js",
     "theme.js",
     "thumbs.js",
     "toast.js",
+    "undo.js",
     "viewer.js",
+    "zoom.js",
 );
 
 /// Applies screen-capture protection to the window, from any thread.

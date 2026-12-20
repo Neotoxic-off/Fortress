@@ -9,6 +9,7 @@ const SAVED: Preferences = {
   viewMode: "list",
   contentProtection: false,
   autoLockMinutes: 15,
+  sort: { key: "size", direction: "descending" },
 };
 
 interface FakeServer {
@@ -52,12 +53,13 @@ describe("preferences", () => {
     vi.unstubAllGlobals();
   });
 
-  it("default to graphite, the grid and capture protection on", () => {
+  it("default to graphite, the grid, capture protection on and names A to Z", () => {
     expect(module.DEFAULT_PREFERENCES).toEqual({
       theme: "graphite",
       viewMode: "grid",
       contentProtection: true,
       autoLockMinutes: 5,
+      sort: { key: "name", direction: "ascending" },
     });
   });
 

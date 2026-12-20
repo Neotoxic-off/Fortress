@@ -1,6 +1,7 @@
 import { fetchPreferences, savePreferences } from "./api.js";
 import { DEFAULT_AUTO_LOCK_MINUTES } from "./idle.js";
 import type { Preferences } from "./schema.js";
+import { DEFAULT_SORT } from "./sort.js";
 import { DEFAULT_THEME } from "./theme.js";
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -8,6 +9,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   viewMode: "grid",
   contentProtection: true,
   autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
+  sort: DEFAULT_SORT,
 };
 
 let current: Preferences = DEFAULT_PREFERENCES;
