@@ -8,6 +8,7 @@ mod importer;
 mod index;
 mod journal;
 mod range;
+mod recovery;
 mod repair;
 mod server;
 mod thumbnail;

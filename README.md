@@ -46,6 +46,14 @@ video.</sub>
 ## Features
 
 - **One master password** unlocks the vault; nothing is readable without it.
+- **Recovery key:** setup shows a 52-character recovery key once. Write it down: it is the only
+  way back in if you forget your password. On the lock screen, **Forgot password?** takes the key
+  and a new password. Settings, under Security, makes a new key; the previous one then stops
+  working. A vault made before recovery keys existed has none until you make one there.
+- **Change password** in Settings, under Security. Your files are not encrypted again: the same
+  vault key is sealed with the new password, in `vault.json` and its `vault.json.bak` copy. An
+  old copy of `vault.json` kept elsewhere (a backup of the vault folder, for example) still opens
+  with the old password, and with the recovery key of that time.
 - **Auto-lock** after 5 minutes without activity. Playing media and a running import count as
   activity; waking the computer after the limit locks at once.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
@@ -79,7 +87,9 @@ video.</sub>
 ## How it works
 
 - **Key:** your password goes through Argon2id (64 MiB, 3 passes) and the result unwraps a
-  random 256-bit vault key (XChaCha20-Poly1305).
+  random 256-bit vault key (XChaCha20-Poly1305). The recovery key (32 random bytes, shown in
+  Crockford base32) unwraps the same vault key from a second slot of `vault.json`, through the
+  same Argon2id with its own salt. Neither the password nor the recovery key is stored.
 - **Files:** each file is sealed in 1 MiB chunks with XChaCha20-Poly1305. Every chunk is
   authenticated, and so are its position and the end of the file. The folder tree and the file
   names are stored in an encrypted index.

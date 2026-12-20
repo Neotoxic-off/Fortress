@@ -67,6 +67,20 @@ export function cloneTemplate(id: string): DocumentFragment {
   return document.importNode(required(id, HTMLTemplateElement).content, true);
 }
 
+/** Shows `message` in an error line, or hides the line when it is empty. */
+export function showMessage(target: HTMLElement, message: string): void {
+  target.textContent = message;
+  target.hidden = message === "";
+}
+
+/** Runs `action` instead of submitting the form. */
+export function onSubmit(form: HTMLFormElement, action: () => void): void {
+  form.addEventListener("submit", (event: SubmitEvent) => {
+    event.preventDefault();
+    action();
+  });
+}
+
 /** True while focus is in a field where keys type text. */
 export function isTyping(target: EventTarget | null): boolean {
   return (

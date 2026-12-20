@@ -5,6 +5,7 @@ import {
   parseNode,
   parseNodes,
   parsePreferences,
+  parseRecoveryKey,
   parseStatus,
   parseStringList,
   type ImportProgress,
@@ -84,8 +85,23 @@ export async function pickPaths(mode: PickMode): Promise<string[]> {
   return parseStringList(await readJson(await post("/api/pick", { mode })));
 }
 
-export async function createVault(location: string, password: string): Promise<Status> {
-  return parseStatus(await readJson(await post("/api/setup", { location, password })));
+/** Creates and unlocks the vault; returns its recovery key, which the server never shows again. */
+export async function createVault(location: string, password: string): Promise<string> {
+  return parseRecoveryKey(await readJson(await post("/api/setup", { location, password })));
+}
+
+export async function changePassword(current: string, password: string): Promise<void> {
+  await post("/api/password", { current, password });
+}
+
+/** Returns a new recovery key; the previous one stops working. */
+export async function replaceRecoveryKey(password: string): Promise<string> {
+  return parseRecoveryKey(await readJson(await post("/api/recovery-key", { password })));
+}
+
+/** Sets a new password with the recovery key; the vault stays locked. */
+export async function recoverVault(recoveryKey: string, password: string): Promise<void> {
+  await post("/api/recover", { recoveryKey, password });
 }
 
 export async function openVault(path: string): Promise<Status> {

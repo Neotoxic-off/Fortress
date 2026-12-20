@@ -8,6 +8,8 @@ export interface Status {
   readonly initialized: boolean;
   readonly unlocked: boolean;
   readonly minPasswordLength: number;
+  /** Only known, and only true, while the vault is unlocked. */
+  readonly hasRecoveryKey: boolean;
 }
 
 export interface ImportFailure {
@@ -119,7 +121,12 @@ export function parseStatus(value: unknown): Status {
     initialized: read("initialized", isBoolean),
     unlocked: read("unlocked", isBoolean),
     minPasswordLength: read("minPasswordLength", isNumber),
+    hasRecoveryKey: read("hasRecoveryKey", isBoolean),
   };
+}
+
+export function parseRecoveryKey(value: unknown): string {
+  return fields(value, "The recovery key reply")("recoveryKey", isString);
 }
 
 function parseFailure(value: unknown): ImportFailure {

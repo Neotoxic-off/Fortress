@@ -2718,3 +2718,52 @@ a {
 .theme-swatch-sage {
   background: linear-gradient(135deg, #1c2a21 50%, #a8d5b5 50%);
 }
+
+/* ==========================================================================
+   Password and recovery key
+   ========================================================================== */
+
+.settings-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.recover-fields {
+  width: 100%;
+  text-align: start;
+}
+
+.field input.recovery-input {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+/* Not selectable, to keep the key off the clipboard: it is meant to be written down. */
+.recovery-key {
+  margin: 16px 0 4px;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--fill-control);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  line-height: 32px;
+  letter-spacing: 0.04em;
+  text-align: center;
+  user-select: none;
+}

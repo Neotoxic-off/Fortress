@@ -19,6 +19,7 @@ use crate::crypto::{
 };
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
 use crate::journal;
+use crate::recovery;
 use crate::repair;
 use crate::thumbnail;
 
@@ -101,9 +102,45 @@ impl From<serde_json::Error> for VaultError {
 #[serde(rename_all = "camelCase")]
 struct Header {
     version: u32,
+    #[serde(flatten)]
+    password: KeySlot,
+    /// Absent in vaults made before recovery keys existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<KeySlot>,
+}
+
+/// The vault key wrapped by a key derived from a secret: the password or the recovery key.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeySlot {
     kdf: KdfParams,
     salt: Vec<u8>,
     wrapped_key: WrappedKey,
+}
+
+impl KeySlot {
+    /// A new salt each time, so no two slots share a derived key.
+    fn seal(secret: &str, key: &MasterKey, kdf: KdfParams) -> Result<Self, VaultError> {
+        let salt = random_bytes::<16>()?;
+        let secret_key = derive_key(secret, &salt, kdf)?;
+        Ok(Self {
+            kdf,
+            salt: salt.to_vec(),
+            wrapped_key: wrap_key(key, &secret_key)?,
+        })
+    }
+
+    fn open(&self, secret: &str) -> Result<MasterKey, VaultError> {
+        let secret_key = derive_key(secret, &self.salt, self.kdf)?;
+        unwrap_key(&self.wrapped_key, &secret_key).map_err(|_| VaultError::WrongPassword)
+    }
+}
+
+fn check_strength(password: &str) -> Result<(), VaultError> {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(VaultError::WeakPassword);
+    }
+    Ok(())
 }
 
 /// A file encrypted into the vault's blob folder but not yet listed in the index.
@@ -158,6 +195,8 @@ pub struct Vault {
     root: PathBuf,
     kdf: KdfParams,
     session: Mutex<Option<Session>>,
+    /// Held while the header is read, changed and written back, so no change is lost.
+    header_change: Mutex<()>,
 }
 
 fn now() -> Result<u64, VaultError> {
@@ -320,6 +359,7 @@ impl Vault {
             root,
             kdf,
             session: Mutex::new(None),
+            header_change: Mutex::new(()),
         }
     }
 
@@ -409,22 +449,88 @@ impl Vault {
         )))
     }
 
-    /// Wraps a new master key with the password and writes the header.
-    fn write_new_header(&self, password: &str, key: &MasterKey) -> Result<(), VaultError> {
-        let salt = random_bytes::<16>()?;
-        let password_key = derive_key(password, &salt, self.kdf)?;
+    /// Wraps a new master key with the password and a new recovery key, and writes the header.
+    fn write_new_header(
+        &self,
+        password: &str,
+        key: &MasterKey,
+    ) -> Result<Zeroizing<String>, VaultError> {
+        let (recovery, recovery_key) = self.new_recovery_slot(key)?;
         self.write_header(&Header {
             version: FORMAT_VERSION,
-            kdf: self.kdf,
-            salt: salt.to_vec(),
-            wrapped_key: wrap_key(key, &password_key)?,
-        })
+            password: KeySlot::seal(password, key, self.kdf)?,
+            recovery: Some(recovery),
+        })?;
+        Ok(recovery_key)
     }
 
-    pub fn create(&self, password: &str) -> Result<(), VaultError> {
-        if password.chars().count() < MIN_PASSWORD_CHARS {
-            return Err(VaultError::WeakPassword);
+    fn new_recovery_slot(
+        &self,
+        key: &MasterKey,
+    ) -> Result<(KeySlot, Zeroizing<String>), VaultError> {
+        let recovery_key = recovery::format(&*recovery::generate()?);
+        Ok((KeySlot::seal(&recovery_key, key, self.kdf)?, recovery_key))
+    }
+
+    fn header_change(&self) -> Result<MutexGuard<'_, ()>, VaultError> {
+        self.header_change
+            .lock()
+            .map_err(|_| VaultError::Internal(anyhow!("vault header lock poisoned")))
+    }
+
+    fn require_unlocked(&self) -> Result<(), VaultError> {
+        if self.is_unlocked()? {
+            Ok(())
+        } else {
+            Err(VaultError::Locked)
         }
+    }
+
+    /// Wraps the same vault key with the new password, so no file is encrypted again.
+    pub fn change_password(&self, current: &str, password: &str) -> Result<(), VaultError> {
+        self.require_unlocked()?;
+        check_strength(password)?;
+        let _changing = self.header_change()?;
+        let mut header = self.read_header()?;
+        let key = header.password.open(current)?;
+        header.password = KeySlot::seal(password, &key, self.kdf)?;
+        self.write_header(&header)
+    }
+
+    /// Returns a new recovery key; the previous one stops working.
+    pub fn replace_recovery_key(&self, password: &str) -> Result<Zeroizing<String>, VaultError> {
+        self.require_unlocked()?;
+        let _changing = self.header_change()?;
+        let mut header = self.read_header()?;
+        let key = header.password.open(password)?;
+        let (slot, recovery_key) = self.new_recovery_slot(&key)?;
+        header.recovery = Some(slot);
+        self.write_header(&header)?;
+        Ok(recovery_key)
+    }
+
+    /// Sets a new password with the recovery key. A wrong key fails like a wrong password.
+    pub fn recover_password(&self, recovery_key: &str, password: &str) -> Result<(), VaultError> {
+        check_strength(password)?;
+        let canonical = recovery::format(&*recovery::parse(recovery_key)?);
+        let _changing = self.header_change()?;
+        let mut header = self.read_header()?;
+        let key = header
+            .recovery
+            .as_ref()
+            .ok_or(VaultError::WrongPassword)?
+            .open(&canonical)?;
+        header.password = KeySlot::seal(password, &key, self.kdf)?;
+        self.write_header(&header)
+    }
+
+    pub fn has_recovery_key(&self) -> Result<bool, VaultError> {
+        Ok(self.read_header()?.recovery.is_some())
+    }
+
+    /// Returns the recovery key, which is shown once and never stored in plain text.
+    pub fn create(&self, password: &str) -> Result<Zeroizing<String>, VaultError> {
+        check_strength(password)?;
         if self.is_unlocked()? {
             return Err(VaultError::AlreadyInitialized);
         }
@@ -438,21 +544,18 @@ impl Vault {
         let key = MasterKey::generate()?;
         let index = Index::default();
         self.write_index(&key, &index)?;
-        self.write_new_header(password, &key)?;
+        let recovery_key = self.write_new_header(password, &key)?;
         *self.session()? = Some(Session {
             key,
             index,
             _writer_lock: writer_lock,
         });
-        Ok(())
+        Ok(recovery_key)
     }
 
     /// Unlocking an unlocked vault changes nothing: an import may be running in it.
     pub fn unlock(&self, password: &str) -> Result<(), VaultError> {
-        let header = self.read_header()?;
-        let password_key = derive_key(password, &header.salt, header.kdf)?;
-        let key = unwrap_key(&header.wrapped_key, &password_key)
-            .map_err(|_| VaultError::WrongPassword)?;
+        let key = self.read_header()?.password.open(password)?;
         if self.is_unlocked()? {
             return Ok(());
         }
@@ -1243,6 +1346,176 @@ pub mod tests {
         vault.lock()?;
         vault.unlock(PASSWORD)?;
         assert_eq!((staging.exists(), thumbnail.exists()), (false, false));
+        Ok(())
+    }
+
+    const NEW_PASSWORD: &str = "a brand new and longer passphrase";
+
+    fn reopened(scratch: &ScratchDir) -> Vault {
+        Vault::new(scratch.0.join("vault"), FAST_KDF)
+    }
+
+    fn read_back(vault: &Vault, node: &Node) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let (mut reader, info) = vault.open_file(&node.id)?;
+        Ok(reader.read_range(0, info.size - 1)?)
+    }
+
+    #[test]
+    fn change_password_opens_the_same_files_with_the_new_password_only() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let node = import(&vault, &scratch, "notes.txt", b"kept as is")?;
+        vault.change_password(PASSWORD, NEW_PASSWORD)?;
+        vault.lock()?;
+        let reopened = reopened(&scratch);
+        assert!(matches!(
+            reopened.unlock(PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        reopened.unlock(NEW_PASSWORD)?;
+        assert_eq!(read_back(&reopened, &node)?, b"kept as is");
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_rewrites_the_header_backup_too() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        vault.change_password(PASSWORD, NEW_PASSWORD)?;
+        vault.lock()?;
+        let header = scratch.0.join("vault").join(HEADER_FILE);
+        fs::copy(backup_of(&header), &header)?;
+        let reopened = reopened(&scratch);
+        assert!(matches!(
+            reopened.unlock(PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        reopened.unlock(NEW_PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_with_a_wrong_current_password_fails_and_keeps_the_password() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        assert!(matches!(
+            vault.change_password("not the right password at all", NEW_PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        vault.lock()?;
+        reopened(&scratch).unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_to_a_short_password_fails() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        assert!(matches!(
+            vault.change_password(PASSWORD, "too short"),
+            Err(VaultError::WeakPassword)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_while_locked_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        vault.lock()?;
+        assert!(matches!(
+            vault.change_password(PASSWORD, NEW_PASSWORD),
+            Err(VaultError::Locked)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn recover_with_the_key_from_create_sets_a_new_password() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = reopened(&scratch);
+        let recovery_key = vault.create(PASSWORD)?;
+        let node = import(&vault, &scratch, "notes.txt", b"still here")?;
+        assert!(vault.has_recovery_key()?);
+        vault.lock()?;
+        let reopened = reopened(&scratch);
+        reopened.recover_password(&recovery_key.to_lowercase(), NEW_PASSWORD)?;
+        assert!(matches!(
+            reopened.unlock(PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        reopened.unlock(NEW_PASSWORD)?;
+        assert_eq!(read_back(&reopened, &node)?, b"still here");
+        Ok(())
+    }
+
+    #[test]
+    fn recover_with_another_key_fails_as_a_wrong_password() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        new_vault(&scratch)?.lock()?;
+        let other_key = recovery::format(&*recovery::generate()?);
+        assert!(matches!(
+            reopened(&scratch).recover_password(&other_key, NEW_PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        reopened(&scratch).unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn recover_with_a_garbled_key_is_rejected() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        new_vault(&scratch)?.lock()?;
+        assert!(matches!(
+            reopened(&scratch).recover_password("not-a-key", NEW_PASSWORD),
+            Err(VaultError::Rejected(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn replace_recovery_key_makes_the_previous_key_fail() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = reopened(&scratch);
+        let first = vault.create(PASSWORD)?;
+        let second = vault.replace_recovery_key(PASSWORD)?;
+        vault.lock()?;
+        let reopened = reopened(&scratch);
+        assert!(matches!(
+            reopened.recover_password(&first, NEW_PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        reopened.recover_password(&second, NEW_PASSWORD)?;
+        reopened.unlock(NEW_PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn replace_recovery_key_with_a_wrong_password_fails() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        assert!(matches!(
+            vault.replace_recovery_key("not the right password at all"),
+            Err(VaultError::WrongPassword)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_of_a_header_without_a_recovery_key_works() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        new_vault(&scratch)?.lock()?;
+        let path = scratch.0.join("vault").join(HEADER_FILE);
+        let mut header: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        header
+            .as_object_mut()
+            .ok_or("the header is not an object")?
+            .remove("recovery")
+            .ok_or("the header has no recovery slot")?;
+        fs::write(&path, serde_json::to_vec(&header)?)?;
+        let vault = reopened(&scratch);
+        vault.unlock(PASSWORD)?;
+        assert!(!vault.has_recovery_key()?);
         Ok(())
     }
 }

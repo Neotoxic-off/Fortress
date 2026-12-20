@@ -1,0 +1,54 @@
+import { checkPassword, type PasswordCheck } from "./model.js";
+
+/** Crockford base32, as src/recovery.rs writes the key. */
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const SUBSTITUTES: Readonly<Record<string, string>> = { O: "0", I: "1", L: "1" };
+const SEPARATOR = /^[\s-]$/u;
+const GROUP = /.{1,4}/gu;
+export const RECOVERY_KEY_SYMBOLS = 52;
+
+/** The key's symbols with case, spaces and dashes ignored, O read as 0 and I or L as 1; null when a character cannot be in a key. */
+export function recoverySymbols(text: string): string | null {
+  const symbols = Array.from(text)
+    .filter((character: string) => !SEPARATOR.test(character))
+    .map((character: string) => character.toUpperCase())
+    .map((character: string) => SUBSTITUTES[character] ?? character);
+  const valid = symbols.every((symbol: string) => symbol.length === 1 && ALPHABET.includes(symbol));
+  return valid ? symbols.join("") : null;
+}
+
+/** Dash-separated groups of 4, the way Fortress shows a key. */
+export function groupRecoveryKey(symbols: string): string {
+  return (symbols.match(GROUP) ?? []).join("-");
+}
+
+function notReady(hint: string): PasswordCheck {
+  return { ready: false, hint, strength: 0 };
+}
+
+/** The lock screen's reset form: a whole recovery key, then a new password typed twice. */
+export function checkRecovery(
+  key: string,
+  password: string,
+  confirmation: string,
+  minimum: number,
+): PasswordCheck {
+  const symbols = recoverySymbols(key);
+  if (symbols === null) return notReady("A recovery key holds only letters and digits.");
+  if (symbols.length !== RECOVERY_KEY_SYMBOLS) {
+    const count = `${String(symbols.length)} of ${String(RECOVERY_KEY_SYMBOLS)}`;
+    return notReady(`${count} recovery key characters.`);
+  }
+  return checkPassword(password, confirmation, minimum);
+}
+
+/** The Change Password form: the current password, then a new one typed twice. */
+export function checkPasswordChange(
+  current: string,
+  password: string,
+  confirmation: string,
+  minimum: number,
+): PasswordCheck {
+  if (current === "") return notReady("Enter your current password.");
+  return checkPassword(password, confirmation, minimum);
+}

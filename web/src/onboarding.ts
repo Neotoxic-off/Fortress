@@ -1,7 +1,8 @@
 import { ApiError, createVault, openVault, pickPaths, unlockVault } from "./api.js";
-import { required } from "./dom.js";
+import { onSubmit, required, showMessage } from "./dom.js";
 import { checkPassword, joinPath, VAULT_FOLDER_NAME, type PasswordCheck } from "./model.js";
 import type { Status } from "./schema.js";
+import { RecoverPanel, showRecoveryKey } from "./security.js";
 import { errorMessage, reportError } from "./toast.js";
 
 type WizardStep = "welcome" | "location" | "password";
@@ -9,21 +10,8 @@ type WizardStep = "welcome" | "location" | "password";
 const SHAKE_MILLISECONDS = 400;
 const HTTP_UNAUTHORIZED = 401;
 
-/** Shows `message` in an error line, or hides the line when it is empty. */
-function showMessage(target: HTMLElement, message: string): void {
-  target.textContent = message;
-  target.hidden = message === "";
-}
-
 function onClick(id: string, action: () => void): void {
   required(id, HTMLButtonElement).addEventListener("click", action);
-}
-
-function onSubmit(form: HTMLFormElement, action: () => void): void {
-  form.addEventListener("submit", (event: SubmitEvent) => {
-    event.preventDefault();
-    action();
-  });
 }
 
 /** The setup wizard and the lock screen: everything before the vault is open. */
@@ -51,12 +39,14 @@ export class Onboarding {
   private readonly unlockField: HTMLInputElement = required("unlock-password", HTMLInputElement);
   private readonly unlockError: HTMLElement = required("unlock-error", HTMLElement);
   private readonly lockPath: HTMLElement = required("lock-path", HTMLElement);
+  private readonly recoverPanel: RecoverPanel;
   private location: string = "";
   private minimumLength: number = 0;
   private busy: boolean = false;
 
   public constructor(onReady: () => void) {
     this.onReady = onReady;
+    this.recoverPanel = new RecoverPanel(this.lockPanel, onReady);
     this.installWelcome();
     this.installLocation();
     this.installPassword();
@@ -78,6 +68,7 @@ export class Onboarding {
 
   public showLock(status: Status): void {
     this.lockPath.textContent = status.vaultPath ?? "";
+    this.recoverPanel.reset(status.minPasswordLength);
     showMessage(this.unlockError, "");
     this.unlockField.value = "";
     this.unlockField.focus();
@@ -177,8 +168,9 @@ export class Onboarding {
     showMessage(this.passwordError, "");
     this.setBusy(true);
     try {
-      await createVault(this.location, this.passwordField.value);
+      const recoveryKey = await createVault(this.location, this.passwordField.value);
       this.clearPasswords();
+      await showRecoveryKey(recoveryKey);
       this.onReady();
     } finally {
       this.setBusy(false);

@@ -1,6 +1,7 @@
 import { element, required } from "./dom.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import type { Preferences } from "./schema.js";
+import { SecuritySettings } from "./security.js";
 import { applyTheme, THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
 import { reportError } from "./toast.js";
 
@@ -9,6 +10,7 @@ export function installSettings(): void {
   const dialog = required("settings-dialog", HTMLDialogElement);
   const options = required("theme-options", HTMLElement);
   const capture = required("capture-protection", HTMLInputElement);
+  const security = new SecuritySettings();
   options.replaceChildren(...THEMES.map(themeOption));
   capture.addEventListener("change", () => {
     save({ contentProtection: capture.checked });
@@ -17,6 +19,7 @@ export function installSettings(): void {
     const current = preferences();
     checkTheme(options, current.theme);
     capture.checked = current.contentProtection;
+    void security.refresh().catch(reportError);
     dialog.showModal();
   });
   required("settings-done", HTMLButtonElement).addEventListener("click", () => {

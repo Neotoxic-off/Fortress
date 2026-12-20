@@ -7,6 +7,7 @@ import {
   parseNode,
   parseNodes,
   parsePreferences,
+  parseRecoveryKey,
   parseStatus,
   parseStringList,
   SchemaError,
@@ -29,6 +30,7 @@ const STATUS: Status = {
   initialized: true,
   unlocked: false,
   minPasswordLength: 10,
+  hasRecoveryKey: true,
 };
 const PROGRESS: ImportProgress = {
   running: true,
@@ -163,6 +165,7 @@ describe("parseStatus", () => {
     ["a text initialized flag", { ...STATUS, initialized: "true" }, "initialized"],
     ["a missing unlocked flag", { ...STATUS, unlocked: undefined }, "unlocked"],
     ["a missing minimum length", { ...STATUS, minPasswordLength: undefined }, "minPasswordLength"],
+    ["a missing recovery key flag", { ...STATUS, hasRecoveryKey: undefined }, "hasRecoveryKey"],
   ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
     const act: () => unknown = (): unknown => parseStatus(value);
 
@@ -175,6 +178,20 @@ describe("parseStatus", () => {
 
     expect(act).toThrow(SchemaError);
     expect(act).toThrow(new SchemaError("The vault status is not an object."));
+  });
+});
+
+describe("parseRecoveryKey", () => {
+  it("returns the key of a reply", () => {
+    const parsed = parseRecoveryKey({ recoveryKey: "ABCD-EFGH" });
+
+    expect(parsed).toBe("ABCD-EFGH");
+  });
+
+  it("rejects a reply without a key", () => {
+    const act: () => unknown = (): unknown => parseRecoveryKey({});
+
+    expect(act).toThrow(new SchemaError('The recovery key reply has no valid "recoveryKey".'));
   });
 });
 

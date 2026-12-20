@@ -310,7 +310,41 @@
           </button>
         </div>
         <p id="unlock-error" class="error" role="alert" hidden></p>
+        <button id="forgot-button" type="button" class="link-button">Forgot password?</button>
         <p id="lock-path" class="fine-print"></p>
+      </form>
+      <form id="recover-form" class="lock-panel" aria-labelledby="recover-title" novalidate hidden>
+        <h1 id="recover-title" class="title">Reset your password</h1>
+        <p class="lede">Enter your recovery key, then choose a new password.</p>
+        <div class="fields recover-fields">
+          <label class="field">
+            <span class="field-label">Recovery key</span>
+            <input
+              id="recover-key"
+              class="recovery-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              required
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">New password</span>
+            <input id="recover-new" type="password" autocomplete="new-password" required />
+          </label>
+          <label class="field">
+            <span class="field-label">Confirm new password</span>
+            <input id="recover-confirm" type="password" autocomplete="new-password" required />
+          </label>
+          <p id="recover-hint" class="hint" aria-live="polite"></p>
+          <p id="recover-error" class="error" role="alert" hidden></p>
+          <div class="sheet-actions">
+            <button id="recover-back" type="button" class="button secondary">Back</button>
+            <button id="recover-submit" type="submit" class="button primary" disabled>
+              Reset and Unlock
+            </button>
+          </div>
+        </div>
       </form>
     </main>
 
@@ -557,9 +591,94 @@
           </span>
         </label>
       </fieldset>
+      <fieldset class="settings-group">
+        <legend class="section-title">Security</legend>
+        <div class="settings-buttons">
+          <button id="change-password-button" type="button" class="button secondary small">
+            Change Password…
+          </button>
+          <button id="recovery-key-button" type="button" class="button secondary small">
+            Create Recovery Key…
+          </button>
+        </div>
+      </fieldset>
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button id="settings-done" type="button" class="button primary">Done</button>
+      </div>
+    </dialog>
+
+    <dialog id="password-dialog" class="panel-dialog" aria-labelledby="change-title">
+      <form id="change-form" class="fields" novalidate>
+        <h2 id="change-title" class="dialog-title">Change Password</h2>
+        <p class="dialog-detail">
+          Your files stay as they are; only the password that opens them changes.
+        </p>
+        <label class="field">
+          <span class="field-label">Current password</span>
+          <input id="change-current" type="password" autocomplete="current-password" required />
+        </label>
+        <label class="field">
+          <span class="field-label">New password</span>
+          <input id="change-new" type="password" autocomplete="new-password" required />
+        </label>
+        <label class="field">
+          <span class="field-label">Confirm new password</span>
+          <input id="change-confirm" type="password" autocomplete="new-password" required />
+        </label>
+        <p id="change-hint" class="hint" aria-live="polite"></p>
+        <p id="change-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="change-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="change-submit" type="submit" class="button primary" disabled>
+            Change Password
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="key-dialog" class="panel-dialog" aria-labelledby="key-title">
+      <form id="key-form" class="fields" novalidate>
+        <h2 id="key-title" class="dialog-title">Create Recovery Key</h2>
+        <p class="dialog-detail">
+          Enter your password to make a recovery key.
+          <span id="key-replaced">The current recovery key will stop working.</span>
+        </p>
+        <label class="field">
+          <span class="field-label">Password</span>
+          <input id="key-password" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="key-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="key-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="key-submit" type="submit" class="button primary" disabled>Make Key</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog
+      id="recovery-dialog"
+      class="panel-dialog"
+      aria-labelledby="recovery-title"
+      aria-describedby="recovery-detail"
+    >
+      <h2 id="recovery-title" class="dialog-title">Your recovery key</h2>
+      <p id="recovery-detail" class="dialog-detail">
+        Write it down and keep it somewhere safe. It is the only way back in if you forget your
+        password. Fortress shows it once.
+      </p>
+      <p id="recovery-key" class="recovery-key"></p>
+      <label class="toggle-row">
+        <input id="recovery-written" type="checkbox" />
+        <span>I have written it down</span>
+      </label>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="recovery-continue" type="button" class="button primary" disabled>
+          Continue
+        </button>
       </div>
     </dialog>
 

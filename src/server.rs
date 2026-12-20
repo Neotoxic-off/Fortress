@@ -61,7 +61,9 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "model.js",
     "onboarding.js",
     "preferences.js",
+    "recovery.js",
     "schema.js",
+    "security.js",
     "settings.js",
     "sidebar.js",
     "theme.js",
@@ -309,6 +311,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/setup", post(setup))
         .route("/api/open", post(open_existing))
         .route("/api/unlock", post(unlock))
+        .route("/api/password", post(change_password))
+        .route("/api/recovery-key", post(replace_recovery_key))
+        .route("/api/recover", post(recover))
         .route("/api/lock", post(lock))
         .route("/api/nodes", get(list_nodes))
         .route("/api/folders", post(create_folder))
@@ -436,6 +441,7 @@ struct Status {
     initialized: bool,
     unlocked: bool,
     min_password_length: usize,
+    has_recovery_key: bool,
 }
 
 async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError> {
@@ -443,6 +449,11 @@ async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError>
     let unlocked = match &vault {
         Some(vault) => vault.is_unlocked()?,
         None => false,
+    };
+    // Read only once unlocked: the lock screen must show even with a damaged header.
+    let has_recovery_key = match &vault {
+        Some(vault) if unlocked => vault.has_recovery_key()?,
+        _ => false,
     };
     Ok(Json(Status {
         vault_path: vault
@@ -452,6 +463,7 @@ async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError>
         initialized: vault.as_ref().is_some_and(|vault| vault.is_initialized()),
         unlocked,
         min_password_length: MIN_PASSWORD_CHARS,
+        has_recovery_key,
     }))
 }
 
@@ -528,23 +540,39 @@ struct SetupRequest {
     password: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryKeyReply<'a> {
+    recovery_key: &'a str,
+}
+
+/// Serialized from the borrowed key, so no unwiped copy is made before the body itself.
+/// The guard marks it `no-store` like every response.
+fn recovery_key_response(recovery_key: &Zeroizing<String>) -> Result<Response, ApiError> {
+    let body = serde_json::to_vec(&RecoveryKeyReply { recovery_key })
+        .map_err(|error| ApiError(error.into()))?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
+}
+
+/// Answers with the new vault's recovery key, which is shown once.
 async fn setup(
     State(state): State<AppState>,
     Json(request): Json<SetupRequest>,
-) -> Result<Json<Status>, ApiError> {
+) -> Result<Response, ApiError> {
     let password = Zeroizing::new(request.password);
     let location = PathBuf::from(request.location);
     require_granted(&state, &location)?;
     state.ensure_idle()?;
     let vault = Vault::new(vault_root(&location), state.0.kdf);
-    let vault = blocking(move || vault.create(&password).map(|()| vault)).await?;
+    let (vault, recovery_key) =
+        blocking(move || vault.create(&password).map(|key| (vault, key))).await?;
     let root = vault.root().to_path_buf();
     state
         .0
         .config
         .update(|config| config.vault_path = Some(root))?;
     state.replace_vault(vault)?;
-    status(State(state)).await
+    recovery_key_response(&recovery_key)
 }
 
 #[derive(Deserialize)]
@@ -589,6 +617,52 @@ async fn unlock(
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
     blocking(move || vault.unlock(&password)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ChangePasswordRequest {
+    current: String,
+    password: String,
+}
+
+async fn change_password(
+    State(state): State<AppState>,
+    Json(request): Json<ChangePasswordRequest>,
+) -> Result<StatusCode, ApiError> {
+    let current = Zeroizing::new(request.current);
+    let password = Zeroizing::new(request.password);
+    let vault = state.vault()?;
+    blocking(move || vault.change_password(&current, &password)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn replace_recovery_key(
+    State(state): State<AppState>,
+    Json(request): Json<PasswordRequest>,
+) -> Result<Response, ApiError> {
+    let password = Zeroizing::new(request.password);
+    let vault = state.vault()?;
+    let recovery_key = blocking(move || vault.replace_recovery_key(&password)).await?;
+    recovery_key_response(&recovery_key)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverRequest {
+    recovery_key: String,
+    password: String,
+}
+
+/// Sets a new password with the recovery key; the window then unlocks with that password.
+async fn recover(
+    State(state): State<AppState>,
+    Json(request): Json<RecoverRequest>,
+) -> Result<StatusCode, ApiError> {
+    let recovery_key = Zeroizing::new(request.recovery_key);
+    let password = Zeroizing::new(request.password);
+    let vault = state.vault()?;
+    blocking(move || vault.recover_password(&recovery_key, &password)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

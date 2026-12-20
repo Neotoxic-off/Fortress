@@ -1,0 +1,324 @@
+import {
+  ApiError,
+  changePassword,
+  fetchStatus,
+  recoverVault,
+  replaceRecoveryKey,
+  unlockVault,
+} from "./api.js";
+import { onSubmit, required, showMessage } from "./dom.js";
+import type { PasswordCheck } from "./model.js";
+import {
+  checkPasswordChange,
+  checkRecovery,
+  groupRecoveryKey,
+  recoverySymbols,
+} from "./recovery.js";
+import { errorMessage, showToast } from "./toast.js";
+
+const HTTP_UNAUTHORIZED = 401;
+const WRONG_PASSWORD = "Wrong password. Try again.";
+
+interface FormParts {
+  readonly form: HTMLFormElement;
+  readonly fields: readonly HTMLInputElement[];
+  readonly submit: HTMLButtonElement;
+  readonly error: HTMLElement;
+  readonly hint: HTMLElement | null;
+  readonly check: () => PasswordCheck;
+  /** Shown when the server answers that the secret is wrong. */
+  readonly unauthorized: string;
+}
+
+/** A form whose submit button waits for its check and for the request it sent. */
+class GuardedForm {
+  private readonly parts: FormParts;
+  private busy: boolean = false;
+
+  public constructor(parts: FormParts, work: () => Promise<void>) {
+    this.parts = parts;
+    for (const field of parts.fields) {
+      field.addEventListener("input", () => {
+        this.render();
+      });
+    }
+    onSubmit(parts.form, () => {
+      void this.run(work);
+    });
+  }
+
+  /** Empties every field, which also takes the secrets out of the page. */
+  public clear(): void {
+    for (const field of this.parts.fields) field.value = "";
+    showMessage(this.parts.error, "");
+    this.render();
+  }
+
+  public render(): void {
+    const check = this.parts.check();
+    if (this.parts.hint !== null) this.parts.hint.textContent = check.hint;
+    this.parts.submit.disabled = this.busy || !check.ready;
+  }
+
+  private async run(work: () => Promise<void>): Promise<void> {
+    if (this.busy || !this.parts.check().ready) return;
+    showMessage(this.parts.error, "");
+    this.setBusy(true);
+    try {
+      await work();
+    } catch (error: unknown) {
+      const wrong = error instanceof ApiError && error.status === HTTP_UNAUTHORIZED;
+      showMessage(this.parts.error, wrong ? this.parts.unauthorized : errorMessage(error));
+    } finally {
+      this.setBusy(false);
+    }
+  }
+
+  private setBusy(busy: boolean): void {
+    this.busy = busy;
+    this.parts.submit.classList.toggle("is-busy", busy);
+    this.parts.submit.setAttribute("aria-busy", String(busy));
+    this.render();
+  }
+}
+
+let keyDialogInstalled = false;
+
+/** The dialog stays open until the user confirms writing the key down, even through Escape. */
+function installKeyDialog(dialog: HTMLDialogElement, written: HTMLInputElement): void {
+  if (keyDialogInstalled) return;
+  keyDialogInstalled = true;
+  const next = required("recovery-continue", HTMLButtonElement);
+  written.addEventListener("change", () => {
+    next.disabled = !written.checked;
+  });
+  next.addEventListener("click", () => {
+    dialog.close();
+  });
+  dialog.addEventListener("cancel", (event: Event) => {
+    event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    if (!written.checked) dialog.showModal();
+  });
+}
+
+/** Shows a new recovery key once; resolves when the user has written it down. */
+export function showRecoveryKey(recoveryKey: string): Promise<void> {
+  const dialog = required("recovery-dialog", HTMLDialogElement);
+  const written = required("recovery-written", HTMLInputElement);
+  const shown = required("recovery-key", HTMLElement);
+  installKeyDialog(dialog, written);
+  shown.textContent = recoveryKey;
+  written.checked = false;
+  required("recovery-continue", HTMLButtonElement).disabled = true;
+  dialog.showModal();
+  written.focus();
+  return new Promise((resolve: () => void) => {
+    const finish = (): void => {
+      if (!written.checked) return;
+      dialog.removeEventListener("close", finish);
+      shown.textContent = "";
+      resolve();
+    };
+    dialog.addEventListener("close", finish);
+  });
+}
+
+class ChangePasswordDialog {
+  private readonly dialog: HTMLDialogElement = required("password-dialog", HTMLDialogElement);
+  private readonly current: HTMLInputElement = required("change-current", HTMLInputElement);
+  private readonly password: HTMLInputElement = required("change-new", HTMLInputElement);
+  private readonly confirmation: HTMLInputElement = required("change-confirm", HTMLInputElement);
+  private readonly form: GuardedForm;
+  private minimumLength: number = 0;
+
+  public constructor() {
+    this.form = new GuardedForm(
+      {
+        form: required("change-form", HTMLFormElement),
+        fields: [this.current, this.password, this.confirmation],
+        submit: required("change-submit", HTMLButtonElement),
+        error: required("change-error", HTMLElement),
+        hint: required("change-hint", HTMLElement),
+        check: (): PasswordCheck =>
+          checkPasswordChange(
+            this.current.value,
+            this.password.value,
+            this.confirmation.value,
+            this.minimumLength,
+          ),
+        unauthorized: WRONG_PASSWORD,
+      },
+      () => this.save(),
+    );
+    closeOn("change-cancel", this.dialog);
+    this.dialog.addEventListener("close", () => {
+      this.form.clear();
+    });
+  }
+
+  public open(minimumLength: number): void {
+    this.minimumLength = minimumLength;
+    this.form.clear();
+    this.dialog.showModal();
+    this.current.focus();
+  }
+
+  private async save(): Promise<void> {
+    await changePassword(this.current.value, this.password.value);
+    this.dialog.close();
+    showToast("Password changed.");
+  }
+}
+
+class RecoveryKeyDialog {
+  private readonly dialog: HTMLDialogElement = required("key-dialog", HTMLDialogElement);
+  private readonly password: HTMLInputElement = required("key-password", HTMLInputElement);
+  private readonly form: GuardedForm;
+  private readonly onCreated: () => void;
+
+  public constructor(onCreated: () => void) {
+    this.onCreated = onCreated;
+    this.form = new GuardedForm(
+      {
+        form: required("key-form", HTMLFormElement),
+        fields: [this.password],
+        submit: required("key-submit", HTMLButtonElement),
+        error: required("key-error", HTMLElement),
+        hint: null,
+        check: (): PasswordCheck => ({ ready: this.password.value !== "", hint: "", strength: 0 }),
+        unauthorized: WRONG_PASSWORD,
+      },
+      () => this.create(),
+    );
+    closeOn("key-cancel", this.dialog);
+    this.dialog.addEventListener("close", () => {
+      this.form.clear();
+    });
+  }
+
+  public open(replacing: boolean): void {
+    required("key-title", HTMLElement).textContent = replacing
+      ? "Replace Recovery Key"
+      : "Create Recovery Key";
+    required("key-replaced", HTMLElement).hidden = !replacing;
+    this.form.clear();
+    this.dialog.showModal();
+    this.password.focus();
+  }
+
+  private async create(): Promise<void> {
+    const recoveryKey = await replaceRecoveryKey(this.password.value);
+    this.dialog.close();
+    this.onCreated();
+    await showRecoveryKey(recoveryKey);
+  }
+}
+
+function closeOn(buttonId: string, dialog: HTMLDialogElement): void {
+  required(buttonId, HTMLButtonElement).addEventListener("click", () => {
+    dialog.close();
+  });
+}
+
+/** The Security group of Settings: change the password, create or replace the recovery key. */
+export class SecuritySettings {
+  private readonly keyButton: HTMLButtonElement = required(
+    "recovery-key-button",
+    HTMLButtonElement,
+  );
+  private readonly changeDialog: ChangePasswordDialog = new ChangePasswordDialog();
+  private readonly keyDialog: RecoveryKeyDialog = new RecoveryKeyDialog(() => {
+    this.showHasKey(true);
+  });
+  private minimumLength: number = 0;
+  private hasKey: boolean = false;
+
+  public constructor() {
+    required("change-password-button", HTMLButtonElement).addEventListener("click", () => {
+      this.changeDialog.open(this.minimumLength);
+    });
+    this.keyButton.addEventListener("click", () => {
+      this.keyDialog.open(this.hasKey);
+    });
+  }
+
+  public async refresh(): Promise<void> {
+    const status = await fetchStatus();
+    this.minimumLength = status.minPasswordLength;
+    this.showHasKey(status.hasRecoveryKey);
+  }
+
+  private showHasKey(hasKey: boolean): void {
+    this.hasKey = hasKey;
+    this.keyButton.textContent = hasKey ? "Replace Recovery Key…" : "Create Recovery Key…";
+  }
+}
+
+/** The lock screen's "Forgot password?" form: the recovery key sets a new password, then unlocks. */
+export class RecoverPanel {
+  private readonly lockForm: HTMLFormElement;
+  private readonly panel: HTMLFormElement = required("recover-form", HTMLFormElement);
+  private readonly key: HTMLInputElement = required("recover-key", HTMLInputElement);
+  private readonly password: HTMLInputElement = required("recover-new", HTMLInputElement);
+  private readonly confirmation: HTMLInputElement = required("recover-confirm", HTMLInputElement);
+  private readonly form: GuardedForm;
+  private readonly onUnlocked: () => void;
+  private minimumLength: number = 0;
+
+  public constructor(lockForm: HTMLFormElement, onUnlocked: () => void) {
+    this.lockForm = lockForm;
+    this.onUnlocked = onUnlocked;
+    this.form = new GuardedForm(
+      {
+        form: this.panel,
+        fields: [this.key, this.password, this.confirmation],
+        submit: required("recover-submit", HTMLButtonElement),
+        error: required("recover-error", HTMLElement),
+        hint: required("recover-hint", HTMLElement),
+        check: (): PasswordCheck =>
+          checkRecovery(
+            this.key.value,
+            this.password.value,
+            this.confirmation.value,
+            this.minimumLength,
+          ),
+        unauthorized: "That recovery key does not open this vault.",
+      },
+      () => this.recover(),
+    );
+    this.installButtons();
+  }
+
+  /** Back to the password field, with every field emptied. */
+  public reset(minimumLength: number): void {
+    this.minimumLength = minimumLength;
+    this.form.clear();
+    this.panel.hidden = true;
+    this.lockForm.hidden = false;
+  }
+
+  private installButtons(): void {
+    required("forgot-button", HTMLButtonElement).addEventListener("click", () => {
+      this.form.clear();
+      this.lockForm.hidden = true;
+      this.panel.hidden = false;
+      this.key.focus();
+    });
+    required("recover-back", HTMLButtonElement).addEventListener("click", () => {
+      this.reset(this.minimumLength);
+    });
+    this.key.addEventListener("change", () => {
+      const symbols = recoverySymbols(this.key.value);
+      if (symbols !== null) this.key.value = groupRecoveryKey(symbols);
+    });
+  }
+
+  private async recover(): Promise<void> {
+    await recoverVault(this.key.value, this.password.value);
+    await unlockVault(this.password.value);
+    this.form.clear();
+    this.onUnlocked();
+  }
+}
