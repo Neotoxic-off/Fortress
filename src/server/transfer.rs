@@ -46,6 +46,12 @@ pub(super) async fn import_progress(
     Ok(Json(state.0.importer.progress()?))
 }
 
+pub(super) async fn cancel_import(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.importer.cancel()?))
+}
+
 #[derive(Deserialize)]
 pub(super) struct ExportRequest {
     ids: Vec<NodeId>,
@@ -80,6 +86,12 @@ pub(super) async fn export_progress(
     State(state): State<AppState>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     Ok(Json(state.0.exporter.progress()?))
+}
+
+pub(super) async fn cancel_export(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.exporter.cancel()?))
 }
 
 fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {

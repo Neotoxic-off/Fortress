@@ -35,6 +35,7 @@ const DEVICE_NAMES: [&str; 24] = [
     "CONOUT$",
 ];
 const FOLDER_MISSING: &str = "Its folder could not be created.";
+const STILL_CANCELLING: &str = "Wait for the cancelled export to stop first.";
 
 struct Job {
     vault: Arc<Vault>,
@@ -337,16 +338,36 @@ impl Exporter {
         let items = vault.export_plan(ids)?;
         check_destination(&destination, vault.root())?;
         let vault = Arc::clone(vault);
-        let idle = self.queue()?.add(Job {
+        let mut queue = self.queue()?;
+        if queue.progress.cancelled && queue.progress.running {
+            return Err(VaultError::Rejected(STILL_CANCELLING.to_owned()));
+        }
+        let idle = queue.add(Job {
             vault,
             items,
             destination,
         });
+        drop(queue);
         if idle && let Err(error) = self.spawn_worker() {
             self.stop(&error);
             return Err(error.into());
         }
         Ok(())
+    }
+
+    /// Drops the queued exports and stops the run after the file in hand, which is written or
+    /// cleaned up as usual. Does nothing when no export runs.
+    pub fn cancel(&self) -> Result<ImportProgress> {
+        let mut queue = self.queue()?;
+        if queue.progress.running {
+            queue.jobs.clear();
+            queue.progress.cancelled = true;
+        }
+        Ok(queue.progress.clone())
+    }
+
+    fn is_cancelled(&self) -> Result<bool> {
+        Ok(self.queue()?.progress.cancelled)
     }
 
     fn spawn_worker(&self) -> Result<()> {
@@ -411,6 +432,9 @@ impl Exporter {
     fn process(&self, job: &Job) -> Result<()> {
         let mut folders: Vec<Option<PathBuf>> = Vec::with_capacity(job.items.len());
         for item in &job.items {
+            if self.is_cancelled()? {
+                break;
+            }
             let directory = match item.parent {
                 None => Some(job.destination.clone()),
                 Some(position) => folders.get(position).cloned().flatten(),
@@ -875,6 +899,62 @@ mod tests {
             Err(VaultError::Rejected(_))
         ));
         assert!(check_destination(&destination(&scratch)?, vault.root()).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_while_no_export_runs_changes_nothing() -> TestResult {
+        let exporter = Exporter::default();
+        assert_eq!(exporter.cancel()?, ImportProgress::default());
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_of_a_running_export_drops_the_queued_exports_and_ends_the_run_as_cancelled()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let node = store(&vault, None, "a.txt")?;
+        let exporter = Exporter::default();
+        exporter.mark_running()?;
+        exporter.enqueue(&vault, &[node.id], destination(&scratch)?)?;
+        assert!(exporter.cancel()?.cancelled);
+        assert!(exporter.next_job()?.is_none());
+        let progress = exporter.progress()?;
+        assert!(progress.cancelled && !progress.running);
+        Ok(())
+    }
+
+    #[test]
+    fn enqueue_while_a_cancelled_export_is_stopping_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let node = store(&vault, None, "a.txt")?;
+        let exporter = Exporter::default();
+        exporter.mark_running()?;
+        exporter.cancel()?;
+        let result = exporter.enqueue(&vault, &[node.id], destination(&scratch)?);
+        assert!(
+            matches!(result, Err(VaultError::Rejected(ref reason)) if reason == STILL_CANCELLING)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn process_after_cancel_writes_no_further_file() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let node = store(&vault, None, "a.txt")?;
+        let target = destination(&scratch)?;
+        let exporter = Exporter::default();
+        exporter.mark_running()?;
+        exporter.cancel()?;
+        exporter.process(&Job {
+            vault: Arc::clone(&vault),
+            items: vault.export_plan(&[node.id])?,
+            destination: target.clone(),
+        })?;
+        assert_eq!(listing(&target)?, Vec::<String>::new());
         Ok(())
     }
 }

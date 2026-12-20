@@ -375,20 +375,29 @@ function bytesDone(progress: ImportProgress): string {
   return `${formatBytes(progress.doneBytes)} of ${formatBytes(progress.totalBytes)}`;
 }
 
+function importTitle(progress: ImportProgress): string {
+  if (progress.cancelled) return progress.running ? "Cancelling the import…" : "Import cancelled";
+  return progress.running ? "Encrypting into your vault" : "Import finished";
+}
+
 export function describeImport(progress: ImportProgress): ImportSummary {
-  const title = progress.running ? "Encrypting into your vault" : "Import finished";
+  const title = importTitle(progress);
   const counts = `${progress.doneFiles.toLocaleString("en-US")} of ${formatCount(progress.totalFiles, "item")}`;
   return { title, detail: `${counts} · ${bytesDone(progress)}`, ratio: progressRatio(progress) };
 }
 
 /** "Exporting 12 of 40…" while running. */
-export function describeExport(progress: ImportProgress): ImportSummary {
+function exportTitle(progress: ImportProgress): string {
+  if (progress.cancelled) return progress.running ? "Cancelling the export…" : "Export cancelled";
   const done = progress.doneFiles.toLocaleString("en-US");
-  const title = progress.running
+  return progress.running
     ? `Exporting ${done} of ${progress.totalFiles.toLocaleString("en-US")}…`
     : "Export finished";
+}
+
+export function describeExport(progress: ImportProgress): ImportSummary {
   return {
-    title,
+    title: exportTitle(progress),
     detail: `${bytesDone(progress)} · unencrypted copies`,
     ratio: progressRatio(progress),
   };

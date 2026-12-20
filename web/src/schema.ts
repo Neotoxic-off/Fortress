@@ -37,6 +37,8 @@ export interface ImportProgress {
   readonly doneBytes: number;
   readonly current: string | null;
   readonly failures: readonly ImportFailure[];
+  /** Set once the job was asked to stop; it stops after the file in hand. */
+  readonly cancelled: boolean;
 }
 
 export interface Preferences {
@@ -174,6 +176,7 @@ export function parseImportProgress(value: unknown): ImportProgress {
     doneBytes: read("doneBytes", isNumber),
     current: read("current", isNullableString),
     failures: parseList(failures, "The import failures", parseFailure),
+    cancelled: read("cancelled", isBoolean),
   };
 }
 

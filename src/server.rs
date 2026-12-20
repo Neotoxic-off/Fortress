@@ -368,10 +368,12 @@ pub fn router(state: AppState) -> Router {
             "/api/import",
             get(transfer::import_progress).post(transfer::start_import),
         )
+        .route("/api/import/cancel", post(transfer::cancel_import))
         .route(
             "/api/export",
             get(transfer::export_progress).post(transfer::start_export),
         )
+        .route("/api/export/cancel", post(transfer::cancel_export))
         .route(
             "/api/check",
             get(transfer::check_progress).post(transfer::start_check),

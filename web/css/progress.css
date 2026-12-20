@@ -102,6 +102,10 @@
   color: var(--color-secondary);
 }
 
+.import-cancel {
+  align-self: flex-end;
+}
+
 .import-detail {
   font-size: 12px;
   line-height: 16px;

@@ -165,6 +165,11 @@ export async function fetchImportProgress(): Promise<ImportProgress> {
   return parseImportProgress(await getJson("/api/import"));
 }
 
+/** Stops the import after the file in hand and drops the items still queued. */
+export async function cancelImport(): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/import/cancel", {})));
+}
+
 /** Copies items unencrypted into `destination`, a folder picked with `pickPaths("export")`. */
 export async function startExport(
   ids: readonly NodeId[],
@@ -175,6 +180,11 @@ export async function startExport(
 
 export async function fetchExportProgress(): Promise<ImportProgress> {
   return parseImportProgress(await getJson("/api/export"));
+}
+
+/** Stops the export after the file in hand and drops the exports still queued. */
+export async function cancelExport(): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/export/cancel", {})));
 }
 
 /** Decrypts every file in the background to find damage; nothing is changed. */

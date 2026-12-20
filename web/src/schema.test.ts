@@ -44,6 +44,7 @@ const PROGRESS: ImportProgress = {
   doneBytes: 1000,
   current: "C:\\photo.png",
   failures: [{ path: "C:\\locked.txt", reason: "Access denied" }],
+  cancelled: false,
 };
 
 describe("parseNode", () => {

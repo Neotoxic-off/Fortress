@@ -16,13 +16,14 @@ use serde::Serialize;
 
 use crate::index::NodeId;
 use crate::journal;
-use crate::vault::{NewFile, Vault};
+use crate::vault::{NewFile, Vault, VaultError};
 
 // Originals are deleted only once their batch is saved in the index.
 const BATCH_FILES: usize = 1000;
 const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
+const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +35,8 @@ pub struct ImportProgress {
     pub done_bytes: u64,
     pub current: Option<String>,
     pub failures: Vec<ImportFailure>,
+    /// Set once the run was asked to stop: it stops after the file in hand.
+    pub cancelled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -240,13 +243,17 @@ impl Importer {
         Ok(())
     }
 
+    /// Refused while a cancelled run is still stopping, which would drop the new sources too.
     pub fn enqueue(
         &self,
         vault: &Arc<Vault>,
         parent: Option<&NodeId>,
         sources: Vec<PathBuf>,
-    ) -> Result<()> {
+    ) -> Result<(), VaultError> {
         let mut queue = self.queue()?;
+        if queue.progress.cancelled && queue.progress.running {
+            return Err(VaultError::Rejected(STILL_CANCELLING.to_owned()));
+        }
         let idle = !queue.progress.running;
         if idle {
             queue.progress = ImportProgress {
@@ -262,9 +269,24 @@ impl Importer {
         drop(queue);
         if idle && let Err(error) = self.spawn_worker() {
             self.stop(&error);
-            return Err(error);
+            return Err(error.into());
         }
         Ok(())
+    }
+
+    /// Drops the queued sources and stops the run after the file in hand; files already
+    /// encrypted are listed in the vault as usual. Does nothing when no import runs.
+    pub fn cancel(&self) -> Result<ImportProgress> {
+        let mut queue = self.queue()?;
+        if queue.progress.running {
+            queue.jobs.clear();
+            queue.progress.cancelled = true;
+        }
+        Ok(queue.progress.clone())
+    }
+
+    fn is_cancelled(&self) -> Result<bool> {
+        Ok(self.queue()?.progress.cancelled)
     }
 
     fn spawn_worker(&self) -> Result<()> {
@@ -353,6 +375,9 @@ impl Importer {
         let mut batch = Vec::new();
         let mut batch_bytes = 0_u64;
         for file in &plan.files {
+            if self.is_cancelled()? {
+                break;
+            }
             if let Some(staged) = self.stage(job, file, &parents)? {
                 batch_bytes += file.size;
                 batch.push(staged);
@@ -825,6 +850,60 @@ mod tests {
         let progress = importer.progress()?;
         assert!(!progress.running);
         assert_eq!(reasons(&progress), ["The import stopped: disk unplugged"]);
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_while_no_import_runs_changes_nothing() -> TestResult {
+        let importer = Importer::default();
+        assert_eq!(importer.cancel()?, ImportProgress::default());
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_of_a_running_import_drops_the_queued_sources_and_ends_the_run_as_cancelled()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let importer = Importer::default();
+        importer.mark_running()?;
+        importer.enqueue(&vault, None, vec![photo_folder(&scratch.0)?])?;
+        assert!(importer.cancel()?.cancelled);
+        assert!(importer.next_job()?.is_none());
+        let progress = importer.progress()?;
+        assert!(progress.cancelled && !progress.running);
+        Ok(())
+    }
+
+    #[test]
+    fn enqueue_while_a_cancelled_import_is_stopping_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let importer = Importer::default();
+        importer.mark_running()?;
+        importer.cancel()?;
+        let result = importer.enqueue(&vault, None, vec![photo_folder(&scratch.0)?]);
+        assert!(
+            matches!(result, Err(VaultError::Rejected(ref reason)) if reason == STILL_CANCELLING)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn process_after_cancel_imports_no_further_file_and_keeps_the_originals() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let root = photo_folder(&scratch.0)?;
+        let importer = Importer::default();
+        importer.mark_running()?;
+        importer.cancel()?;
+        importer.process(&Job {
+            vault: Arc::clone(&vault),
+            parent: None,
+            source: root.clone(),
+        })?;
+        assert!(root.join("notes.md").exists() && root.join("Kyoto").join("temple.jpg").exists());
+        assert_eq!(importer.progress()?.done_files, 0);
         Ok(())
     }
 }

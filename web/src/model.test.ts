@@ -78,6 +78,7 @@ function progress(fields: Partial<ImportProgress>): ImportProgress {
     doneBytes: 0,
     current: null,
     failures: [],
+    cancelled: false,
     ...fields,
   };
 }
@@ -755,6 +756,13 @@ describe("describeImport", () => {
     });
   });
 
+  it.each<[string, Partial<ImportProgress>, string]>([
+    ["stopping", { running: true, cancelled: true }, "Cancelling the import…"],
+    ["cancelled", { cancelled: true }, "Import cancelled"],
+  ])("titles an import %s", (_case: string, fields: Partial<ImportProgress>, expected: string) => {
+    expect(describeImport(progress(fields)).title).toBe(expected);
+  });
+
   it("clamps the ratio at 1", () => {
     const summary = describeImport(
       progress({ totalFiles: 1, doneFiles: 1, totalBytes: 1000, doneBytes: 3000 }),
@@ -768,6 +776,8 @@ describe("describeExport", () => {
   it.each<[string, Partial<ImportProgress>, string]>([
     ["running", { running: true, totalFiles: 40, doneFiles: 12 }, "Exporting 12 of 40…"],
     ["done", { totalFiles: 40, doneFiles: 40 }, "Export finished"],
+    ["stopping", { running: true, cancelled: true }, "Cancelling the export…"],
+    ["cancelled", { cancelled: true }, "Export cancelled"],
   ])("titles an export %s", (_case: string, fields: Partial<ImportProgress>, expected: string) => {
     expect(describeExport(progress(fields)).title).toBe(expected);
   });

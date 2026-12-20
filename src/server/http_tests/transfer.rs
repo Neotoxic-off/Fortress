@@ -341,3 +341,74 @@ async fn backup_while_one_runs_is_refused() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn cancel_import_and_export_without_a_cookie_are_unauthorized() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let statuses = [
+        server
+            .send(server.anonymous_post("/api/import/cancel"))
+            .await?
+            .status,
+        server
+            .send(server.anonymous_post("/api/export/cancel"))
+            .await?
+            .status,
+    ];
+    assert_eq!(statuses, [401, 401]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_during_an_import_reports_it_cancelled_while_it_stops() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.importer.mark_running()?;
+    let reply = server.post("/api/import/cancel", json!({})).await?;
+    assert_eq!(reply.status, 200);
+    let progress = reply.json::<Value>()?;
+    assert_eq!(
+        (&progress["running"], &progress["cancelled"]),
+        (&json!(true), &json!(true))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn import_while_a_cancelled_import_stops_is_refused_and_keeps_the_original() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.importer.mark_running()?;
+    server.post("/api/import/cancel", json!({})).await?;
+    let path = server.original("late.txt", b"keep me")?;
+    server.grants.allow(GrantKind::Import, [path.clone()])?;
+    let reply = server.import(&path).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the cancelled import to stop first."
+    );
+    assert!(path.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_during_an_export_reports_it_cancelled_while_it_stops() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.exporter.mark_running()?;
+    let reply = server.post("/api/export/cancel", json!({})).await?;
+    assert_eq!(reply.status, 200);
+    let progress = reply.json::<Value>()?;
+    assert_eq!(
+        (&progress["running"], &progress["cancelled"]),
+        (&json!(true), &json!(true))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_while_no_import_runs_reports_nothing_cancelled() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let reply = server.post("/api/import/cancel", json!({})).await?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.json::<Value>()?["cancelled"], json!(false));
+    Ok(())
+}

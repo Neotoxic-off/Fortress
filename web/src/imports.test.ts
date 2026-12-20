@@ -1,6 +1,32 @@
 import { describe, expect, it } from "vitest";
 
-import { baseName, exportedMessage } from "./imports.js";
+import {
+  baseName,
+  cancelState,
+  type CancelState,
+  exportedMessage,
+  finishedMessage,
+  type PanelCopy,
+} from "./imports.js";
+import { describeExport } from "./model.js";
+import type { ImportProgress } from "./schema.js";
+
+const FINISHED: ImportProgress = {
+  running: false,
+  totalFiles: 3,
+  doneFiles: 3,
+  totalBytes: 300,
+  doneBytes: 300,
+  current: null,
+  failures: [],
+  cancelled: false,
+};
+
+const EXPORT_COPY: PanelCopy = {
+  describe: describeExport,
+  done: (progress: ImportProgress): string => exportedMessage(progress.doneFiles),
+  failedTitle: "Some items weren’t exported",
+};
 
 describe("baseName", () => {
   it.each([
@@ -21,5 +47,32 @@ describe("exportedMessage", () => {
     [1284, "Exported 1,284 files."],
   ])("tells %s exported files as %s", (files: number, expected: string) => {
     expect(exportedMessage(files)).toBe(expected);
+  });
+});
+
+describe("cancelState", () => {
+  it.each<[string, Partial<ImportProgress>, CancelState]>([
+    ["running", { running: true }, { hidden: false, disabled: false }],
+    [
+      "stopping after a cancel",
+      { running: true, cancelled: true },
+      { hidden: false, disabled: true },
+    ],
+    ["finished", {}, { hidden: true, disabled: false }],
+    ["cancelled", { cancelled: true }, { hidden: true, disabled: true }],
+  ])(
+    "shows the Cancel button of a job %s",
+    (_case: string, fields: Partial<ImportProgress>, expected: CancelState) => {
+      expect(cancelState({ ...FINISHED, ...fields })).toEqual(expected);
+    },
+  );
+});
+
+describe("finishedMessage", () => {
+  it.each<[string, boolean, string]>([
+    ["a finished job as done", false, "Exported 3 files."],
+    ["a cancelled job as cancelled", true, "Export cancelled. Exported 3 files."],
+  ])("tells %s", (_case: string, cancelled: boolean, expected: string) => {
+    expect(finishedMessage(EXPORT_COPY, { ...FINISHED, cancelled })).toBe(expected);
   });
 });

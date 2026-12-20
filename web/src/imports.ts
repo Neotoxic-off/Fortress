@@ -1,4 +1,11 @@
-import { fetchExportProgress, fetchImportProgress, startExport, startImport } from "./api.js";
+import {
+  cancelExport,
+  cancelImport,
+  fetchExportProgress,
+  fetchImportProgress,
+  startExport,
+  startImport,
+} from "./api.js";
 import type { ExportControl, ImportControl } from "./contracts.js";
 import { element, required } from "./dom.js";
 import {
@@ -24,6 +31,14 @@ export interface PanelCopy {
   readonly failedTitle: string;
   /** Runs once the job has ended, with or without failures. */
   readonly finished?: () => void;
+  /** Asks the server to stop the job; absent when the panel has no Cancel button. */
+  readonly cancel?: () => Promise<ImportProgress>;
+}
+
+/** What the Cancel button of a running job shows. */
+export interface CancelState {
+  readonly hidden: boolean;
+  readonly disabled: boolean;
 }
 
 const IMPORT_COPY: PanelCopy = {
@@ -31,12 +46,14 @@ const IMPORT_COPY: PanelCopy = {
   done: (progress: ImportProgress): string =>
     `Encrypted ${formatCount(progress.doneFiles, "item")} into your vault.`,
   failedTitle: "Some items weren’t imported",
+  cancel: cancelImport,
 };
 
 const EXPORT_COPY: PanelCopy = {
   describe: describeExport,
   done: (progress: ImportProgress): string => exportedMessage(progress.doneFiles),
   failedTitle: "Some items weren’t exported",
+  cancel: cancelExport,
 };
 
 /** The last part of a Windows or POSIX path: "b.jpg" for "C:\a\b.jpg". */
@@ -47,6 +64,17 @@ export function baseName(path: string): string {
 
 export function exportedMessage(files: number): string {
   return `Exported ${formatCount(files, "file")}.`;
+}
+
+/** The button shows while the job runs and is disabled once the job was asked to stop. */
+export function cancelState(progress: ImportProgress): CancelState {
+  return { hidden: !progress.running, disabled: progress.cancelled };
+}
+
+/** The toast once every item went through: "Import cancelled. Encrypted 3 items…" after a cancel. */
+export function finishedMessage(copy: PanelCopy, progress: ImportProgress): string {
+  const done = copy.done(progress);
+  return progress.cancelled ? `${copy.describe(progress).title}. ${done}` : done;
 }
 
 async function delay(milliseconds: number): Promise<void> {
@@ -74,6 +102,7 @@ export class ProgressPanel {
   private readonly current: HTMLElement;
   private readonly failures: HTMLUListElement;
   private readonly dismiss: HTMLButtonElement;
+  private readonly cancelButton: HTMLButtonElement | null;
   private polling: boolean = false;
 
   public constructor(prefix: string, copy: PanelCopy, refresh: () => Promise<void>) {
@@ -89,6 +118,20 @@ export class ProgressPanel {
     this.dismiss.addEventListener("click", () => {
       this.panel.hidden = true;
     });
+    this.cancelButton = copy.cancel === undefined ? null : this.bindCancel(prefix, copy.cancel);
+  }
+
+  private bindCancel(prefix: string, request: () => Promise<ImportProgress>): HTMLButtonElement {
+    const button = required(`${prefix}-cancel`, HTMLButtonElement);
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      void request()
+        .then((progress: ImportProgress) => {
+          this.render(progress);
+        })
+        .catch(reportError);
+    });
+    return button;
   }
 
   /** True while a job is being followed to its end. */
@@ -135,13 +178,14 @@ export class ProgressPanel {
     this.detail.textContent = summary.detail;
     this.meter.style.setProperty("--ratio", String(summary.ratio));
     this.current.textContent = progress.current === null ? "" : baseName(progress.current);
+    if (this.cancelButton !== null) Object.assign(this.cancelButton, cancelState(progress));
   }
 
   private finish(progress: ImportProgress): void {
     this.copy.finished?.();
     if (progress.failures.length === 0) {
       this.panel.hidden = true;
-      showToast(this.copy.done(progress));
+      showToast(finishedMessage(this.copy, progress));
       return;
     }
     this.title.textContent = this.copy.failedTitle;
