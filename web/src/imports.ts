@@ -8,8 +8,9 @@ import {
   startImport,
 } from "./api.js";
 import type { ExportControl, ImportControl } from "./contracts.js";
-import { confirmImportDuplicates } from "./dialogs.js";
+import { confirmImportDuplicates, dismissImportDuplicates } from "./dialogs.js";
 import { element, required } from "./dom.js";
+import { repeatInWindow } from "./idle.js";
 import {
   describeExport,
   describeImport,
@@ -35,7 +36,10 @@ export interface PanelCopy {
   readonly finished?: () => void;
   /** Asks the server to stop the job; absent when the panel has no Cancel button. */
   readonly cancel?: () => Promise<ImportProgress>;
-  /** Runs after each poll, which waits for it: the job may be waiting for the user's answer. */
+  /**
+   * Runs after each poll, which waits for it: the job may be waiting for the user's answer. It
+   * does not count as running meanwhile, so the idle lock can still end it.
+   */
   readonly review?: (progress: ImportProgress) => Promise<void>;
 }
 
@@ -47,8 +51,7 @@ export interface CancelState {
 
 const IMPORT_COPY: PanelCopy = {
   describe: describeImport,
-  done: (progress: ImportProgress): string =>
-    `Encrypted ${formatCount(progress.doneFiles, "item")} into your vault.`,
+  done: importedMessage,
   failedTitle: "Some items weren’t imported",
   cancel: cancelImport,
   review: reviewDuplicates,
@@ -65,6 +68,15 @@ const EXPORT_COPY: PanelCopy = {
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter((part: string) => part !== "");
   return parts.at(-1) ?? path;
+}
+
+/** Files skipped because the vault already held them were handled, not encrypted. */
+export function importedMessage(progress: ImportProgress): string {
+  const imported = progress.doneFiles - progress.skipped;
+  const encrypted = `Encrypted ${formatCount(imported, "item")} into your vault.`;
+  const skipped = `${formatCount(progress.skipped, "file")} already in the vault, skipped.`;
+  if (progress.skipped === 0) return encrypted;
+  return imported === 0 ? skipped : `${encrypted} ${skipped}`;
 }
 
 export function exportedMessage(files: number): string {
@@ -92,12 +104,27 @@ export function duplicatesQuestion(progress: ImportProgress): string | null {
     : `${String(progress.duplicates)} of these files are already in the vault.`;
 }
 
-/** Asks "Skip them?" when the import waits for it, then sends the answer. */
+/**
+ * Asks "Skip them?" when the import waits for it, then sends the answer. The question closes
+ * unanswered when the server stops asking (it timed out) or the vault locks.
+ */
 async function reviewDuplicates(progress: ImportProgress): Promise<void> {
   const question = duplicatesQuestion(progress);
   if (question === null) return;
-  const importAnyway = await confirmImportDuplicates(question);
-  await answerDuplicates(importAnyway).catch(reportError);
+  const stopWatching = repeatInWindow((): void => {
+    void closeUnaskedQuestion().catch(reportError);
+  }, POLL_MILLISECONDS);
+  try {
+    const importAnyway = await confirmImportDuplicates(question);
+    if (importAnyway !== null) await answerDuplicates(importAnyway).catch(reportError);
+  } finally {
+    stopWatching();
+  }
+}
+
+async function closeUnaskedQuestion(): Promise<void> {
+  const progress = await fetchImportProgress();
+  if (progress.duplicates === 0) dismissImportDuplicates();
 }
 
 /** The toast once every item went through: "Import cancelled. Encrypted 3 items…" after a cancel. */
@@ -133,6 +160,8 @@ export class ProgressPanel {
   private readonly dismiss: HTMLButtonElement;
   private readonly cancelButton: HTMLButtonElement | null;
   private polling: boolean = false;
+  /** The job waits for the user's answer. */
+  private reviewing: boolean = false;
 
   public constructor(prefix: string, copy: PanelCopy, refresh: () => Promise<void>) {
     this.copy = copy;
@@ -163,9 +192,9 @@ export class ProgressPanel {
     return button;
   }
 
-  /** True while a job is being followed to its end. */
+  /** True while a job is being followed to its end, except while it waits for an answer. */
   public get running(): boolean {
-    return this.polling;
+    return this.polling && !this.reviewing;
   }
 
   /** Shows the job just started, then follows it unless that is already happening. */
@@ -190,12 +219,22 @@ export class ProgressPanel {
       await delay(POLL_MILLISECONDS);
       progress = await fetchProgress();
       this.render(progress);
-      if (this.copy.review !== undefined) await this.copy.review(progress);
+      await this.review(progress);
       polls += 1;
       if (polls % POLLS_PER_REFRESH === 0) await this.refresh();
     } while (progress.running);
     await this.refresh();
     this.finish(progress);
+  }
+
+  private async review(progress: ImportProgress): Promise<void> {
+    if (this.copy.review === undefined) return;
+    this.reviewing = true;
+    try {
+      await this.copy.review(progress);
+    } finally {
+      this.reviewing = false;
+    }
   }
 
   private render(progress: ImportProgress): void {

@@ -1,6 +1,6 @@
 import { fetchStatus, lockVault } from "./api.js";
 import { Browser } from "./browser.js";
-import { installDialogs } from "./dialogs.js";
+import { dismissImportDuplicates, installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
 import {
   documentMediaPlaying,
@@ -68,7 +68,10 @@ class Shell {
 
   public constructor(security: SecuritySettings) {
     this.security = security;
-    this.imports = new ImportMonitor(() => this.browser.reload());
+    // An import may end after an idle lock skipped its question: the locked vault lists nothing.
+    this.imports = new ImportMonitor(() =>
+      this.onApp() ? this.browser.reload() : Promise.resolve(),
+    );
     this.shares = new ShareMonitor(() => this.browser.reload());
     this.browser = new Browser({
       viewer: this.viewer,
@@ -162,7 +165,9 @@ class Shell {
     if (!status.unlocked && this.onApp()) await this.lock();
   }
 
+  /** An import waiting for "Skip them?" skips them: the server cancels the question first. */
   private async lock(): Promise<void> {
+    dismissImportDuplicates();
     dismissRecoveryKey();
     this.shares.dismiss();
     this.viewer.close();

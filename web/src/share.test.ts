@@ -13,6 +13,7 @@ const RUNNING: ImportProgress = {
   failures: [],
   cancelled: false,
   duplicates: 0,
+  skipped: 0,
 };
 
 describe("sharedFolderName", () => {
