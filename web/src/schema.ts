@@ -45,6 +45,14 @@ export interface ImportProgress {
   readonly failures: readonly ImportFailure[];
   /** Set once the job was asked to stop; it stops after the file in hand. */
   readonly cancelled: boolean;
+  /** Files the vault already holds; while not zero, the import waits for "Skip them?". */
+  readonly duplicates: number;
+}
+
+/** A share package being sealed, and the passphrase shown once. */
+export interface SealStarted {
+  readonly passphrase: string;
+  readonly progress: ImportProgress;
 }
 
 export interface Preferences {
@@ -121,6 +129,7 @@ export function parseNode(value: unknown): VaultNode {
       kind,
       size: read("size", isNumber),
       mime: read("mime", isString),
+      taken: read("taken", isNullableString),
     } satisfies FileNode;
   }
   throw new SchemaError(`A vault item has an unknown kind "${kind}".`);
@@ -193,6 +202,15 @@ export function parseImportProgress(value: unknown): ImportProgress {
     current: read("current", isNullableString),
     failures: parseList(failures, "The import failures", parseFailure),
     cancelled: read("cancelled", isBoolean),
+    duplicates: read("duplicates", isNumber),
+  };
+}
+
+export function parseSealStarted(value: unknown): SealStarted {
+  const passphrase = fields(value, "The share package reply")("passphrase", isString);
+  return {
+    passphrase,
+    progress: parseImportProgress(isObject(value) ? value["progress"] : undefined),
   };
 }
 

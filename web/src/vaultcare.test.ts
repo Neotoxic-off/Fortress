@@ -21,6 +21,7 @@ const RUNNING: ImportProgress = {
   current: "beach.jpg",
   failures: [],
   cancelled: false,
+  duplicates: 0,
 };
 
 describe("describeCheck", () => {

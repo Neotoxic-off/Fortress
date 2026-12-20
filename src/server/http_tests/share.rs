@@ -1,0 +1,108 @@
+//! Sealing a share package and opening one.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Fallible, Server, VaultState};
+use crate::grants::GrantKind;
+use crate::share;
+use crate::vault::tests::TestResult;
+
+#[derive(Deserialize)]
+struct SealStarted {
+    passphrase: String,
+}
+
+/// Seals `notes.txt` into the export folder; returns the package and its passphrase.
+async fn sealed(server: &Server) -> Fallible<(PathBuf, String)> {
+    let node = server.store("notes.txt", b"shared words").await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    let body = json!({ "ids": [node.id.as_str()], "destination": folder.display().to_string() });
+    let started: SealStarted = server.post("/api/share", body).await?.json()?;
+    server.wait_until_done("/api/share").await?;
+    Ok((folder.join("notes.txt.fortress-share"), started.passphrase))
+}
+
+async fn open(server: &Server, package: &Path, passphrase: &str) -> Fallible<super::Reply> {
+    let body = json!({
+        "path": package.display().to_string(),
+        "passphrase": passphrase,
+        "folder": "Shared – 2026-12-21",
+    });
+    server.post("/api/share/open", body).await
+}
+
+#[tokio::test]
+async fn open_of_a_sealed_package_adds_its_items_in_a_new_folder_and_keeps_it() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let (package, passphrase) = sealed(&server).await?;
+    server.grants.allow(GrantKind::Package, [package.clone()])?;
+    let reply = open(&server, &package, &passphrase).await?;
+    server.wait_until_done("/api/share").await?;
+    let mut names: Vec<String> = server
+        .nodes()
+        .await?
+        .into_iter()
+        .map(|node| node.name)
+        .collect();
+    names.sort();
+    assert_eq!(reply.status, 200);
+    assert_eq!(names, ["Shared – 2026-12-21", "notes.txt", "notes.txt"]);
+    assert!(package.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn open_with_a_wrong_passphrase_is_refused_and_adds_nothing() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let (package, _) = sealed(&server).await?;
+    server.grants.allow(GrantKind::Package, [package.clone()])?;
+    let another = share::new_passphrase()?;
+    let reply = open(&server, &package, &another).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "That passphrase does not open this share package."
+    );
+    assert_eq!(server.nodes().await?.len(), 1);
+    assert!(server.grants.contains(GrantKind::Package, &package)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn open_of_a_package_never_picked_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let (package, passphrase) = sealed(&server).await?;
+    let reply = open(&server, &package, &passphrase).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(server.nodes().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn seal_into_a_folder_never_picked_is_refused_and_writes_nothing() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"words").await?;
+    let folder = server.export_folder()?;
+    let body = json!({ "ids": [node.id.as_str()], "destination": folder.display().to_string() });
+    let reply = server.post("/api/share", body).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(fs::read_dir(&folder)?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_while_a_share_package_is_sealed_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.sharing.mark_running()?;
+    let reply = server.send(server.call("POST", "/api/lock")).await?;
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the share package to finish first."
+    );
+    Ok(())
+}

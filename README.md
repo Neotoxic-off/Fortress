@@ -84,6 +84,8 @@ video.</sub>
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
   overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
   original.
+- **No duplicates by accident:** when an import holds files whose content is already in the
+  vault, Fortress asks once whether to skip them. Skipped files keep their originals.
 - **Previews** for photos, videos, audio, PDF, plain text and Markdown. Thumbnails are generated
   and stored encrypted. Other files can be downloaded on demand.
 - **Downloads ask first:** a download is an unencrypted copy, so Fortress asks where to save
@@ -93,6 +95,15 @@ video.</sub>
   warns first that the copies are unencrypted, then writes them to a folder you pick in a native
   dialog, never inside the vault. Folders keep their whole tree and files their modified date.
   Nothing is overwritten: a taken name becomes `name (2).ext`. The vault keeps the items.
+  **Remove location and camera details from photos** is on by default in the export warning:
+  JPEG, PNG and WebP photos lose their Exif (GPS, camera, dates), XMP, IPTC, comments and text
+  blocks without being re-encoded; a JPEG keeps only its orientation. A photo Fortress cannot
+  read to its end is exported unchanged and listed as not cleaned. Other files are untouched.
+- **Share as Package…** seals the selection into one encrypted `<name>.fortress-share` file in a
+  folder you pick, protected by a passphrase Fortress makes and shows once, to write down or
+  read out (it cannot be copied). **Open Share Package…**, in the Import menu, asks for that
+  passphrase, checks the whole package, then adds its content to a new `Shared – <date>` folder;
+  the package file is left as it is. The format is in [docs/FORMAT.md](docs/FORMAT.md).
 - **Cancel** in the progress panel stops a running import or export within a moment, even in
   the middle of a large file. Files already saved in the vault stay there; the file in hand and
   the rest keep their originals. An export keeps what it finished and removes its partial copy.
@@ -109,6 +120,9 @@ video.</sub>
 - **Keyboard:** arrows, Home and End move between items (Shift extends the selection, Ctrl moves
   without selecting, Ctrl+Space toggles the item), Enter opens, Space previews and closes the
   preview, Backspace or Alt+Left goes back, Delete moves to Trash, F2 renames, Ctrl+Z undoes.
+- **Command palette:** Ctrl+K opens a search over every folder and file (fuzzy, accents and case
+  ignored) and the app's actions: New Folder, Import, Export, Back Up, Check, Settings, the view,
+  Lock and each theme. Arrows move, Enter opens the folder or the file in the viewer, Esc closes.
 - **Photo viewer:** double-click switches between fit and 100%, Ctrl+wheel or + and - zoom
   around the pointer, drag to pan, 0 fits again, F toggles full screen, S or the play button
   starts a slideshow (4 seconds a photo; any key or click stops it).

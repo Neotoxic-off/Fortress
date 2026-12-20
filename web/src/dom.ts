@@ -22,6 +22,7 @@ export type IconName =
   | "plus"
   | "rename"
   | "search"
+  | "settings"
   | "trash"
   | "videos"
   | "warning";

@@ -194,7 +194,7 @@ pub fn chunk_count(plain_size: u64) -> u64 {
     plain_size.div_ceil(CHUNK_SIZE_U64).max(1)
 }
 
-fn encrypted_size(plain_size: u64) -> u64 {
+pub fn encrypted_size(plain_size: u64) -> u64 {
     BLOB_HEADER_SIZE + plain_size + chunk_count(plain_size) * TAG_SIZE
 }
 

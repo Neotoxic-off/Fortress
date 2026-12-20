@@ -28,6 +28,7 @@ mod preferences;
 mod recent;
 mod rekey;
 mod session;
+mod share;
 mod transfer;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
@@ -285,8 +286,7 @@ impl Server {
     }
 
     async fn export(&self, node: &Node, destination: &Path) -> Fallible<Reply> {
-        let body =
-            json!({ "ids": [node.id.as_str()], "destination": destination.display().to_string() });
+        let body = json!({ "ids": [node.id.as_str()], "destination": destination.display().to_string(), "cleanPhotos": true });
         self.post("/api/export", body).await
     }
 

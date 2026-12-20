@@ -31,7 +31,7 @@ const ART_KINDS: Readonly<Record<FileKind, ArtKind>> = {
   other: { draw: drawOther },
 };
 
-const FALLBACK_GLYPHS: Readonly<Record<FileKind, IconName>> = {
+export const FALLBACK_GLYPHS: Readonly<Record<FileKind, IconName>> = {
   image: "photos",
   video: "videos",
   audio: "audio",

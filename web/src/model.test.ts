@@ -58,7 +58,17 @@ function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
 }
 
 function file(id: NodeId, parent: NodeId | null, name: string, fields: FileFields = {}): FileNode {
-  return { kind: "file", id, parent, name, mime: "text/plain", size: 0, modified: 0, ...fields };
+  return {
+    kind: "file",
+    id,
+    parent,
+    name,
+    mime: "text/plain",
+    taken: null,
+    size: 0,
+    modified: 0,
+    ...fields,
+  };
 }
 
 function idsOf(nodes: readonly VaultNode[]): NodeId[] {
@@ -79,6 +89,7 @@ function progress(fields: Partial<ImportProgress>): ImportProgress {
     current: null,
     failures: [],
     cancelled: false,
+    duplicates: 0,
     ...fields,
   };
 }
@@ -859,8 +870,26 @@ describe("outermost", () => {
   const tree: readonly VaultNode[] = [
     { kind: "folder", id: "trips", parent: null, name: "Trips", modified: 0 },
     { kind: "folder", id: "rome", parent: "trips", name: "Rome", modified: 0 },
-    { kind: "file", id: "note", parent: "rome", name: "n.txt", modified: 0, size: 1, mime: "" },
-    { kind: "file", id: "beach", parent: null, name: "b.jpg", modified: 0, size: 1, mime: "" },
+    {
+      kind: "file",
+      id: "note",
+      parent: "rome",
+      name: "n.txt",
+      modified: 0,
+      size: 1,
+      mime: "",
+      taken: null,
+    },
+    {
+      kind: "file",
+      id: "beach",
+      parent: null,
+      name: "b.jpg",
+      modified: 0,
+      size: 1,
+      mime: "",
+      taken: null,
+    },
   ];
 
   it.each<[string, string[], string[]]>([

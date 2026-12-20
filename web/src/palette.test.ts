@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  shortcutName,
+  type FileNode,
+  type FolderNode,
+  type NodeId,
+  type VaultNode,
+} from "./model.js";
+import {
+  foldText,
+  MATCH_LIMIT,
+  PALETTE_SHORTCUT,
+  matchScore,
+  paletteActions,
+  paletteResults,
+  rankMatches,
+  searchKey,
+  type PaletteAction,
+  type PaletteView,
+} from "./palette.js";
+
+const NOW = 1_000_000_000;
+
+function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
+  return { kind: "folder", id, parent, name, modified: NOW };
+}
+
+function file(id: NodeId, parent: NodeId | null, name: string): FileNode {
+  return {
+    kind: "file",
+    id,
+    parent,
+    name,
+    modified: NOW,
+    size: 1,
+    mime: "image/jpeg",
+    taken: null,
+  };
+}
+
+const travel = folder("travel", null, "Travel");
+const iceland = folder("iceland", "travel", "Iceland 2026");
+const geyser = file("geyser", "iceland", "Geyser.jpg");
+const summer = folder("summer", null, "Été à Nice");
+const nodes: readonly VaultNode[] = [travel, iceland, geyser, summer];
+
+function view(overrides: Partial<PaletteView> = {}): PaletteView {
+  return { nodes, canExport: false, viewMode: "grid", ...overrides };
+}
+
+function labels(actions: readonly PaletteAction[]): string[] {
+  return actions.map((action: PaletteAction) => action.label);
+}
+
+const byName = (node: VaultNode): string => node.name;
+
+describe("PALETTE_SHORTCUT", () => {
+  it("is Ctrl+K", () => {
+    const press = { key: "k", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
+    expect(shortcutName(press)).toBe(PALETTE_SHORTCUT);
+  });
+});
+
+describe("foldText and searchKey", () => {
+  it("lowercase and drop accents", () => {
+    expect(foldText("Été À NICE")).toBe("ete a nice");
+  });
+
+  it("drop the spaces of a query", () => {
+    expect(searchKey("  Ice land ")).toBe("iceland");
+  });
+});
+
+describe("matchScore", () => {
+  it("is null for an empty key", () => {
+    expect(matchScore("", "iceland")).toBeNull();
+  });
+
+  it("is null when the letters are not all there in order", () => {
+    expect(matchScore("ix", "iceland")).toBeNull();
+    expect(matchScore("ci", "ic")).toBeNull();
+  });
+
+  it("matches a subsequence", () => {
+    expect(matchScore("icd", "iceland")).not.toBeNull();
+  });
+
+  it("scores a word start above the same letters inside a word", () => {
+    const start = matchScore("ice", "trip iceland");
+    const inside = matchScore("ice", "notice");
+    expect(start).toBeGreaterThan(inside ?? Infinity);
+  });
+
+  it("finds the word start after an earlier mid-word match", () => {
+    expect(matchScore("ice", "picture iceland")).toBe(matchScore("ice", "iceland"));
+  });
+});
+
+describe("rankMatches", () => {
+  it("matches nothing for an empty query", () => {
+    expect(rankMatches("  ", nodes, byName)).toEqual([]);
+  });
+
+  it("ignores accents and case", () => {
+    expect(rankMatches("ETE", nodes, byName)).toEqual([summer]);
+  });
+
+  it("finds nothing when no name matches", () => {
+    expect(rankMatches("zebra", nodes, byName)).toEqual([]);
+  });
+
+  it("puts the best match first", () => {
+    expect(rankMatches("ice", nodes, byName)[0]).toBe(iceland);
+  });
+
+  it("breaks ties by name in natural order", () => {
+    const tied = [file("b", null, "photo 10.jpg"), file("a", null, "photo 2.jpg")];
+    expect(rankMatches("photo", tied, byName).map(byName)).toEqual(["photo 2.jpg", "photo 10.jpg"]);
+  });
+});
+
+describe("paletteActions", () => {
+  it("offers Export only when something is selected", () => {
+    expect(labels(paletteActions(view()))).not.toContain("Export Selection…");
+    expect(labels(paletteActions(view({ canExport: true })))).toContain("Export Selection…");
+  });
+
+  it("offers the view that is not on screen", () => {
+    expect(labels(paletteActions(view()))).toContain("Switch to List");
+    expect(labels(paletteActions(view({ viewMode: "list" })))).toContain("Switch to Grid");
+    expect(labels(paletteActions(view({ viewMode: "list" })))).not.toContain("Switch to List");
+  });
+
+  it("lists every action and theme in order", () => {
+    expect(labels(paletteActions(view()))).toEqual([
+      "New Folder",
+      "Import Files…",
+      "Import Folders…",
+      "Back Up Vault…",
+      "Check Vault…",
+      "Settings",
+      "Switch to List",
+      "Lock Vault",
+      "Theme: Graphite",
+      "Theme: Rose",
+      "Theme: Midnight",
+      "Theme: Sage",
+    ]);
+  });
+});
+
+describe("paletteResults", () => {
+  it("lists every action and no item for an empty query", () => {
+    const results = paletteResults("", view());
+    expect(results.actions).toEqual(paletteActions(view()));
+    expect(results.nodes).toEqual([]);
+  });
+
+  it("shows the folders above each item", () => {
+    const results = paletteResults("geyser", view());
+    expect(results.nodes).toEqual([{ node: geyser, path: "Travel › Iceland 2026" }]);
+  });
+
+  it("names the vault for an item at the root", () => {
+    expect(paletteResults("travel", view()).nodes[0]?.path).toBe("Fortress");
+  });
+
+  it("filters the actions with the same query", () => {
+    expect(labels(paletteResults("midn", view()).actions)).toEqual(["Theme: Midnight"]);
+  });
+
+  it("returns nothing when nothing matches", () => {
+    expect(paletteResults("qqq", view())).toEqual({ actions: [], nodes: [] });
+  });
+
+  it("caps the folders and files listed", () => {
+    const many = Array.from({ length: MATCH_LIMIT + 20 }, (_: unknown, index: number) =>
+      file(`f${String(index)}`, null, `scan ${String(index)}.jpg`),
+    );
+    expect(paletteResults("scan", view({ nodes: many })).nodes).toHaveLength(MATCH_LIMIT);
+  });
+});

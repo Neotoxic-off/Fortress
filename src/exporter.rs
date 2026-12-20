@@ -14,13 +14,14 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Result, anyhow, bail};
 use zeroize::Zeroizing;
 
-use crate::crypto::BlobReader;
+use crate::crypto::{BlobReader, CHUNK_SIZE};
 use crate::export_list::PendingExport;
 use crate::importer::{ImportFailure, ImportProgress, is_inside_vault};
 use crate::index::{ExportItem, Node, NodeId, NodeKind, split_extension};
 use crate::journal;
+use crate::photo_metadata::{self, PHOTO_TYPES};
 use crate::repair;
-use crate::vault::{Vault, VaultError};
+use crate::vault::{FileInfo, Vault, VaultError};
 
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
 /// Windows limit for one path component, in UTF-16 units.
@@ -36,11 +37,38 @@ const DEVICE_NAMES: [&str; 24] = [
 ];
 const FOLDER_MISSING: &str = "Its folder could not be created.";
 const STILL_CANCELLING: &str = "Wait for the cancelled export to stop first.";
+const NOT_CLEANED: &str = "Exported, but its location and camera details could not be removed: Fortress could not read the photo to its end.";
+/// Photos are cleaned in memory, so a larger one is exported as it is and reported.
+const MAX_CLEAN_CHUNKS: u64 = 256;
+
+/// Where an export goes, and whether photos lose their location and camera details on the way.
+pub struct ExportTarget {
+    pub folder: PathBuf,
+    pub clean_photos: bool,
+}
 
 struct Job {
     vault: Arc<Vault>,
     items: Vec<ExportItem>,
     destination: PathBuf,
+    clean_photos: bool,
+}
+
+/// What writing one item made.
+enum Written {
+    Folder(PathBuf),
+    File,
+    /// A photo that was to be cleaned, exported as it is.
+    Uncleaned,
+}
+
+impl Written {
+    fn into_folder(self) -> Option<PathBuf> {
+        match self {
+            Self::Folder(path) => Some(path),
+            Self::File | Self::Uncleaned => None,
+        }
+    }
 }
 
 /// Same shape as an import's progress, so the page shows both the same way.
@@ -133,7 +161,7 @@ pub fn safe_name(name: &str) -> String {
 }
 
 /// Creates `name` in `directory` with `create`, or the first free numbered name; never replaces.
-fn reserve(
+pub fn reserve(
     directory: &Path,
     name: &str,
     create: impl Fn(&Path) -> io::Result<()>,
@@ -164,6 +192,33 @@ fn decrypt_into(
         progress(chunk.len() as u64)?;
     }
     Ok(())
+}
+
+/// Decrypts the photo into memory and writes it without its metadata; one that cannot be read
+/// to its end, or is too large, is written as it is.
+fn clean_into(
+    reader: &mut BlobReader<File>,
+    mut file: &File,
+    progress: &mut dyn FnMut(u64) -> io::Result<()>,
+) -> Result<Written> {
+    let chunks = reader.chunk_count();
+    if chunks > MAX_CLEAN_CHUNKS {
+        decrypt_into(reader, file, progress)?;
+        return Ok(Written::Uncleaned);
+    }
+    let mut photo = Zeroizing::new(Vec::with_capacity(usize::try_from(chunks)? * CHUNK_SIZE));
+    for index in 0..chunks {
+        let chunk = Zeroizing::new(reader.read_chunk(index)?);
+        photo.extend_from_slice(&chunk);
+        progress(chunk.len() as u64)?;
+    }
+    if let Some(cleaned) = photo_metadata::strip(&photo).map(Zeroizing::new) {
+        file.write_all(&cleaned)?;
+        Ok(Written::File)
+    } else {
+        file.write_all(&photo)?;
+        Ok(Written::Uncleaned)
+    }
 }
 
 /// One file being exported: what the vault lists, and what this run created on disk, which is
@@ -215,20 +270,21 @@ impl Job {
         item: &ExportItem,
         directory: Option<PathBuf>,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
-    ) -> Result<Option<PathBuf>> {
+    ) -> Result<Written> {
         let directory = directory.ok_or_else(|| anyhow!(FOLDER_MISSING))?;
         match item.node.kind {
             NodeKind::Folder => {
                 let name = safe_name(&item.node.name);
-                Ok(Some(reserve(&directory, &name, |path| {
+                Ok(Written::Folder(reserve(&directory, &name, |path| {
                     fs::create_dir(path)
                 })?))
             }
-            NodeKind::File { .. } => {
-                self.write_file(&item.node, &directory, progress)?;
-                Ok(None)
-            }
+            NodeKind::File { .. } => self.write_file(&item.node, &directory, progress),
         }
+    }
+
+    fn cleans(&self, info: &FileInfo) -> bool {
+        self.clean_photos && PHOTO_TYPES.contains(&info.mime.as_str())
     }
 
     /// Lists the files in the vault first, so a crash's leftovers are wiped at the next unlock;
@@ -238,7 +294,7 @@ impl Job {
         node: &Node,
         directory: &Path,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Written> {
         let pending = PendingExport::start(directory, &safe_name(&node.name))?;
         self.vault.begin_export(&pending)?;
         let mut export = FileExport {
@@ -256,17 +312,23 @@ impl Job {
         node: &Node,
         export: &mut FileExport,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
-    ) -> Result<()> {
-        let (mut reader, _) = self.vault.open_file(&node.id)?;
+    ) -> Result<Written> {
+        let (mut reader, info) = self.vault.open_file(&node.id)?;
         let target = self.claim_name(export)?;
         let part = export.pending.part.clone();
         let file = File::create_new(&part)?;
         export.part_created = true;
-        decrypt_into(&mut reader, &file, progress)?;
+        let written = if self.cleans(&info) {
+            clean_into(&mut reader, &file, progress)?
+        } else {
+            decrypt_into(&mut reader, &file, progress)?;
+            Written::File
+        };
         file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
         file.sync_all()?;
         drop(file);
-        Ok(fs::rename(&part, &target)?)
+        fs::rename(&part, &target)?;
+        Ok(written)
     }
 
     /// Reserves the first free name next to the recorded one and lists that name instead.
@@ -333,10 +395,10 @@ impl Exporter {
         &self,
         vault: &Arc<Vault>,
         ids: &[NodeId],
-        destination: PathBuf,
+        target: ExportTarget,
     ) -> Result<(), VaultError> {
         let items = vault.export_plan(ids)?;
-        check_destination(&destination, vault.root())?;
+        check_destination(&target.folder, vault.root())?;
         let vault = Arc::clone(vault);
         let mut queue = self.queue()?;
         if queue.progress.cancelled && queue.progress.running {
@@ -345,7 +407,8 @@ impl Exporter {
         let idle = queue.add(Job {
             vault,
             items,
-            destination,
+            destination: target.folder,
+            clean_photos: target.clean_photos,
         });
         drop(queue);
         if idle && let Err(error) = self.spawn_worker() {
@@ -472,7 +535,11 @@ impl Exporter {
             })?;
         }
         match written {
-            Ok(folder) => Ok(folder),
+            Ok(Written::Uncleaned) => {
+                self.fail(&item.path, &NOT_CLEANED)?;
+                Ok(None)
+            }
+            Ok(written) => Ok(written.into_folder()),
             Err(_) if self.is_cancelled()? => Ok(None),
             Err(error) => {
                 self.fail(&item.path, &format!("{error:#}"))?;
@@ -487,7 +554,7 @@ impl Exporter {
         job: &Job,
         item: &ExportItem,
         directory: Option<PathBuf>,
-    ) -> (Result<Option<PathBuf>>, u64) {
+    ) -> (Result<Written>, u64) {
         let mut counted = 0_u64;
         let written = job.write(item, directory, &mut |bytes| {
             counted += bytes;
@@ -532,6 +599,13 @@ mod tests {
         Ok(folder)
     }
 
+    fn target(scratch: &ScratchDir) -> Fallible<ExportTarget> {
+        Ok(ExportTarget {
+            folder: destination(scratch)?,
+            clean_photos: false,
+        })
+    }
+
     fn export(vault: &Arc<Vault>, ids: &[NodeId], destination: &Path) -> Fallible<ImportProgress> {
         let exporter = Exporter::default();
         let items = vault.export_plan(ids)?;
@@ -539,6 +613,7 @@ mod tests {
             vault: Arc::clone(vault),
             items,
             destination: destination.to_path_buf(),
+            clean_photos: false,
         })?;
         Ok(exporter.progress()?)
     }
@@ -764,6 +839,7 @@ mod tests {
             vault: Arc::clone(&vault),
             items,
             destination: target.clone(),
+            clean_photos: false,
         })?;
         assert_eq!(listing(&target)?, Vec::<String>::new());
         assert_eq!(exporter.progress()?.failures.len(), 1);
@@ -793,6 +869,7 @@ mod tests {
             vault,
             items: Vec::new(),
             destination: scratch.0.clone(),
+            clean_photos: false,
         };
         job.settle(&export, false);
         assert!(!export.pending.part.exists());
@@ -810,6 +887,7 @@ mod tests {
             vault,
             items: Vec::new(),
             destination: scratch.0.clone(),
+            clean_photos: false,
         };
         job.settle(&export, false);
         assert!(!export.pending.part.exists());
@@ -828,6 +906,7 @@ mod tests {
             vault: Arc::clone(&vault),
             items: Vec::new(),
             destination: folder.clone(),
+            clean_photos: false,
         };
         let mut listed = Vec::new();
         job.write_file(&node, &folder, &mut |_| {
@@ -859,6 +938,7 @@ mod tests {
             vault: Arc::clone(&vault),
             items: Vec::new(),
             destination: scratch.0.clone(),
+            clean_photos: false,
         };
         job.settle(&export, false);
         assert_eq!(fs::read(&export.pending.part)?, b"plaintext");
@@ -930,7 +1010,7 @@ mod tests {
         let node = store(&vault, None, "a.txt")?;
         let exporter = Exporter::default();
         exporter.mark_running()?;
-        exporter.enqueue(&vault, &[node.id], destination(&scratch)?)?;
+        exporter.enqueue(&vault, &[node.id], target(&scratch)?)?;
         assert!(exporter.cancel()?.cancelled);
         assert!(exporter.next_job()?.is_none());
         let progress = exporter.progress()?;
@@ -946,7 +1026,7 @@ mod tests {
         let exporter = Exporter::default();
         exporter.mark_running()?;
         exporter.cancel()?;
-        let result = exporter.enqueue(&vault, &[node.id], destination(&scratch)?);
+        let result = exporter.enqueue(&vault, &[node.id], target(&scratch)?);
         assert!(
             matches!(result, Err(VaultError::Rejected(ref reason)) if reason == STILL_CANCELLING)
         );
@@ -966,6 +1046,7 @@ mod tests {
             vault: Arc::clone(&vault),
             items: vault.export_plan(&[node.id])?,
             destination: target.clone(),
+            clean_photos: false,
         })?;
         assert_eq!(listing(&target)?, Vec::<String>::new());
         Ok(())
@@ -995,6 +1076,7 @@ mod tests {
             vault: Arc::clone(vault),
             items: vault.export_plan(ids)?,
             destination: destination.to_path_buf(),
+            clean_photos: false,
         })?;
         Ok(exporter.progress()?)
     }
@@ -1025,6 +1107,58 @@ mod tests {
         assert_eq!(listing(&target)?, Vec::<String>::new());
         assert_eq!(vault.pending_exports()?, []);
         assert_eq!(progress.failures, []);
+        Ok(())
+    }
+
+    /// Exports `bytes` stored as `name` with photo cleaning on; returns what was written.
+    fn export_cleaned(name: &str, bytes: &[u8]) -> Fallible<(Vec<u8>, ImportProgress)> {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let node = store_bytes(&vault, name, bytes)?;
+        let folder = destination(&scratch)?;
+        let exporter = Exporter::default();
+        exporter.process(&Job {
+            vault: Arc::clone(&vault),
+            items: vault.export_plan(&[node.id])?,
+            destination: folder.clone(),
+            clean_photos: true,
+        })?;
+        Ok((fs::read(folder.join(name))?, exporter.progress()?))
+    }
+
+    /// A JPEG holding a comment and nothing else.
+    const COMMENTED_JPEG: &[u8] = &[
+        0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x06, b'h', b'o', b'm', b'e', 0xFF, 0xD9,
+    ];
+
+    #[test]
+    fn export_with_cleaning_writes_the_photo_without_its_metadata() -> TestResult {
+        let (written, progress) = export_cleaned("photo.jpg", COMMENTED_JPEG)?;
+        assert_eq!(written, [0xFF, 0xD8, 0xFF, 0xD9]);
+        assert_eq!(progress.failures.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn export_with_cleaning_of_a_damaged_photo_writes_it_unchanged_and_lists_it() -> TestResult {
+        let damaged = &COMMENTED_JPEG[..8];
+        let (written, progress) = export_cleaned("photo.jpg", damaged)?;
+        let reasons: Vec<&str> = progress
+            .failures
+            .iter()
+            .map(|failure| failure.reason.as_str())
+            .collect();
+        assert_eq!(written, damaged);
+        assert_eq!(reasons, [NOT_CLEANED]);
+        assert_eq!(progress.done_files, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn export_with_cleaning_leaves_files_that_are_not_photos_alone() -> TestResult {
+        let (written, progress) = export_cleaned("notes.txt", COMMENTED_JPEG)?;
+        assert_eq!(written, COMMENTED_JPEG);
+        assert_eq!(progress.failures.len(), 0);
         Ok(())
     }
 }

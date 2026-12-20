@@ -37,6 +37,12 @@ export function installSettings(): SecuritySettings {
   return security;
 }
 
+/** Applies a theme and saves it, from Settings or the command palette. */
+export function chooseTheme(name: ThemeName): void {
+  applyTheme(name);
+  save({ theme: name });
+}
+
 function save(change: Partial<Preferences>): void {
   void updatePreferences(change).catch(reportError);
 }
@@ -49,8 +55,7 @@ function themeOption(name: ThemeName): HTMLLabelElement {
   input.value = name;
   input.className = "visually-hidden";
   input.addEventListener("change", () => {
-    applyTheme(name);
-    save({ theme: name });
+    chooseTheme(name);
   });
   option.append(input, element("span", `theme-swatch theme-swatch-${name}`), THEME_LABELS[name]);
   return option;

@@ -2,14 +2,14 @@
 //! each file is encrypted, verified and listed in the index, then its original is wiped and deleted.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs::{self, DirEntry, File, Metadata, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
@@ -25,6 +25,10 @@ const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
 const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
 const CANCELLED: &str = "The run was cancelled.";
+const NO_QUESTION: &str = "No import is waiting for an answer about files already in the vault.";
+/// An unanswered question about duplicates skips them, so a closed page never holds the run.
+const ANSWER_TIMEOUT: Duration = Duration::from_mins(15);
+const QUEUE_POISONED: &str = "import queue lock poisoned";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +42,9 @@ pub struct ImportProgress {
     pub failures: Vec<ImportFailure>,
     /// Set once the run was asked to stop: the file in hand stops at its next chunk.
     pub cancelled: bool,
+    /// Files whose content the vault already holds; while non-zero, the run waits for the
+    /// answer to "Skip them?".
+    pub duplicates: u64,
     /// Test hook: the run is cancelled once this many bytes are done.
     #[cfg(test)]
     #[serde(skip)]
@@ -79,7 +86,30 @@ struct Job {
 struct Queue {
     jobs: VecDeque<Job>,
     progress: ImportProgress,
+    /// Encrypted files the vault already holds, kept unlisted until the user answers.
+    held: Vec<Held>,
+    /// The answer: `Some(true)` imports the held files anyway.
+    import_duplicates: Option<bool>,
+    /// Test hook: how long the run waits for the answer; `None` is `ANSWER_TIMEOUT`.
+    answer_timeout: Option<Duration>,
 }
+
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<Queue>,
+    answered: Condvar,
+}
+
+/// One job's staged files whose content the vault already holds.
+struct Held {
+    vault: Arc<Vault>,
+    files: Vec<(PlannedFile, NewFile)>,
+    /// The job's source folders, deepest first, removed once an import empties them.
+    directories: Vec<PathBuf>,
+}
+
+/// A staged file with the planned file it came from.
+type Staged<'a> = (&'a PlannedFile, NewFile);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Plan {
@@ -90,7 +120,7 @@ struct Plan {
     skipped: Vec<(PathBuf, String)>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct PlannedFile {
     source: PathBuf,
     relative: Vec<String>,
@@ -243,13 +273,11 @@ fn destination<'a>(
 }
 
 #[derive(Clone, Default)]
-pub struct Importer(Arc<Mutex<Queue>>);
+pub struct Importer(Arc<Shared>);
 
 impl Importer {
     fn queue(&self) -> Result<MutexGuard<'_, Queue>> {
-        self.0
-            .lock()
-            .map_err(|_| anyhow!("import queue lock poisoned"))
+        self.0.queue.lock().map_err(|_| anyhow!(QUEUE_POISONED))
     }
 
     pub fn progress(&self) -> Result<ImportProgress> {
@@ -305,7 +333,20 @@ impl Importer {
         if queue.progress.running {
             queue.jobs.clear();
             queue.progress.cancelled = true;
+            self.0.answered.notify_all();
         }
+        Ok(queue.progress.clone())
+    }
+
+    /// Answers "Skip them?" for the files the vault already holds; refused when no run asks.
+    pub fn answer_duplicates(&self, import: bool) -> Result<ImportProgress, VaultError> {
+        let mut queue = self.queue()?;
+        if queue.progress.duplicates == 0 {
+            return Err(VaultError::Rejected(NO_QUESTION.to_owned()));
+        }
+        queue.import_duplicates = Some(import);
+        queue.progress.duplicates = 0;
+        self.0.answered.notify_all();
         Ok(queue.progress.clone())
     }
 
@@ -354,14 +395,58 @@ impl Importer {
         Ok(())
     }
 
+    /// The next job; once none is left, held duplicates are settled first, as the user says.
     fn next_job(&self) -> Result<Option<Job>> {
-        let mut queue = self.queue()?;
-        let job = queue.jobs.pop_front();
-        if job.is_none() {
-            queue.progress.running = false;
-            queue.progress.current = None;
+        loop {
+            let mut queue = self.queue()?;
+            if let Some(job) = queue.jobs.pop_front() {
+                return Ok(Some(job));
+            }
+            if queue.held.is_empty() {
+                queue.progress.running = false;
+                queue.progress.current = None;
+                return Ok(None);
+            }
+            drop(queue);
+            self.settle_held()?;
         }
-        Ok(job)
+    }
+
+    /// Imports the held files if the user says so; otherwise they are dropped and their
+    /// originals stay where they are.
+    fn settle_held(&self) -> Result<()> {
+        let (held, import) = self.await_answer()?;
+        for group in held {
+            if import {
+                let (planned, new_files): (Vec<PlannedFile>, Vec<NewFile>) =
+                    group.files.into_iter().unzip();
+                self.commit(&group.vault, planned.iter().zip(new_files).collect())?;
+                self.remove_emptied(&group.directories)?;
+            } else {
+                for (_, new_file) in group.files {
+                    group.vault.discard(&new_file.staged);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks the page and waits; a cancel, or no answer in time, skips the held files.
+    fn await_answer(&self) -> Result<(Vec<Held>, bool)> {
+        let mut queue = self.queue()?;
+        queue.progress.duplicates = queue.held.iter().map(|held| held.files.len() as u64).sum();
+        queue.progress.current = None;
+        let timeout = queue.answer_timeout.unwrap_or(ANSWER_TIMEOUT);
+        let (mut queue, _) = self
+            .0
+            .answered
+            .wait_timeout_while(queue, timeout, |queue| {
+                queue.import_duplicates.is_none() && !queue.progress.cancelled
+            })
+            .map_err(|_| anyhow!(QUEUE_POISONED))?;
+        queue.progress.duplicates = 0;
+        let import = queue.import_duplicates.take() == Some(true) && !queue.progress.cancelled;
+        Ok((std::mem::take(&mut queue.held), import))
     }
 
     fn update(&self, change: impl FnOnce(&mut ImportProgress)) -> Result<()> {
@@ -389,23 +474,53 @@ impl Importer {
             self.fail(path, reason)?;
         }
         let parents = self.create_folders(job, &plan)?;
-        let mut batch = Vec::new();
+        let duplicates = self.import_files(job, &plan, &parents)?;
+        self.remove_emptied(&plan.directories)?;
+        if !duplicates.is_empty() {
+            let files = duplicates
+                .into_iter()
+                .map(|(file, new_file)| (file.clone(), new_file))
+                .collect();
+            self.queue()?.held.push(Held {
+                vault: Arc::clone(&job.vault),
+                files,
+                directories: plan.directories,
+            });
+        }
+        Ok(())
+    }
+
+    /// Stages and commits the plan's files in batches; returns, uncommitted, those whose
+    /// content the vault already held when the job started.
+    fn import_files<'a>(
+        &self,
+        job: &Job,
+        plan: &'a Plan,
+        parents: &Parents,
+    ) -> Result<Vec<Staged<'a>>> {
+        // A locked vault refuses every file at staging, which reports each one.
+        let known: HashSet<String> = job.vault.content_hashes().unwrap_or_default();
+        let (mut batch, mut duplicates) = (Vec::new(), Vec::new());
         let mut batch_bytes = 0_u64;
         for file in &plan.files {
             if self.is_cancelled()? {
                 break;
             }
-            if let Some(staged) = self.stage(job, file, &parents)? {
-                batch_bytes += file.size;
-                batch.push(staged);
+            match self.stage(job, file, parents)? {
+                Some(staged) if known.contains(staged.1.staged.hash()) => duplicates.push(staged),
+                Some(staged) => {
+                    batch_bytes += file.size;
+                    batch.push(staged);
+                }
+                None => {}
             }
             if batch.len() >= BATCH_FILES || batch_bytes >= BATCH_BYTES {
-                self.commit(job, std::mem::take(&mut batch))?;
+                self.commit(&job.vault, std::mem::take(&mut batch))?;
                 batch_bytes = 0;
             }
         }
-        self.commit(job, batch)?;
-        self.remove_emptied(&plan.directories)
+        self.commit(&job.vault, batch)?;
+        Ok(duplicates)
     }
 
     /// Plans the job; None when it cannot be planned or the run was cancelled meanwhile, so a
@@ -466,7 +581,7 @@ impl Importer {
         job: &Job,
         file: &'a PlannedFile,
         parents: &Parents,
-    ) -> Result<Option<(&'a PlannedFile, NewFile)>> {
+    ) -> Result<Option<Staged<'a>>> {
         let mut counted = 0_u64;
         let staged = destination(file, parents).and_then(|(name, parent)| {
             self.update(|progress| progress.current = Some(name.to_owned()))?;
@@ -496,7 +611,7 @@ impl Importer {
     }
 
     /// Lists a batch in the index, then deletes the originals that made it in unchanged.
-    fn commit(&self, job: &Job, batch: Vec<(&PlannedFile, NewFile)>) -> Result<()> {
+    fn commit(&self, vault: &Vault, batch: Vec<Staged<'_>>) -> Result<()> {
         if batch.is_empty() {
             return Ok(());
         }
@@ -505,7 +620,7 @@ impl Importer {
             .map(|(file, new_file)| (*file, new_file.staged.size()))
             .collect();
         let new_files: Vec<NewFile> = batch.into_iter().map(|(_, new_file)| new_file).collect();
-        let results = match job.vault.commit_files(new_files) {
+        let results = match vault.commit_files(new_files) {
             Ok(results) => results,
             Err(error) => {
                 let reason = error.to_string();
@@ -710,7 +825,9 @@ mod tests {
             kinds,
             [NodeKind::File {
                 size: 3000,
-                mime: "video/mp4".to_owned()
+                mime: "video/mp4".to_owned(),
+                taken: None,
+                hash: Some(blake3::hash(&[7_u8; 3000]).to_hex().to_string()),
             }]
         );
         Ok(())
@@ -1006,6 +1123,92 @@ mod tests {
         assert!(video.exists());
         assert_eq!(fs::read_dir(vault.root().join("blobs"))?.count(), 0);
         assert_eq!(importer.progress()?.failures, []);
+        Ok(())
+    }
+
+    /// Runs one import to its end the way the worker does; `answer` is given before it asks,
+    /// and an unanswered question times out at once.
+    fn run_import(
+        vault: &Arc<Vault>,
+        source: PathBuf,
+        answer: Option<bool>,
+    ) -> Fallible<ImportProgress> {
+        let importer = Importer::default();
+        let mut queue = importer.queue()?;
+        queue.jobs.push_back(Job {
+            vault: Arc::clone(vault),
+            parent: None,
+            source,
+        });
+        queue.progress.running = true;
+        queue.import_duplicates = answer;
+        queue.answer_timeout = Some(Duration::ZERO);
+        drop(queue);
+        importer.run()?;
+        Ok(importer.progress()?)
+    }
+
+    /// A vault holding "first.txt", and a second original with the same content.
+    fn vault_and_copy(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, PathBuf)> {
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let first = scratch.0.join("first.txt");
+        fs::write(&first, b"same bytes")?;
+        import(&vault, first)?;
+        let copy = scratch.0.join("copy.txt");
+        fs::write(&copy, b"same bytes")?;
+        Ok((vault, copy))
+    }
+
+    #[test]
+    fn process_holds_back_a_file_the_vault_already_holds_and_keeps_its_original() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        let importer = Importer::default();
+        process_source(&importer, &vault, copy.clone())?;
+        assert_eq!(names(&vault)?, ["first.txt"]);
+        assert!(copy.exists());
+        assert_eq!(importer.queue()?.held.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn unanswered_duplicate_is_skipped_keeping_its_original_and_no_staged_blob() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        let progress = run_import(&vault, copy.clone(), None)?;
+        assert_eq!(names(&vault)?, ["first.txt"]);
+        assert!(copy.exists());
+        let parts = crate::repair::ids_named(&vault.root().join("blobs"), "part")?;
+        assert_eq!(
+            (parts.len(), progress.duplicates, progress.running),
+            (0, 0, false)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_imported_anyway_is_listed_and_its_original_deleted() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        run_import(&vault, copy.clone(), Some(true))?;
+        assert_eq!(names(&vault)?, ["copy.txt", "first.txt"]);
+        assert!(!copy.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn answer_duplicates_when_nothing_was_asked_is_refused() {
+        let answered = Importer::default().answer_duplicates(true);
+        assert!(matches!(answered, Err(VaultError::Rejected(ref reason)) if reason == NO_QUESTION));
+    }
+
+    #[test]
+    fn answer_duplicates_records_the_answer_and_clears_the_question() -> TestResult {
+        let importer = Importer::default();
+        importer.queue()?.progress.duplicates = 2;
+        let progress = importer.answer_duplicates(false)?;
+        assert_eq!(progress.duplicates, 0);
+        assert_eq!(importer.queue()?.import_duplicates, Some(false));
         Ok(())
     }
 }

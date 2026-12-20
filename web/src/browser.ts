@@ -10,7 +10,7 @@ import {
   trashNodes,
 } from "./api.js";
 import type { BrowserControl, BrowserServices } from "./contracts.js";
-import { chooseDestination, confirmDelete, confirmExport } from "./dialogs.js";
+import { chooseDestination, confirmDelete, confirmExport, exportCleansPhotos } from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
 import { canDrop, PointerDrag, type DragItems, type DropSpot } from "./drag.js";
 import {
@@ -53,6 +53,7 @@ import {
   type VaultNode,
 } from "./model.js";
 import { columnCount, keyMove, selectionAfterKey, targetIndex } from "./navigation.js";
+import type { BrowserCommand, PaletteHost, PaletteView } from "./palette.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import { renderSidebar, ROOT_NAME, rowLocation, TRASH_NAME } from "./sidebar.js";
 import {
@@ -271,7 +272,7 @@ function findElements(): BrowserElements {
   };
 }
 
-export class Browser implements BrowserControl {
+export class Browser implements BrowserControl, PaletteHost {
   private readonly services: BrowserServices;
   private readonly elements: BrowserElements;
   private readonly tiles: Map<NodeId, HTMLElement> = new Map<NodeId, HTMLElement>();
@@ -333,6 +334,26 @@ export class Browser implements BrowserControl {
       this.elements.search.select();
     },
   };
+  private readonly commands: Readonly<Record<BrowserCommand, () => void>> = {
+    "new-folder": (): void => {
+      attempt(this.newFolder());
+    },
+    "import-files": (): void => {
+      this.pickAndImport("files");
+    },
+    "import-folders": (): void => {
+      this.pickAndImport("folders");
+    },
+    export: (): void => {
+      attempt(this.exportSelection());
+    },
+    "view-grid": (): void => {
+      this.setViewMode("grid");
+    },
+    "view-list": (): void => {
+      this.setViewMode("list");
+    },
+  };
 
   public constructor(services: BrowserServices) {
     this.services = services;
@@ -391,6 +412,30 @@ export class Browser implements BrowserControl {
 
   public importPaths(paths: readonly string[]): void {
     attempt(this.services.imports.start(this.targetFolder(), paths));
+  }
+
+  public paletteView(): PaletteView {
+    return {
+      nodes: this.live,
+      canExport: !this.inTrash() && this.selection.ids.size > 0,
+      viewMode: this.elements.grid.classList.contains("is-list") ? "list" : "grid",
+    };
+  }
+
+  public runCommand(command: BrowserCommand): void {
+    this.commands[command]();
+  }
+
+  /** A folder opens; a file opens from its folder, as a double-click there would. */
+  public reveal(id: NodeId): void {
+    const node = this.byId.get(id);
+    if (node === undefined) return;
+    if (isFile(node)) {
+      this.navigate(node.parent);
+      this.select(selectOnly(node.id));
+      this.markActive(node.id);
+    }
+    this.open(node);
   }
 
   private wireToolbar(): void {
@@ -880,6 +925,14 @@ export class Browser implements BrowserControl {
         },
       },
       {
+        label: "Share as Package…",
+        icon: "lock",
+        hint: "Seal a copy in one file that opens with a passphrase",
+        run: (): void => {
+          attempt(this.services.shares.seal(selected.map((node: VaultNode) => node.id)));
+        },
+      },
+      {
         label: TRASH_LABEL,
         icon: "trash",
         danger: true,
@@ -969,6 +1022,13 @@ export class Browser implements BrowserControl {
         icon: "folder",
         run: (): void => {
           this.pickAndImport("folders");
+        },
+      },
+      {
+        label: "Open Share Package…",
+        icon: "lock",
+        run: (): void => {
+          attempt(this.services.shares.open());
         },
       },
     ];
@@ -1178,11 +1238,13 @@ export class Browser implements BrowserControl {
     const selected = this.selectedNodes();
     if (selected.length === 0) return;
     if (!(await confirmExport(exportQuestion(selected)))) return;
+    const cleanPhotos = exportCleansPhotos();
     const [destination] = await pickPaths("export");
     if (destination === undefined) return;
     await this.services.exports.start(
       selected.map((node: VaultNode) => node.id),
       destination,
+      cleanPhotos,
     );
   }
 }

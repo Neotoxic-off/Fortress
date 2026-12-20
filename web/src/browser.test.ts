@@ -36,7 +36,7 @@ function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
 
 function file(id: NodeId, parent: NodeId | null, name: string): FileNode {
   const mime = name.endsWith(".jpg") ? "image/jpeg" : "text/plain";
-  return { kind: "file", id, parent, name, modified: NOW, size: 1000, mime };
+  return { kind: "file", id, parent, name, modified: NOW, size: 1000, mime, taken: null };
 }
 
 const trips = folder("trips", null, "Trips");

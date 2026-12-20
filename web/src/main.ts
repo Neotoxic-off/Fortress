@@ -11,8 +11,10 @@ import {
 } from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
+import { shortcutName } from "./model.js";
 import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
+import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
 import { loadPreferences, preferences } from "./preferences.js";
 import { parseStringList, type Status } from "./schema.js";
 import {
@@ -22,6 +24,7 @@ import {
   warnStaleBackup,
 } from "./security.js";
 import { installSettings } from "./settings.js";
+import { ShareMonitor } from "./share.js";
 import { shellShortcut } from "./shortcuts.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
@@ -58,7 +61,9 @@ class Shell {
   private readonly imports: ImportMonitor;
   private readonly exports: ExportMonitor = new ExportMonitor();
   private readonly care: VaultCare = new VaultCare();
+  private readonly shares: ShareMonitor;
   private readonly browser: Browser;
+  private readonly palette: CommandPalette;
   private readonly onboarding: Onboarding;
   private readonly idle: IdleLock;
   private readonly security: SecuritySettings;
@@ -66,19 +71,26 @@ class Shell {
   public constructor(security: SecuritySettings) {
     this.security = security;
     this.imports = new ImportMonitor(() => this.browser.reload());
+    this.shares = new ShareMonitor(() => this.browser.reload());
     this.browser = new Browser({
       viewer: this.viewer,
       imports: this.imports,
       exports: this.exports,
+      shares: this.shares,
       onLock: (): void => {
         this.requestLock();
       },
     });
+    this.palette = new CommandPalette(this.browser);
     this.idle = new IdleLock({
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
       importRunning: (): boolean =>
-        this.imports.running || this.exports.running || this.care.running || this.security.running,
+        this.imports.running ||
+        this.exports.running ||
+        this.care.running ||
+        this.security.running ||
+        this.shares.running,
       mediaPlaying: documentMediaPlaying,
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
@@ -174,6 +186,7 @@ class Shell {
 
   private async lock(): Promise<void> {
     dismissRecoveryKey();
+    this.shares.dismiss();
     this.viewer.close();
     this.browser.reset();
     try {
@@ -197,6 +210,11 @@ class Shell {
       return;
     }
     if (document.querySelector("dialog[open]") !== null) return;
+    if (shortcutName(event) === PALETTE_SHORTCUT) {
+      event.preventDefault();
+      this.palette.open();
+      return;
+    }
     this.browser.handleKey(event);
   }
 
