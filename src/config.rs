@@ -2,12 +2,13 @@
 //! the window preferences (the page origin changes each launch, so the page
 //! cannot keep them itself).
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -143,6 +144,10 @@ pub struct Config {
     pub vault_path: Option<PathBuf>,
     #[serde(default, deserialize_with = "lenient_preferences")]
     pub preferences: Preferences,
+    /// When Back Up Vault last finished for each vault folder, in seconds since 1970. In plain
+    /// text: it tells only a date.
+    #[serde(default)]
+    pub last_backups: BTreeMap<PathBuf, u64>,
 }
 
 /// Saved preferences load field by field over the defaults: a field that is missing (saved
@@ -197,6 +202,22 @@ impl ConfigStore {
         change(&mut config);
         self.save(&config)?;
         Ok(config)
+    }
+
+    /// Remembers that Back Up Vault of the vault at `vault` finished at `at`.
+    pub fn record_backup(&self, vault: &Path, at: SystemTime) -> Result<()> {
+        let seconds = at.duration_since(UNIX_EPOCH)?.as_secs();
+        self.update(|config| {
+            config.last_backups.insert(vault.to_path_buf(), seconds);
+        })?;
+        Ok(())
+    }
+
+    /// When Back Up Vault of the vault at `vault` last finished, in seconds since 1970.
+    pub fn last_backup(&self, vault: &Path) -> Result<Option<u64>> {
+        Ok(self
+            .load()?
+            .and_then(|config| config.last_backups.get(vault).copied()))
     }
 
     pub fn load(&self) -> Result<Option<Config>> {
@@ -268,6 +289,34 @@ mod tests {
     use crate::vault::tests::{ScratchDir, TestResult};
 
     #[test]
+    fn last_backup_returns_the_time_recorded_for_that_vault_only() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let store = ConfigStore::new(scratch.0.join("config.json"));
+        let at = UNIX_EPOCH + Duration::from_secs(1_800_000_001);
+        store.record_backup(Path::new("D:/Vaults/One"), at)?;
+        assert_eq!(
+            store.last_backup(Path::new("D:/Vaults/One"))?,
+            Some(1_800_000_001)
+        );
+        assert_eq!(store.last_backup(Path::new("D:/Vaults/Two"))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn record_backup_keeps_the_vault_location_and_preferences() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let store = ConfigStore::new(scratch.0.join("config.json"));
+        let vault = PathBuf::from("D:/Vaults/One");
+        store.update(|config| config.vault_path = Some(vault.clone()))?;
+        store.record_backup(&vault, UNIX_EPOCH)?;
+        assert_eq!(
+            store.load()?.and_then(|config| config.vault_path),
+            Some(vault)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn load_without_a_file_returns_none() -> TestResult {
         let scratch = ScratchDir::new()?;
         assert_eq!(
@@ -293,6 +342,10 @@ mod tests {
                 },
                 auto_lock_minutes: AutoLockMinutes(15),
             },
+            last_backups: BTreeMap::from([(
+                PathBuf::from("D:/Vaults/Fortress Vault"),
+                1_800_000_000,
+            )]),
         };
         store.save(&config)?;
         assert_eq!(store.load()?, Some(config));

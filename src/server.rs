@@ -144,6 +144,7 @@ struct Shared {
     exporter: Exporter,
     checker: Task,
     backup: Task,
+    rekey: Task,
     protect_window: ProtectWindow,
     one_drive_folders: Vec<String>,
     /// When the window last made an authenticated request.
@@ -171,6 +172,7 @@ impl AppState {
             exporter: Exporter::default(),
             checker: Task::new("check"),
             backup: Task::new("backup"),
+            rekey: Task::new("re-key"),
             protect_window: settings.protect_window,
             one_drive_folders: settings.one_drive_folders,
             last_request: Mutex::new(Instant::now()),
@@ -238,12 +240,28 @@ impl AppState {
             "check"
         } else if self.0.backup.is_running()? {
             "backup"
+        } else if self.0.rekey.is_running()? {
+            "re-key"
         } else {
             return Ok(());
         };
         Err(ApiError(VaultError::Rejected(format!(
             "Wait for the {busy} to finish first."
         ))))
+    }
+
+    fn last_backup(&self, vault: &std::path::Path) -> Result<Option<u64>, ApiError> {
+        Ok(self.0.config.last_backup(vault)?)
+    }
+
+    /// A re-key rewrites every file: no job may start and nothing may be deleted meanwhile.
+    fn ensure_not_rekeying(&self) -> Result<(), ApiError> {
+        if self.0.rekey.is_running()? {
+            return Err(ApiError(VaultError::Rejected(
+                "Wait for the re-key to finish first.".to_owned(),
+            )));
+        }
+        Ok(())
     }
 
     /// Locks the previous vault, so its key leaves memory, before showing the new one.
@@ -356,6 +374,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/password", post(session::change_password))
         .route("/api/recovery-key", post(session::replace_recovery_key))
         .route("/api/recover", post(session::recover))
+        .route(
+            "/api/rekey",
+            get(session::rekey_progress).post(session::start_rekey),
+        )
         .route("/api/lock", post(session::lock))
         .route("/api/nodes", get(nodes::list_nodes))
         .route("/api/folders", post(nodes::create_folder))

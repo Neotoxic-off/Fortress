@@ -9,9 +9,12 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use std::sync::Arc;
+
 use super::{ApiError, AppState, SESSION_COOKIE, blocking, constant_time_eq};
 use crate::config::vault_root;
 use crate::grants::GrantKind;
+use crate::importer::ImportProgress;
 use crate::vault::{MIN_PASSWORD_CHARS, Vault, VaultError};
 
 #[derive(Deserialize)]
@@ -48,10 +51,33 @@ pub(super) struct Status {
     initialized: bool,
     unlocked: bool,
     min_password_length: usize,
-    has_recovery_key: bool,
-    /// Only known while unlocked.
-    stale_backup: Option<String>,
+    #[serde(flatten)]
+    open: OpenStatus,
     one_drive_folders: Vec<String>,
+}
+
+/// What is only known while unlocked; the defaults while locked.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenStatus {
+    has_recovery_key: bool,
+    stale_backup: Option<String>,
+    /// A re-key started and did not finish.
+    rekey_pending: bool,
+    /// When Back Up Vault last finished, in seconds since 1970.
+    last_backup: Option<u64>,
+    holds_files: bool,
+}
+
+/// Read only once unlocked: the lock screen must show even with a damaged header.
+fn open_status(state: &AppState, vault: &Vault) -> Result<OpenStatus, ApiError> {
+    Ok(OpenStatus {
+        has_recovery_key: vault.has_recovery_key()?,
+        stale_backup: stale_backup_of(vault)?,
+        rekey_pending: vault.rekey_pending()?,
+        last_backup: state.last_backup(vault.root())?,
+        holds_files: vault.holds_files()?,
+    })
 }
 
 /// `vault.json.bak` while it still opens with secrets the vault no longer uses.
@@ -69,10 +95,9 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         Some(vault) => vault.is_unlocked()?,
         None => false,
     };
-    // Read only once unlocked: the lock screen must show even with a damaged header.
-    let (has_recovery_key, stale_backup) = match &vault {
-        Some(vault) if unlocked => (vault.has_recovery_key()?, stale_backup_of(vault)?),
-        _ => (false, None),
+    let open = match &vault {
+        Some(vault) if unlocked => open_status(&state, vault)?,
+        _ => OpenStatus::default(),
     };
     Ok(Json(Status {
         vault_path: vault
@@ -82,8 +107,7 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         initialized: vault.as_ref().is_some_and(|vault| vault.is_initialized()),
         unlocked,
         min_password_length: MIN_PASSWORD_CHARS,
-        has_recovery_key,
-        stale_backup,
+        open,
         one_drive_folders: state.0.one_drive_folders.clone(),
     }))
 }
@@ -319,4 +343,27 @@ pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, Ap
     state.ensure_idle()?;
     state.vault()?.lock()?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Gives the vault a new key: every file is encrypted again on a worker thread. Answers with the
+/// recovery key that works once that ends; the current one works until then.
+pub(super) async fn start_rekey(
+    State(state): State<AppState>,
+    Json(request): Json<PasswordRequest>,
+) -> Result<Response, ApiError> {
+    let password = Zeroizing::new(request.password);
+    let vault = state.vault()?;
+    state.ensure_idle()?;
+    let started = Arc::clone(&vault);
+    let recovery_key = blocking(move || started.begin_rekey(&password)).await?;
+    state.0.rekey.start(move |task| vault.rekey(task))?;
+    recovery_key_response(&RecoveryKeyReply {
+        recovery_key: &recovery_key,
+    })
+}
+
+pub(super) async fn rekey_progress(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.rekey.progress()?))
 }

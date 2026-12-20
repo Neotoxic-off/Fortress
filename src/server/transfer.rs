@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use axum::Json;
 use axum::extract::State;
@@ -27,6 +28,7 @@ pub(super) async fn start_import(
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
+    state.ensure_not_rekeying()?;
     let paths: Vec<PathBuf> = request.paths.into_iter().map(PathBuf::from).collect();
     if !state.0.grants.take_all(GrantKind::Import, &paths)? {
         return Err(ApiError(VaultError::Rejected(
@@ -67,6 +69,7 @@ pub(super) async fn start_export(
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
+    state.ensure_not_rekeying()?;
     let destination = PathBuf::from(request.destination);
     if !state
         .0
@@ -94,11 +97,13 @@ pub(super) async fn cancel_export(
     Ok(Json(state.0.exporter.cancel()?))
 }
 
+/// The vault, for a job that may not run during a re-key.
 fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
     let vault = state.vault()?;
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
+    state.ensure_not_rekeying()?;
     Ok(vault)
 }
 
@@ -141,10 +146,14 @@ pub(super) async fn start_backup(
     }
     let checked = Arc::clone(&vault);
     let target = blocking(move || checked.backup_target(&destination)).await?;
-    state
-        .0
-        .backup
-        .start(move |task| vault.back_up(&target, task))?;
+    let config = state.clone();
+    state.0.backup.start(move |task| {
+        vault.back_up(&target, task)?;
+        config
+            .0
+            .config
+            .record_backup(vault.root(), SystemTime::now())
+    })?;
     Ok(Json(state.0.backup.progress()?))
 }
 

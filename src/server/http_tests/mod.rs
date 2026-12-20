@@ -25,6 +25,7 @@ mod boundary;
 mod files;
 mod nodes;
 mod preferences;
+mod rekey;
 mod session;
 mod transfer;
 

@@ -24,8 +24,8 @@ use crate::task::Task;
 
 const INSIDE_VAULT: &str = "Choose a folder outside the Fortress vault.";
 const AROUND_VAULT: &str = "Choose a folder that does not hold the Fortress vault.";
-const OTHER_VAULT: &str =
-    "That folder holds another Fortress vault, which a backup would erase. Choose another folder.";
+/// A backup made before a re-key no longer opens with the vault's key, so it is refused the same.
+const OTHER_VAULT: &str = "That folder holds another Fortress vault, or a backup made before this vault was re-keyed, which a backup would erase. Choose another folder.";
 const INCOMPLETE: &str =
     "Some files could not be copied, so the backup was left as it was. Try again.";
 const COPY_FAILED: &str = "Its encrypted file could not be copied";

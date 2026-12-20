@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -280,6 +281,22 @@ async fn backup_to_a_picked_folder_writes_a_vault_that_opens_with_the_password()
     assert_eq!(reply.status, 200);
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!(copy.nodes()?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_gives_the_time_of_the_last_backup_once_one_finished() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.store("notes.txt", b"backed up").await?;
+    let before: Value = server.get("/api/status").await?.json()?;
+    let started = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let drive = server.backup_drive()?;
+    server.back_up(&drive).await?;
+    server.finished("/api/backup").await?;
+    let after: Value = server.get("/api/status").await?.json()?;
+    assert_eq!(before["lastBackup"], Value::Null);
+    assert_eq!(before["holdsFiles"], true);
+    assert!(after["lastBackup"].as_u64() >= Some(started));
     Ok(())
 }
 

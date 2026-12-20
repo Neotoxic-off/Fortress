@@ -25,6 +25,7 @@ mod backup;
 mod check;
 mod header;
 mod pending_exports;
+mod rekey;
 mod repair;
 
 use header::check_strength;
@@ -486,6 +487,16 @@ impl Vault {
         let guard = self.session()?;
         let session = guard.as_ref().ok_or(VaultError::Locked)?;
         Ok((session.key.clone(), session.index.clone()))
+    }
+
+    /// True when the index lists at least one file, trashed or not.
+    pub fn holds_files(&self) -> Result<bool, VaultError> {
+        let guard = self.session()?;
+        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        Ok(session
+            .index
+            .nodes()
+            .any(|node| matches!(node.kind, NodeKind::File { .. })))
     }
 
     pub fn nodes(&self) -> Result<Vec<Node>, VaultError> {

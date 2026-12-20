@@ -14,7 +14,8 @@ use super::{
     backup_of, remove_leftover, write_atomic,
 };
 use crate::crypto::{
-    KdfParams, MasterKey, WrappedKey, derive_key, random_bytes, unwrap_key, wrap_key,
+    KdfParams, MasterKey, WrappedKey, derive_key, random_bytes, unwrap_key, unwrap_key_with,
+    wrap_key, wrap_key_with,
 };
 use crate::journal;
 use crate::password;
@@ -29,6 +30,60 @@ struct Header {
     /// Absent in vaults made before recovery keys existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recovery: Option<KeySlot>,
+    /// Present while a re-key is unfinished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rekey: Option<Rekey>,
+}
+
+/// A re-key in progress: the new vault key wrapped by the old one, so every secret that opens
+/// the old key reaches it, and the slots that replace the current ones once every file is
+/// re-encrypted.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Rekey {
+    next_key: WrappedKey,
+    password: KeySlot,
+    recovery: KeySlot,
+}
+
+impl Header {
+    /// The key that opens the vault's files, from the old key a slot opened: during a re-key
+    /// the new key, which falls back to the old one for files not re-encrypted yet.
+    fn files_key(&self, old: &MasterKey) -> Result<MasterKey, VaultError> {
+        match &self.rekey {
+            None => Ok(old.clone()),
+            Some(rekey) => Ok(unwrap_key_with(&rekey.next_key, old)?.with_previous(old)),
+        }
+    }
+
+    /// Seals the password for the key the slots open now and, during a re-key, for the next one.
+    fn set_password(
+        &mut self,
+        password: &str,
+        key: &MasterKey,
+        kdf: KdfParams,
+    ) -> Result<(), VaultError> {
+        self.password = KeySlot::seal(password, key, kdf)?;
+        if let Some(rekey) = &mut self.rekey {
+            rekey.password = KeySlot::seal(password, &unwrap_key_with(&rekey.next_key, key)?, kdf)?;
+        }
+        Ok(())
+    }
+
+    /// Like `set_password`, for the recovery key.
+    fn set_recovery(
+        &mut self,
+        recovery_key: &str,
+        key: &MasterKey,
+        kdf: KdfParams,
+    ) -> Result<(), VaultError> {
+        self.recovery = Some(KeySlot::seal(recovery_key, key, kdf)?);
+        if let Some(rekey) = &mut self.rekey {
+            rekey.recovery =
+                KeySlot::seal(recovery_key, &unwrap_key_with(&rekey.next_key, key)?, kdf)?;
+        }
+        Ok(())
+    }
 }
 
 /// The vault key wrapped by a key derived from a secret: the password or the recovery key.
@@ -67,6 +122,10 @@ pub(super) fn check_strength(password: &str) -> Result<(), VaultError> {
         Some(reason) => Err(VaultError::Rejected(reason.to_owned())),
         None => Ok(()),
     }
+}
+
+fn new_recovery_key() -> Result<Zeroizing<String>, VaultError> {
+    Ok(recovery::format(&*recovery::generate()?))
 }
 
 /// True when `copy` is a file that does not hold `bytes`, or that cannot be read to tell.
@@ -166,9 +225,10 @@ impl Vault {
         Ok(header)
     }
 
-    /// The vault key, opened with the password.
+    /// The key that opens the vault's files, from the password; see `Header::files_key`.
     pub(super) fn open_with_password(&self, password: &str) -> Result<MasterKey, VaultError> {
-        self.read_header()?.password.open(password)
+        let header = self.read_header()?;
+        header.files_key(&header.password.open(password)?)
     }
 
     /// Wraps a new master key with the password and a new recovery key, and writes the header.
@@ -183,6 +243,7 @@ impl Vault {
             version: FORMAT_VERSION,
             password: KeySlot::seal(password, key, self.kdf)?,
             recovery: Some(recovery),
+            rekey: None,
         })?;
         Ok(recovery_key)
     }
@@ -191,7 +252,7 @@ impl Vault {
         &self,
         key: &MasterKey,
     ) -> Result<(KeySlot, Zeroizing<String>), VaultError> {
-        let recovery_key = recovery::format(&*recovery::generate()?);
+        let recovery_key = new_recovery_key()?;
         Ok((KeySlot::seal(&recovery_key, key, self.kdf)?, recovery_key))
     }
 
@@ -207,7 +268,7 @@ impl Vault {
         let _changing = self.header_change()?;
         let mut header = self.read_header()?;
         let key = header.password.open(current)?;
-        header.password = KeySlot::seal(password, &key, self.kdf)?;
+        header.set_password(password, &key, self.kdf)?;
         self.write_header(&header)
     }
 
@@ -221,8 +282,8 @@ impl Vault {
         let _changing = self.header_change()?;
         let mut header = self.read_header()?;
         let key = header.password.open(password)?;
-        let (slot, recovery_key) = self.new_recovery_slot(&key)?;
-        header.recovery = Some(slot);
+        let recovery_key = new_recovery_key()?;
+        header.set_recovery(&recovery_key, &key, self.kdf)?;
         let stale_copy = self.write_header(&header)?;
         Ok((recovery_key, stale_copy))
     }
@@ -241,7 +302,7 @@ impl Vault {
             .as_ref()
             .ok_or(VaultError::WrongPassword)?
             .open(&canonical)?;
-        header.password = KeySlot::seal(password, &key, self.kdf)?;
+        header.set_password(password, &key, self.kdf)?;
         // The unlock that follows heals a stale copy or reports it in the status.
         self.write_header(&header)?;
         Ok(())
@@ -249,6 +310,50 @@ impl Vault {
 
     pub fn has_recovery_key(&self) -> Result<bool, VaultError> {
         Ok(self.read_header()?.recovery.is_some())
+    }
+
+    /// True while a re-key started and has not finished.
+    pub fn rekey_pending(&self) -> Result<bool, VaultError> {
+        Ok(self.read_header()?.rekey.is_some())
+    }
+
+    /// Starts a re-key, or restarts an unfinished one with its new key: the header gets the new
+    /// key and the slots that will open it. Returns the key that opens the vault's files from now
+    /// on and the recovery key that works once the re-key finishes; the current one works until.
+    pub(super) fn start_rekey_header(
+        &self,
+        password: &str,
+    ) -> Result<(MasterKey, Zeroizing<String>), VaultError> {
+        let _changing = self.header_change()?;
+        let mut header = self.read_header()?;
+        let old = header.password.open(password)?;
+        let next = match &header.rekey {
+            Some(rekey) => unwrap_key_with(&rekey.next_key, &old)?,
+            None => MasterKey::generate()?,
+        };
+        let recovery_key = new_recovery_key()?;
+        header.rekey = Some(Rekey {
+            next_key: wrap_key_with(&next, &old)?,
+            password: KeySlot::seal(password, &next, self.kdf)?,
+            recovery: KeySlot::seal(&recovery_key, &next, self.kdf)?,
+        });
+        // A stale copy left in the folder is reported by the status.
+        self.write_header(&header)?;
+        Ok((next.with_previous(&old), recovery_key))
+    }
+
+    /// Ends a re-key: the new slots replace the old ones, so the old key is no longer in the
+    /// header. Only once every file opens with the new key.
+    pub(super) fn finish_rekey_header(&self) -> Result<(), VaultError> {
+        let _changing = self.header_change()?;
+        let mut header = self.read_header()?;
+        let Some(rekey) = header.rekey.take() else {
+            return Ok(());
+        };
+        header.password = rekey.password;
+        header.recovery = Some(rekey.recovery);
+        self.write_header(&header)?;
+        Ok(())
     }
 }
 

@@ -13,7 +13,7 @@ use crate::journal;
 use crate::repair;
 
 /// Encrypted list of exports in progress, so a crash's plaintext leftovers are found again.
-const EXPORTS_FILE: &str = "exports.bin";
+pub(super) const EXPORTS_FILE: &str = "exports.bin";
 const EXPORTS_PAUSED: &str = "Fortress could not read its list of unfinished exports, so exporting is paused. Lock the vault and unlock it again to retry.";
 
 /// Moves a damaged file to `<name>.bad`; false, logged, when that fails.
