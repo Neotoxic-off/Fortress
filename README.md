@@ -101,6 +101,9 @@ video.</sub>
 - **Keyboard:** arrows, Home and End move between items (Shift extends the selection, Ctrl moves
   without selecting, Ctrl+Space toggles the item), Enter opens, Space previews and closes the
   preview, Backspace or Alt+Left goes back, Delete moves to Trash, F2 renames, Ctrl+Z undoes.
+- **Command palette:** Ctrl+K opens a search over every folder and file (fuzzy, accents and case
+  ignored) and the app's actions: New Folder, Import, Export, Back Up, Check, Settings, the view,
+  Lock and each theme. Arrows move, Enter opens the folder or the file in the viewer, Esc closes.
 - **Photo viewer:** double-click switches between fit and 100%, Ctrl+wheel or + and - zoom
   around the pointer, drag to pan, 0 fits again, F toggles full screen, S or the play button
   starts a slideshow (4 seconds a photo; any key or click stops it).

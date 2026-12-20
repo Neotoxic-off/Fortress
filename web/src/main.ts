@@ -11,8 +11,10 @@ import {
 } from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
+import { shortcutName } from "./model.js";
 import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
+import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
 import { loadPreferences, preferences } from "./preferences.js";
 import { parseStringList, type Status } from "./schema.js";
 import {
@@ -57,6 +59,7 @@ class Shell {
   private readonly exports: ExportMonitor = new ExportMonitor();
   private readonly care: VaultCare = new VaultCare();
   private readonly browser: Browser;
+  private readonly palette: CommandPalette;
   private readonly onboarding: Onboarding;
   private readonly idle: IdleLock;
   private readonly security: SecuritySettings;
@@ -72,6 +75,7 @@ class Shell {
         this.requestLock();
       },
     });
+    this.palette = new CommandPalette(this.browser);
     this.idle = new IdleLock({
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
@@ -179,6 +183,11 @@ class Shell {
       return;
     }
     if (document.querySelector("dialog[open]") !== null) return;
+    if (shortcutName(event) === PALETTE_SHORTCUT) {
+      event.preventDefault();
+      this.palette.open();
+      return;
+    }
     this.browser.handleKey(event);
   }
 

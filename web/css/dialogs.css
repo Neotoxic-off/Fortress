@@ -3,7 +3,8 @@
    ========================================================================== */
 
 .alert,
-.panel-dialog {
+.panel-dialog,
+.palette {
   max-width: calc(100vw - 32px);
   border: 1px solid var(--hairline-strong);
   background: var(--glass-raised);
@@ -14,14 +15,16 @@
 
 /* Display only while open: overriding display on a closed <dialog> would show it. */
 .alert[open],
-.panel-dialog[open] {
+.panel-dialog[open],
+.palette[open] {
   display: flex;
   flex-direction: column;
   animation: pop var(--motion) var(--ease);
 }
 
 .alert::backdrop,
-.panel-dialog::backdrop {
+.panel-dialog::backdrop,
+.palette::backdrop {
   background: var(--backdrop);
   backdrop-filter: var(--blur-backdrop);
 }
@@ -157,4 +160,117 @@
 
 .spacer {
   flex: 1;
+}
+
+/* Command palette (Ctrl+K): high on the screen, like Spotlight. */
+.palette {
+  width: 600px;
+  margin: 14vh auto auto;
+  padding: 0;
+  border-radius: var(--radius-window);
+  overflow: hidden;
+}
+
+.palette-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--color-tertiary);
+}
+
+.palette-search .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 19px;
+  letter-spacing: -0.01em;
+  outline: none;
+}
+
+.palette-results {
+  max-height: min(420px, 60vh);
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.palette-results:empty {
+  display: none;
+}
+
+.palette-heading {
+  padding: 10px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-tertiary);
+}
+
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 16px;
+  cursor: default;
+}
+
+.palette-option:hover {
+  background: var(--fill-hover);
+}
+
+/* The tint marks the option Enter runs, as the focus would in a menu. */
+.palette-option[aria-selected="true"] {
+  background: var(--tint-strong);
+}
+
+.palette-option .icon,
+.palette-option .theme-swatch {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.palette-option .icon {
+  color: var(--color-accent);
+}
+
+.palette-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.palette-name,
+.palette-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.palette-path {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--color-tertiary);
+}
+
+.palette-empty {
+  padding: 18px 20px;
+  font-size: 13px;
+  color: var(--color-secondary);
 }

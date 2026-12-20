@@ -118,7 +118,12 @@ export function isFile(node: VaultNode): node is FileNode {
 /** Folders first, then names in natural order ("2" before "10"). */
 export function compareNodes(left: VaultNode, right: VaultNode): number {
   if (left.kind !== right.kind) return left.kind === "folder" ? -1 : 1;
-  return collator.compare(left.name, right.name);
+  return compareNames(left.name, right.name);
+}
+
+/** Names in natural order ("2" before "10"), case and accents ignored. */
+export function compareNames(left: string, right: string): number {
+  return collator.compare(left, right);
 }
 
 export function indexById(nodes: readonly VaultNode[]): Map<NodeId, VaultNode> {

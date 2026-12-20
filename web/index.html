@@ -637,6 +637,26 @@
 
     <div id="context-menu" class="menu" role="menu" hidden></div>
 
+    <dialog id="palette-dialog" class="palette" aria-label="Command palette">
+      <label class="palette-search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+        <span class="visually-hidden">Search actions, folders and files</span>
+        <input
+          id="palette-input"
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls="palette-results"
+          placeholder="Search actions, folders and files"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+      <div id="palette-results" class="palette-results" role="listbox" aria-label="Results"></div>
+      <p id="palette-empty" class="palette-empty" role="status" hidden>No results</p>
+    </dialog>
+
     <dialog
       id="delete-dialog"
       class="alert"
