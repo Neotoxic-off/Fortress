@@ -1,0 +1,323 @@
+//! The HTTP security boundary, exercised through a real listener on 127.0.0.1
+//! with raw HTTP/1.1, the way any local process could reach it.
+
+use std::error::Error;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::{AppState, SESSION_COOKIE, Settings, router};
+use crate::config::{ConfigStore, Preferences};
+use crate::grants::{GrantKind, Grants};
+use crate::index::Node;
+use crate::vault::Vault;
+use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir};
+
+mod auto_lock;
+mod boundary;
+mod files;
+mod nodes;
+mod preferences;
+mod session;
+mod transfer;
+
+type Fallible<T> = Result<T, Box<dyn Error>>;
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const MAX_POLLS: u32 = 250;
+const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
+const ONE_DRIVE: &str = r"C:\Users\me\OneDrive";
+
+/// One request; every field is sent as is, so tests can forge any of them.
+struct Call {
+    method: &'static str,
+    path: String,
+    host: String,
+    cookie: Option<String>,
+    range: Option<&'static str>,
+    json: Option<Value>,
+}
+
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn parse(raw: &[u8]) -> Fallible<Self> {
+        let end = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .ok_or("the response has no header end")?;
+        let head = std::str::from_utf8(&raw[..end])?;
+        let mut lines = head.split("\r\n");
+        let status = lines
+            .next()
+            .and_then(|line| line.split(' ').nth(1))
+            .ok_or("the response has no status line")?
+            .parse()?;
+        let headers = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
+            .collect();
+        Ok(Self {
+            status,
+            headers,
+            body: raw[end + 4..].to_vec(),
+        })
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn json<T: DeserializeOwned>(&self) -> Fallible<T> {
+        Ok(serde_json::from_slice(&self.body)?)
+    }
+}
+
+#[derive(Deserialize)]
+struct Progress {
+    running: bool,
+}
+
+enum VaultState {
+    Missing,
+    Locked,
+    Unlocked,
+}
+
+struct Server {
+    addr: SocketAddr,
+    protections: Arc<Mutex<Vec<bool>>>,
+    grants: Grants,
+    default_location: PathBuf,
+    scratch: ScratchDir,
+    state: AppState,
+}
+
+impl Server {
+    async fn start(vault: VaultState) -> Fallible<Self> {
+        let scratch = ScratchDir::new()?;
+        let default_location = scratch.0.join("Documents");
+        fs::create_dir_all(&default_location)?;
+        let vault_path = match vault {
+            VaultState::Missing => None,
+            VaultState::Locked | VaultState::Unlocked => {
+                let path = scratch.0.join("vault");
+                Vault::new(path.clone(), FAST_KDF).create(PASSWORD)?;
+                Some(path)
+            }
+        };
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let addr = listener.local_addr()?;
+        let grants = Grants::default();
+        let protections = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&protections);
+        let state = AppState::new(Settings {
+            token: TOKEN.to_owned(),
+            host: addr.to_string(),
+            config: ConfigStore::new(scratch.0.join("config.json")),
+            default_location: default_location.clone(),
+            kdf: FAST_KDF,
+            vault_path,
+            preferences: Preferences::default(),
+            grants: grants.clone(),
+            // Records even through a poisoned lock; `protections()` then fails the test.
+            protect_window: Box::new(move |protected| {
+                recorded
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(protected);
+            }),
+            one_drive_folders: vec![ONE_DRIVE.to_owned()],
+        });
+        tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
+        let server = Self {
+            addr,
+            protections,
+            grants,
+            default_location,
+            scratch,
+            state,
+        };
+        if matches!(vault, VaultState::Unlocked) {
+            let reply = server
+                .post("/api/unlock", json!({ "password": PASSWORD }))
+                .await?;
+            if reply.status != 204 {
+                return Err(format!("unlock answered {}", reply.status).into());
+            }
+        }
+        Ok(server)
+    }
+
+    /// A request as the app's own window sends it: its Host and its session cookie.
+    fn call(&self, method: &'static str, path: &str) -> Call {
+        Call {
+            method,
+            path: path.to_owned(),
+            host: self.addr.to_string(),
+            cookie: Some(TOKEN.to_owned()),
+            range: None,
+            json: None,
+        }
+    }
+
+    async fn send(&self, call: Call) -> Fallible<Reply> {
+        let Call {
+            method,
+            path,
+            host,
+            cookie,
+            range,
+            json,
+        } = call;
+        let body = json.as_ref().map(Value::to_string).unwrap_or_default();
+        let headers: String = [
+            Some(format!("Host: {host}")),
+            cookie.map(|token| format!("Cookie: {SESSION_COOKIE}={token}")),
+            range.map(|range| format!("Range: {range}")),
+            json.map(|_| "Content-Type: application/json".to_owned()),
+            Some(format!("Content-Length: {}", body.len())),
+            Some("Connection: close".to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|line| line + "\r\n")
+        .collect();
+        let request = format!("{method} {path} HTTP/1.1\r\n{headers}\r\n{body}");
+        let addr = self.addr;
+        // A blocking socket on a worker thread leaves the runtime free to serve it.
+        let raw = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+            let mut stream = TcpStream::connect(addr)?;
+            stream.set_read_timeout(Some(SOCKET_TIMEOUT))?;
+            stream.write_all(request.as_bytes())?;
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw)?;
+            Ok(raw)
+        })
+        .await??;
+        Reply::parse(&raw)
+    }
+
+    async fn put(&self, path: &str, json: Value) -> Fallible<Reply> {
+        self.send(Call {
+            json: Some(json),
+            ..self.call("PUT", path)
+        })
+        .await
+    }
+
+    fn protections(&self) -> Fallible<Vec<bool>> {
+        Ok(self
+            .protections
+            .lock()
+            .map_err(|_| "protection log poisoned")?
+            .clone())
+    }
+
+    async fn get(&self, path: &str) -> Fallible<Reply> {
+        self.send(self.call("GET", path)).await
+    }
+
+    async fn post(&self, path: &str, json: Value) -> Fallible<Reply> {
+        self.send(Call {
+            json: Some(json),
+            ..self.call("POST", path)
+        })
+        .await
+    }
+
+    /// A file outside the vault, as the user would have on disk.
+    fn original(&self, name: &str, content: &[u8]) -> Fallible<PathBuf> {
+        let folder = self.scratch.0.join("outside");
+        fs::create_dir_all(&folder)?;
+        let path = folder.join(name);
+        fs::write(&path, content)?;
+        Ok(path)
+    }
+
+    async fn import(&self, path: &Path) -> Fallible<Reply> {
+        self.post(
+            "/api/import",
+            json!({ "paths": [path.display().to_string()] }),
+        )
+        .await
+    }
+
+    /// Polls an import or export progress endpoint until its run ends.
+    async fn wait_until_done(&self, path: &str) -> Fallible<()> {
+        for _ in 0..MAX_POLLS {
+            let progress: Progress = self.get(path).await?.json()?;
+            if !progress.running {
+                return Ok(());
+            }
+            tokio::task::spawn_blocking(|| std::thread::sleep(POLL_INTERVAL)).await?;
+        }
+        Err(format!("{path} did not finish").into())
+    }
+
+    async fn wait_for_import(&self) -> Fallible<()> {
+        self.wait_until_done("/api/import").await
+    }
+
+    /// An empty folder outside the vault, as the user would pick to export to.
+    fn export_folder(&self) -> Fallible<PathBuf> {
+        let folder = self.scratch.0.join("Desktop");
+        fs::create_dir_all(&folder)?;
+        Ok(folder)
+    }
+
+    async fn export(&self, node: &Node, destination: &Path) -> Fallible<Reply> {
+        let body =
+            json!({ "ids": [node.id.as_str()], "destination": destination.display().to_string() });
+        self.post("/api/export", body).await
+    }
+
+    /// A well-formed request from a process that never got the session cookie.
+    fn anonymous_post(&self, path: &str) -> Call {
+        Call {
+            cookie: None,
+            json: Some(json!({ "ids": [] })),
+            ..self.call("POST", path)
+        }
+    }
+
+    async fn trash(&self, node: &Node) -> Fallible<Reply> {
+        self.post("/api/trash", json!({ "ids": [node.id.as_str()] }))
+            .await
+    }
+
+    async fn nodes(&self) -> Fallible<Vec<Node>> {
+        self.get("/api/nodes").await?.json()
+    }
+
+    /// Imports a file the way a drop on the window does and returns its node.
+    async fn store(&self, name: &str, content: &[u8]) -> Fallible<Node> {
+        let path = self.original(name, content)?;
+        self.grants.allow(GrantKind::Import, [path.clone()])?;
+        let reply = self.import(&path).await?;
+        if reply.status != 200 {
+            return Err(format!("import answered {}", reply.status).into());
+        }
+        self.wait_for_import().await?;
+        self.nodes()
+            .await?
+            .into_iter()
+            .find(|node| node.name == name)
+            .ok_or_else(|| format!("{name} is not in the vault").into())
+    }
+}

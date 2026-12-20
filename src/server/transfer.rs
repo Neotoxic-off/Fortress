@@ -1,0 +1,143 @@
+//! Jobs that run on a worker thread and report progress: import, export, check and backup.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::State;
+use serde::Deserialize;
+
+use super::{ApiError, AppState, blocking};
+use crate::grants::GrantKind;
+use crate::importer::ImportProgress;
+use crate::index::NodeId;
+use crate::vault::{Vault, VaultError};
+
+#[derive(Deserialize)]
+pub(super) struct ImportRequest {
+    parent: Option<NodeId>,
+    paths: Vec<String>,
+}
+
+pub(super) async fn start_import(
+    State(state): State<AppState>,
+    Json(request): Json<ImportRequest>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = state.vault()?;
+    if !vault.is_unlocked()? {
+        return Err(ApiError(VaultError::Locked));
+    }
+    let paths: Vec<PathBuf> = request.paths.into_iter().map(PathBuf::from).collect();
+    if !state.0.grants.take_all(GrantKind::Import, &paths)? {
+        return Err(ApiError(VaultError::Rejected(
+            "Fortress only imports items you dropped on its window or picked.".to_owned(),
+        )));
+    }
+    state
+        .0
+        .importer
+        .enqueue(&vault, request.parent.as_ref(), paths)?;
+    Ok(Json(state.0.importer.progress()?))
+}
+
+pub(super) async fn import_progress(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.importer.progress()?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct ExportRequest {
+    ids: Vec<NodeId>,
+    destination: String,
+}
+
+/// Writes unencrypted copies, so only into a folder the user picked for that in a native dialog.
+pub(super) async fn start_export(
+    State(state): State<AppState>,
+    Json(request): Json<ExportRequest>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = state.vault()?;
+    if !vault.is_unlocked()? {
+        return Err(ApiError(VaultError::Locked));
+    }
+    let destination = PathBuf::from(request.destination);
+    if !state
+        .0
+        .grants
+        .take_all(GrantKind::Export, std::slice::from_ref(&destination))?
+    {
+        return Err(ApiError(VaultError::Rejected(
+            "Choose the export folder with the folder picker.".to_owned(),
+        )));
+    }
+    let exporter = state.0.exporter.clone();
+    blocking(move || exporter.enqueue(&vault, &request.ids, destination)).await?;
+    Ok(Json(state.0.exporter.progress()?))
+}
+
+pub(super) async fn export_progress(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.exporter.progress()?))
+}
+
+fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
+    let vault = state.vault()?;
+    if !vault.is_unlocked()? {
+        return Err(ApiError(VaultError::Locked));
+    }
+    Ok(vault)
+}
+
+/// Decrypts every file on a worker thread and reports what is damaged; it changes nothing.
+pub(super) async fn start_check(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = unlocked_vault(&state)?;
+    state.0.checker.start(move |task| vault.check(task))?;
+    Ok(Json(state.0.checker.progress()?))
+}
+
+pub(super) async fn check_progress(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.checker.progress()?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct BackupRequest {
+    destination: String,
+}
+
+/// Mirrors the vault into a folder the user picked for that in a native dialog: the mirror
+/// removes files there, so no other path is accepted.
+pub(super) async fn start_backup(
+    State(state): State<AppState>,
+    Json(request): Json<BackupRequest>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = unlocked_vault(&state)?;
+    let destination = PathBuf::from(request.destination);
+    if !state
+        .0
+        .grants
+        .take_all(GrantKind::Backup, std::slice::from_ref(&destination))?
+    {
+        return Err(ApiError(VaultError::Rejected(
+            "Choose the backup folder with the folder picker.".to_owned(),
+        )));
+    }
+    let checked = Arc::clone(&vault);
+    let target = blocking(move || checked.backup_target(&destination)).await?;
+    state
+        .0
+        .backup
+        .start(move |task| vault.back_up(&target, task))?;
+    Ok(Json(state.0.backup.progress()?))
+}
+
+pub(super) async fn backup_progress(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.backup.progress()?))
+}

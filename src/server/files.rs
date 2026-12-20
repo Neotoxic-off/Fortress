@@ -1,0 +1,207 @@
+//! Serving decrypted files, whole or by range, and their thumbnails.
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+
+use super::{ApiError, AppState, blocking, internal};
+use crate::crypto::BlobReader;
+use crate::index::NodeId;
+use crate::range::{self, RangeRequest};
+use crate::vault::FileInfo;
+
+const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
+const PDF: &str = "application/pdf";
+const FILE_POLICY: &str = "sandbox; default-src 'none'";
+// Chromium's PDF viewer refuses sandboxed documents, so a PDF may only be framed by the page.
+const PDF_POLICY: &str = "frame-ancestors 'self'";
+
+/// Media and PDF keep their type; text is shown as plain text; anything else
+/// (HTML, SVG, scripts) is served as opaque bytes so it can never run here.
+fn safe_content_type(mime: &str) -> String {
+    let media = (mime.starts_with("image/") && mime != "image/svg+xml")
+        || mime.starts_with("video/")
+        || mime.starts_with("audio/")
+        || mime == PDF;
+    if media {
+        mime.to_owned()
+    } else if mime.starts_with("text/") {
+        "text/plain; charset=utf-8".to_owned()
+    } else {
+        "application/octet-stream".to_owned()
+    }
+}
+
+/// RFC 5987 encoding for a download file name.
+fn content_disposition(name: &str) -> String {
+    let encoded: String = name
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect();
+    format!("attachment; filename*=UTF-8''{encoded}")
+}
+
+#[derive(Deserialize)]
+pub(super) struct FileQuery {
+    #[serde(default)]
+    download: bool,
+}
+
+pub(super) async fn read_file(
+    State(state): State<AppState>,
+    Path(id): Path<NodeId>,
+    Query(query): Query<FileQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let vault = state.vault()?;
+    let (reader, info) = blocking(move || vault.open_file(&id)).await?;
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map_or(RangeRequest::Full, |value| range::parse(value, info.size));
+    let mut response = match range {
+        RangeRequest::Full => full_response(reader, info.size),
+        RangeRequest::Partial { start, end } => {
+            partial_response(reader, info.size, start, end).await?
+        }
+        RangeRequest::Unsatisfiable => (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            [(header::CONTENT_RANGE, format!("bytes */{}", info.size))],
+        )
+            .into_response(),
+    };
+    add_file_headers(response.headers_mut(), &info, query.download)?;
+    Ok(response)
+}
+
+fn add_file_headers(
+    headers: &mut HeaderMap,
+    info: &FileInfo,
+    download: bool,
+) -> Result<(), ApiError> {
+    let invalid = |_| internal("invalid response header");
+    let content_type = safe_content_type(&info.mime);
+    let policy = if content_type == PDF {
+        PDF_POLICY
+    } else {
+        FILE_POLICY
+    };
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&content_type).map_err(invalid)?,
+    );
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(policy),
+    );
+    if download {
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&content_disposition(&info.name)).map_err(invalid)?,
+        );
+    }
+    Ok(())
+}
+
+async fn partial_response(
+    mut reader: BlobReader<std::fs::File>,
+    size: u64,
+    start: u64,
+    end: u64,
+) -> Result<Response, ApiError> {
+    // Media elements ask for "bytes=0-"; answering in slices keeps memory bounded.
+    let end = end.min(start + MAX_RANGE_BYTES - 1);
+    let bytes = blocking(move || Ok(reader.read_range(start, end)?)).await?;
+    Ok((
+        StatusCode::PARTIAL_CONTENT,
+        [(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))],
+        bytes,
+    )
+        .into_response())
+}
+
+fn full_response(reader: BlobReader<std::fs::File>, size: u64) -> Response {
+    let chunk_count = reader.chunk_count();
+    let chunks =
+        futures_util::stream::unfold((Some(reader), 0_u64), move |(reader, index)| async move {
+            let reader = reader.filter(|_| index < chunk_count)?;
+            let read = tokio::task::spawn_blocking(move || {
+                let mut reader = reader;
+                let chunk = reader.read_chunk(index);
+                (reader, chunk)
+            })
+            .await;
+            Some(match read {
+                Ok((reader, Ok(chunk))) => (Ok(Bytes::from(chunk)), (Some(reader), index + 1)),
+                Ok((_, Err(error))) => (Err(std::io::Error::other(error)), (None, index)),
+                Err(error) => (Err(std::io::Error::other(error)), (None, index)),
+            })
+        });
+    (
+        [(header::CONTENT_LENGTH, size.to_string())],
+        Body::from_stream(chunks),
+    )
+        .into_response()
+}
+
+pub(super) async fn read_thumbnail(
+    State(state): State<AppState>,
+    Path(id): Path<NodeId>,
+) -> Result<Response, ApiError> {
+    let vault = state.vault()?;
+    Ok(match blocking(move || vault.thumbnail(&id)).await? {
+        Some(jpeg) => ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
+pub(super) async fn store_thumbnail(
+    State(state): State<AppState>,
+    Path(id): Path<NodeId>,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let vault = state.vault()?;
+    blocking(move || vault.store_thumbnail(&id, &body)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    macro_rules! content_type_tests {
+        ($($name:ident: $mime:expr => $expected:expr,)*) => {$(
+            #[test]
+            fn $name() {
+                assert_eq!(safe_content_type($mime), $expected);
+            }
+        )*};
+    }
+
+    content_type_tests! {
+        safe_content_type_keeps_jpeg: "image/jpeg" => "image/jpeg",
+        safe_content_type_keeps_video: "video/mp4" => "video/mp4",
+        safe_content_type_keeps_audio: "audio/mpeg" => "audio/mpeg",
+        safe_content_type_keeps_pdf: "application/pdf" => "application/pdf",
+        safe_content_type_turns_html_into_plain_text: "text/html" => "text/plain; charset=utf-8",
+        safe_content_type_blocks_svg: "image/svg+xml" => "application/octet-stream",
+        safe_content_type_blocks_javascript: "application/javascript" => "application/octet-stream",
+    }
+
+    #[test]
+    fn content_disposition_percent_encodes_unicode_and_spaces() {
+        assert_eq!(
+            content_disposition("Été 2026.jpg"),
+            "attachment; filename*=UTF-8''%C3%89t%C3%A9%202026.jpg"
+        );
+    }
+}

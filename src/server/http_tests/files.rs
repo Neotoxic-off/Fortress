@@ -1,0 +1,73 @@
+//! Serving stored files and refusing malformed ids.
+
+use super::{Call, Server, VaultState};
+use crate::vault::tests::TestResult;
+
+#[tokio::test]
+async fn file_with_a_range_returns_exactly_those_bytes() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"hello world").await?;
+    let reply = server
+        .send(Call {
+            range: Some("bytes=0-3"),
+            ..server.call("GET", &format!("/api/files/{}", node.id.as_str()))
+        })
+        .await?;
+    assert_eq!(reply.status, 206);
+    assert_eq!(reply.header("content-range"), Some("bytes 0-3/11"));
+    assert_eq!(reply.body, b"hell");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_html_is_served_as_sandboxed_plain_text() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server
+        .store("page.html", b"<script>alert(1)</script>")
+        .await?;
+    let reply = server
+        .get(&format!("/api/files/{}", node.id.as_str()))
+        .await?;
+    let policy = reply.header("content-security-policy").unwrap_or_default();
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        reply.header("content-type"),
+        Some("text/plain; charset=utf-8")
+    );
+    assert!(policy.contains("sandbox"), "{policy}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_pdf_is_served_as_pdf_that_only_the_page_may_frame() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("report.pdf", b"%PDF-1.7").await?;
+    let reply = server
+        .get(&format!("/api/files/{}", node.id.as_str()))
+        .await?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header("content-type"), Some("application/pdf"));
+    assert_eq!(
+        reply.header("content-security-policy"),
+        Some("frame-ancestors 'self'")
+    );
+    assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(reply.header("content-disposition"), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_node_ids_are_refused_without_a_server_error() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let uppercase = server
+        .get("/api/files/0123456789ABCDEF0123456789ABCDEF")
+        .await?;
+    let climbing = server.get("/api/thumbs/..%2F..%2Fvault.json").await?;
+    assert!(
+        matches!(uppercase.status, 400 | 404),
+        "{}",
+        uppercase.status
+    );
+    assert!(matches!(climbing.status, 400 | 404), "{}", climbing.status);
+    Ok(())
+}

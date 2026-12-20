@@ -1,0 +1,288 @@
+//! Setup, status, password changes and the recovery key.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Fallible, ONE_DRIVE, Reply, Server, VaultState};
+use crate::config::vault_root;
+use crate::vault::Vault;
+use crate::vault::tests::{FAST_KDF, PASSWORD, TestResult};
+#[cfg(windows)]
+use crate::vault::tests::{SHARE_READ, hold_open};
+
+#[tokio::test]
+async fn setup_in_a_location_never_picked_is_rejected_and_creates_nothing() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let location = server.scratch.0.join("elsewhere");
+    let reply = server
+        .post(
+            "/api/setup",
+            json!({ "location": location.display().to_string(), "password": PASSWORD }),
+        )
+        .await?;
+    assert_eq!(reply.status, 400);
+    assert!(!location.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_in_the_default_location_creates_the_vault_there() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let reply = server
+        .post(
+            "/api/setup",
+            json!({
+                "location": server.default_location.display().to_string(),
+                "password": PASSWORD,
+            }),
+        )
+        .await?;
+    assert_eq!(reply.status, 200);
+    assert!(Vault::exists_at(&vault_root(&server.default_location)));
+    Ok(())
+}
+
+const NEW_PASSWORD: &str = "a brand new and longer passphrase";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryKeyReply {
+    recovery_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusReply {
+    has_recovery_key: bool,
+}
+
+impl Server {
+    async fn unlock_status(&self, password: &str) -> Fallible<u16> {
+        let reply = self
+            .post("/api/unlock", json!({ "password": password }))
+            .await?;
+        Ok(reply.status)
+    }
+
+    async fn lock(&self) -> Fallible<()> {
+        let reply = self.post("/api/lock", json!({})).await?;
+        if reply.status != 204 {
+            return Err(format!("lock answered {}", reply.status).into());
+        }
+        Ok(())
+    }
+
+    async fn recover(&self, recovery_key: &str) -> Fallible<Reply> {
+        let body = json!({ "recoveryKey": recovery_key, "password": NEW_PASSWORD });
+        self.post("/api/recover", body).await
+    }
+
+    /// `vault.json.bak`, as the replies name it.
+    fn header_copy(&self) -> PathBuf {
+        self.scratch.0.join("vault").join("vault.json.bak")
+    }
+}
+
+#[tokio::test]
+async fn change_password_lets_only_the_new_password_unlock() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let body = json!({ "current": PASSWORD, "password": NEW_PASSWORD });
+    let reply = server.post("/api/password", body).await?;
+    server.lock().await?;
+    let unlocks = [
+        server.unlock_status(PASSWORD).await?,
+        server.unlock_status(NEW_PASSWORD).await?,
+    ];
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        reply.json::<Value>()?.get("staleBackup"),
+        Some(&Value::Null)
+    );
+    assert_eq!(unlocks, [401, 204]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn change_password_with_a_wrong_current_password_is_unauthorized() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let body = json!({ "current": "not the right password at all", "password": NEW_PASSWORD });
+    let reply = server.post("/api/password", body).await?;
+    assert_eq!(reply.status, 401);
+    Ok(())
+}
+
+#[tokio::test]
+async fn change_password_while_locked_is_refused_with_locked() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let body = json!({ "current": PASSWORD, "password": NEW_PASSWORD });
+    let reply = server.post("/api/password", body).await?;
+    assert_eq!(reply.status, 423);
+    Ok(())
+}
+
+#[tokio::test]
+async fn password_and_recovery_routes_without_a_cookie_are_unauthorized() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let statuses = [
+        server
+            .send(server.anonymous_post("/api/password"))
+            .await?
+            .status,
+        server
+            .send(server.anonymous_post("/api/recovery-key"))
+            .await?
+            .status,
+        server
+            .send(server.anonymous_post("/api/recover"))
+            .await?
+            .status,
+    ];
+    assert_eq!(statuses, [401, 401, 401]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_answers_a_recovery_key_that_is_never_cached() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let location = server.default_location.display().to_string();
+    let reply = server
+        .post(
+            "/api/setup",
+            json!({ "location": location, "password": PASSWORD }),
+        )
+        .await?;
+    let key: RecoveryKeyReply = reply.json()?;
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    assert_eq!(key.recovery_key.split('-').count(), 13);
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_recovery_key_is_never_cached_and_resets_the_password() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let reply = server
+        .post("/api/recovery-key", json!({ "password": PASSWORD }))
+        .await?;
+    let key: RecoveryKeyReply = reply.json()?;
+    let status: StatusReply = server.get("/api/status").await?.json()?;
+    server.lock().await?;
+    let recovered = server.recover(&key.recovery_key).await?;
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    assert_eq!(
+        reply.json::<Value>()?.get("staleBackup"),
+        Some(&Value::Null)
+    );
+    assert!(status.has_recovery_key);
+    assert_eq!(recovered.status, 204);
+    assert_eq!(server.unlock_status(NEW_PASSWORD).await?, 204);
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_recovery_key_while_locked_is_refused_with_locked() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let reply = server
+        .post("/api/recovery-key", json!({ "password": PASSWORD }))
+        .await?;
+    assert_eq!(reply.status, 423);
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_recovery_key_with_a_wrong_password_is_unauthorized() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let reply = server
+        .post(
+            "/api/recovery-key",
+            json!({ "password": "not the right password at all" }),
+        )
+        .await?;
+    assert_eq!(reply.status, 401);
+    Ok(())
+}
+
+#[tokio::test]
+async fn recover_with_another_key_is_unauthorized_and_keeps_the_password() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let other_key = ["0000"; 13].join("-");
+    let reply = server.recover(&other_key).await?;
+    assert_eq!(reply.status, 401);
+    assert_eq!(server.unlock_status(PASSWORD).await?, 204);
+    Ok(())
+}
+
+#[tokio::test]
+async fn recover_with_a_garbled_key_is_a_bad_request() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let reply = server.recover("not-a-key").await?;
+    assert_eq!(reply.status, 400);
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_names_a_stale_header_copy_only_while_unlocked() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = server.header_copy();
+    fs::write(&copy, b"{\"stale\": true}")?;
+    let unlocked: Value = server.get("/api/status").await?.json()?;
+    server.lock().await?;
+    let locked: Value = server.get("/api/status").await?.json()?;
+    assert_eq!(unlocked["staleBackup"], json!(copy.display().to_string()));
+    assert_eq!(locked.get("staleBackup"), Some(&Value::Null));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn change_password_names_a_header_copy_it_could_not_update() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = server.header_copy();
+    let _other_program = hold_open(&copy, SHARE_READ)?;
+    let body = json!({ "current": PASSWORD, "password": NEW_PASSWORD });
+    let reply = server.post("/api/password", body).await?;
+    assert_eq!(reply.status, 200);
+    let stale = reply.json::<Value>()?["staleBackup"].clone();
+    assert_eq!(stale, json!(copy.display().to_string()));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn new_recovery_key_names_a_header_copy_it_could_not_update() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = server.header_copy();
+    let _other_program = hold_open(&copy, SHARE_READ)?;
+    let reply = server
+        .post("/api/recovery-key", json!({ "password": PASSWORD }))
+        .await?;
+    assert_eq!(reply.status, 200);
+    let stale = reply.json::<Value>()?["staleBackup"].clone();
+    assert_eq!(stale, json!(copy.display().to_string()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn recover_while_another_window_has_the_vault_open_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let other_window = Vault::new(server.scratch.0.join("vault"), FAST_KDF);
+    other_window.unlock(PASSWORD)?;
+    let reply = server.recover(&["0000"; 13].join("-")).await?;
+    let body: Value = reply.json()?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        body["error"],
+        json!("This vault is open in another Fortress window.")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_lists_the_onedrive_folders() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let status: Value = server.get("/api/status").await?.json()?;
+    assert_eq!(status["oneDriveFolders"], json!([ONE_DRIVE]));
+    Ok(())
+}
