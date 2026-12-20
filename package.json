@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "check": "prettier --check . && tsc -p tsconfig.json && eslint --max-warnings 0 . && vitest run web/src",
+    "check": "prettier --check . && tsc -p tsconfig.json && eslint --max-warnings 0 . && vitest run --dir web/src",
     "format": "prettier --write ."
   },
   "devDependencies": {

@@ -24,3 +24,6 @@ rustc-ice-*.txt
 #.idea/
 node_modules/
 web/dist/
+
+# Claude Code agent worktrees
+.claude/worktrees/

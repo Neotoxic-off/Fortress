@@ -89,7 +89,9 @@ video.</sub>
 - **App:** a Rust server on `127.0.0.1` with a per-launch session cookie, shown in a native
   WebView2 window. The UI is TypeScript and is embedded in the executable. Only paths you drop
   on the window or pick in a native dialog can be imported, and exports go only to a folder
-  picked for that in a native dialog. The WebView runs in private
+  picked for that in a native dialog. While an export runs, the vault keeps an encrypted list of
+  the files it is writing; if Fortress stops mid-export, the partial unencrypted copy is
+  overwritten with zeros and deleted at the next unlock. The WebView runs in private
   (InPrivate) mode, so it keeps no history, cache or download list on disk.
 - **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
   the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
