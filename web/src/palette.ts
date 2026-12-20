@@ -78,6 +78,13 @@ interface Entry {
   readonly choose: () => void;
 }
 
+/**
+ * Folded names and id maps, computed once per palette snapshot instead of on every keystroke.
+ * Weak keys let them go with the snapshot, so no name outlives a lock.
+ */
+const foldedNames = new WeakMap<object, string>();
+const snapshotIndexes = new WeakMap<readonly VaultNode[], Map<NodeId, VaultNode>>();
+
 /** Lowercase and without accents: "Été" becomes "ete". */
 export function foldText(text: string): string {
   return text.toLocaleLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
@@ -94,6 +101,7 @@ export function searchKey(query: string): string {
  * place the first letter appears is tried, so "ice" finds the word in "picture iceland".
  */
 export function matchScore(key: string, name: string): number | null {
+  if (key === "") return null;
   const first = key.charAt(0);
   let best: number | null = null;
   for (let start = name.indexOf(first); start >= 0; start = name.indexOf(first, start + 1)) {
@@ -122,7 +130,7 @@ function startsWord(name: string, index: number): boolean {
 }
 
 /** The items whose name matches `query`, best first, ties by name; none for an empty query. */
-export function rankMatches<T>(
+export function rankMatches<T extends object>(
   query: string,
   items: readonly T[],
   nameOf: (item: T) => string,
@@ -132,13 +140,29 @@ export function rankMatches<T>(
   return items
     .flatMap((item: T): Scored<T>[] => {
       const name = nameOf(item);
-      const score = matchScore(key, foldText(name));
+      const score = matchScore(key, foldedName(item, name));
       return score === null ? [] : [{ item, name, score }];
     })
     .sort((left: Scored<T>, right: Scored<T>) => {
       return right.score - left.score || compareNames(left.name, right.name);
     })
     .map((scored: Scored<T>) => scored.item);
+}
+
+function foldedName(item: object, name: string): string {
+  const cached = foldedNames.get(item);
+  if (cached !== undefined) return cached;
+  const folded = foldText(name);
+  foldedNames.set(item, folded);
+  return folded;
+}
+
+function snapshotIndex(nodes: readonly VaultNode[]): Map<NodeId, VaultNode> {
+  const cached = snapshotIndexes.get(nodes);
+  if (cached !== undefined) return cached;
+  const created = indexById(nodes);
+  snapshotIndexes.set(nodes, created);
+  return created;
 }
 
 /** Every action that applies now, in the order an empty query lists them. */
@@ -181,7 +205,7 @@ function themeAction(theme: ThemeName): PaletteAction {
 export function paletteResults(query: string, view: PaletteView): PaletteResults {
   const actions = paletteActions(view);
   if (searchKey(query) === "") return { actions, nodes: [] };
-  const byId = indexById(view.nodes);
+  const byId = snapshotIndex(view.nodes);
   const nodes = rankMatches(query, view.nodes, (node: VaultNode) => node.name);
   return {
     actions: rankMatches(query, actions, (action: PaletteAction) => action.label),
@@ -274,6 +298,8 @@ export class CommandPalette {
     this.view = { nodes: [], canExport: false, viewMode: "grid" };
     this.entries = [];
     this.results.replaceChildren();
+    this.input.value = "";
+    this.input.removeAttribute("aria-activedescendant");
   }
 
   private render(): void {

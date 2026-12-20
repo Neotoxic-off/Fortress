@@ -64,6 +64,10 @@ describe("foldText and searchKey", () => {
 });
 
 describe("matchScore", () => {
+  it("is null for an empty key", () => {
+    expect(matchScore("", "iceland")).toBeNull();
+  });
+
   it("is null when the letters are not all there in order", () => {
     expect(matchScore("ix", "iceland")).toBeNull();
     expect(matchScore("ci", "ic")).toBeNull();
