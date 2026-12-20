@@ -156,12 +156,12 @@ fn reserve(
 fn decrypt_into(
     reader: &mut BlobReader<File>,
     mut file: &File,
-    progress: &mut dyn FnMut(u64),
+    progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<()> {
     for index in 0..reader.chunk_count() {
         let chunk = Zeroizing::new(reader.read_chunk(index)?);
         file.write_all(&chunk)?;
-        progress(chunk.len() as u64);
+        progress(chunk.len() as u64)?;
     }
     Ok(())
 }
@@ -214,7 +214,7 @@ impl Job {
         &self,
         item: &ExportItem,
         directory: Option<PathBuf>,
-        progress: &mut dyn FnMut(u64),
+        progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<Option<PathBuf>> {
         let directory = directory.ok_or_else(|| anyhow!(FOLDER_MISSING))?;
         match item.node.kind {
@@ -237,7 +237,7 @@ impl Job {
         &self,
         node: &Node,
         directory: &Path,
-        progress: &mut dyn FnMut(u64),
+        progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<()> {
         let pending = PendingExport::start(directory, &safe_name(&node.name))?;
         self.vault.begin_export(&pending)?;
@@ -255,7 +255,7 @@ impl Job {
         &self,
         node: &Node,
         export: &mut FileExport,
-        progress: &mut dyn FnMut(u64),
+        progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<()> {
         let (mut reader, _) = self.vault.open_file(&node.id)?;
         let target = self.claim_name(export)?;
@@ -444,7 +444,19 @@ impl Exporter {
         Ok(())
     }
 
-    /// Writes one item; a failure is listed and never stops the others.
+    /// Counts a chunk in the progress; fails once the run is cancelled.
+    fn count_chunk(&self, bytes: u64) -> io::Result<()> {
+        match self.queue() {
+            Ok(mut queue) => queue.progress.count_chunk(bytes),
+            Err(error) => {
+                journal::error(&format!("export progress not updated: {error:#}"));
+                Ok(())
+            }
+        }
+    }
+
+    /// Writes one item; a failure is listed and never stops the others. A file stopped by a
+    /// cancel is cleaned up like a failure, without being listed as one.
     fn export_item(
         &self,
         job: &Job,
@@ -461,6 +473,7 @@ impl Exporter {
         }
         match written {
             Ok(folder) => Ok(folder),
+            Err(_) if self.is_cancelled()? => Ok(None),
             Err(error) => {
                 self.fail(&item.path, &format!("{error:#}"))?;
                 Ok(None)
@@ -478,9 +491,7 @@ impl Exporter {
         let mut counted = 0_u64;
         let written = job.write(item, directory, &mut |bytes| {
             counted += bytes;
-            if let Err(error) = self.update(|progress| progress.done_bytes += bytes) {
-                journal::error(&format!("export progress not updated: {error:#}"));
-            }
+            self.count_chunk(bytes)
         });
         (written, counted)
     }
@@ -489,6 +500,7 @@ impl Exporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::CHUNK_SIZE;
     use crate::vault::NewFile;
     use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
 
@@ -504,7 +516,7 @@ mod tests {
     fn store(vault: &Vault, parent: Option<&NodeId>, name: &str) -> Fallible<Node> {
         let source = vault.root().with_file_name("source");
         fs::write(&source, name)?;
-        let staged = vault.stage_file(&source, &mut |_| {})?;
+        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
         let mut results = vault.commit_files(vec![NewFile {
             parent: parent.cloned(),
             name: name.to_owned(),
@@ -825,6 +837,7 @@ mod tests {
                     .map(|entry| entry.placeholder)
                     .collect::<Vec<PathBuf>>()
             }));
+            Ok(())
         })?;
         assert_eq!(listed.len(), 1);
         assert_eq!(
@@ -955,6 +968,63 @@ mod tests {
             destination: target.clone(),
         })?;
         assert_eq!(listing(&target)?, Vec::<String>::new());
+        Ok(())
+    }
+
+    fn store_bytes(vault: &Vault, name: &str, bytes: &[u8]) -> Fallible<Node> {
+        let source = vault.root().with_file_name("source");
+        fs::write(&source, bytes)?;
+        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let mut results = vault.commit_files(vec![NewFile {
+            parent: None,
+            name: name.to_owned(),
+            staged,
+            modified: None,
+        }])?;
+        Ok(results.pop().ok_or("nothing committed")??)
+    }
+
+    fn export_cancelled_at(
+        vault: &Arc<Vault>,
+        ids: &[NodeId],
+        (destination, bytes): (&Path, u64),
+    ) -> Fallible<ImportProgress> {
+        let exporter = Exporter::default();
+        exporter.queue()?.progress.cancel_at_bytes = Some(bytes);
+        exporter.process(&Job {
+            vault: Arc::clone(vault),
+            items: vault.export_plan(ids)?,
+            destination: destination.to_path_buf(),
+        })?;
+        Ok(exporter.progress()?)
+    }
+
+    #[test]
+    fn cancel_after_the_first_file_writes_it_and_not_the_next() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let ids = [
+            store(&vault, None, "a.txt")?.id,
+            store(&vault, None, "b.txt")?.id,
+        ];
+        let plan = vault.export_plan(&ids)?;
+        let first = plan.into_iter().next().ok_or("empty plan")?.node.name;
+        let target = destination(&scratch)?;
+        export_cancelled_at(&vault, &ids, (&target, 5))?;
+        assert_eq!(listing(&target)?, [first]);
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_in_the_middle_of_a_file_cleans_its_part_and_lists_no_failure() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let video = store_bytes(&vault, "video.mp4", &vec![7_u8; CHUNK_SIZE + 1])?;
+        let target = destination(&scratch)?;
+        let progress = export_cancelled_at(&vault, &[video.id], (&target, 1))?;
+        assert_eq!(listing(&target)?, Vec::<String>::new());
+        assert_eq!(vault.pending_exports()?, []);
+        assert_eq!(progress.failures, []);
         Ok(())
     }
 }

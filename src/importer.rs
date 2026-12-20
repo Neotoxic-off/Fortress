@@ -24,6 +24,7 @@ const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
 const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
+const CANCELLED: &str = "The run was cancelled.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,8 +36,31 @@ pub struct ImportProgress {
     pub done_bytes: u64,
     pub current: Option<String>,
     pub failures: Vec<ImportFailure>,
-    /// Set once the run was asked to stop: it stops after the file in hand.
+    /// Set once the run was asked to stop: the file in hand stops at its next chunk.
     pub cancelled: bool,
+    /// Test hook: the run is cancelled once this many bytes are done.
+    #[cfg(test)]
+    #[serde(skip)]
+    pub cancel_at_bytes: Option<u64>,
+}
+
+impl ImportProgress {
+    /// Counts the bytes of a chunk just handled; fails once the run is cancelled, so the
+    /// caller drops the file in hand.
+    pub fn count_chunk(&mut self, bytes: u64) -> io::Result<()> {
+        if self.cancelled {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, CANCELLED));
+        }
+        self.done_bytes += bytes;
+        #[cfg(test)]
+        if self
+            .cancel_at_bytes
+            .is_some_and(|limit| self.done_bytes >= limit)
+        {
+            self.cancelled = true;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -354,15 +378,8 @@ impl Importer {
     }
 
     fn process(&self, job: &Job) -> Result<()> {
-        let plan = match job
-            .vault
-            .root()
-            .canonicalize()
-            .map_err(anyhow::Error::from)
-            .and_then(|root| plan_import(&job.source, &root))
-        {
-            Ok(plan) => plan,
-            Err(error) => return self.fail(&job.source, &error),
+        let Some(plan) = self.plan(job)? else {
+            return Ok(());
         };
         self.update(|progress| {
             progress.total_files += plan.files.len() as u64;
@@ -391,6 +408,33 @@ impl Importer {
         self.remove_emptied(&plan.directories)
     }
 
+    /// Plans the job; None when it cannot be planned or the run was cancelled meanwhile, so a
+    /// cancel during a long scan creates no folder.
+    fn plan(&self, job: &Job) -> Result<Option<Plan>> {
+        let planned = job
+            .vault
+            .root()
+            .canonicalize()
+            .map_err(anyhow::Error::from)
+            .and_then(|root| plan_import(&job.source, &root));
+        match planned {
+            Ok(_) if self.is_cancelled()? => Ok(None),
+            Ok(plan) => Ok(Some(plan)),
+            Err(error) => self.fail(&job.source, &error).map(|()| None),
+        }
+    }
+
+    /// Counts a chunk in the progress; fails once the run is cancelled.
+    fn count_chunk(&self, bytes: u64) -> io::Result<()> {
+        match self.queue() {
+            Ok(mut queue) => queue.progress.count_chunk(bytes),
+            Err(error) => {
+                journal::error(&format!("import progress not updated: {error:#}"));
+                Ok(())
+            }
+        }
+    }
+
     /// Creates the whole folder tree in one index write and maps each relative path to its id.
     fn create_folders(&self, job: &Job, plan: &Plan) -> Result<Parents> {
         let mut parents = HashMap::from([(Vec::new(), job.parent.clone())]);
@@ -415,7 +459,8 @@ impl Importer {
         Ok(parents)
     }
 
-    /// Encrypts one file; it counts as done whether or not it worked.
+    /// Encrypts one file; it counts as done whether or not it worked. A file stopped by a cancel
+    /// is dropped like a failure, without being listed as one: its original stays.
     fn stage<'a>(
         &self,
         job: &Job,
@@ -427,9 +472,7 @@ impl Importer {
             self.update(|progress| progress.current = Some(name.to_owned()))?;
             let staged = job.vault.stage_file(&file.source, &mut |bytes| {
                 counted += bytes;
-                if let Err(error) = self.update(|progress| progress.done_bytes += bytes) {
-                    journal::error(&format!("import progress not updated: {error:#}"));
-                }
+                self.count_chunk(bytes)
             })?;
             Ok(NewFile {
                 parent: parent.clone(),
@@ -444,6 +487,7 @@ impl Importer {
         })?;
         match staged {
             Ok(new_file) => Ok(Some((file, new_file))),
+            Err(_) if self.is_cancelled()? => Ok(None),
             Err(error) => {
                 self.fail(&file.source, &error)?;
                 Ok(None)
@@ -562,6 +606,7 @@ pub fn overwrite_with_zeros(mut file: &File, length: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::CHUNK_SIZE;
     use crate::index::NodeKind;
     use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
     use std::time::{Duration, UNIX_EPOCH};
@@ -904,6 +949,63 @@ mod tests {
         })?;
         assert!(root.join("notes.md").exists() && root.join("Kyoto").join("temple.jpg").exists());
         assert_eq!(importer.progress()?.done_files, 0);
+        Ok(())
+    }
+
+    /// Imports `source` as one job of `importer`.
+    fn process_source(importer: &Importer, vault: &Arc<Vault>, source: PathBuf) -> TestResult {
+        importer.process(&Job {
+            vault: Arc::clone(vault),
+            parent: None,
+            source,
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn process_cancelled_during_the_scan_creates_no_folder() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let importer = Importer::default();
+        importer.mark_running()?;
+        importer.cancel()?;
+        process_source(&importer, &vault, photo_folder(&scratch.0)?)?;
+        assert_eq!(names(&vault)?, Vec::<String>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_after_the_first_file_keeps_it_in_the_vault_and_the_second_original_in_place()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let first = scratch.0.join("first.txt");
+        let second = scratch.0.join("second.txt");
+        fs::write(&first, b"0123456789")?;
+        fs::write(&second, b"later")?;
+        let importer = Importer::default();
+        importer.queue()?.progress.cancel_at_bytes = Some(10);
+        process_source(&importer, &vault, first.clone())?;
+        process_source(&importer, &vault, second.clone())?;
+        assert_eq!(names(&vault)?, ["first.txt"]);
+        assert!(!first.exists() && second.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_in_the_middle_of_a_file_drops_it_keeps_its_original_and_leaves_no_staged_blob()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let video = scratch.0.join("video.mp4");
+        fs::write(&video, vec![7_u8; CHUNK_SIZE + 1])?;
+        let importer = Importer::default();
+        importer.queue()?.progress.cancel_at_bytes = Some(1);
+        process_source(&importer, &vault, video.clone())?;
+        assert_eq!(names(&vault)?, Vec::<String>::new());
+        assert!(video.exists());
+        assert_eq!(fs::read_dir(vault.root().join("blobs"))?.count(), 0);
+        assert_eq!(importer.progress()?.failures, []);
         Ok(())
     }
 }

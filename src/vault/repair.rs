@@ -281,7 +281,7 @@ mod tests {
         let vault = new_vault(&scratch)?;
         let source = scratch.0.join("lost.txt");
         fs::write(&source, b"lost bytes")?;
-        let id = vault.stage_file(&source, &mut |_| {})?.id;
+        let id = vault.stage_file(&source, &mut |_| Ok(()))?.id;
         fs::rename(vault.staging_path(&id), vault.blob_path(&id))?;
         relock(&vault)?;
         let (node, folder) = listed_with_folder(&vault, &id)?;
@@ -312,7 +312,7 @@ mod tests {
         let vault = new_vault(&scratch)?;
         let source = scratch.0.join("pending.txt");
         fs::write(&source, b"original still on disk")?;
-        let id = vault.stage_file(&source, &mut |_| {})?.id;
+        let id = vault.stage_file(&source, &mut |_| Ok(()))?.id;
         fs::write(vault.meta_path(&id), b"sidecar")?;
         relock(&vault)?;
         assert_eq!(

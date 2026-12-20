@@ -79,8 +79,9 @@ video.</sub>
   warns first that the copies are unencrypted, then writes them to a folder you pick in a native
   dialog, never inside the vault. Folders keep their whole tree and files their modified date.
   Nothing is overwritten: a taken name becomes `name (2).ext`. The vault keeps the items.
-- **Cancel** in the progress panel stops a running import or export after the file in hand:
-  items not yet imported stay where they were, items not yet exported are not written.
+- **Cancel** in the progress panel stops a running import or export within a moment, even in
+  the middle of a large file. Files already saved in the vault stay there; the file in hand and
+  the rest keep their originals. An export keeps what it finished and removes its partial copy.
 - **Trash:** deleting moves items to the Trash in the sidebar, at once and without a question.
   From there, Put Back returns them to their folder (or to the top of the vault when that folder
   is gone), and Delete Permanently or Empty Trash, after a confirmation, overwrites their

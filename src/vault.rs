@@ -288,7 +288,7 @@ fn encrypt_file(
     key: &MasterKey,
     source: &Path,
     target: &Path,
-    progress: &mut dyn FnMut(u64),
+    progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> anyhow::Result<u64> {
     let mut input =
         File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
@@ -302,7 +302,7 @@ fn encrypt_file(
         };
         let last = next.is_empty();
         writer.write_chunk(&current, last)?;
-        progress(current.len() as u64);
+        progress(current.len() as u64)?;
         if last {
             break;
         }
@@ -601,7 +601,7 @@ impl Vault {
     pub fn stage_file(
         &self,
         source: &Path,
-        progress: &mut dyn FnMut(u64),
+        progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<StagedFile, VaultError> {
         let key = self.key()?;
         let id = NodeId::generate()?;
@@ -821,7 +821,7 @@ pub mod tests {
     ) -> Result<Node, Box<dyn std::error::Error>> {
         let source = scratch.0.join(name);
         fs::write(&source, content)?;
-        let staged = vault.stage_file(&source, &mut |_| {})?;
+        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
         let mut results = vault.commit_files(vec![NewFile {
             parent: None,
             name: name.to_owned(),
@@ -911,7 +911,7 @@ pub mod tests {
         let vault = new_vault(&scratch)?;
         assert!(
             vault
-                .stage_file(&scratch.0.join("ghost.txt"), &mut |_| {})
+                .stage_file(&scratch.0.join("ghost.txt"), &mut |_| Ok(()))
                 .is_err()
         );
         assert_eq!(
@@ -927,8 +927,8 @@ pub mod tests {
         let vault = new_vault(&scratch)?;
         let source = scratch.0.join("a.txt");
         fs::write(&source, b"a")?;
-        let good = vault.stage_file(&source, &mut |_| {})?;
-        let bad = vault.stage_file(&source, &mut |_| {})?;
+        let good = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let bad = vault.stage_file(&source, &mut |_| Ok(()))?;
         let bad_blob = vault.staging_path(&bad.id);
         let results = vault.commit_files(vec![
             NewFile {
@@ -1042,7 +1042,7 @@ pub mod tests {
         let vault = new_vault(&scratch)?;
         let source = scratch.0.join("a.txt");
         fs::write(&source, b"a")?;
-        let staged = vault.stage_file(&source, &mut |_| {})?;
+        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
         let staging = vault.blob_path(&NodeId::generate()?).with_extension("part");
         fs::write(&staging, b"being encrypted")?;
         vault.unlock(PASSWORD)?;
@@ -1161,7 +1161,7 @@ pub mod tests {
         let vault = new_vault(&scratch)?;
         let source = scratch.0.join("notes.txt");
         fs::write(&source, b"original")?;
-        let staged = vault.stage_file(&source, &mut |_| {})?;
+        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
         let id = staged.id.clone();
         // A folder under the final name makes every rename onto it fail.
         fs::create_dir(vault.blob_path(&id))?;
