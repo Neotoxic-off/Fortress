@@ -1,0 +1,208 @@
+import { ApiError, createVault, openVault, pickPaths, unlockVault } from "./api.js";
+import { required } from "./dom.js";
+import { checkPassword, joinPath, VAULT_FOLDER_NAME, type PasswordCheck } from "./model.js";
+import type { Status } from "./schema.js";
+import { errorMessage, reportError } from "./toast.js";
+
+type WizardStep = "welcome" | "location" | "password";
+
+const SHAKE_MILLISECONDS = 400;
+const HTTP_UNAUTHORIZED = 401;
+
+/** Shows `message` in an error line, or hides the line when it is empty. */
+function showMessage(target: HTMLElement, message: string): void {
+  target.textContent = message;
+  target.hidden = message === "";
+}
+
+function onClick(id: string, action: () => void): void {
+  required(id, HTMLButtonElement).addEventListener("click", action);
+}
+
+function onSubmit(form: HTMLFormElement, action: () => void): void {
+  form.addEventListener("submit", (event: SubmitEvent) => {
+    event.preventDefault();
+    action();
+  });
+}
+
+/** The setup wizard and the lock screen: everything before the vault is open. */
+export class Onboarding {
+  private readonly onReady: () => void;
+  private readonly steps: Readonly<Record<WizardStep, HTMLElement>> = {
+    welcome: required("step-welcome", HTMLElement),
+    location: required("step-location", HTMLElement),
+    password: required("step-password", HTMLElement),
+  };
+  private readonly stepFocus: Readonly<Record<WizardStep, HTMLElement>> = {
+    welcome: required("welcome-start", HTMLButtonElement),
+    location: required("location-next", HTMLButtonElement),
+    password: required("password-new", HTMLInputElement),
+  };
+  private readonly locationPath: HTMLElement = required("location-path", HTMLElement);
+  private readonly locationError: HTMLElement = required("location-error", HTMLElement);
+  private readonly passwordField: HTMLInputElement = required("password-new", HTMLInputElement);
+  private readonly confirmField: HTMLInputElement = required("password-confirm", HTMLInputElement);
+  private readonly passwordHint: HTMLElement = required("password-hint", HTMLElement);
+  private readonly passwordMeter: HTMLElement = required("password-meter", HTMLElement);
+  private readonly passwordError: HTMLElement = required("password-error", HTMLElement);
+  private readonly submitButton: HTMLButtonElement = required("password-submit", HTMLButtonElement);
+  private readonly lockPanel: HTMLFormElement = required("unlock-form", HTMLFormElement);
+  private readonly unlockField: HTMLInputElement = required("unlock-password", HTMLInputElement);
+  private readonly unlockError: HTMLElement = required("unlock-error", HTMLElement);
+  private readonly lockPath: HTMLElement = required("lock-path", HTMLElement);
+  private location: string = "";
+  private minimumLength: number = 0;
+  private busy: boolean = false;
+
+  public constructor(onReady: () => void) {
+    this.onReady = onReady;
+    this.installWelcome();
+    this.installLocation();
+    this.installPassword();
+    onSubmit(this.lockPanel, () => {
+      void this.unlock().catch((error: unknown) => {
+        this.unlockFailed(error);
+      });
+    });
+  }
+
+  public showWizard(status: Status): void {
+    this.location = status.defaultLocation;
+    this.minimumLength = status.minPasswordLength;
+    this.renderLocation();
+    showMessage(this.locationError, "");
+    this.clearPasswords();
+    this.showStep("welcome");
+  }
+
+  public showLock(status: Status): void {
+    this.lockPath.textContent = status.vaultPath ?? "";
+    showMessage(this.unlockError, "");
+    this.unlockField.value = "";
+    this.unlockField.focus();
+  }
+
+  private installWelcome(): void {
+    onClick("welcome-start", () => {
+      this.showStep("location");
+    });
+    onClick("welcome-open", () => {
+      void this.openExisting().catch(reportError);
+    });
+  }
+
+  private installLocation(): void {
+    onClick("location-change", () => {
+      void this.changeLocation().catch((error: unknown) => {
+        showMessage(this.locationError, errorMessage(error));
+      });
+    });
+    onClick("location-back", () => {
+      this.showStep("welcome");
+    });
+    onClick("location-next", () => {
+      this.clearPasswords();
+      showMessage(this.passwordError, "");
+      this.showStep("password");
+    });
+  }
+
+  private installPassword(): void {
+    for (const field of [this.passwordField, this.confirmField]) {
+      field.addEventListener("input", () => {
+        this.renderCheck();
+      });
+    }
+    onClick("password-back", () => {
+      this.showStep("location");
+    });
+    onSubmit(required("password-form", HTMLFormElement), () => {
+      void this.create().catch((error: unknown) => {
+        showMessage(this.passwordError, errorMessage(error));
+      });
+    });
+  }
+
+  private showStep(step: WizardStep): void {
+    for (const [name, section] of Object.entries(this.steps)) section.hidden = name !== step;
+    this.stepFocus[step].focus();
+  }
+
+  private renderLocation(): void {
+    this.locationPath.textContent = joinPath(this.location, VAULT_FOLDER_NAME);
+  }
+
+  private async openExisting(): Promise<void> {
+    const [path] = await pickPaths("location");
+    if (path === undefined) return;
+    await openVault(path);
+    this.onReady();
+  }
+
+  private async changeLocation(): Promise<void> {
+    showMessage(this.locationError, "");
+    const [path] = await pickPaths("location");
+    if (path === undefined) return;
+    this.location = path;
+    this.renderLocation();
+  }
+
+  private check(): PasswordCheck {
+    return checkPassword(this.passwordField.value, this.confirmField.value, this.minimumLength);
+  }
+
+  private renderCheck(): void {
+    const check = this.check();
+    this.passwordHint.textContent = check.hint;
+    this.passwordMeter.style.setProperty("--ratio", String(check.strength));
+    this.submitButton.disabled = this.busy || !check.ready;
+  }
+
+  private clearPasswords(): void {
+    this.passwordField.value = "";
+    this.confirmField.value = "";
+    this.renderCheck();
+  }
+
+  private setBusy(busy: boolean): void {
+    this.busy = busy;
+    this.submitButton.classList.toggle("is-busy", busy);
+    this.submitButton.setAttribute("aria-busy", String(busy));
+    this.renderCheck();
+  }
+
+  private async create(): Promise<void> {
+    if (this.busy || !this.check().ready) return;
+    showMessage(this.passwordError, "");
+    this.setBusy(true);
+    try {
+      await createVault(this.location, this.passwordField.value);
+      this.clearPasswords();
+      this.onReady();
+    } finally {
+      this.setBusy(false);
+    }
+  }
+
+  private async unlock(): Promise<void> {
+    showMessage(this.unlockError, "");
+    await unlockVault(this.unlockField.value);
+    this.unlockField.value = "";
+    this.onReady();
+  }
+
+  private unlockFailed(error: unknown): void {
+    const wrongPassword = error instanceof ApiError && error.status === HTTP_UNAUTHORIZED;
+    showMessage(
+      this.unlockError,
+      wrongPassword ? "Wrong password. Try again." : errorMessage(error),
+    );
+    if (!wrongPassword) return;
+    this.lockPanel.classList.add("is-shaking");
+    window.setTimeout(() => {
+      this.lockPanel.classList.remove("is-shaking");
+    }, SHAKE_MILLISECONDS);
+    this.unlockField.select();
+  }
+}

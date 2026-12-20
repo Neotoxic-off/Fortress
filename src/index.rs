@@ -1,0 +1,752 @@
+//! The encrypted tree of folders and files: names, sizes and types.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::crypto::{random_bytes, to_hex};
+
+const NODE_ID_LENGTH: usize = 32;
+const MAX_NAME_BYTES: usize = 255;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct NodeId(String);
+
+impl NodeId {
+    pub fn generate() -> anyhow::Result<Self> {
+        Ok(Self(to_hex(&random_bytes::<16>()?)))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for NodeId {
+    type Error = IndexError;
+
+    /// Ids name files on disk, so only lowercase hex of the exact length is accepted.
+    fn try_from(value: String) -> Result<Self, IndexError> {
+        let valid = value.len() == NODE_ID_LENGTH
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if valid {
+            Ok(Self(value))
+        } else {
+            Err(IndexError::InvalidId)
+        }
+    }
+}
+
+impl From<NodeId> for String {
+    fn from(id: NodeId) -> Self {
+        id.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Node {
+    pub id: NodeId,
+    pub parent: Option<NodeId>,
+    pub name: String,
+    pub modified: u64,
+    #[serde(flatten)]
+    pub kind: NodeKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum NodeKind {
+    Folder,
+    File { size: u64, mime: String },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum IndexError {
+    InvalidId,
+    InvalidName(String),
+    NotFound,
+    NotAFolder,
+    NameTaken(String),
+    IntoItself,
+}
+
+impl fmt::Display for IndexError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidId => formatter.write_str("That item id is not valid."),
+            Self::InvalidName(name) => {
+                write!(formatter, "\u{201c}{name}\u{201d} is not a valid name.")
+            }
+            Self::NotFound => formatter.write_str("That item no longer exists."),
+            Self::NotAFolder => formatter.write_str("The destination is not a folder."),
+            Self::NameTaken(name) => write!(
+                formatter,
+                "An item named \u{201c}{name}\u{201d} already exists there."
+            ),
+            Self::IntoItself => formatter.write_str("A folder cannot be moved into itself."),
+        }
+    }
+}
+
+impl std::error::Error for IndexError {}
+
+pub fn validate_name(name: &str) -> Result<(), IndexError> {
+    let invalid = name.is_empty()
+        || name.len() > MAX_NAME_BYTES
+        || name == "."
+        || name == ".."
+        || name.trim() != name
+        || name
+            .chars()
+            .any(|character| character == '/' || character == '\\' || character.is_control());
+    if invalid {
+        Err(IndexError::InvalidName(name.to_owned()))
+    } else {
+        Ok(())
+    }
+}
+
+/// Names compare case-insensitively, so lookups key on the lowercased name.
+fn name_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// Splits "photo.jpg" into ("photo", ".jpg"); a leading dot is part of the stem.
+fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(position) if position > 0 => name.split_at(position),
+        _ => (name, ""),
+    }
+}
+
+/// Child ids per parent, grouped by name key; derived from the nodes so name lookups avoid full scans.
+/// A set per name keeps loaded data that already holds case-only duplicates exact.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Children(BTreeMap<Option<NodeId>, BTreeMap<String, BTreeSet<NodeId>>>);
+
+impl Children {
+    fn link(&mut self, node: &Node) {
+        self.0
+            .entry(node.parent.clone())
+            .or_default()
+            .entry(name_key(&node.name))
+            .or_default()
+            .insert(node.id.clone());
+    }
+
+    fn unlink(&mut self, node: &Node) {
+        let Some(names) = self.0.get_mut(&node.parent) else {
+            return;
+        };
+        let key = name_key(&node.name);
+        if let Some(ids) = names.get_mut(&key) {
+            ids.remove(&node.id);
+            if ids.is_empty() {
+                names.remove(&key);
+            }
+        }
+        if names.is_empty() {
+            self.0.remove(&node.parent);
+        }
+    }
+
+    fn of(&self, parent: Option<&NodeId>) -> impl Iterator<Item = &NodeId> {
+        self.0
+            .get(&parent.cloned())
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .flatten()
+    }
+
+    fn named(&self, parent: Option<&NodeId>, name: &str) -> impl Iterator<Item = &NodeId> {
+        self.0
+            .get(&parent.cloned())
+            .and_then(|names| names.get(&name_key(name)))
+            .into_iter()
+            .flatten()
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<Node>", into = "Vec<Node>")]
+pub struct Index {
+    nodes: BTreeMap<NodeId, Node>,
+    children: Children,
+}
+
+/// Two indexes are equal when they hold the same nodes; the lookup is derived from them.
+impl PartialEq for Index {
+    fn eq(&self, other: &Self) -> bool {
+        self.nodes == other.nodes
+    }
+}
+
+impl From<Vec<Node>> for Index {
+    fn from(nodes: Vec<Node>) -> Self {
+        let nodes: BTreeMap<NodeId, Node> = nodes
+            .into_iter()
+            .map(|node| (node.id.clone(), node))
+            .collect();
+        let mut children = Children::default();
+        for node in nodes.values() {
+            children.link(node);
+        }
+        Self { nodes, children }
+    }
+}
+
+impl From<Index> for Vec<Node> {
+    fn from(index: Index) -> Self {
+        index.nodes.into_values().collect()
+    }
+}
+
+impl Index {
+    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.values()
+    }
+
+    pub fn get(&self, id: &NodeId) -> Result<&Node, IndexError> {
+        self.nodes.get(id).ok_or(IndexError::NotFound)
+    }
+
+    fn child_named(
+        &self,
+        parent: Option<&NodeId>,
+        name: &str,
+        except: Option<&NodeId>,
+    ) -> Option<&Node> {
+        self.children
+            .named(parent, name)
+            .find(|id| Some(*id) != except)
+            .and_then(|id| self.nodes.get(id))
+    }
+
+    fn require_folder(&self, id: Option<&NodeId>) -> Result<(), IndexError> {
+        match id.map(|id| self.get(id)).transpose()? {
+            Some(Node {
+                kind: NodeKind::File { .. },
+                ..
+            }) => Err(IndexError::NotAFolder),
+            _ => Ok(()),
+        }
+    }
+
+    fn unique_name(&self, parent: Option<&NodeId>, name: &str) -> String {
+        if self.child_named(parent, name, None).is_none() {
+            return name.to_owned();
+        }
+        let (stem, extension) = split_extension(name);
+        let mut counter = 2_u64;
+        loop {
+            let candidate = format!("{stem} {counter}{extension}");
+            if self.child_named(parent, &candidate, None).is_none() {
+                return candidate;
+            }
+            counter += 1;
+        }
+    }
+
+    fn insert(
+        &mut self,
+        id: NodeId,
+        parent: Option<&NodeId>,
+        name: &str,
+        kind: NodeKind,
+        now: u64,
+    ) -> Result<Node, IndexError> {
+        validate_name(name)?;
+        self.require_folder(parent)?;
+        let node = Node {
+            id: id.clone(),
+            parent: parent.cloned(),
+            name: self.unique_name(parent, name),
+            modified: now,
+            kind,
+        };
+        self.children.link(&node);
+        self.nodes.insert(id, node.clone());
+        Ok(node)
+    }
+
+    pub fn create_folder(
+        &mut self,
+        id: NodeId,
+        parent: Option<&NodeId>,
+        name: &str,
+        now: u64,
+    ) -> Result<Node, IndexError> {
+        self.insert(id, parent, name, NodeKind::Folder, now)
+    }
+
+    pub fn add_file(
+        &mut self,
+        id: NodeId,
+        parent: Option<&NodeId>,
+        name: &str,
+        file: NodeKind,
+        now: u64,
+    ) -> Result<Node, IndexError> {
+        self.insert(id, parent, name, file, now)
+    }
+
+    /// Walks `segments` below `parent`, creating missing folders with `fresh_ids`.
+    pub fn ensure_folder_path(
+        &mut self,
+        parent: Option<&NodeId>,
+        segments: &[String],
+        fresh_ids: Vec<NodeId>,
+        now: u64,
+    ) -> Result<Option<NodeId>, IndexError> {
+        self.require_folder(parent)?;
+        let mut current = parent.cloned();
+        for (segment, fresh_id) in segments.iter().zip(fresh_ids) {
+            validate_name(segment)?;
+            let existing = self
+                .child_named(current.as_ref(), segment, None)
+                .map(|node| (node.id.clone(), node.kind.clone()));
+            current = Some(match existing {
+                Some((id, NodeKind::Folder)) => id,
+                Some((_, NodeKind::File { .. })) => {
+                    return Err(IndexError::NameTaken(segment.clone()));
+                }
+                None => {
+                    self.create_folder(fresh_id, current.as_ref(), segment, now)?
+                        .id
+                }
+            });
+        }
+        Ok(current)
+    }
+
+    pub fn rename(&mut self, id: &NodeId, name: &str, now: u64) -> Result<Node, IndexError> {
+        validate_name(name)?;
+        let parent = self.get(id)?.parent.clone();
+        if self.child_named(parent.as_ref(), name, Some(id)).is_some() {
+            return Err(IndexError::NameTaken(name.to_owned()));
+        }
+        let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
+        self.children.unlink(node);
+        name.clone_into(&mut node.name);
+        node.modified = now;
+        self.children.link(node);
+        Ok(node.clone())
+    }
+
+    fn is_inside(&self, candidate: &NodeId, ancestor: &NodeId) -> bool {
+        let mut current = Some(candidate.clone());
+        while let Some(id) = current {
+            if id == *ancestor {
+                return true;
+            }
+            current = self.nodes.get(&id).and_then(|node| node.parent.clone());
+        }
+        false
+    }
+
+    pub fn move_node(
+        &mut self,
+        id: &NodeId,
+        parent: Option<&NodeId>,
+        now: u64,
+    ) -> Result<(), IndexError> {
+        self.require_folder(parent)?;
+        let node = self.get(id)?;
+        if parent.is_some_and(|destination| self.is_inside(destination, id)) {
+            return Err(IndexError::IntoItself);
+        }
+        if node.parent.as_ref() == parent {
+            return Ok(());
+        }
+        if self.child_named(parent, &node.name, Some(id)).is_some() {
+            return Err(IndexError::NameTaken(node.name.clone()));
+        }
+        let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
+        self.children.unlink(node);
+        node.parent = parent.cloned();
+        node.modified = now;
+        self.children.link(node);
+        Ok(())
+    }
+
+    /// Removes the items and everything inside them; returns the removed file ids.
+    pub fn remove(&mut self, ids: &[NodeId]) -> Result<Vec<NodeId>, IndexError> {
+        for id in ids {
+            self.get(id)?;
+        }
+        let mut doomed: BTreeSet<NodeId> = ids.iter().cloned().collect();
+        let mut frontier = ids.to_vec();
+        while let Some(current) = frontier.pop() {
+            for child in self.children.of(Some(&current)) {
+                if doomed.insert(child.clone()) {
+                    frontier.push(child.clone());
+                }
+            }
+        }
+        let removed: Vec<Node> = doomed
+            .iter()
+            .filter_map(|id| self.nodes.remove(id))
+            .collect();
+        for node in &removed {
+            self.children.unlink(node);
+        }
+        Ok(removed
+            .into_iter()
+            .filter(|node| matches!(node.kind, NodeKind::File { .. }))
+            .map(|node| node.id)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn id() -> Result<NodeId, Box<dyn std::error::Error>> {
+        Ok(NodeId::generate()?)
+    }
+
+    fn file(size: u64) -> NodeKind {
+        NodeKind::File {
+            size,
+            mime: "image/jpeg".to_owned(),
+        }
+    }
+
+    macro_rules! invalid_name_tests {
+        ($($test:ident: $name:expr,)*) => {$(
+            #[test]
+            fn $test() {
+                assert_eq!(validate_name($name), Err(IndexError::InvalidName($name.to_owned())));
+            }
+        )*};
+    }
+
+    invalid_name_tests! {
+        validate_name_rejects_empty: "",
+        validate_name_rejects_dot: ".",
+        validate_name_rejects_dot_dot: "..",
+        validate_name_rejects_slash: "a/b",
+        validate_name_rejects_backslash: "a\\b",
+        validate_name_rejects_control_character: "a\u{7}b",
+        validate_name_rejects_surrounding_space: " name",
+        validate_name_rejects_256_bytes: &"x".repeat(256),
+    }
+
+    #[test]
+    fn validate_name_accepts_255_bytes() {
+        assert_eq!(validate_name(&"x".repeat(255)), Ok(()));
+    }
+
+    #[test]
+    fn node_id_rejects_path_traversal() {
+        assert_eq!(
+            NodeId::try_from("../../etc/passwd".to_owned()),
+            Err(IndexError::InvalidId)
+        );
+    }
+
+    #[test]
+    fn create_folder_with_a_taken_name_appends_a_number() -> TestResult {
+        let mut index = Index::default();
+        index.create_folder(id()?, None, "untitled folder", 1)?;
+        let second = index.create_folder(id()?, None, "Untitled Folder", 1)?;
+        assert_eq!(second.name, "Untitled Folder 2");
+        Ok(())
+    }
+
+    #[test]
+    fn add_file_with_a_taken_name_keeps_the_extension() -> TestResult {
+        let mut index = Index::default();
+        index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let second = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        assert_eq!(second.name, "photo 2.jpg");
+        Ok(())
+    }
+
+    #[test]
+    fn add_file_inside_a_file_fails() -> TestResult {
+        let mut index = Index::default();
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        assert_eq!(
+            index.add_file(id()?, Some(&photo.id), "x.jpg", file(1), 1),
+            Err(IndexError::NotAFolder)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ensure_folder_path_reuses_existing_folders() -> TestResult {
+        let mut index = Index::default();
+        let japan = index.create_folder(id()?, None, "Japan", 1)?;
+        let path = vec!["Japan".to_owned(), "Kyoto".to_owned()];
+        let kyoto = index.ensure_folder_path(None, &path, vec![id()?, id()?], 1)?;
+        assert_eq!(
+            index.get(&kyoto.ok_or("no folder")?)?.parent,
+            Some(japan.id)
+        );
+        assert_eq!(index.nodes().count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn ensure_folder_path_through_a_file_fails() -> TestResult {
+        let mut index = Index::default();
+        index.add_file(id()?, None, "Japan", file(1), 1)?;
+        let result = index.ensure_folder_path(None, &["Japan".to_owned()], vec![id()?], 1);
+        assert_eq!(result, Err(IndexError::NameTaken("Japan".to_owned())));
+        Ok(())
+    }
+
+    #[test]
+    fn rename_to_a_sibling_name_fails() -> TestResult {
+        let mut index = Index::default();
+        index.add_file(id()?, None, "a.jpg", file(1), 1)?;
+        let b = index.add_file(id()?, None, "b.jpg", file(1), 1)?;
+        assert_eq!(
+            index.rename(&b.id, "A.jpg", 2),
+            Err(IndexError::NameTaken("A.jpg".to_owned()))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rename_changing_only_case_succeeds() -> TestResult {
+        let mut index = Index::default();
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        assert_eq!(index.rename(&photo.id, "Photo.jpg", 2)?.name, "Photo.jpg");
+        Ok(())
+    }
+
+    #[test]
+    fn move_folder_into_its_descendant_fails() -> TestResult {
+        let mut index = Index::default();
+        let outer = index.create_folder(id()?, None, "outer", 1)?;
+        let inner = index.create_folder(id()?, Some(&outer.id), "inner", 1)?;
+        assert_eq!(
+            index.move_node(&outer.id, Some(&inner.id), 2),
+            Err(IndexError::IntoItself)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn move_file_into_folder_changes_its_parent() -> TestResult {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        index.move_node(&photo.id, Some(&folder.id), 2)?;
+        assert_eq!(index.get(&photo.id)?.parent, Some(folder.id));
+        Ok(())
+    }
+
+    #[test]
+    fn move_onto_a_taken_name_fails() -> TestResult {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        assert_eq!(
+            index.move_node(&photo.id, Some(&folder.id), 2),
+            Err(IndexError::NameTaken("photo.jpg".to_owned()))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn remove_folder_removes_its_contents_and_returns_file_ids() -> TestResult {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let nested = index.create_folder(id()?, Some(&folder.id), "nested", 1)?;
+        let photo = index.add_file(id()?, Some(&nested.id), "photo.jpg", file(1), 1)?;
+        let kept = index.add_file(id()?, None, "kept.jpg", file(1), 1)?;
+        assert_eq!(
+            index.remove(std::slice::from_ref(&folder.id))?,
+            vec![photo.id]
+        );
+        assert_eq!(
+            index
+                .nodes()
+                .map(|node| node.id.clone())
+                .collect::<Vec<_>>(),
+            vec![kept.id]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn remove_unknown_id_fails_without_removing_anything() -> TestResult {
+        let mut index = Index::default();
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        assert_eq!(index.remove(&[photo.id, id()?]), Err(IndexError::NotFound));
+        assert_eq!(index.nodes().count(), 1);
+        Ok(())
+    }
+
+    type Fixture = Result<Index, Box<dyn std::error::Error>>;
+
+    /// The same nodes run through the `Vec<Node>` conversion, which rebuilds the lookup from scratch.
+    fn rebuilt(index: &Index) -> Index {
+        Index::from(Vec::<Node>::from(index.clone()))
+    }
+
+    fn after_insert() -> Fixture {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        index.add_file(id()?, Some(&folder.id), "Photo.jpg", file(1), 1)?;
+        Ok(index)
+    }
+
+    fn after_rename() -> Fixture {
+        let mut index = after_insert()?;
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        index.rename(&photo.id, "renamed.jpg", 2)?;
+        Ok(index)
+    }
+
+    fn after_move() -> Fixture {
+        let mut index = after_insert()?;
+        let target = index.create_folder(id()?, None, "target", 1)?;
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        index.move_node(&photo.id, Some(&target.id), 2)?;
+        Ok(index)
+    }
+
+    fn after_remove() -> Fixture {
+        let mut index = after_insert()?;
+        let kept = index.create_folder(id()?, None, "kept", 1)?;
+        index.add_file(id()?, Some(&kept.id), "photo.jpg", file(1), 1)?;
+        let doomed = index
+            .child_named(None, "folder", None)
+            .ok_or("no folder")?
+            .id
+            .clone();
+        index.remove(std::slice::from_ref(&doomed))?;
+        Ok(index)
+    }
+
+    fn after_deserialize() -> Fixture {
+        let json = serde_json::to_string(&after_move()?)?;
+        Ok(serde_json::from_str(&json)?)
+    }
+
+    macro_rules! lookup_consistency_tests {
+        ($($test:ident: $fixture:expr,)*) => {$(
+            #[test]
+            fn $test() -> TestResult {
+                let index = $fixture()?;
+                assert_eq!(index.children, rebuilt(&index).children);
+                Ok(())
+            }
+        )*};
+    }
+
+    lookup_consistency_tests! {
+        lookup_matches_the_nodes_after_insert: after_insert,
+        lookup_matches_the_nodes_after_rename: after_rename,
+        lookup_matches_the_nodes_after_move: after_move,
+        lookup_matches_the_nodes_after_remove: after_remove,
+        lookup_matches_the_nodes_after_deserialize: after_deserialize,
+    }
+
+    #[test]
+    fn add_file_is_found_by_name_in_any_case() -> TestResult {
+        let mut index = Index::default();
+        let photo = index.add_file(id()?, None, "Photo.JPG", file(1), 1)?;
+        assert_eq!(index.child_named(None, "photo.jpg", None), Some(&photo));
+        Ok(())
+    }
+
+    #[test]
+    fn rename_frees_the_old_name() -> TestResult {
+        let mut index = Index::default();
+        let photo = index.add_file(id()?, None, "a.jpg", file(1), 1)?;
+        index.rename(&photo.id, "b.jpg", 2)?;
+        assert_eq!(
+            index.add_file(id()?, None, "a.jpg", file(1), 3)?.name,
+            "a.jpg"
+        );
+        assert_eq!(
+            index.add_file(id()?, None, "b.jpg", file(1), 3)?.name,
+            "b 2.jpg"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn move_frees_the_old_parent_and_takes_the_new_one() -> TestResult {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        index.move_node(&photo.id, Some(&folder.id), 2)?;
+        let at_root = index.add_file(id()?, None, "photo.jpg", file(1), 3)?;
+        let in_folder = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 3)?;
+        assert_eq!(
+            (at_root.name.as_str(), in_folder.name.as_str()),
+            ("photo.jpg", "photo 2.jpg")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn remove_clears_the_children_of_removed_folders() -> TestResult {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let nested = index.create_folder(id()?, Some(&folder.id), "nested", 1)?;
+        index.add_file(id()?, Some(&nested.id), "photo.jpg", file(1), 1)?;
+        index.remove(std::slice::from_ref(&folder.id))?;
+        assert_eq!(index.children, Children::default());
+        Ok(())
+    }
+
+    #[test]
+    fn deserialize_rebuilds_the_lookup() -> TestResult {
+        let index = after_deserialize()?;
+        let target = index.child_named(None, "TARGET", None).ok_or("no target")?;
+        assert!(
+            index
+                .child_named(Some(&target.id), "photo.jpg", None)
+                .is_some()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn equality_ignores_the_lookup() -> TestResult {
+        let index = after_move()?;
+        let without_lookup = Index {
+            children: Children::default(),
+            ..index.clone()
+        };
+        assert_eq!(index, without_lookup);
+        Ok(())
+    }
+
+    fn folder_with_files(count: usize) -> Result<(Index, NodeId), Box<dyn std::error::Error>> {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "big", 1)?;
+        for number in 0..count {
+            let name = format!("file {number}.jpg");
+            index.add_file(id()?, Some(&folder.id), &name, file(1), 1)?;
+        }
+        Ok((index, folder.id))
+    }
+
+    /// Finishing at all is the check: a full scan per insert made this fixture quadratic.
+    #[test]
+    fn add_file_into_a_folder_of_20000_files_finishes() -> TestResult {
+        let (mut index, folder) = folder_with_files(20_000)?;
+        let added = index.add_file(id()?, Some(&folder), "file 0.jpg", file(1), 2)?;
+        assert_eq!(added.name, "file 0 2.jpg");
+        assert_eq!(index.nodes().count(), 20_002);
+        Ok(())
+    }
+}

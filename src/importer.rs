@@ -1,0 +1,691 @@
+//! Moves files and folders from disk into the vault on a background thread:
+//! each file is encrypted, verified and listed in the index, then its original is deleted.
+
+use std::cmp::Reverse;
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::fs::{self, DirEntry, Metadata};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::SystemTime;
+
+use anyhow::{Result, anyhow, bail};
+use serde::Serialize;
+
+use crate::index::NodeId;
+use crate::journal;
+use crate::vault::{NewFile, Vault};
+
+// Originals are deleted only once their batch is saved in the index.
+const BATCH_FILES: usize = 1000;
+const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
+const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportProgress {
+    pub running: bool,
+    pub total_files: u64,
+    pub done_files: u64,
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub current: Option<String>,
+    pub failures: Vec<ImportFailure>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImportFailure {
+    pub path: String,
+    pub reason: String,
+}
+
+struct Job {
+    vault: Arc<Vault>,
+    parent: Option<NodeId>,
+    source: PathBuf,
+}
+
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    progress: ImportProgress,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Plan {
+    folders: Vec<Vec<String>>,
+    files: Vec<PlannedFile>,
+    /// Source folders, deepest first, removed once they are empty.
+    directories: Vec<PathBuf>,
+    skipped: Vec<(PathBuf, String)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PlannedFile {
+    source: PathBuf,
+    relative: Vec<String>,
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl PlannedFile {
+    fn new(source: PathBuf, relative: Vec<String>, metadata: &Metadata) -> Self {
+        Self {
+            source,
+            relative,
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        }
+    }
+
+    /// The original may be deleted only if it is still exactly what was encrypted.
+    fn is_unchanged(&self, encrypted_size: u64) -> io::Result<bool> {
+        let metadata = fs::symlink_metadata(&self.source)?;
+        Ok(metadata.len() == self.size
+            && encrypted_size == self.size
+            && metadata.modified().ok() == self.modified)
+    }
+}
+
+fn file_name(path: &Path) -> Result<String> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow!("{} has no name", path.display()))?;
+    name.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("{} has a name that is not valid Unicode", path.display()))
+}
+
+/// True when `path` is the vault folder or inside it, links resolved.
+fn is_inside_vault(path: &Path, vault_root: &Path) -> io::Result<bool> {
+    Ok(path.canonicalize()?.starts_with(vault_root))
+}
+
+/// Walks a dropped folder. Unreadable items and the vault itself are skipped,
+/// never fatal, so one bad entry does not block the rest.
+struct Walker<'a> {
+    vault_root: &'a Path,
+    plan: Plan,
+    pending: Vec<(PathBuf, Vec<String>)>,
+}
+
+impl Walker<'_> {
+    fn visit(&mut self, directory: PathBuf, relative: Vec<String>) {
+        match fs::read_dir(&directory) {
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => self.entry(&entry, &relative),
+                        Err(error) => {
+                            self.skip(&directory, format!("An item could not be read: {error}"));
+                        }
+                    }
+                }
+            }
+            Err(error) => self.skip(&directory, format!("The folder could not be read: {error}")),
+        }
+        self.plan.folders.push(relative);
+        self.plan.directories.push(directory);
+    }
+
+    fn entry(&mut self, entry: &DirEntry, parent: &[String]) {
+        if let Err(reason) = self.plan_entry(entry, parent) {
+            self.skip(&entry.path(), reason);
+        }
+    }
+
+    fn plan_entry(&mut self, entry: &DirEntry, parent: &[String]) -> Result<(), String> {
+        let path = entry.path();
+        let unreadable = |error: io::Error| format!("It could not be read: {error}");
+        let file_type = entry.file_type().map_err(unreadable)?;
+        let relative = [
+            parent,
+            &[file_name(&path).map_err(|error| error.to_string())?],
+        ]
+        .concat();
+        if file_type.is_dir() {
+            if is_inside_vault(&path, self.vault_root).map_err(unreadable)? {
+                return Err("This is the Fortress vault, so it was left in place.".to_owned());
+            }
+            self.pending.push((path, relative));
+        } else if file_type.is_file() {
+            let metadata = entry.metadata().map_err(unreadable)?;
+            self.plan
+                .files
+                .push(PlannedFile::new(path, relative, &metadata));
+        } else {
+            return Err("Links are not imported.".to_owned());
+        }
+        Ok(())
+    }
+
+    fn skip(&mut self, path: &Path, reason: String) {
+        self.plan.skipped.push((path.to_path_buf(), reason));
+    }
+}
+
+fn plan_import(source: &Path, vault_root: &Path) -> Result<Plan> {
+    let metadata = fs::symlink_metadata(source)?;
+    if is_inside_vault(source, vault_root)? {
+        bail!("Items inside the Fortress vault folder can't be imported.");
+    }
+    let name = file_name(source)?;
+    if metadata.is_file() {
+        let file = PlannedFile::new(source.to_path_buf(), vec![name], &metadata);
+        return Ok(Plan {
+            files: vec![file],
+            ..Plan::default()
+        });
+    }
+    if !metadata.is_dir() {
+        bail!("Only files and folders can be imported.");
+    }
+    let mut walker = Walker {
+        vault_root,
+        plan: Plan::default(),
+        pending: vec![(source.to_path_buf(), vec![name])],
+    };
+    while let Some((directory, relative)) = walker.pending.pop() {
+        walker.visit(directory, relative);
+    }
+    let mut plan = walker.plan;
+    plan.folders.sort();
+    plan.directories
+        .sort_by_key(|directory| Reverse(directory.components().count()));
+    Ok(plan)
+}
+
+/// Vault folder for each relative source folder path; `None` is the vault root.
+type Parents = HashMap<Vec<String>, Option<NodeId>>;
+
+fn destination<'a>(
+    file: &'a PlannedFile,
+    parents: &'a Parents,
+) -> Result<(&'a str, &'a Option<NodeId>)> {
+    let (name, folders) = file
+        .relative
+        .split_last()
+        .ok_or_else(|| anyhow!("The file has no name."))?;
+    let parent = parents
+        .get(folders)
+        .ok_or_else(|| anyhow!("Its folder could not be created in the vault."))?;
+    Ok((name, parent))
+}
+
+#[derive(Clone, Default)]
+pub struct Importer(Arc<Mutex<Queue>>);
+
+impl Importer {
+    fn queue(&self) -> Result<MutexGuard<'_, Queue>> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow!("import queue lock poisoned"))
+    }
+
+    pub fn progress(&self) -> Result<ImportProgress> {
+        Ok(self.queue()?.progress.clone())
+    }
+
+    pub fn is_running(&self) -> Result<bool> {
+        Ok(self.queue()?.progress.running)
+    }
+
+    pub fn enqueue(
+        &self,
+        vault: &Arc<Vault>,
+        parent: Option<&NodeId>,
+        sources: Vec<PathBuf>,
+    ) -> Result<()> {
+        let mut queue = self.queue()?;
+        let idle = !queue.progress.running;
+        if idle {
+            queue.progress = ImportProgress {
+                running: true,
+                ..ImportProgress::default()
+            };
+        }
+        queue.jobs.extend(sources.into_iter().map(|source| Job {
+            vault: Arc::clone(vault),
+            parent: parent.cloned(),
+            source,
+        }));
+        drop(queue);
+        if idle && let Err(error) = self.spawn_worker() {
+            self.stop(&error);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn spawn_worker(&self) -> Result<()> {
+        let importer = self.clone();
+        thread::Builder::new()
+            .name("fortress-import".to_owned())
+            .spawn(move || {
+                if let Err(error) = importer.run() {
+                    journal::error(&format!("import stopped: {error:#}"));
+                    importer.stop(&error);
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Ends a run that cannot go on, so the page stops waiting and a new import can start.
+    fn stop(&self, error: &anyhow::Error) {
+        match self.queue() {
+            Ok(mut queue) => {
+                let reason = format!("The import stopped: {error:#}");
+                let failures: Vec<ImportFailure> = queue
+                    .jobs
+                    .drain(..)
+                    .map(|job| ImportFailure {
+                        path: job.source.display().to_string(),
+                        reason: reason.clone(),
+                    })
+                    .collect();
+                queue.progress.failures.extend(failures);
+                queue.progress.running = false;
+                queue.progress.current = None;
+            }
+            Err(lock_error) => journal::error(&format!("import state lost: {lock_error:#}")),
+        }
+    }
+
+    fn run(&self) -> Result<()> {
+        while let Some(job) = self.next_job()? {
+            self.process(&job)?;
+        }
+        Ok(())
+    }
+
+    fn next_job(&self) -> Result<Option<Job>> {
+        let mut queue = self.queue()?;
+        let job = queue.jobs.pop_front();
+        if job.is_none() {
+            queue.progress.running = false;
+            queue.progress.current = None;
+        }
+        Ok(job)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut ImportProgress)) -> Result<()> {
+        change(&mut self.queue()?.progress);
+        Ok(())
+    }
+
+    fn fail(&self, path: &Path, reason: &dyn fmt::Display) -> Result<()> {
+        let failure = ImportFailure {
+            path: path.display().to_string(),
+            reason: reason.to_string(),
+        };
+        self.update(|progress| progress.failures.push(failure))
+    }
+
+    fn process(&self, job: &Job) -> Result<()> {
+        let plan = match job
+            .vault
+            .root()
+            .canonicalize()
+            .map_err(anyhow::Error::from)
+            .and_then(|root| plan_import(&job.source, &root))
+        {
+            Ok(plan) => plan,
+            Err(error) => return self.fail(&job.source, &error),
+        };
+        self.update(|progress| {
+            progress.total_files += plan.files.len() as u64;
+            progress.total_bytes += plan.files.iter().map(|file| file.size).sum::<u64>();
+        })?;
+        for (path, reason) in &plan.skipped {
+            self.fail(path, reason)?;
+        }
+        let parents = self.create_folders(job, &plan)?;
+        let mut batch = Vec::new();
+        let mut batch_bytes = 0_u64;
+        for file in &plan.files {
+            if let Some(staged) = self.stage(job, file, &parents)? {
+                batch_bytes += file.size;
+                batch.push(staged);
+            }
+            if batch.len() >= BATCH_FILES || batch_bytes >= BATCH_BYTES {
+                self.commit(job, std::mem::take(&mut batch))?;
+                batch_bytes = 0;
+            }
+        }
+        self.commit(job, batch)?;
+        self.remove_emptied(&plan.directories)
+    }
+
+    /// Creates the whole folder tree in one index write and maps each relative path to its id.
+    fn create_folders(&self, job: &Job, plan: &Plan) -> Result<Parents> {
+        let mut parents = HashMap::from([(Vec::new(), job.parent.clone())]);
+        let created = match job
+            .vault
+            .ensure_folder_paths(job.parent.as_ref(), &plan.folders)
+        {
+            Ok(created) => created,
+            Err(error) => {
+                self.fail(&job.source, &error)?;
+                return Ok(parents);
+            }
+        };
+        for (folder, result) in plan.folders.iter().zip(created) {
+            match result {
+                Ok(id) => {
+                    parents.insert(folder.clone(), id);
+                }
+                Err(error) => self.fail(&job.source, &error)?,
+            }
+        }
+        Ok(parents)
+    }
+
+    /// Encrypts one file; it counts as done whether or not it worked.
+    fn stage<'a>(
+        &self,
+        job: &Job,
+        file: &'a PlannedFile,
+        parents: &Parents,
+    ) -> Result<Option<(&'a PlannedFile, NewFile)>> {
+        let mut counted = 0_u64;
+        let staged = destination(file, parents).and_then(|(name, parent)| {
+            self.update(|progress| progress.current = Some(name.to_owned()))?;
+            let staged = job.vault.stage_file(&file.source, &mut |bytes| {
+                counted += bytes;
+                if let Err(error) = self.update(|progress| progress.done_bytes += bytes) {
+                    journal::error(&format!("import progress not updated: {error:#}"));
+                }
+            })?;
+            Ok(NewFile {
+                parent: parent.clone(),
+                name: name.to_owned(),
+                staged,
+            })
+        });
+        self.update(|progress| {
+            progress.done_files += 1;
+            progress.done_bytes += file.size.saturating_sub(counted);
+        })?;
+        match staged {
+            Ok(new_file) => Ok(Some((file, new_file))),
+            Err(error) => {
+                self.fail(&file.source, &error)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Lists a batch in the index, then deletes the originals that made it in unchanged.
+    fn commit(&self, job: &Job, batch: Vec<(&PlannedFile, NewFile)>) -> Result<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let encrypted: Vec<(&PlannedFile, u64)> = batch
+            .iter()
+            .map(|(file, new_file)| (*file, new_file.staged.size()))
+            .collect();
+        let new_files: Vec<NewFile> = batch.into_iter().map(|(_, new_file)| new_file).collect();
+        let results = match job.vault.commit_files(new_files) {
+            Ok(results) => results,
+            Err(error) => {
+                let reason = error.to_string();
+                return encrypted
+                    .iter()
+                    .try_for_each(|(file, _)| self.fail(&file.source, &reason));
+            }
+        };
+        for ((file, size), result) in encrypted.into_iter().zip(results) {
+            let outcome = result
+                .map_err(|error| error.to_string())
+                .and_then(|_| remove_original(file, size));
+            if let Err(reason) = outcome {
+                self.fail(&file.source, &reason)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_emptied(&self, directories: &[PathBuf]) -> Result<()> {
+        for directory in directories {
+            match fs::remove_dir(directory) {
+                Err(error) if error.kind() != io::ErrorKind::DirectoryNotEmpty => {
+                    self.fail(
+                        directory,
+                        &format!("The emptied folder could not be removed: {error}"),
+                    )?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn remove_original(file: &PlannedFile, encrypted_size: u64) -> Result<(), String> {
+    let not_deleted =
+        |error: io::Error| format!("Encrypted, but the original could not be deleted: {error}");
+    if !file.is_unchanged(encrypted_size).map_err(not_deleted)? {
+        return Err(CHANGED_DURING_IMPORT.to_owned());
+    }
+    fs::remove_file(&file.source).map_err(not_deleted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::NodeKind;
+    use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
+
+    type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn names(vault: &Vault) -> Fallible<Vec<String>> {
+        let mut names: Vec<String> = vault.nodes()?.into_iter().map(|node| node.name).collect();
+        names.sort();
+        Ok(names)
+    }
+
+    fn photo_folder(parent: &Path) -> Fallible<PathBuf> {
+        let root = parent.join("Japan");
+        fs::create_dir_all(root.join("Kyoto"))?;
+        fs::create_dir_all(root.join("Empty"))?;
+        fs::write(root.join("notes.md"), b"# Japan")?;
+        fs::write(root.join("Kyoto").join("temple.jpg"), b"jpeg bytes")?;
+        Ok(root)
+    }
+
+    fn unlocked_vault(root: PathBuf) -> Fallible<Arc<Vault>> {
+        let vault = Vault::new(root, FAST_KDF);
+        vault.create(PASSWORD)?;
+        Ok(Arc::new(vault))
+    }
+
+    fn import(vault: &Arc<Vault>, source: PathBuf) -> Fallible<ImportProgress> {
+        let importer = Importer::default();
+        importer.process(&Job {
+            vault: Arc::clone(vault),
+            parent: None,
+            source,
+        })?;
+        Ok(importer.progress()?)
+    }
+
+    fn reasons(progress: &ImportProgress) -> Vec<&str> {
+        progress
+            .failures
+            .iter()
+            .map(|failure| failure.reason.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn plan_import_of_a_folder_lists_files_and_folders_with_relative_paths() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let root = photo_folder(&scratch.0)?;
+        let plan = plan_import(&root, &scratch.0.join("vault"))?;
+        let mut files: Vec<String> = plan
+            .files
+            .iter()
+            .map(|file| file.relative.join("/"))
+            .collect();
+        files.sort();
+        assert_eq!(files, ["Japan/Kyoto/temple.jpg", "Japan/notes.md"]);
+        assert_eq!(
+            plan.folders,
+            [
+                vec!["Japan"],
+                vec!["Japan", "Empty"],
+                vec!["Japan", "Kyoto"]
+            ]
+        );
+        assert_eq!(plan.directories.last(), Some(&root));
+        Ok(())
+    }
+
+    #[test]
+    fn process_folder_imports_structure_and_deletes_originals() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let root = photo_folder(&scratch.0)?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let progress = import(&vault, root.clone())?;
+        assert_eq!(
+            names(&vault)?,
+            ["Empty", "Japan", "Kyoto", "notes.md", "temple.jpg"]
+        );
+        assert!(!root.exists());
+        assert_eq!(
+            (
+                progress.done_files,
+                progress.total_files,
+                progress.failures.len()
+            ),
+            (2, 2, 0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn process_single_file_keeps_its_size() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("clip.mp4");
+        fs::write(&source, vec![7_u8; 3000])?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        import(&vault, source)?;
+        let kinds: Vec<NodeKind> = vault.nodes()?.into_iter().map(|node| node.kind).collect();
+        assert_eq!(
+            kinds,
+            [NodeKind::File {
+                size: 3000,
+                mime: "video/mp4".to_owned()
+            }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn process_with_a_locked_vault_keeps_originals_and_reports_failures() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let root = photo_folder(&scratch.0)?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        vault.lock()?;
+        let progress = import(&vault, root.clone())?;
+        assert!(root.join("Kyoto").join("temple.jpg").exists());
+        assert_eq!((progress.done_files, progress.failures.len()), (2, 3));
+        Ok(())
+    }
+
+    #[test]
+    fn process_missing_source_reports_one_failure() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let progress = import(&vault, scratch.0.join("missing"))?;
+        assert_eq!(progress.failures.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn process_folder_holding_the_vault_skips_the_vault_and_keeps_it_working() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let documents = scratch.0.join("Documents");
+        fs::create_dir_all(&documents)?;
+        fs::write(documents.join("letter.txt"), b"hello")?;
+        let vault = unlocked_vault(documents.join("Fortress Vault"))?;
+        let progress = import(&vault, documents.clone())?;
+        assert_eq!(
+            reasons(&progress),
+            ["This is the Fortress vault, so it was left in place."]
+        );
+        assert!(Vault::exists_at(vault.root()));
+        assert!(!documents.join("letter.txt").exists());
+        let reopened = Vault::new(vault.root().to_path_buf(), FAST_KDF);
+        reopened.unlock(PASSWORD)?;
+        assert_eq!(names(&reopened)?, ["Documents", "letter.txt"]);
+        Ok(())
+    }
+
+    #[test]
+    fn process_a_file_inside_the_vault_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let progress = import(&vault, vault.root().join("vault.json"))?;
+        assert_eq!(
+            reasons(&progress),
+            ["Items inside the Fortress vault folder can't be imported."]
+        );
+        assert!(Vault::exists_at(vault.root()));
+        Ok(())
+    }
+
+    #[test]
+    fn remove_original_keeps_a_file_that_grew_after_encryption() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("download.crdownload");
+        fs::write(&source, b"partial")?;
+        let planned = PlannedFile::new(
+            source.clone(),
+            vec!["download.crdownload".to_owned()],
+            &fs::metadata(&source)?,
+        );
+        fs::write(&source, b"partial and then some more")?;
+        assert_eq!(
+            remove_original(&planned, 7),
+            Err(CHANGED_DURING_IMPORT.to_owned())
+        );
+        assert!(source.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn remove_original_deletes_an_unchanged_file() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("photo.jpg");
+        fs::write(&source, b"jpeg")?;
+        let planned = PlannedFile::new(
+            source.clone(),
+            vec!["photo.jpg".to_owned()],
+            &fs::metadata(&source)?,
+        );
+        assert_eq!(remove_original(&planned, 4), Ok(()));
+        assert!(!source.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn stop_clears_queued_jobs_and_allows_a_new_run() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let importer = Importer::default();
+        importer.queue()?.progress.running = true;
+        importer.queue()?.jobs.push_back(Job {
+            vault,
+            parent: None,
+            source: scratch.0.join("queued"),
+        });
+        importer.stop(&anyhow!("disk unplugged"));
+        let progress = importer.progress()?;
+        assert!(!progress.running);
+        assert_eq!(reasons(&progress), ["The import stopped: disk unplugged"]);
+        Ok(())
+    }
+}

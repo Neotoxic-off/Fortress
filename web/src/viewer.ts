@@ -1,0 +1,266 @@
+import { downloadUrl, fileUrl } from "./api.js";
+import type { ViewerControl } from "./contracts.js";
+import { button, cloneTemplate, element, icon, required } from "./dom.js";
+import {
+  extensionLabel,
+  fileKind,
+  formatBytes,
+  paletteIndex,
+  stripWindow,
+  type FileKind,
+  type FileNode,
+  type NodeId,
+} from "./model.js";
+import { thumbnailUrl } from "./thumbs.js";
+import { reportError } from "./toast.js";
+
+type MediaKind = Extract<FileKind, "image" | "video" | "audio">;
+
+interface StageHooks {
+  /** The media of the stage failed to load. */
+  readonly fail: (event: Event) => void;
+  /** The media of the stage played to its end. */
+  readonly ended: (event: Event) => void;
+}
+
+type StageBuilder = (file: FileNode, hooks: StageHooks) => HTMLElement;
+
+const STRIP_RADIUS = 12;
+const AUDIO_HUES = 6;
+const ARROW_STEPS: ReadonlyMap<string, number> = new Map([
+  ["ArrowLeft", -1],
+  ["ArrowRight", 1],
+]);
+
+/** `index` brought back into 0..length-1, so stepping wraps around. */
+export function wrapIndex(index: number, length: number): number {
+  return ((index % length) + length) % length;
+}
+
+/** "3 of 12", or the file size when the file is shown alone. */
+export function counterText(index: number, count: number, size: number): string {
+  if (count < 2) return formatBytes(size);
+  return `${(index + 1).toLocaleString("en-US")} of ${count.toLocaleString("en-US")}`;
+}
+
+/** "MP3 · 4.2 MB", or only the size when the name has no extension. */
+export function audioMeta(file: FileNode): string {
+  return [extensionLabel(file.name), formatBytes(file.size)]
+    .filter((part: string) => part !== "")
+    .join(" · ");
+}
+
+function isMediaKind(kind: FileKind): kind is MediaKind {
+  return kind === "image" || kind === "video" || kind === "audio";
+}
+
+function playFrom(media: HTMLMediaElement, file: FileNode, hooks: StageHooks): void {
+  media.src = fileUrl(file.id);
+  media.controls = true;
+  media.autoplay = true;
+  media.addEventListener("error", hooks.fail);
+}
+
+function photoStage(file: FileNode, hooks: StageHooks): HTMLElement {
+  const photo = element("img", "viewer-photo");
+  photo.alt = file.name;
+  photo.addEventListener("error", hooks.fail);
+  photo.src = fileUrl(file.id);
+  return photo;
+}
+
+function videoStage(file: FileNode, hooks: StageHooks): HTMLElement {
+  const video = element("video", "viewer-video");
+  video.playsInline = true;
+  playFrom(video, file, hooks);
+  return video;
+}
+
+function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
+  const art = element("div", `audio-art hue-${String(paletteIndex(file.id, AUDIO_HUES))}`);
+  art.append(cloneTemplate("tpl-wave-art"));
+  const player = element("audio", "audio-player");
+  playFrom(player, file, hooks);
+  player.addEventListener("ended", hooks.ended);
+  const card = element("div", "audio-card");
+  card.append(
+    art,
+    element("h3", "audio-title", file.name),
+    element("p", "audio-meta", audioMeta(file)),
+    player,
+  );
+  return card;
+}
+
+const STAGE_BUILDERS: Readonly<Record<MediaKind, StageBuilder>> = {
+  image: photoStage,
+  video: videoStage,
+  audio: audioStage,
+};
+
+function unavailable(): HTMLElement {
+  const fallback = element("div", "viewer-fallback");
+  fallback.append(
+    icon("file"),
+    element("h3", "", "Preview not available"),
+    element("p", "", "Fortress can’t show this format. Download it to open it in another app."),
+  );
+  return fallback;
+}
+
+function stripLabel(file: FileNode): HTMLElement {
+  return element("span", "strip-label", file.name);
+}
+
+function stripThumbnail(file: FileNode): HTMLElement {
+  const thumbnail = element("img");
+  thumbnail.alt = "";
+  thumbnail.loading = "lazy";
+  void thumbnailUrl(file)
+    .then((url: string | null) => {
+      if (url === null) thumbnail.replaceWith(stripLabel(file));
+      else thumbnail.src = url;
+    })
+    .catch(reportError);
+  return thumbnail;
+}
+
+export class Viewer implements ViewerControl {
+  private readonly root: HTMLElement = required("viewer", HTMLElement);
+  private readonly closeButton: HTMLButtonElement = required("viewer-close", HTMLButtonElement);
+  private readonly title: HTMLElement = required("viewer-title", HTMLElement);
+  private readonly counter: HTMLElement = required("viewer-counter", HTMLElement);
+  private readonly download: HTMLAnchorElement = required("viewer-download", HTMLAnchorElement);
+  private readonly stage: HTMLElement = required("viewer-stage", HTMLElement);
+  private readonly strip: HTMLElement = required("viewer-strip", HTMLElement);
+  private readonly previous: HTMLButtonElement = required("viewer-prev", HTMLButtonElement);
+  private readonly next: HTMLButtonElement = required("viewer-next", HTMLButtonElement);
+  private files: readonly FileNode[] = [];
+  private index: number = 0;
+  private returnFocus: HTMLElement | null = null;
+  private readonly hooks: StageHooks = {
+    fail: (event: Event): void => {
+      if (this.isOnStage(event)) this.stage.replaceChildren(unavailable());
+    },
+    ended: (event: Event): void => {
+      if (this.isOnStage(event) && this.index < this.files.length - 1) this.show(this.index + 1);
+    },
+  };
+
+  public constructor() {
+    this.closeButton.addEventListener("click", () => {
+      this.close();
+    });
+    this.previous.addEventListener("click", () => {
+      this.step(-1);
+    });
+    this.next.addEventListener("click", () => {
+      this.step(1);
+    });
+  }
+
+  public get isOpen(): boolean {
+    return !this.root.hidden;
+  }
+
+  public open(files: readonly FileNode[], id: NodeId): void {
+    const index = files.findIndex((file: FileNode) => file.id === id);
+    if (index < 0) throw new Error(`The viewer was asked to open ${id}, which is not in its list.`);
+    if (!this.isOpen) {
+      this.returnFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    this.files = files;
+    this.root.hidden = false;
+    this.show(index);
+    this.closeButton.focus();
+  }
+
+  public close(): void {
+    if (!this.isOpen) return;
+    this.root.hidden = true;
+    this.stage.replaceChildren();
+    this.strip.replaceChildren();
+    this.files = [];
+    this.returnFocus?.focus();
+    this.returnFocus = null;
+  }
+
+  public handleKey(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.close();
+      return;
+    }
+    const delta = ARROW_STEPS.get(event.key);
+    if (delta === undefined || event.target instanceof HTMLMediaElement) return;
+    event.preventDefault();
+    this.step(delta);
+  }
+
+  private step(delta: number): void {
+    if (this.files.length < 2) return;
+    this.show(wrapIndex(this.index + delta, this.files.length));
+  }
+
+  private show(index: number): void {
+    const file = this.files[index];
+    if (file === undefined) return;
+    this.index = index;
+    this.renderBar(file);
+    this.renderStage(file);
+    this.renderStrip();
+  }
+
+  private renderBar(file: FileNode): void {
+    const single = this.files.length < 2;
+    this.title.textContent = file.name;
+    this.counter.textContent = counterText(this.index, this.files.length, file.size);
+    this.download.href = downloadUrl(file.id);
+    this.download.download = file.name;
+    this.previous.hidden = single;
+    this.next.hidden = single;
+  }
+
+  private renderStage(file: FileNode): void {
+    const kind = fileKind(file.mime);
+    this.root.dataset["kind"] = kind;
+    this.stage.replaceChildren(
+      isMediaKind(kind) ? STAGE_BUILDERS[kind](file, this.hooks) : unavailable(),
+    );
+  }
+
+  /** True when the event comes from what the stage shows now, not from a file left behind. */
+  private isOnStage(event: Event): boolean {
+    return event.currentTarget instanceof Node && this.stage.contains(event.currentTarget);
+  }
+
+  private renderStrip(): void {
+    const many = this.files.length > 1;
+    this.strip.hidden = !many;
+    if (!many) {
+      this.strip.replaceChildren();
+      return;
+    }
+    const keepFocus = this.strip.contains(document.activeElement);
+    const [start, end] = stripWindow(this.files.length, this.index, STRIP_RADIUS);
+    const items = this.files
+      .slice(start, end)
+      .map((file: FileNode, offset: number) => this.stripItem(file, start + offset));
+    this.strip.replaceChildren(...items);
+    const current = items[this.index - start];
+    current?.scrollIntoView({ block: "nearest", inline: "center" });
+    if (keepFocus) current?.focus();
+  }
+
+  private stripItem(file: FileNode, index: number): HTMLButtonElement {
+    const item = button("strip-item", "", () => {
+      this.show(index);
+    });
+    item.setAttribute("aria-label", file.name);
+    if (index === this.index) item.setAttribute("aria-current", "true");
+    const kind = fileKind(file.mime);
+    item.append(kind === "image" || kind === "video" ? stripThumbnail(file) : stripLabel(file));
+    return item;
+  }
+}

@@ -1,0 +1,244 @@
+import { describe, expect, it } from "vitest";
+
+import type { FileNode, FolderNode } from "./model.js";
+import {
+  parseErrorMessage,
+  parseImportProgress,
+  parseNode,
+  parseNodes,
+  parseStatus,
+  parseStringList,
+  SchemaError,
+} from "./schema.js";
+import type { ImportProgress, Status } from "./schema.js";
+
+const FOLDER: FolderNode = { id: "f1", parent: null, name: "Docs", modified: 10, kind: "folder" };
+const FILE: FileNode = {
+  id: "n1",
+  parent: "f1",
+  name: "note.txt",
+  modified: 20,
+  kind: "file",
+  size: 1500,
+  mime: "text/plain",
+};
+const STATUS: Status = {
+  vaultPath: "C:\\Vault",
+  defaultLocation: "C:\\Users\\neo",
+  initialized: true,
+  unlocked: false,
+  minPasswordLength: 10,
+};
+const PROGRESS: ImportProgress = {
+  running: true,
+  totalFiles: 3,
+  doneFiles: 1,
+  totalBytes: 3000,
+  doneBytes: 1000,
+  current: "C:\\photo.png",
+  failures: [{ path: "C:\\locked.txt", reason: "Access denied" }],
+};
+
+describe("parseNode", () => {
+  it.each<[string, FolderNode | FileNode]>([
+    ["a folder", FOLDER],
+    ["a file", FILE],
+  ])("parses %s", (_: string, node: FolderNode | FileNode): void => {
+    const parsed = parseNode(node);
+
+    expect(parsed).toEqual(node);
+  });
+
+  it("drops fields that do not belong to the kind", () => {
+    const parsed = parseNode({ ...FOLDER, size: 5, mime: "text/plain" });
+
+    expect(parsed).toEqual(FOLDER);
+  });
+
+  it.each<[string, Readonly<Record<string, unknown>>, string]>([
+    ["a missing id", { ...FOLDER, id: undefined }, "id"],
+    ["a numeric id", { ...FOLDER, id: 1 }, "id"],
+    ["a missing parent", { ...FOLDER, parent: undefined }, "parent"],
+    ["a numeric parent", { ...FOLDER, parent: 1 }, "parent"],
+    ["a missing name", { ...FOLDER, name: undefined }, "name"],
+    ["a null name", { ...FOLDER, name: null }, "name"],
+    ["a text modified time", { ...FOLDER, modified: "10" }, "modified"],
+    ["a NaN modified time", { ...FOLDER, modified: Number.NaN }, "modified"],
+    ["an infinite modified time", { ...FOLDER, modified: Number.POSITIVE_INFINITY }, "modified"],
+    ["a missing kind", { ...FOLDER, kind: undefined }, "kind"],
+    ["a file without size", { ...FILE, size: undefined }, "size"],
+    ["a file with a text size", { ...FILE, size: "1500" }, "size"],
+    ["a file without mime", { ...FILE, mime: undefined }, "mime"],
+  ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
+    const act: () => unknown = (): unknown => parseNode(value);
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError(`A vault item has no valid "${key}".`));
+  });
+
+  it("rejects an unknown kind", () => {
+    const act: () => unknown = (): unknown => parseNode({ ...FOLDER, kind: "link" });
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError('A vault item has an unknown kind "link".'));
+  });
+
+  it.each<[string, unknown]>([
+    ["null", null],
+    ["text", "folder"],
+    ["a number", 3],
+    ["an array", [FOLDER]],
+  ])("rejects %s as not an object", (_: string, value: unknown): void => {
+    const act: () => unknown = (): unknown => parseNode(value);
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("A vault item is not an object."));
+  });
+});
+
+describe("parseNodes", () => {
+  it("parses a list of nodes", () => {
+    const parsed = parseNodes([FOLDER, FILE]);
+
+    expect(parsed).toEqual([FOLDER, FILE]);
+  });
+
+  it("parses an empty list", () => {
+    const parsed = parseNodes([]);
+
+    expect(parsed).toEqual([]);
+  });
+
+  it("rejects a value that is not a list", () => {
+    const act: () => unknown = (): unknown => parseNodes({ 0: FOLDER });
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("The vault contents is not a list."));
+  });
+
+  it("rejects a list holding a bad node", () => {
+    const act: () => unknown = (): unknown => parseNodes([FOLDER, null]);
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("A vault item is not an object."));
+  });
+});
+
+describe("parseStringList", () => {
+  it("parses a list of text", () => {
+    const parsed = parseStringList(["C:\\a.txt", "/b.txt"]);
+
+    expect(parsed).toEqual(["C:\\a.txt", "/b.txt"]);
+  });
+
+  it("rejects a value that is not a list", () => {
+    const act: () => unknown = (): unknown => parseStringList("C:\\a.txt");
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("The path list is not a list."));
+  });
+
+  it("rejects an item that is not text", () => {
+    const act: () => unknown = (): unknown => parseStringList(["C:\\a.txt", 1]);
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("The path list holds something that is not text."));
+  });
+});
+
+describe("parseStatus", () => {
+  it.each<[string, Status]>([
+    ["a status with a vault path", STATUS],
+    ["a status without vault path", { ...STATUS, vaultPath: null }],
+  ])("parses %s", (_: string, status: Status): void => {
+    const parsed = parseStatus(status);
+
+    expect(parsed).toEqual(status);
+  });
+
+  it.each<[string, Readonly<Record<string, unknown>>, string]>([
+    ["a missing vault path", { ...STATUS, vaultPath: undefined }, "vaultPath"],
+    ["a numeric default location", { ...STATUS, defaultLocation: 1 }, "defaultLocation"],
+    ["a text initialized flag", { ...STATUS, initialized: "true" }, "initialized"],
+    ["a missing unlocked flag", { ...STATUS, unlocked: undefined }, "unlocked"],
+    ["a missing minimum length", { ...STATUS, minPasswordLength: undefined }, "minPasswordLength"],
+  ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
+    const act: () => unknown = (): unknown => parseStatus(value);
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError(`The vault status has no valid "${key}".`));
+  });
+
+  it("rejects a value that is not an object", () => {
+    const act: () => unknown = (): unknown => parseStatus(null);
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("The vault status is not an object."));
+  });
+});
+
+describe("parseImportProgress", () => {
+  it("parses the progress and its failures", () => {
+    const parsed = parseImportProgress(PROGRESS);
+
+    expect(parsed).toEqual(PROGRESS);
+  });
+
+  it("parses a progress without current file or failures", () => {
+    const progress: ImportProgress = { ...PROGRESS, current: null, failures: [] };
+
+    const parsed = parseImportProgress(progress);
+
+    expect(parsed).toEqual(progress);
+  });
+
+  it.each<[string, unknown, string]>([
+    ["a failure without reason", { path: "C:\\x" }, 'An import failure has no valid "reason".'],
+    ["a failure without path", { reason: "Denied" }, 'An import failure has no valid "path".'],
+    ["a failure that is not an object", "C:\\x", "An import failure is not an object."],
+  ])("rejects %s", (_: string, failure: unknown, message: string): void => {
+    const act: () => unknown = (): unknown =>
+      parseImportProgress({ ...PROGRESS, failures: [failure] });
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError(message));
+  });
+
+  it("rejects a missing failures list", () => {
+    const act: () => unknown = (): unknown =>
+      parseImportProgress({ ...PROGRESS, failures: undefined });
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("The import failures is not a list."));
+  });
+
+  it("rejects a missing field", () => {
+    const act: () => unknown = (): unknown =>
+      parseImportProgress({ ...PROGRESS, doneBytes: undefined });
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError('The import progress has no valid "doneBytes".'));
+  });
+
+  it("rejects a value that is not an object", () => {
+    const act: () => unknown = (): unknown => parseImportProgress([]);
+
+    expect(act).toThrow(SchemaError);
+    expect(act).toThrow(new SchemaError("The import progress is not an object."));
+  });
+});
+
+describe("parseErrorMessage", () => {
+  it.each<[string, unknown, string | null]>([
+    ["reads the error text", { error: "Wrong password." }, "Wrong password."],
+    ["is null without error field", {}, null],
+    ["is null for a non-text error", { error: 3 }, null],
+    ["is null for null", null, null],
+    ["is null for text", "Wrong password.", null],
+    ["is null for an array", ["Wrong password."], null],
+  ])("%s", (_: string, body: unknown, expected: string | null): void => {
+    const message = parseErrorMessage(body);
+
+    expect(message).toBe(expected);
+  });
+});

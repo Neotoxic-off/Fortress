@@ -1,0 +1,127 @@
+import type { FileNode, FolderNode, VaultNode } from "./model.js";
+
+export interface Status {
+  readonly vaultPath: string | null;
+  readonly defaultLocation: string;
+  readonly initialized: boolean;
+  readonly unlocked: boolean;
+  readonly minPasswordLength: number;
+}
+
+export interface ImportFailure {
+  readonly path: string;
+  readonly reason: string;
+}
+
+export interface ImportProgress {
+  readonly running: boolean;
+  readonly totalFiles: number;
+  readonly doneFiles: number;
+  readonly totalBytes: number;
+  readonly doneBytes: number;
+  readonly current: string | null;
+  readonly failures: readonly ImportFailure[];
+}
+
+export class SchemaError extends Error {
+  public override readonly name: string = "SchemaError";
+}
+
+type JsonObject = Readonly<Record<string, unknown>>;
+type Guard<T> = (value: unknown) => value is T;
+type FieldReader = <T>(key: string, guard: Guard<T>) => T;
+
+const isString: Guard<string> = (value: unknown): value is string => typeof value === "string";
+const isBoolean: Guard<boolean> = (value: unknown): value is boolean => typeof value === "boolean";
+const isNumber: Guard<number> = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const isNullableString: Guard<string | null> = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function fields(value: unknown, what: string): FieldReader {
+  if (!isObject(value)) throw new SchemaError(`${what} is not an object.`);
+  return <T>(key: string, guard: Guard<T>): T => {
+    const field = value[key];
+    if (!guard(field)) throw new SchemaError(`${what} has no valid "${key}".`);
+    return field;
+  };
+}
+
+function parseList<T>(value: unknown, what: string, parse: (item: unknown) => T): T[] {
+  if (!Array.isArray(value)) throw new SchemaError(`${what} is not a list.`);
+  const items: readonly unknown[] = value;
+  return items.map(parse);
+}
+
+export function parseNode(value: unknown): VaultNode {
+  const read = fields(value, "A vault item");
+  const base = {
+    id: read("id", isString),
+    parent: read("parent", isNullableString),
+    name: read("name", isString),
+    modified: read("modified", isNumber),
+  };
+  const kind = read("kind", isString);
+  if (kind === "folder") return { ...base, kind } satisfies FolderNode;
+  if (kind === "file") {
+    return {
+      ...base,
+      kind,
+      size: read("size", isNumber),
+      mime: read("mime", isString),
+    } satisfies FileNode;
+  }
+  throw new SchemaError(`A vault item has an unknown kind "${kind}".`);
+}
+
+export function parseNodes(value: unknown): VaultNode[] {
+  return parseList(value, "The vault contents", parseNode);
+}
+
+export function parseStringList(value: unknown): string[] {
+  return parseList(value, "The path list", (item: unknown) => {
+    if (!isString(item)) throw new SchemaError("The path list holds something that is not text.");
+    return item;
+  });
+}
+
+export function parseStatus(value: unknown): Status {
+  const read = fields(value, "The vault status");
+  return {
+    vaultPath: read("vaultPath", isNullableString),
+    defaultLocation: read("defaultLocation", isString),
+    initialized: read("initialized", isBoolean),
+    unlocked: read("unlocked", isBoolean),
+    minPasswordLength: read("minPasswordLength", isNumber),
+  };
+}
+
+function parseFailure(value: unknown): ImportFailure {
+  const read = fields(value, "An import failure");
+  return { path: read("path", isString), reason: read("reason", isString) };
+}
+
+export function parseImportProgress(value: unknown): ImportProgress {
+  const read = fields(value, "The import progress");
+  const failures = isObject(value) ? value["failures"] : undefined;
+  return {
+    running: read("running", isBoolean),
+    totalFiles: read("totalFiles", isNumber),
+    doneFiles: read("doneFiles", isNumber),
+    totalBytes: read("totalBytes", isNumber),
+    doneBytes: read("doneBytes", isNumber),
+    current: read("current", isNullableString),
+    failures: parseList(failures, "The import failures", parseFailure),
+  };
+}
+
+/** The `error` text of an API error body, if it has one. */
+export function parseErrorMessage(value: unknown): string | null {
+  if (!isObject(value)) return null;
+  const message = value["error"];
+  return isString(message) ? message : null;
+}

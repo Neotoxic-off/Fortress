@@ -1,0 +1,92 @@
+//! Paths the user handed to the app by dropping them on the window or picking
+//! them in a native dialog. Importing deletes the originals, so only these
+//! paths are accepted, never a path the page made up. A folder picked as the
+//! vault location is a separate kind of grant and can never be imported.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use anyhow::{Result, anyhow};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GrantKind {
+    /// Dropped or picked to be moved into the vault.
+    Import,
+    /// Picked as the place to create or open a vault.
+    Location,
+}
+
+#[derive(Clone, Default)]
+pub struct Grants(Arc<Mutex<HashSet<(GrantKind, PathBuf)>>>);
+
+impl Grants {
+    fn granted(&self) -> Result<MutexGuard<'_, HashSet<(GrantKind, PathBuf)>>> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow!("granted paths lock poisoned"))
+    }
+
+    pub fn allow(&self, kind: GrantKind, paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
+        self.granted()?
+            .extend(paths.into_iter().map(|path| (kind, path)));
+        Ok(())
+    }
+
+    pub fn contains(&self, kind: GrantKind, path: &Path) -> Result<bool> {
+        Ok(self.granted()?.contains(&(kind, path.to_path_buf())))
+    }
+
+    /// Consumes every path, or none of them when one was never granted.
+    pub fn take_all(&self, kind: GrantKind, paths: &[PathBuf]) -> Result<bool> {
+        let mut granted = self.granted()?;
+        let keys: Vec<(GrantKind, PathBuf)> =
+            paths.iter().map(|path| (kind, path.clone())).collect();
+        if !keys.iter().all(|key| granted.contains(key)) {
+            return Ok(false);
+        }
+        for key in &keys {
+            granted.remove(key);
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn take_all_with_granted_paths_consumes_them() -> TestResult {
+        let grants = Grants::default();
+        let path = PathBuf::from("C:/photos");
+        grants.allow(GrantKind::Import, [path.clone()])?;
+        assert!(grants.take_all(GrantKind::Import, std::slice::from_ref(&path))?);
+        assert!(!grants.contains(GrantKind::Import, &path)?);
+        Ok(())
+    }
+
+    #[test]
+    fn take_all_with_one_unknown_path_consumes_nothing() -> TestResult {
+        let grants = Grants::default();
+        let granted = PathBuf::from("C:/photos");
+        grants.allow(GrantKind::Import, [granted.clone()])?;
+        assert!(!grants.take_all(
+            GrantKind::Import,
+            &[granted.clone(), PathBuf::from("C:/Windows")]
+        )?);
+        assert!(grants.contains(GrantKind::Import, &granted)?);
+        Ok(())
+    }
+
+    #[test]
+    fn take_all_of_a_location_grant_for_import_is_refused() -> TestResult {
+        let grants = Grants::default();
+        let location = PathBuf::from("C:/Users/me/Documents");
+        grants.allow(GrantKind::Location, [location.clone()])?;
+        assert!(!grants.take_all(GrantKind::Import, &[location])?);
+        Ok(())
+    }
+}

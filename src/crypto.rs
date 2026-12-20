@@ -1,0 +1,483 @@
+//! Key derivation, key wrapping and the chunked blob format.
+//!
+//! A blob is `MAGIC | nonce prefix (16 bytes) | chunk*`. Each chunk holds up to
+//! `CHUNK_SIZE` plaintext bytes sealed with XChaCha20-Poly1305. Its nonce is the
+//! file's random prefix followed by the chunk index, and its associated data
+//! binds the index and a "last chunk" flag, so chunks cannot be reordered,
+//! swapped between files or truncated without failing authentication.
+
+use std::io::{Read, Seek, SeekFrom, Write};
+
+use anyhow::{Result, anyhow, bail};
+use argon2::{Algorithm, Argon2, Params, Version};
+use chacha20poly1305::aead::{Aead, Generate, KeyInit, Payload};
+use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+pub const CHUNK_SIZE: usize = 1 << 20;
+const CHUNK_SIZE_U64: u64 = CHUNK_SIZE as u64;
+const TAG_SIZE: u64 = 16;
+const NONCE_PREFIX_SIZE: usize = 16;
+const BLOB_MAGIC: &[u8; 4] = b"FTB1";
+const BLOB_HEADER_SIZE: u64 = (BLOB_MAGIC.len() + NONCE_PREFIX_SIZE) as u64;
+const KEY_WRAP_AAD: &[u8] = b"fortress/master-key/v1";
+
+// Upper bounds for parameters read back from a vault header, so a tampered
+// header cannot make the app allocate unbounded memory.
+const MAX_KDF_MEMORY_KIB: u32 = 1024 * 1024;
+const MAX_KDF_ITERATIONS: u32 = 32;
+const MAX_KDF_PARALLELISM: u32 = 16;
+
+pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
+    <[u8; N]>::try_generate().map_err(|error| anyhow!("system random generator failed: {error}"))
+}
+
+pub fn to_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    bytes
+        .iter()
+        .flat_map(|byte| {
+            [
+                DIGITS[usize::from(byte >> 4)],
+                DIGITS[usize::from(byte & 0x0f)],
+            ]
+        })
+        .map(char::from)
+        .collect()
+}
+
+/// The random key that encrypts every blob; only stored wrapped by the password key.
+#[derive(Clone)]
+pub struct MasterKey(Zeroizing<[u8; 32]>);
+
+impl MasterKey {
+    pub fn generate() -> Result<Self> {
+        Ok(Self(Zeroizing::new(random_bytes()?)))
+    }
+
+    fn cipher(&self) -> XChaCha20Poly1305 {
+        XChaCha20Poly1305::new(&Key::from(*self.0))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KdfParams {
+    pub memory_kib: u32,
+    pub iterations: u32,
+    pub parallelism: u32,
+}
+
+impl KdfParams {
+    /// Above the OWASP Argon2id minimum (19 MiB, 2 passes) for an offline-attackable secret.
+    pub const RECOMMENDED: Self = Self {
+        memory_kib: 64 * 1024,
+        iterations: 3,
+        parallelism: 1,
+    };
+}
+
+pub fn derive_key(password: &str, salt: &[u8], params: KdfParams) -> Result<Zeroizing<[u8; 32]>> {
+    let too_costly = params.memory_kib > MAX_KDF_MEMORY_KIB
+        || params.iterations > MAX_KDF_ITERATIONS
+        || params.parallelism > MAX_KDF_PARALLELISM;
+    if too_costly {
+        bail!("key derivation parameters {params:?} exceed the allowed maximum");
+    }
+    let argon_params = Params::new(
+        params.memory_kib,
+        params.iterations,
+        params.parallelism,
+        Some(32),
+    )
+    .map_err(|error| anyhow!("invalid key derivation parameters: {error}"))?;
+    let mut output = Zeroizing::new([0_u8; 32]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
+        .hash_password_into(password.as_bytes(), salt, output.as_mut_slice())
+        .map_err(|error| anyhow!("key derivation failed: {error}"))?;
+    Ok(output)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WrappedKey {
+    nonce: Vec<u8>,
+    ciphertext: Vec<u8>,
+}
+
+pub fn wrap_key(key: &MasterKey, password_key: &[u8; 32]) -> Result<WrappedKey> {
+    let nonce = random_bytes::<24>()?;
+    let ciphertext = XChaCha20Poly1305::new(&Key::from(*password_key))
+        .encrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: key.0.as_slice(),
+                aad: KEY_WRAP_AAD,
+            },
+        )
+        .map_err(|_| anyhow!("master key encryption failed"))?;
+    Ok(WrappedKey {
+        nonce: nonce.to_vec(),
+        ciphertext,
+    })
+}
+
+/// Fails when the password key is wrong or the wrapped key was altered.
+pub fn unwrap_key(wrapped: &WrappedKey, password_key: &[u8; 32]) -> Result<MasterKey> {
+    let nonce: [u8; 24] = wrapped
+        .nonce
+        .as_slice()
+        .try_into()
+        .map_err(|_| anyhow!("wrapped key nonce has the wrong length"))?;
+    let plain = Zeroizing::new(
+        XChaCha20Poly1305::new(&Key::from(*password_key))
+            .decrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &wrapped.ciphertext,
+                    aad: KEY_WRAP_AAD,
+                },
+            )
+            .map_err(|_| anyhow!("master key authentication failed"))?,
+    );
+    let bytes: [u8; 32] = plain
+        .as_slice()
+        .try_into()
+        .map_err(|_| anyhow!("master key has the wrong length"))?;
+    Ok(MasterKey(Zeroizing::new(bytes)))
+}
+
+pub fn chunk_count(plain_size: u64) -> u64 {
+    plain_size.div_ceil(CHUNK_SIZE_U64).max(1)
+}
+
+fn encrypted_size(plain_size: u64) -> u64 {
+    BLOB_HEADER_SIZE + plain_size + chunk_count(plain_size) * TAG_SIZE
+}
+
+fn chunk_nonce(prefix: &[u8; NONCE_PREFIX_SIZE], index: u64) -> XNonce {
+    let mut nonce = [0_u8; 24];
+    nonce[..NONCE_PREFIX_SIZE].copy_from_slice(prefix);
+    nonce[NONCE_PREFIX_SIZE..].copy_from_slice(&index.to_be_bytes());
+    XNonce::from(nonce)
+}
+
+fn chunk_aad(index: u64, last: bool) -> [u8; 9] {
+    let mut aad = [0_u8; 9];
+    aad[..8].copy_from_slice(&index.to_be_bytes());
+    aad[8] = u8::from(last);
+    aad
+}
+
+pub struct BlobWriter<W: Write> {
+    output: W,
+    cipher: XChaCha20Poly1305,
+    prefix: [u8; NONCE_PREFIX_SIZE],
+    next_index: u64,
+    written: u64,
+    finished: bool,
+}
+
+impl<W: Write> BlobWriter<W> {
+    pub fn new(mut output: W, key: &MasterKey) -> Result<Self> {
+        let prefix = random_bytes::<NONCE_PREFIX_SIZE>()?;
+        output.write_all(BLOB_MAGIC)?;
+        output.write_all(&prefix)?;
+        Ok(Self {
+            output,
+            cipher: key.cipher(),
+            prefix,
+            next_index: 0,
+            written: 0,
+            finished: false,
+        })
+    }
+
+    /// Every chunk but the last must hold exactly `CHUNK_SIZE` bytes.
+    pub fn write_chunk(&mut self, plain: &[u8], last: bool) -> Result<()> {
+        if self.finished {
+            bail!("cannot write past the last chunk");
+        }
+        if plain.len() > CHUNK_SIZE || (!last && plain.len() != CHUNK_SIZE) {
+            bail!("a {} byte chunk is not valid here", plain.len());
+        }
+        let ciphertext = self
+            .cipher
+            .encrypt(
+                &chunk_nonce(&self.prefix, self.next_index),
+                Payload {
+                    msg: plain,
+                    aad: &chunk_aad(self.next_index, last),
+                },
+            )
+            .map_err(|_| anyhow!("chunk encryption failed"))?;
+        self.output.write_all(&ciphertext)?;
+        self.next_index += 1;
+        self.written += plain.len() as u64;
+        self.finished = last;
+        Ok(())
+    }
+
+    /// Returns the output and the plaintext size.
+    pub fn finish(mut self) -> Result<(W, u64)> {
+        if !self.finished {
+            bail!("blob was closed before its last chunk");
+        }
+        self.output.flush()?;
+        Ok((self.output, self.written))
+    }
+}
+
+pub struct BlobReader<R: Read + Seek> {
+    input: R,
+    cipher: XChaCha20Poly1305,
+    prefix: [u8; NONCE_PREFIX_SIZE],
+    plain_size: u64,
+    chunk_count: u64,
+}
+
+impl<R: Read + Seek> BlobReader<R> {
+    pub fn open(mut input: R, key: &MasterKey, plain_size: u64) -> Result<Self> {
+        let actual = input.seek(SeekFrom::End(0))?;
+        let expected = encrypted_size(plain_size);
+        if actual != expected {
+            bail!("encrypted blob is {actual} bytes, expected {expected}");
+        }
+        input.seek(SeekFrom::Start(0))?;
+        let mut magic = [0_u8; 4];
+        input.read_exact(&mut magic)?;
+        if &magic != BLOB_MAGIC {
+            bail!("not a Fortress blob");
+        }
+        let mut prefix = [0_u8; NONCE_PREFIX_SIZE];
+        input.read_exact(&mut prefix)?;
+        Ok(Self {
+            input,
+            cipher: key.cipher(),
+            prefix,
+            plain_size,
+            chunk_count: chunk_count(plain_size),
+        })
+    }
+
+    pub fn chunk_count(&self) -> u64 {
+        self.chunk_count
+    }
+
+    pub fn read_chunk(&mut self, index: u64) -> Result<Vec<u8>> {
+        if index >= self.chunk_count {
+            bail!("chunk {index} is past the end of the blob");
+        }
+        let last = index + 1 == self.chunk_count;
+        let plain_len = if last {
+            self.plain_size - index * CHUNK_SIZE_U64
+        } else {
+            CHUNK_SIZE_U64
+        };
+        self.input.seek(SeekFrom::Start(
+            BLOB_HEADER_SIZE + index * (CHUNK_SIZE_U64 + TAG_SIZE),
+        ))?;
+        let mut sealed = vec![0_u8; usize::try_from(plain_len + TAG_SIZE)?];
+        self.input.read_exact(&mut sealed)?;
+        self.cipher
+            .decrypt(
+                &chunk_nonce(&self.prefix, index),
+                Payload {
+                    msg: &sealed,
+                    aad: &chunk_aad(index, last),
+                },
+            )
+            .map_err(|_| anyhow!("chunk {index} failed authentication"))
+    }
+
+    /// Reads plaintext bytes `start..=end`, which must lie inside the blob.
+    pub fn read_range(&mut self, start: u64, end: u64) -> Result<Vec<u8>> {
+        if start > end || end >= self.plain_size {
+            bail!(
+                "range {start}-{end} is outside a {} byte blob",
+                self.plain_size
+            );
+        }
+        let mut output = Vec::with_capacity(usize::try_from(end - start + 1)?);
+        for index in start / CHUNK_SIZE_U64..=end / CHUNK_SIZE_U64 {
+            let chunk = self.read_chunk(index)?;
+            let chunk_start = index * CHUNK_SIZE_U64;
+            let from = usize::try_from(start.saturating_sub(chunk_start))?;
+            let to = usize::try_from((end - chunk_start + 1).min(chunk.len() as u64))?;
+            output.extend_from_slice(&chunk[from..to]);
+        }
+        Ok(output)
+    }
+
+    /// Authenticates every chunk; used before an original file is deleted.
+    pub fn verify_all(&mut self) -> Result<()> {
+        for index in 0..self.chunk_count {
+            self.read_chunk(index)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn encrypt_bytes(key: &MasterKey, plain: &[u8]) -> Result<Vec<u8>> {
+    let mut writer = BlobWriter::new(Vec::new(), key)?;
+    let mut chunks = plain.chunks(CHUNK_SIZE).peekable();
+    if chunks.peek().is_none() {
+        writer.write_chunk(&[], true)?;
+    }
+    while let Some(chunk) = chunks.next() {
+        writer.write_chunk(chunk, chunks.peek().is_none())?;
+    }
+    Ok(writer.finish()?.0)
+}
+
+pub fn decrypt_bytes(key: &MasterKey, blob: &[u8]) -> Result<Vec<u8>> {
+    let body = (blob.len() as u64)
+        .checked_sub(BLOB_HEADER_SIZE)
+        .ok_or_else(|| anyhow!("blob is too short"))?;
+    let chunks = body.div_ceil(CHUNK_SIZE_U64 + TAG_SIZE).max(1);
+    let plain_size = body
+        .checked_sub(chunks * TAG_SIZE)
+        .ok_or_else(|| anyhow!("blob is too short"))?;
+    let mut reader = BlobReader::open(std::io::Cursor::new(blob), key, plain_size)?;
+    let mut output = Vec::with_capacity(usize::try_from(plain_size)?);
+    for index in 0..reader.chunk_count() {
+        output.extend_from_slice(&reader.read_chunk(index)?);
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    const FAST_KDF: KdfParams = KdfParams {
+        memory_kib: 64,
+        iterations: 1,
+        parallelism: 1,
+    };
+
+    fn pattern(size: usize) -> Vec<u8> {
+        (0..size)
+            .map(|index| u8::try_from(index % 251).unwrap_or_default())
+            .collect()
+    }
+
+    macro_rules! round_trip_tests {
+        ($($name:ident: $size:expr,)*) => {$(
+            #[test]
+            fn $name() -> TestResult {
+                let key = MasterKey::generate()?;
+                let plain = pattern($size);
+                let blob = encrypt_bytes(&key, &plain)?;
+                assert_eq!(decrypt_bytes(&key, &blob)?, plain);
+                Ok(())
+            }
+        )*};
+    }
+
+    round_trip_tests! {
+        encrypt_then_decrypt_with_empty_input_returns_input: 0,
+        encrypt_then_decrypt_with_one_byte_returns_input: 1,
+        encrypt_then_decrypt_just_under_a_chunk_returns_input: CHUNK_SIZE - 1,
+        encrypt_then_decrypt_exactly_one_chunk_returns_input: CHUNK_SIZE,
+        encrypt_then_decrypt_just_over_a_chunk_returns_input: CHUNK_SIZE + 1,
+        encrypt_then_decrypt_several_chunks_returns_input: 2 * CHUNK_SIZE + 5,
+    }
+
+    #[test]
+    fn decrypt_with_another_key_fails() -> TestResult {
+        let blob = encrypt_bytes(&MasterKey::generate()?, b"secret")?;
+        assert!(decrypt_bytes(&MasterKey::generate()?, &blob).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn decrypt_with_a_flipped_bit_fails() -> TestResult {
+        let key = MasterKey::generate()?;
+        let mut blob = encrypt_bytes(&key, b"secret")?;
+        let last = blob.len() - 1;
+        blob[last] ^= 1;
+        assert!(decrypt_bytes(&key, &blob).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn decrypt_with_the_last_chunk_removed_fails() -> TestResult {
+        let key = MasterKey::generate()?;
+        let blob = encrypt_bytes(&key, &pattern(2 * CHUNK_SIZE))?;
+        let truncated = &blob[..usize::try_from(BLOB_HEADER_SIZE + CHUNK_SIZE_U64 + TAG_SIZE)?];
+        assert!(decrypt_bytes(&key, truncated).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn read_range_across_a_chunk_boundary_returns_those_bytes() -> TestResult {
+        let key = MasterKey::generate()?;
+        let plain = pattern(2 * CHUNK_SIZE + 10);
+        let blob = encrypt_bytes(&key, &plain)?;
+        let mut reader = BlobReader::open(Cursor::new(blob), &key, plain.len() as u64)?;
+        let start = CHUNK_SIZE_U64 - 3;
+        let end = 2 * CHUNK_SIZE_U64 + 2;
+        assert_eq!(
+            reader.read_range(start, end)?,
+            plain[CHUNK_SIZE - 3..=2 * CHUNK_SIZE + 2]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn read_range_past_the_end_fails() -> TestResult {
+        let key = MasterKey::generate()?;
+        let blob = encrypt_bytes(&key, b"0123456789")?;
+        let mut reader = BlobReader::open(Cursor::new(blob), &key, 10)?;
+        assert!(reader.read_range(5, 10).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn writer_rejects_a_short_chunk_that_is_not_last() -> TestResult {
+        let mut writer = BlobWriter::new(Vec::new(), &MasterKey::generate()?)?;
+        assert!(writer.write_chunk(b"short", false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unwrap_key_with_the_right_password_returns_the_master_key() -> TestResult {
+        let key = MasterKey::generate()?;
+        let salt = random_bytes::<16>()?;
+        let password_key = derive_key("correct horse battery", &salt, FAST_KDF)?;
+        let wrapped = wrap_key(&key, &password_key)?;
+        let unwrapped = unwrap_key(&wrapped, &password_key)?;
+        assert_eq!(*unwrapped.0, *key.0);
+        Ok(())
+    }
+
+    #[test]
+    fn unwrap_key_with_a_wrong_password_fails() -> TestResult {
+        let key = MasterKey::generate()?;
+        let salt = random_bytes::<16>()?;
+        let password_key = derive_key("correct horse battery", &salt, FAST_KDF)?;
+        let wrapped = wrap_key(&key, &password_key)?;
+        let wrong_key = derive_key("wrong horse battery", &salt, FAST_KDF)?;
+        assert!(unwrap_key(&wrapped, &wrong_key).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn derive_key_with_excessive_memory_fails() {
+        let params = KdfParams {
+            memory_kib: MAX_KDF_MEMORY_KIB + 1,
+            ..FAST_KDF
+        };
+        assert!(derive_key("password", b"0123456789abcdef", params).is_err());
+    }
+
+    #[test]
+    fn to_hex_encodes_each_byte_as_two_lowercase_digits() {
+        assert_eq!(to_hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+    }
+}

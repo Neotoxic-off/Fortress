@@ -1,0 +1,114 @@
+import { button, element, icon, required, type IconName } from "./dom.js";
+
+export interface MenuItem {
+  readonly label: string;
+  readonly icon: IconName;
+  readonly run: () => void;
+  readonly danger?: true;
+}
+
+const VIEWPORT_MARGIN = 8;
+const FOCUS_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
+
+let installed = false;
+let restoreFocus: HTMLElement | null = null;
+
+/** Keeps a menu edge starting at `start` with this `size` inside the viewport. */
+export function clampToViewport(start: number, size: number, viewport: number): number {
+  return Math.max(VIEWPORT_MARGIN, Math.min(start, viewport - size - VIEWPORT_MARGIN));
+}
+
+/** Index of the item focus moves to, wrapping at both ends; -1 when there is none. */
+export function nextIndex(current: number, step: number, length: number): number {
+  if (length === 0) return -1;
+  if (current < 0) return step > 0 ? 0 : length - 1;
+  return (current + step + length) % length;
+}
+
+/** True for the first destructive item after safe ones, which a separator sets apart. */
+export function startsDangerGroup(items: readonly MenuItem[], index: number): boolean {
+  return index > 0 && items[index]?.danger === true && items[index - 1]?.danger !== true;
+}
+
+/** A button showing the item's icon and label, shared by the menu and the action bar. */
+export function itemButton(
+  item: MenuItem,
+  className: string,
+  onClick: () => void,
+): HTMLButtonElement {
+  const created = button(item.danger === true ? `${className} danger` : className, "", onClick);
+  created.append(icon(item.icon), element("span", "", item.label));
+  return created;
+}
+
+export function installMenu(): void {
+  if (installed) return;
+  installed = true;
+  menuElement().addEventListener("keydown", onMenuKey);
+  document.addEventListener("pointerdown", closeUnlessInside, true);
+  window.addEventListener("blur", closeMenu);
+  window.addEventListener("resize", closeMenu);
+}
+
+export function openMenu(items: readonly MenuItem[], x: number, y: number): void {
+  closeMenu();
+  if (items.length === 0) return;
+  const menu = menuElement();
+  restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  menu.replaceChildren(...menuChildren(items));
+  menu.hidden = false;
+  const box = menu.getBoundingClientRect();
+  menu.style.left = `${String(clampToViewport(x, box.width, window.innerWidth))}px`;
+  menu.style.top = `${String(clampToViewport(y, box.height, window.innerHeight))}px`;
+  menu.querySelector("button")?.focus();
+}
+
+export function closeMenu(): void {
+  const menu = menuElement();
+  if (menu.hidden) return;
+  menu.hidden = true;
+  menu.replaceChildren();
+  if (restoreFocus?.isConnected === true) restoreFocus.focus();
+  restoreFocus = null;
+}
+
+function menuElement(): HTMLElement {
+  return required("context-menu", HTMLElement);
+}
+
+function menuChildren(items: readonly MenuItem[]): HTMLElement[] {
+  return items.flatMap((item: MenuItem, index: number) => {
+    const entry = itemButton(item, "menu-item", () => {
+      closeMenu();
+      item.run();
+    });
+    entry.setAttribute("role", "menuitem");
+    return startsDangerGroup(items, index) ? [separator(), entry] : [entry];
+  });
+}
+
+function separator(): HTMLElement {
+  const line = element("div", "menu-separator");
+  line.setAttribute("role", "separator");
+  return line;
+}
+
+function closeUnlessInside(event: PointerEvent): void {
+  if (event.target instanceof Node && menuElement().contains(event.target)) return;
+  closeMenu();
+}
+
+function onMenuKey(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu();
+    return;
+  }
+  const step = FOCUS_STEPS[event.key];
+  if (step === undefined) return;
+  event.preventDefault();
+  const entries = [...menuElement().querySelectorAll("button")];
+  const current = entries.findIndex((entry: HTMLButtonElement) => entry === document.activeElement);
+  entries[nextIndex(current, step, entries.length)]?.focus();
+}

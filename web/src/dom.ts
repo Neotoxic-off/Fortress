@@ -1,0 +1,77 @@
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** Symbols of the sprite in index.html, each with the id `i-<name>`. */
+export type IconName =
+  | "all"
+  | "arrow-right"
+  | "audio"
+  | "back"
+  | "check"
+  | "close"
+  | "documents"
+  | "download"
+  | "file"
+  | "folder"
+  | "folder-plus"
+  | "forward"
+  | "lock"
+  | "move"
+  | "open"
+  | "photos"
+  | "play"
+  | "plus"
+  | "rename"
+  | "search"
+  | "trash"
+  | "videos"
+  | "warning";
+
+type ElementType<T extends Element> = abstract new () => T;
+
+export function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string = "",
+  text: string = "",
+): HTMLElementTagNameMap[K] {
+  const created = document.createElement(tag);
+  if (className !== "") created.className = className;
+  if (text !== "") created.textContent = text;
+  return created;
+}
+
+export function button(className: string, label: string, onClick: () => void): HTMLButtonElement {
+  const created = element("button", className, label);
+  created.type = "button";
+  created.addEventListener("click", onClick);
+  return created;
+}
+
+export function icon(name: IconName, className: string = "icon"): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", className);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** The element with this id, which the page must contain with this type. */
+export function required<T extends Element>(id: string, type: ElementType<T>): T {
+  const found = document.getElementById(id);
+  if (!(found instanceof type)) throw new Error(`The page has no #${id} of the expected type.`);
+  return found;
+}
+
+export function cloneTemplate(id: string): DocumentFragment {
+  return document.importNode(required(id, HTMLTemplateElement).content, true);
+}
+
+/** True while focus is in a field where keys type text. */
+export function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}

@@ -1,0 +1,149 @@
+import { fetchThumbnail, fileUrl, storeThumbnail } from "./api.js";
+import { fileKind, type FileNode, type NodeId } from "./model.js";
+
+export interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
+const FRAME_SECONDS = 1;
+const MAX_EDGE = 480;
+const JPEG_QUALITY = 0.85;
+const CAPTURE_TIMEOUT_MILLISECONDS = 15_000;
+
+const cache = new Map<NodeId, Promise<string | null>>();
+const createdUrls = new Set<string>();
+let captures: Promise<void> = Promise.resolve();
+/** Bumped on lock, so work started before it never hands out a URL. */
+let generation = 0;
+
+/** Where to grab a video frame: one second in, or the middle of shorter clips. */
+export function frameTime(duration: number): number {
+  return Number.isFinite(duration) ? Math.min(FRAME_SECONDS, duration / 2) : FRAME_SECONDS;
+}
+
+/** Scales `size` down so its longer edge is at most `maxEdge`, never up. */
+export function fitWithin(size: Size, maxEdge: number): Size {
+  const scale = Math.min(1, maxEdge / Math.max(size.width, size.height));
+  return {
+    width: Math.max(1, Math.round(size.width * scale)),
+    height: Math.max(1, Math.round(size.height * scale)),
+  };
+}
+
+/** A blob: URL of the item's thumbnail, or null when it has none and none can be made. */
+export function thumbnailUrl(file: FileNode): Promise<string | null> {
+  const cached = cache.get(file.id);
+  if (cached !== undefined) return cached;
+  const pending = loadThumbnail(file, generation).catch((error: unknown) => {
+    if (cache.get(file.id) === pending) cache.delete(file.id);
+    throw error;
+  });
+  cache.set(file.id, pending);
+  return pending;
+}
+
+/** Revokes every thumbnail URL handed out, after the vault locks. */
+export function forgetThumbnails(): void {
+  generation += 1;
+  for (const url of createdUrls) URL.revokeObjectURL(url);
+  createdUrls.clear();
+  cache.clear();
+}
+
+async function loadThumbnail(file: FileNode, startedIn: number): Promise<string | null> {
+  const image = (await fetchThumbnail(file.id)) ?? (await captureIfVideo(file, startedIn));
+  if (image === null || startedIn !== generation) return null;
+  const url = URL.createObjectURL(image);
+  createdUrls.add(url);
+  return url;
+}
+
+function captureIfVideo(file: FileNode, startedIn: number): Promise<Blob | null> {
+  if (fileKind(file.mime) !== "video") return Promise.resolve(null);
+  const capture = captures.then(() => captureAndStore(file, startedIn));
+  // The queue only runs captures one at a time; each caller still receives its own failure.
+  captures = capture.then(
+    () => undefined,
+    () => undefined,
+  );
+  return capture;
+}
+
+async function captureAndStore(file: FileNode, startedIn: number): Promise<Blob | null> {
+  if (startedIn !== generation) return null;
+  const frame = await captureFrame(fileUrl(file.id));
+  if (frame !== null) await storeThumbnail(file.id, frame);
+  return frame;
+}
+
+async function captureFrame(source: string): Promise<Blob | null> {
+  const video = document.createElement("video");
+  video.muted = true;
+  video.preload = "auto";
+  video.src = source;
+  try {
+    return await withTimeout(firstFrame(video), CAPTURE_TIMEOUT_MILLISECONDS);
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+  }
+}
+
+async function firstFrame(video: HTMLVideoElement): Promise<Blob | null> {
+  if (!(await nextEvent(video, "loadedmetadata"))) return null;
+  if (video.videoWidth === 0 || video.videoHeight === 0) return null;
+  video.currentTime = frameTime(video.duration);
+  if (!(await nextEvent(video, "seeked"))) return null;
+  return drawFrame(video);
+}
+
+/** True once `type` fires, false if the video fails first (unsupported codec, bad file). */
+function nextEvent(video: HTMLVideoElement, type: "loadedmetadata" | "seeked"): Promise<boolean> {
+  return new Promise((resolve: (happened: boolean) => void) => {
+    const listening = new AbortController();
+    const settle = (happened: boolean): void => {
+      listening.abort();
+      resolve(happened);
+    };
+    video.addEventListener(
+      type,
+      () => {
+        settle(true);
+      },
+      { signal: listening.signal },
+    );
+    video.addEventListener(
+      "error",
+      () => {
+        settle(false);
+      },
+      { signal: listening.signal },
+    );
+  });
+}
+
+function withTimeout<T>(work: Promise<T>, milliseconds: number): Promise<T | null> {
+  let timer = 0;
+  const timeout = new Promise<null>((resolve: (value: null) => void) => {
+    timer = window.setTimeout(() => {
+      resolve(null);
+    }, milliseconds);
+  });
+  return Promise.race([work, timeout]).finally(() => {
+    window.clearTimeout(timer);
+  });
+}
+
+function drawFrame(video: HTMLVideoElement): Promise<Blob | null> {
+  const size = fitWithin({ width: video.videoWidth, height: video.videoHeight }, MAX_EDGE);
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const context = canvas.getContext("2d");
+  if (context === null) return Promise.resolve(null);
+  context.drawImage(video, 0, 0, size.width, size.height);
+  return new Promise((resolve: (blob: Blob | null) => void) => {
+    canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY);
+  });
+}

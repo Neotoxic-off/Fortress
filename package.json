@@ -1,0 +1,22 @@
+{
+  "name": "fortress-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "User interface of the Fortress vault, compiled into web/dist and embedded in the binary.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "prettier --check . && tsc -p tsconfig.json && eslint --max-warnings 0 . && vitest run web/src",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@vitest/eslint-plugin": "1.6.28",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "4.1.12"
+  }
+}

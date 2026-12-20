@@ -1,0 +1,37 @@
+import type { FileNode, NodeId } from "./model.js";
+
+/** Full-window preview of photos, videos and audio (viewer.ts). */
+export interface ViewerControl {
+  readonly isOpen: boolean;
+  /** Opens on `id`; the user can step through every file in `files`. */
+  open(files: readonly FileNode[], id: NodeId): void;
+  close(): void;
+  handleKey(event: KeyboardEvent): void;
+}
+
+/** Background import of dropped or picked paths (imports.ts). */
+export interface ImportControl {
+  /** Starts importing `paths` into the folder `parent` (null: vault root). */
+  start(parent: NodeId | null, paths: readonly string[]): Promise<void>;
+  /** Shows or hides the drop overlay naming the folder items will land in. */
+  setDragging(active: boolean, targetName: string): void;
+}
+
+/** The file browser: sidebar, toolbar, grid and every item action (browser.ts). */
+export interface BrowserControl {
+  /** Fetches the vault contents again and renders them. */
+  reload(): Promise<void>;
+  /** Forgets everything shown, after the vault locks. */
+  reset(): void;
+  handleKey(event: KeyboardEvent): void;
+  /** Name of the folder a drop would import into. */
+  dropTargetName(): string;
+  /** Imports native paths into the folder on screen. */
+  importPaths(paths: readonly string[]): void;
+}
+
+export interface BrowserServices {
+  readonly viewer: ViewerControl;
+  readonly imports: ImportControl;
+  readonly onLock: () => void;
+}

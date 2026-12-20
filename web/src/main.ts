@@ -1,0 +1,140 @@
+import { fetchStatus, lockVault } from "./api.js";
+import { Browser } from "./browser.js";
+import { installDialogs } from "./dialogs.js";
+import { cloneTemplate, required } from "./dom.js";
+import { ImportMonitor } from "./imports.js";
+import { installMenu } from "./menu.js";
+import { Onboarding } from "./onboarding.js";
+import { parseStringList } from "./schema.js";
+import { reportError } from "./toast.js";
+import { Viewer } from "./viewer.js";
+
+/** What the native window calls while files are dragged over it (src/window.rs). */
+interface NativeBridge {
+  dragEnter(): void;
+  dragLeave(): void;
+  drop(paths: unknown): void;
+}
+
+declare global {
+  interface Window {
+    fortressNative?: NativeBridge;
+  }
+}
+
+type Screen = "onboarding" | "lock" | "app";
+
+class Shell {
+  private readonly screens: Readonly<Record<Screen, HTMLElement>> = {
+    onboarding: required("onboarding", HTMLElement),
+    lock: required("lock", HTMLElement),
+    app: required("app", HTMLElement),
+  };
+  private readonly viewer: Viewer = new Viewer();
+  private readonly imports: ImportMonitor;
+  private readonly browser: Browser;
+  private readonly onboarding: Onboarding;
+
+  public constructor() {
+    this.imports = new ImportMonitor(() => this.browser.reload());
+    this.browser = new Browser({
+      viewer: this.viewer,
+      imports: this.imports,
+      onLock: (): void => {
+        void this.lock().catch(reportError);
+      },
+    });
+    this.onboarding = new Onboarding(() => {
+      void this.refresh().catch(reportError);
+    });
+  }
+
+  public install(): void {
+    document.addEventListener("keydown", (event: KeyboardEvent) => {
+      this.handleKey(event);
+    });
+    window.fortressNative = this.nativeBridge();
+  }
+
+  /** Shows the screen the vault state calls for: setup, lock or the browser. */
+  public async refresh(): Promise<void> {
+    const status = await fetchStatus();
+    if (status.vaultPath === null || !status.initialized) {
+      this.show("onboarding");
+      this.onboarding.showWizard(status);
+    } else if (!status.unlocked) {
+      this.show("lock");
+      this.onboarding.showLock(status);
+    } else {
+      this.show("app");
+      await this.browser.reload();
+    }
+  }
+
+  private show(screen: Screen): void {
+    for (const [name, element] of Object.entries(this.screens)) element.hidden = name !== screen;
+  }
+
+  private onApp(): boolean {
+    return !this.screens.app.hidden;
+  }
+
+  private async lock(): Promise<void> {
+    this.viewer.close();
+    this.browser.reset();
+    await lockVault();
+    await this.refresh();
+  }
+
+  private handleKey(event: KeyboardEvent): void {
+    if (!this.onApp()) return;
+    if (this.viewer.isOpen) {
+      this.viewer.handleKey(event);
+      return;
+    }
+    if (document.querySelector("dialog[open]") !== null) return;
+    this.browser.handleKey(event);
+  }
+
+  private nativeBridge(): NativeBridge {
+    return {
+      dragEnter: (): void => {
+        if (this.onApp()) this.imports.setDragging(true, this.browser.dropTargetName());
+      },
+      dragLeave: (): void => {
+        this.imports.setDragging(false, "");
+      },
+      drop: (paths: unknown): void => {
+        this.imports.setDragging(false, "");
+        if (this.onApp()) this.importDropped(paths);
+      },
+    };
+  }
+
+  private importDropped(paths: unknown): void {
+    let dropped: string[];
+    try {
+      dropped = parseStringList(paths);
+    } catch (error: unknown) {
+      reportError(error);
+      return;
+    }
+    this.browser.importPaths(dropped);
+  }
+}
+
+function fillSlots(selector: string, templateId: string): void {
+  for (const slot of document.querySelectorAll(selector)) slot.append(cloneTemplate(templateId));
+}
+
+function boot(): void {
+  fillSlots("[data-logo]", "tpl-logo");
+  fillSlots("[data-folder-art]", "tpl-folder-art");
+  installMenu();
+  installDialogs();
+  const shell = new Shell();
+  shell.install();
+  void shell.refresh().catch(reportError);
+}
+
+boot();
