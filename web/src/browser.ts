@@ -10,7 +10,7 @@ import {
   trashNodes,
 } from "./api.js";
 import type { BrowserControl, BrowserServices } from "./contracts.js";
-import { chooseDestination, confirmDelete, confirmExport } from "./dialogs.js";
+import { chooseDestination, confirmDelete, confirmExport, exportCleansPhotos } from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
 import { canDrop, PointerDrag, type DragItems, type DropSpot } from "./drag.js";
 import {
@@ -925,6 +925,14 @@ export class Browser implements BrowserControl, PaletteHost {
         },
       },
       {
+        label: "Share as Package…",
+        icon: "lock",
+        hint: "Seal a copy in one file that opens with a passphrase",
+        run: (): void => {
+          attempt(this.services.shares.seal(selected.map((node: VaultNode) => node.id)));
+        },
+      },
+      {
         label: TRASH_LABEL,
         icon: "trash",
         danger: true,
@@ -1014,6 +1022,13 @@ export class Browser implements BrowserControl, PaletteHost {
         icon: "folder",
         run: (): void => {
           this.pickAndImport("folders");
+        },
+      },
+      {
+        label: "Open Share Package…",
+        icon: "lock",
+        run: (): void => {
+          attempt(this.services.shares.open());
         },
       },
     ];
@@ -1223,11 +1238,13 @@ export class Browser implements BrowserControl, PaletteHost {
     const selected = this.selectedNodes();
     if (selected.length === 0) return;
     if (!(await confirmExport(exportQuestion(selected)))) return;
+    const cleanPhotos = exportCleansPhotos();
     const [destination] = await pickPaths("export");
     if (destination === undefined) return;
     await this.services.exports.start(
       selected.map((node: VaultNode) => node.id),
       destination,
+      cleanPhotos,
     );
   }
 }

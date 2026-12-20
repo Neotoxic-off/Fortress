@@ -185,6 +185,22 @@ async fn export_to_a_picked_folder_writes_an_unencrypted_copy_and_keeps_the_item
 }
 
 #[tokio::test]
+async fn export_with_clean_photos_writes_the_photo_without_its_comment() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let photo = [0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x04, b'h', b'i', 0xFF, 0xD9];
+    let node = server.store("photo.jpg", &photo).await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    server.export(&node, &folder).await?;
+    server.wait_until_done("/api/export").await?;
+    assert_eq!(
+        fs::read(folder.join("photo.jpg"))?,
+        [0xFF, 0xD8, 0xFF, 0xD9]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn export_into_the_vault_folder_is_refused() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     let node = server.store("notes.txt", b"secret").await?;
@@ -218,6 +234,7 @@ async fn export_while_locked_is_refused_with_locked_and_writes_nothing() -> Test
     let body = json!({
         "ids": ["0123456789abcdef0123456789abcdef"],
         "destination": folder.display().to_string(),
+        "cleanPhotos": true,
     });
     let reply = server.post("/api/export", body).await?;
     assert_eq!(reply.status, 423);

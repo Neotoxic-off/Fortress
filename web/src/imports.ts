@@ -57,7 +57,7 @@ const IMPORT_COPY: PanelCopy = {
 const EXPORT_COPY: PanelCopy = {
   describe: describeExport,
   done: (progress: ImportProgress): string => exportedMessage(progress.doneFiles),
-  failedTitle: "Some items weren’t exported",
+  failedTitle: "Some items weren’t exported as asked",
   cancel: cancelExport,
 };
 
@@ -279,9 +279,13 @@ export class ExportMonitor implements ExportControl {
     Promise.resolve(),
   );
 
-  public async start(ids: readonly NodeId[], destination: string): Promise<void> {
+  public async start(
+    ids: readonly NodeId[],
+    destination: string,
+    cleanPhotos: boolean,
+  ): Promise<void> {
     if (ids.length === 0) return;
-    this.panel.follow(await startExport(ids, destination), fetchExportProgress);
+    this.panel.follow(await startExport(ids, destination, cleanPhotos), fetchExportProgress);
   }
 
   /** True while an export is being followed to its end. */

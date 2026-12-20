@@ -8,15 +8,17 @@ import {
   parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
+  parseSealStarted,
   parseStatus,
   parseStringList,
   type ImportProgress,
   type NewRecoveryKey,
   type Preferences,
+  type SealStarted,
   type Status,
 } from "./schema.js";
 
-export type PickMode = "files" | "folders" | "location" | "export" | "backup";
+export type PickMode = "files" | "folders" | "location" | "export" | "backup" | "package";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 const TEXT_PREVIEW_BYTES = 2048;
@@ -177,12 +179,17 @@ export async function cancelImport(): Promise<ImportProgress> {
   return parseImportProgress(await readJson(await post("/api/import/cancel", {})));
 }
 
-/** Copies items unencrypted into `destination`, a folder picked with `pickPaths("export")`. */
+/**
+ * Copies items unencrypted into `destination`, a folder picked with `pickPaths("export")`;
+ * `cleanPhotos` removes location and camera details from JPEG, PNG and WebP photos.
+ */
 export async function startExport(
   ids: readonly NodeId[],
   destination: string,
+  cleanPhotos: boolean,
 ): Promise<ImportProgress> {
-  return parseImportProgress(await readJson(await post("/api/export", { ids, destination })));
+  const body = { ids, destination, cleanPhotos };
+  return parseImportProgress(await readJson(await post("/api/export", body)));
 }
 
 export async function fetchExportProgress(): Promise<ImportProgress> {
@@ -210,6 +217,25 @@ export async function startBackup(destination: string): Promise<ImportProgress> 
 
 export async function fetchBackupProgress(): Promise<ImportProgress> {
   return parseImportProgress(await getJson("/api/backup"));
+}
+
+/** Seals items into a share package in `destination`, a folder picked with `pickPaths("export")`. */
+export async function startSeal(ids: readonly NodeId[], destination: string): Promise<SealStarted> {
+  return parseSealStarted(await readJson(await post("/api/share", { ids, destination })));
+}
+
+/** Opens a package picked with `pickPaths("package")` into a new top folder named `folder`. */
+export async function openPackage(
+  path: string,
+  passphrase: string,
+  folder: string,
+): Promise<ImportProgress> {
+  const body = { path, passphrase, folder };
+  return parseImportProgress(await readJson(await post("/api/share/open", body)));
+}
+
+export async function fetchShareProgress(): Promise<ImportProgress> {
+  return parseImportProgress(await getJson("/api/share"));
 }
 
 /** The stored JPEG thumbnail, or null when the item has none yet. */

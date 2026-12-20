@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 use super::{ApiError, AppState, SESSION_COOKIE, blocking, constant_time_eq};
 use crate::config::vault_root;
 use crate::grants::GrantKind;
+use crate::share;
 use crate::vault::{MIN_PASSWORD_CHARS, Vault, VaultError};
 
 #[derive(Deserialize)]
@@ -96,6 +97,7 @@ enum PickMode {
     Location,
     Export,
     Backup,
+    Package,
 }
 
 #[derive(Deserialize)]
@@ -120,6 +122,11 @@ fn show_picker(mode: PickMode) -> Vec<PathBuf> {
             .set_title("Back Up To")
             .pick_folder()
             .map(|folder| vec![folder]),
+        PickMode::Package => dialog
+            .set_title("Open Share Package")
+            .add_filter("Fortress share package", &[share::EXTENSION])
+            .pick_file()
+            .map(|file| vec![file]),
     }
     .unwrap_or_default()
 }
@@ -135,6 +142,7 @@ pub(super) async fn pick(
         PickMode::Location => GrantKind::Location,
         PickMode::Export => GrantKind::Export,
         PickMode::Backup => GrantKind::Backup,
+        PickMode::Package => GrantKind::Package,
         PickMode::Files | PickMode::Folders => GrantKind::Import,
     };
     let picked = blocking(move || Ok(show_picker(mode))).await?;

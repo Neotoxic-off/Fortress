@@ -43,6 +43,12 @@ export interface ImportProgress {
   readonly duplicates: number;
 }
 
+/** A share package being sealed, and the passphrase shown once. */
+export interface SealStarted {
+  readonly passphrase: string;
+  readonly progress: ImportProgress;
+}
+
 export interface Preferences {
   readonly theme: ThemeName;
   readonly viewMode: ViewMode;
@@ -181,6 +187,14 @@ export function parseImportProgress(value: unknown): ImportProgress {
     failures: parseList(failures, "The import failures", parseFailure),
     cancelled: read("cancelled", isBoolean),
     duplicates: read("duplicates", isNumber),
+  };
+}
+
+export function parseSealStarted(value: unknown): SealStarted {
+  const passphrase = fields(value, "The share package reply")("passphrase", isString);
+  return {
+    passphrase,
+    progress: parseImportProgress(isObject(value) ? value["progress"] : undefined),
   };
 }
 

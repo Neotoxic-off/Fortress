@@ -20,6 +20,8 @@ pub enum GrantKind {
     Export,
     /// Picked as the folder the vault is backed up to, where a mirror removes files.
     Backup,
+    /// Picked as a share package to read into the vault; the package itself is never changed.
+    Package,
 }
 
 #[derive(Clone, Default)]

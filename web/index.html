@@ -632,6 +632,25 @@
           <p id="backup-detail" class="import-detail"></p>
           <ul id="backup-failures" class="import-failures" hidden></ul>
         </aside>
+
+        <aside id="share-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="share-title" class="import-title"></p>
+            <button
+              id="share-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="share-current" class="import-current"></p>
+          <div class="meter"><div id="share-meter" class="meter-fill"></div></div>
+          <p id="share-detail" class="import-detail"></p>
+          <ul id="share-failures" class="import-failures" hidden></ul>
+        </aside>
       </div>
     </div>
 
@@ -689,6 +708,10 @@
       <p id="export-warning-detail" class="alert-detail">
         Fortress writes unencrypted copies to the folder you choose.
       </p>
+      <label class="toggle-row">
+        <input id="export-clean" type="checkbox" checked />
+        <span>Remove location and camera details from photos</span>
+      </label>
       <div class="alert-actions">
         <button id="export-warning-cancel" type="button" class="button secondary">Cancel</button>
         <button id="export-warning-confirm" type="button" class="button primary">
@@ -857,6 +880,51 @@
           Continue
         </button>
       </div>
+    </dialog>
+
+    <dialog
+      id="share-key-dialog"
+      class="panel-dialog"
+      aria-labelledby="share-key-title"
+      aria-describedby="share-key-detail"
+    >
+      <h2 id="share-key-title" class="dialog-title">Share passphrase</h2>
+      <p id="share-key-detail" class="dialog-detail">
+        Write it down or read it out to the person you share with. Anyone with the package and this
+        passphrase can open it, so send them separately. Fortress shows it once.
+      </p>
+      <p id="share-key" class="recovery-key"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="share-key-done" type="button" class="button primary">Done</button>
+      </div>
+    </dialog>
+
+    <dialog id="share-open-dialog" class="panel-dialog" aria-labelledby="share-open-title">
+      <form id="share-open-form" class="fields" novalidate>
+        <h2 id="share-open-title" class="dialog-title">Open Share Package</h2>
+        <p class="dialog-detail">
+          Enter the passphrase it was sealed with. What it holds goes into a new folder; the package
+          file is left as it is.
+        </p>
+        <label class="field">
+          <span class="field-label">Passphrase</span>
+          <input
+            id="share-passphrase"
+            class="recovery-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <p id="share-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="share-open-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="share-open-submit" type="submit" class="button primary">Open</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="move-dialog" class="panel-dialog" aria-labelledby="move-title">

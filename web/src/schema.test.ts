@@ -10,6 +10,7 @@ import {
   parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
+  parseSealStarted,
   parseStatus,
   parseStringList,
   SchemaError,
@@ -257,6 +258,21 @@ describe("parsePasswordChange", () => {
 
     expect(act).toThrow(new SchemaError('The password change reply has no valid "staleBackup".'));
   });
+});
+
+describe("parseSealStarted", () => {
+  it("parses the passphrase and the progress", () => {
+    const reply = { passphrase: "0123-4567", progress: PROGRESS };
+
+    expect(parseSealStarted(reply)).toEqual(reply);
+  });
+
+  it.each([[{ progress: PROGRESS }], [{ passphrase: "0123-4567" }], [null]])(
+    "rejects %j",
+    (value: unknown) => {
+      expect(() => parseSealStarted(value)).toThrow(SchemaError);
+    },
+  );
 });
 
 describe("parseImportProgress", () => {

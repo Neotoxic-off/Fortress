@@ -24,6 +24,7 @@ import {
   warnStaleBackup,
 } from "./security.js";
 import { installSettings } from "./settings.js";
+import { ShareMonitor } from "./share.js";
 import { shellShortcut } from "./shortcuts.js";
 import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
@@ -58,6 +59,7 @@ class Shell {
   private readonly imports: ImportMonitor;
   private readonly exports: ExportMonitor = new ExportMonitor();
   private readonly care: VaultCare = new VaultCare();
+  private readonly shares: ShareMonitor;
   private readonly browser: Browser;
   private readonly palette: CommandPalette;
   private readonly onboarding: Onboarding;
@@ -67,10 +69,12 @@ class Shell {
   public constructor(security: SecuritySettings) {
     this.security = security;
     this.imports = new ImportMonitor(() => this.browser.reload());
+    this.shares = new ShareMonitor(() => this.browser.reload());
     this.browser = new Browser({
       viewer: this.viewer,
       imports: this.imports,
       exports: this.exports,
+      shares: this.shares,
       onLock: (): void => {
         this.requestLock();
       },
@@ -80,7 +84,7 @@ class Shell {
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
       importRunning: (): boolean =>
-        this.imports.running || this.exports.running || this.care.running,
+        this.imports.running || this.exports.running || this.care.running || this.shares.running,
       mediaPlaying: documentMediaPlaying,
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
@@ -160,6 +164,7 @@ class Shell {
 
   private async lock(): Promise<void> {
     dismissRecoveryKey();
+    this.shares.dismiss();
     this.viewer.close();
     this.browser.reset();
     try {
