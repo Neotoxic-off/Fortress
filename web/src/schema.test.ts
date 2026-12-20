@@ -25,6 +25,7 @@ const FILE: FileNode = {
   kind: "file",
   size: 1500,
   mime: "text/plain",
+  taken: "2021-07-04T09:30:15",
 };
 const STATUS: Status = {
   vaultPath: "C:\\Vault",
@@ -45,12 +46,14 @@ const PROGRESS: ImportProgress = {
   current: "C:\\photo.png",
   failures: [{ path: "C:\\locked.txt", reason: "Access denied" }],
   cancelled: false,
+  duplicates: 2,
 };
 
 describe("parseNode", () => {
   it.each<[string, FolderNode | FileNode]>([
     ["a folder", FOLDER],
     ["a file", FILE],
+    ["a file with no date taken", { ...FILE, taken: null }],
   ])("parses %s", (_: string, node: FolderNode | FileNode): void => {
     const parsed = parseNode(node);
 
@@ -77,6 +80,8 @@ describe("parseNode", () => {
     ["a file without size", { ...FILE, size: undefined }, "size"],
     ["a file with a text size", { ...FILE, size: "1500" }, "size"],
     ["a file without mime", { ...FILE, mime: undefined }, "mime"],
+    ["a file without taken", { ...FILE, taken: undefined }, "taken"],
+    ["a file with a numeric taken", { ...FILE, taken: 1_625_391_015 }, "taken"],
   ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
     const act: () => unknown = (): unknown => parseNode(value);
 
@@ -295,6 +300,12 @@ describe("parseImportProgress", () => {
 
     expect(act).toThrow(SchemaError);
     expect(act).toThrow(new SchemaError('The import progress has no valid "doneBytes".'));
+  });
+
+  it("rejects a text duplicates count", () => {
+    const act: () => unknown = (): unknown => parseImportProgress({ ...PROGRESS, duplicates: "2" });
+
+    expect(act).toThrow(new SchemaError('The import progress has no valid "duplicates".'));
   });
 
   it("rejects a value that is not an object", () => {

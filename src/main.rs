@@ -3,6 +3,7 @@
 mod blob_meta;
 mod config;
 mod crypto;
+mod exif;
 mod export_list;
 mod exporter;
 mod grants;

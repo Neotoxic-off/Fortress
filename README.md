@@ -76,6 +76,8 @@ video.</sub>
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
   overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
   original.
+- **No duplicates by accident:** when an import holds files whose content is already in the
+  vault, Fortress asks once whether to skip them. Skipped files keep their originals.
 - **Previews** for photos, videos, audio, PDF, plain text and Markdown. Thumbnails are generated
   and stored encrypted. Other files can be downloaded on demand.
 - **Downloads ask first:** a download is an unencrypted copy, so Fortress asks where to save

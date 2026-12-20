@@ -39,6 +39,8 @@ export interface ImportProgress {
   readonly failures: readonly ImportFailure[];
   /** Set once the job was asked to stop; it stops after the file in hand. */
   readonly cancelled: boolean;
+  /** Files the vault already holds; while not zero, the import waits for "Skip them?". */
+  readonly duplicates: number;
 }
 
 export interface Preferences {
@@ -113,6 +115,7 @@ export function parseNode(value: unknown): VaultNode {
       kind,
       size: read("size", isNumber),
       mime: read("mime", isString),
+      taken: read("taken", isNullableString),
     } satisfies FileNode;
   }
   throw new SchemaError(`A vault item has an unknown kind "${kind}".`);
@@ -177,6 +180,7 @@ export function parseImportProgress(value: unknown): ImportProgress {
     current: read("current", isNullableString),
     failures: parseList(failures, "The import failures", parseFailure),
     cancelled: read("cancelled", isBoolean),
+    duplicates: read("duplicates", isNumber),
   };
 }
 

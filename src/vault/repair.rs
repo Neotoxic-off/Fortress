@@ -189,6 +189,8 @@ impl Vault {
                 NodeKind::File {
                     size: blob.size,
                     mime: meta.mime,
+                    taken: None,
+                    hash: None,
                 },
                 meta.modified,
             ),

@@ -165,6 +165,13 @@ export async function fetchImportProgress(): Promise<ImportProgress> {
   return parseImportProgress(await getJson("/api/import"));
 }
 
+/** Answers "Skip them?" for the files the vault already holds: true imports them anyway. */
+export async function answerDuplicates(importAnyway: boolean): Promise<ImportProgress> {
+  return parseImportProgress(
+    await readJson(await post("/api/import/duplicates", { import: importAnyway })),
+  );
+}
+
 /** Stops the import after the file in hand and drops the items still queued. */
 export async function cancelImport(): Promise<ImportProgress> {
   return parseImportProgress(await readJson(await post("/api/import/cancel", {})));

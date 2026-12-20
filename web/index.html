@@ -697,6 +697,27 @@
       </div>
     </dialog>
 
+    <dialog
+      id="duplicates-dialog"
+      class="alert"
+      aria-labelledby="duplicates-title"
+      aria-describedby="duplicates-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="duplicates-title" class="alert-title"></h2>
+      <p id="duplicates-detail" class="alert-detail">
+        Skip them? Skipped files stay where they are on your PC.
+      </p>
+      <div class="alert-actions">
+        <button id="duplicates-confirm" type="button" class="button secondary">
+          Import Anyway
+        </button>
+        <button id="duplicates-cancel" type="button" class="button primary">Skip</button>
+      </div>
+    </dialog>
+
     <dialog id="settings-dialog" class="panel-dialog" aria-labelledby="settings-title">
       <h2 id="settings-title" class="dialog-title">Settings</h2>
       <fieldset class="settings-group">

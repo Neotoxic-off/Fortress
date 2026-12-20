@@ -4,6 +4,7 @@ import {
   baseName,
   cancelState,
   type CancelState,
+  duplicatesQuestion,
   exportedMessage,
   finishedMessage,
   type PanelCopy,
@@ -21,6 +22,7 @@ const FINISHED: ImportProgress = {
   current: null,
   failures: [],
   cancelled: false,
+  duplicates: 0,
 };
 
 const EXPORT_COPY: PanelCopy = {
@@ -89,4 +91,14 @@ describe("showsCancelReply", () => {
       expect(showsCancelReply(following, { ...FINISHED, running, cancelled: true })).toBe(shows);
     },
   );
+});
+
+describe("duplicatesQuestion", () => {
+  it.each<[string, number, string | null]>([
+    ["nothing while no file is a duplicate", 0, null],
+    ["one file in the singular", 1, "1 of these files is already in the vault."],
+    ["several files in the plural", 3, "3 of these files are already in the vault."],
+  ])("asks %s", (_: string, duplicates: number, question: string | null): void => {
+    expect(duplicatesQuestion({ ...FINISHED, running: true, duplicates })).toBe(question);
+  });
 });
