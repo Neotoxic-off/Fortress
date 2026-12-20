@@ -16,6 +16,7 @@ mod range;
 mod recovery;
 mod repair;
 mod server;
+mod share;
 mod task;
 mod thumbnail;
 mod vault;

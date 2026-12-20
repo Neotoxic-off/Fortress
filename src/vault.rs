@@ -284,19 +284,17 @@ fn read_up_to_chunk(input: &mut impl Read) -> io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
-fn encrypt_file(
+fn encrypt_stream(
     key: &MasterKey,
-    source: &Path,
+    input: &mut impl Read,
     target: &Path,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> anyhow::Result<u64> {
-    let mut input =
-        File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
     let mut writer = BlobWriter::new(BufWriter::new(File::create(target)?), key)?;
-    let mut current = read_up_to_chunk(&mut input)?;
+    let mut current = read_up_to_chunk(input)?;
     loop {
         let next = if current.len() == CHUNK_SIZE {
-            read_up_to_chunk(&mut input)?
+            read_up_to_chunk(input)?
         } else {
             Vec::new()
         };
@@ -603,10 +601,21 @@ impl Vault {
         source: &Path,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<StagedFile, VaultError> {
+        let mut input =
+            File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
+        self.stage_stream(&mut input, progress)
+    }
+
+    /// Like `stage_file`, for content read from `input` to its end.
+    pub fn stage_stream(
+        &self,
+        input: &mut impl Read,
+        progress: &mut dyn FnMut(u64) -> io::Result<()>,
+    ) -> Result<StagedFile, VaultError> {
         let key = self.key()?;
         let id = NodeId::generate()?;
         let staging = self.staging_path(&id);
-        let sealed = encrypt_file(&key, source, &staging, progress).and_then(|size| {
+        let sealed = encrypt_stream(&key, input, &staging, progress).and_then(|size| {
             BlobReader::open(File::open(&staging)?, &key, size)?.verify_all()?;
             Ok(size)
         });
@@ -654,6 +663,12 @@ impl Vault {
             .collect();
         self.unlist(&unrenamed);
         Ok(outcomes)
+    }
+
+    /// Removes a staged file that will not be committed.
+    pub fn discard(&self, staged: StagedFile) {
+        let StagedFile { id, .. } = staged;
+        self.discard_staged(&id);
     }
 
     fn discard_staged(&self, id: &NodeId) {

@@ -161,7 +161,7 @@ pub fn safe_name(name: &str) -> String {
 }
 
 /// Creates `name` in `directory` with `create`, or the first free numbered name; never replaces.
-fn reserve(
+pub fn reserve(
     directory: &Path,
     name: &str,
     create: impl Fn(&Path) -> io::Result<()>,

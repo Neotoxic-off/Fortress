@@ -26,6 +26,7 @@ mod files;
 mod nodes;
 mod preferences;
 mod session;
+mod share;
 mod transfer;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;

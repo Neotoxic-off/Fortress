@@ -6,6 +6,7 @@ mod files;
 mod nodes;
 mod preferences;
 mod session;
+mod sharing;
 mod transfer;
 
 use std::path::PathBuf;
@@ -82,6 +83,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "schema.js",
     "security.js",
     "settings.js",
+    "share.js",
     "shortcuts.js",
     "sidebar.js",
     "sort.js",
@@ -144,6 +146,8 @@ struct Shared {
     exporter: Exporter,
     checker: Task,
     backup: Task,
+    /// Sealing or opening a share package.
+    sharing: Task,
     protect_window: ProtectWindow,
     one_drive_folders: Vec<String>,
     /// When the window last made an authenticated request.
@@ -171,6 +175,7 @@ impl AppState {
             exporter: Exporter::default(),
             checker: Task::new("check"),
             backup: Task::new("backup"),
+            sharing: Task::new("share package"),
             protect_window: settings.protect_window,
             one_drive_folders: settings.one_drive_folders,
             last_request: Mutex::new(Instant::now()),
@@ -238,6 +243,8 @@ impl AppState {
             "check"
         } else if self.0.backup.is_running()? {
             "backup"
+        } else if self.0.sharing.is_running()? {
+            "share package"
         } else {
             return Ok(());
         };
@@ -382,6 +389,11 @@ pub fn router(state: AppState) -> Router {
             "/api/backup",
             get(transfer::backup_progress).post(transfer::start_backup),
         )
+        .route(
+            "/api/share",
+            get(sharing::share_progress).post(sharing::start_seal),
+        )
+        .route("/api/share/open", post(sharing::start_open))
         .route("/api/files/{id}", get(files::read_file))
         .route(
             "/api/thumbs/{id}",
