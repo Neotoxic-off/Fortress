@@ -1,0 +1,213 @@
+/* ==========================================================================
+   Onboarding and lock screen
+   ========================================================================== */
+
+.center-stage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(520px, 100%);
+  margin: auto;
+  padding: 36px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-window);
+  background: var(--glass-window);
+  backdrop-filter: var(--blur-window);
+  box-shadow: var(--highlight), var(--shadow-window);
+  animation: rise var(--motion) var(--ease);
+}
+
+.logo-slot {
+  flex: none;
+}
+
+.logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.logo-large {
+  width: 88px;
+  height: 88px;
+}
+
+.logo-large .logo {
+  filter: var(--shadow-logo);
+}
+
+.logo-small {
+  width: 28px;
+  height: 28px;
+}
+
+.display {
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.title {
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.eyebrow {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.eyebrow + .title {
+  margin-top: -10px;
+}
+
+.lede {
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--color-secondary);
+}
+
+.feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.feature-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-secondary);
+}
+
+.feature-list strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.feature-icon {
+  width: 36px;
+  height: 36px;
+  padding: 9px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--color-accent);
+}
+
+.sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.path-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  background: var(--fill-control);
+  box-shadow: var(--highlight);
+}
+
+.path-icon {
+  width: 22px;
+  height: 22px;
+  color: var(--color-accent);
+}
+
+.path-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.path-label {
+  font-size: 12px;
+  color: var(--color-tertiary);
+}
+
+.path-value {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.lock-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(420px, 100%);
+  margin: auto;
+  text-align: center;
+  animation: rise var(--motion) var(--ease);
+}
+
+.password-capsule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 320px;
+  max-width: 100%;
+  height: 48px;
+  margin-top: 12px;
+  padding: 0 6px 0 20px;
+  border: 1px solid var(--hairline-capsule);
+  border-radius: var(--radius-pill);
+  background: var(--glass-capsule);
+  backdrop-filter: var(--blur-capsule);
+  box-shadow: var(--highlight-capsule), var(--shadow-capsule);
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+.password-capsule:focus-within {
+  border-color: var(--color-accent);
+  box-shadow:
+    0 0 0 3px var(--ring),
+    var(--shadow-capsule);
+}
+
+.password-capsule input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 500;
+  outline: none;
+}
+
+.password-capsule .round-button {
+  width: 36px;
+  height: 36px;
+}
+
+.is-shaking {
+  animation: shake var(--motion-shake) var(--ease);
+}

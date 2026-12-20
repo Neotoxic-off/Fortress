@@ -1,0 +1,444 @@
+/* ==========================================================================
+   Grid and tiles
+   ========================================================================== */
+
+.grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  align-content: start;
+  gap: 14px 10px;
+  min-height: 0;
+  /* Bottom room keeps the last row reachable above the floating action bar. */
+  padding: 12px 26px 96px 18px;
+  overflow-y: auto;
+}
+
+.grid:focus-visible {
+  outline-offset: -4px;
+}
+
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 16px;
+  cursor: default;
+  user-select: none;
+  transition: background var(--motion-fast) ease;
+}
+
+.tile.is-selected {
+  background: var(--tint);
+}
+
+.art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-art);
+  background: var(--color-art);
+  box-shadow:
+    var(--shadow-art),
+    inset 0 0 0 1px var(--hairline-faint);
+  overflow: hidden;
+}
+
+.art-folder {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.folder-art {
+  width: 80px;
+  height: 64px;
+  filter: var(--shadow-folder);
+}
+
+.thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.art-audio {
+  display: grid;
+  place-items: center;
+}
+
+.hue-0 {
+  background: var(--hue-0);
+}
+
+.hue-1 {
+  background: var(--hue-1);
+}
+
+.hue-2 {
+  background: var(--hue-2);
+}
+
+.hue-3 {
+  background: var(--hue-3);
+}
+
+.hue-4 {
+  background: var(--hue-4);
+}
+
+.hue-5 {
+  background: var(--hue-5);
+}
+
+.wave-art {
+  width: 110px;
+  height: 44px;
+  max-width: 76%;
+  fill: var(--color-white);
+  fill-opacity: 0.92;
+}
+
+.pdf-sheet {
+  position: absolute;
+  inset: 10px 26px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 10px;
+  border-radius: 3px 3px 0 0;
+  background: var(--color-paper);
+}
+
+.pdf-line {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-paper-line);
+}
+
+.pdf-heading {
+  width: 60%;
+  height: 6px;
+  background: var(--color-paper-heading);
+}
+
+.pdf-short {
+  width: 80%;
+}
+
+.pdf-block {
+  height: 18px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--color-paper-block);
+}
+
+.badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--glass-frost);
+  color: var(--color-white);
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.badge-pdf {
+  background: var(--color-pdf-badge);
+}
+
+.snippet {
+  position: absolute;
+  inset: 10px 18px 0;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--hairline);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--color-sheet);
+  color: var(--color-snippet);
+  font: 7px/10px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+
+.art-other,
+.no-thumb {
+  display: grid;
+  place-items: center;
+  background: var(--gradient-soft);
+}
+
+.art-glyph {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.2;
+  color: var(--color-accent);
+}
+
+.is-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--gradient-shimmer);
+  background-size: 200% 100%;
+  animation: shimmer var(--motion-shimmer) ease-in-out infinite;
+}
+
+.play-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: auto;
+  border: 1px solid var(--hairline-frost);
+  border-radius: 50%;
+  background: var(--glass-frost);
+  backdrop-filter: var(--blur-frost);
+  color: var(--color-white);
+}
+
+.play-badge .icon {
+  width: 15px;
+  height: 15px;
+  margin-left: 2px;
+}
+
+/* Positioned against .art: the check sits inside the artwork's corner. */
+.tile-check {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: none;
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  stroke-width: 2.4;
+  box-shadow:
+    0 0 0 2px var(--color-check-gap),
+    var(--shadow-check);
+}
+
+.is-selected .tile-check {
+  display: block;
+}
+
+.tile-name {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.is-selected .tile-name {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.rename-field {
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-accent);
+  border-radius: 7px;
+  background: var(--color-sheet);
+  box-shadow: 0 0 0 3px var(--ring);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  outline: none;
+}
+
+.tile-meta {
+  margin-top: -6px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--color-tertiary);
+}
+
+.empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.empty-art {
+  margin-bottom: 8px;
+  opacity: 0.5;
+}
+
+.empty-art .folder-art {
+  width: 120px;
+  height: 96px;
+}
+
+.empty-title {
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 700;
+}
+
+.empty-detail {
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-secondary);
+}
+
+/* ==========================================================================
+   Selection action bar
+   ========================================================================== */
+
+.action-bar {
+  position: fixed;
+  /* Centered on the browser pane: sidebar width plus its 10px margins. */
+  left: calc(50% + (var(--sidebar-width) + 20px) / 2);
+  bottom: 36px;
+  z-index: var(--layer-float);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 60px;
+  padding: 0 8px 0 20px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 30px;
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+  box-shadow: var(--highlight-raised), var(--shadow-raised);
+  translate: -50% 0;
+  animation: rise var(--motion) var(--ease);
+}
+
+.selection-count {
+  margin-right: 4px;
+  padding-right: 12px;
+  border-right: 1px solid var(--track);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.selection-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.action-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--control-height);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--motion-fast) ease;
+}
+
+.action-button:hover {
+  background: var(--fill-hover);
+}
+
+.action-button.danger {
+  color: var(--color-danger);
+}
+
+.action-button .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.action-bar .round-button {
+  margin-left: 4px;
+}
+
+/* ==========================================================================
+   Context menu
+   ========================================================================== */
+
+.menu {
+  position: fixed;
+  z-index: var(--layer-menu);
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-menu);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+  box-shadow: var(--highlight-raised), var(--shadow-raised);
+  animation: pop var(--motion-fast) var(--ease);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  text-align: left;
+}
+
+/* The tint is the focus indicator, as in native menus. */
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--tint-strong);
+  outline: none;
+}
+
+.menu-item.danger {
+  color: var(--color-danger);
+}
+
+.menu-item:disabled {
+  color: var(--color-muted);
+  background: transparent;
+  cursor: default;
+}
+
+.menu-item .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 5px 10px;
+  background: var(--hairline);
+}

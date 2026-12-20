@@ -1,0 +1,55 @@
+/* ==========================================================================
+   Themed art: the wallpaper, logo and folder read their colors from the theme
+   ========================================================================== */
+
+.wallpaper-base {
+  fill: var(--wallpaper-base);
+}
+
+.wallpaper-glow {
+  display: var(--wallpaper-glow);
+}
+
+.wallpaper-glow-1 {
+  fill: var(--wallpaper-glow-1);
+}
+
+.wallpaper-glow-2 {
+  fill: var(--wallpaper-glow-2);
+}
+
+.wallpaper-glow-3 {
+  fill: var(--wallpaper-glow-3);
+}
+
+.logo-face-top {
+  stop-color: var(--logo-face-top);
+}
+
+.logo-face-bottom {
+  stop-color: var(--logo-face-bottom);
+}
+
+.logo-ring {
+  stroke: var(--logo-ring);
+}
+
+.logo-ticks {
+  stroke: var(--logo-ticks);
+}
+
+.logo-core {
+  fill: var(--logo-core);
+}
+
+.logo-key {
+  fill: var(--logo-key);
+}
+
+.folder-back {
+  fill: var(--folder-back);
+}
+
+.folder-front {
+  fill: var(--folder-front);
+}

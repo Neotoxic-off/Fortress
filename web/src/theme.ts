@@ -12,7 +12,7 @@ export const THEME_LABELS: Readonly<Record<ThemeName, string>> = {
 };
 
 /**
- * Graphite lives in :root; the others override it through [data-theme] in app.css.
+ * Graphite lives in :root; the others override it through [data-theme] in web/css/tokens.css.
  * The server puts the saved theme on <html>, so the page starts in it.
  */
 export function applyTheme(name: ThemeName): void {

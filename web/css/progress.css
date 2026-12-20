@@ -1,0 +1,192 @@
+/* ==========================================================================
+   Import: drop overlay and progress panel
+   ========================================================================== */
+
+/* Ignores the pointer so drag events keep reaching the page underneath. */
+.drop-overlay {
+  position: fixed;
+  inset: 14px;
+  z-index: var(--layer-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  border: 2px dashed var(--color-accent);
+  border-radius: var(--radius-window);
+  background: var(--glass-drop);
+  backdrop-filter: var(--blur-drop);
+  pointer-events: none;
+  animation: fade var(--motion-fast) ease;
+}
+
+.drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 420px;
+  text-align: center;
+}
+
+.drop-icon {
+  width: 84px;
+  height: 84px;
+  margin-bottom: 6px;
+  padding: 22px;
+  border: 1px solid var(--tint-border);
+  border-radius: var(--radius-window);
+  background: var(--tint-max);
+  color: var(--color-accent);
+  stroke-width: 1.4;
+}
+
+.drop-title {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.drop-detail {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-secondary);
+}
+
+/* Import and export progress stack in one corner when both run. */
+.job-panels {
+  position: fixed;
+  right: 28px;
+  bottom: 28px;
+  z-index: var(--layer-float);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: calc(100vw - 56px);
+  pointer-events: none;
+}
+
+.import-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 340px;
+  max-width: 100%;
+  pointer-events: auto;
+  padding: 18px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 22px;
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+  box-shadow: var(--highlight-raised), var(--shadow-raised);
+  animation: rise var(--motion) var(--ease);
+}
+
+.import-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--control-height-small);
+}
+
+.import-title {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+}
+
+.import-current {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-secondary);
+}
+
+.import-detail {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.import-failures {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 180px;
+  padding: 10px 12px;
+  border-radius: var(--radius-art);
+  background: var(--danger-wash);
+  overflow-y: auto;
+}
+
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.failure-name {
+  font-weight: 600;
+}
+
+.failure-reason {
+  color: var(--color-tertiary);
+}
+
+/* ==========================================================================
+   Toasts
+   ========================================================================== */
+
+.toasts {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  z-index: var(--layer-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  translate: -50% 0;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(480px, calc(100vw - 48px));
+  padding: 10px 18px 10px 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+  box-shadow: var(--highlight-raised), var(--shadow-raised);
+  font-size: 13px;
+  font-weight: 500;
+  pointer-events: auto;
+  animation: drop-in var(--motion) var(--ease);
+}
+
+.toast .icon {
+  color: var(--color-accent);
+}
+
+.toast-error .icon {
+  color: var(--color-danger);
+}
+
+/* A notice wraps over several lines and ends with its buttons. */
+.toast-notice {
+  border-radius: var(--radius-panel);
+}
+
+.toast-notice > span {
+  overflow-wrap: anywhere;
+}
+
+.toast-notice .round-button {
+  margin-right: -8px;
+}

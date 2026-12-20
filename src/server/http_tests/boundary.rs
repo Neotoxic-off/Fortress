@@ -1,5 +1,6 @@
-//! The cookie and host guard, the launch handshake and the page and its scripts.
+//! The cookie and host guard, the launch handshake and the page, its scripts and stylesheets.
 
+use super::super::STYLES;
 use super::{Call, Server, TOKEN, VaultState};
 use crate::vault::tests::TestResult;
 
@@ -119,5 +120,33 @@ async fn script_name_climbing_out_of_the_folder_is_not_found() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
     assert_eq!(server.get("/js/..%2Findex.html").await?.status, 404);
     assert_eq!(server.get("/js/../index.html").await?.status, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_stylesheet_is_served_as_css() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let paths: Vec<String> = STYLES
+        .iter()
+        .map(|(name, _)| format!("/css/{name}"))
+        .collect();
+    let replies =
+        futures_util::future::try_join_all(paths.iter().map(|path| server.get(path))).await?;
+    let answered: Vec<(Option<&str>, &[u8])> = replies
+        .iter()
+        .map(|reply| (reply.header("content-type"), reply.body.as_slice()))
+        .collect();
+    let expected: Vec<(Option<&str>, &[u8])> = STYLES
+        .iter()
+        .map(|(_, body)| (Some("text/css; charset=utf-8"), body.as_bytes()))
+        .collect();
+    assert_eq!(answered, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stylesheet_with_an_unknown_name_is_not_found() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    assert_eq!(server.get("/css/missing.css").await?.status, 404);
     Ok(())
 }

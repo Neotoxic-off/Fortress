@@ -1,0 +1,141 @@
+/* ==========================================================================
+   List view: the grid's tiles laid out as rows
+   ========================================================================== */
+
+.segment[aria-pressed="true"] {
+  background: var(--tint-strong);
+  color: var(--color-accent);
+}
+
+.tile-kind,
+.tile-date {
+  display: none;
+}
+
+/* Shared by the column headers, above the grid, and the rows inside it. */
+.browser {
+  --list-columns: 36px minmax(0, 1fr) minmax(0, 150px) minmax(0, 90px) minmax(0, 170px);
+}
+
+.grid.is-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 0;
+}
+
+.list-header {
+  /* The grid's side padding, plus the room its scrollbar takes, keep the columns aligned. */
+  margin: 0 26px 4px 18px;
+  padding: 0 10px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--color-tertiary);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+}
+
+/* "Name" heads both the icon and the name columns. */
+.list-column:first-child {
+  grid-column: span 2;
+}
+
+.is-list .tile {
+  display: grid;
+  grid-template-columns: var(--list-columns);
+  align-items: center;
+  gap: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-row);
+}
+
+.is-list .tile-name {
+  justify-self: start;
+  padding: 0;
+  font-size: 13px;
+}
+
+.is-list .is-selected .tile-name {
+  background: transparent;
+  color: inherit;
+}
+
+.is-list .tile-kind,
+.is-list .tile-meta,
+.is-list .tile-date {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.is-list .rename-field {
+  height: 22px;
+  text-align: left;
+}
+
+.is-list .art {
+  width: 36px;
+  height: 36px;
+  aspect-ratio: auto;
+  border-radius: 8px;
+}
+
+.is-list .folder-art {
+  width: 34px;
+  height: 27px;
+}
+
+.is-list .wave-art {
+  height: 16px;
+}
+
+.is-list .pdf-sheet {
+  inset: 5px 7px 0;
+  gap: 2px;
+  padding: 4px 3px;
+}
+
+.is-list .pdf-line {
+  height: 2px;
+}
+
+.is-list .pdf-block {
+  height: 5px;
+  margin-top: 1px;
+}
+
+.is-list .snippet {
+  inset: 5px 4px 0;
+  padding: 2px 3px;
+  font-size: 2px;
+  line-height: 3px;
+}
+
+.is-list .art-glyph {
+  width: 20px;
+  height: 20px;
+}
+
+.is-list .play-badge {
+  width: 18px;
+  height: 18px;
+}
+
+.is-list .play-badge .icon {
+  width: 8px;
+  height: 8px;
+  margin-left: 1px;
+}
+
+/* The row tint shows selection; the extension badge would cover the small icon. */
+.is-list .tile-check,
+.is-list .badge {
+  display: none;
+}

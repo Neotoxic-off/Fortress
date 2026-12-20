@@ -1,0 +1,160 @@
+/* ==========================================================================
+   Dialogs
+   ========================================================================== */
+
+.alert,
+.panel-dialog {
+  max-width: calc(100vw - 32px);
+  border: 1px solid var(--hairline-strong);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-window);
+  box-shadow: var(--highlight-raised), var(--shadow-dialog);
+  color: var(--color-text);
+}
+
+/* Display only while open: overriding display on a closed <dialog> would show it. */
+.alert[open],
+.panel-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: pop var(--motion) var(--ease);
+}
+
+.alert::backdrop,
+.panel-dialog::backdrop {
+  background: var(--backdrop);
+  backdrop-filter: var(--blur-backdrop);
+}
+
+.alert {
+  align-items: center;
+  gap: 12px;
+  width: 340px;
+  padding: 28px 24px 20px;
+  border-radius: var(--radius-dialog);
+  text-align: center;
+}
+
+.alert-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--danger-border);
+  border-radius: 50%;
+  background: var(--danger-tint);
+  color: var(--color-danger);
+}
+
+.alert-icon .icon {
+  width: 30px;
+  height: 30px;
+  stroke-width: 1.5;
+}
+
+.alert-title,
+.dialog-title {
+  font-size: 19px;
+  line-height: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.alert-detail {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--color-secondary);
+}
+
+.alert-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  align-self: stretch;
+  margin-top: 8px;
+}
+
+.panel-dialog {
+  gap: 12px;
+  width: 480px;
+  padding: 22px 24px;
+  border-radius: var(--radius-window);
+}
+
+.dialog-detail {
+  margin-top: -6px;
+  font-size: 13px;
+  line-height: 17px;
+  color: var(--color-secondary);
+}
+
+.move-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 320px;
+  padding: 6px;
+  border-radius: var(--radius-panel);
+  background: var(--fill-well);
+  overflow-y: auto;
+}
+
+.tree-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px 0 calc(10px + var(--depth, 0) * 22px);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 16px;
+  text-align: left;
+  transition: background var(--motion-fast) ease;
+}
+
+.tree-row:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+.tree-row.is-selected {
+  background: var(--tint-max);
+  font-weight: 600;
+}
+
+.tree-row .icon {
+  color: var(--color-accent);
+}
+
+.tree-row.is-selected .icon {
+  fill: var(--tint-fill);
+}
+
+.tree-row:disabled {
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.move-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.move-name-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.spacer {
+  flex: 1;
+}

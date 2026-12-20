@@ -44,21 +44,23 @@ const VERSION: &str = concat!(
     env!("FORTRESS_COMMIT"),
     ")"
 );
-const APP_CSS: &str = include_str!("../web/app.css");
 const FAVICON: &str = include_str!("../assets/logo.svg");
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
 /// Past the auto-lock delay, so the page's own timer and its heartbeat always act first.
 const ABANDON_GRACE: Duration = Duration::from_mins(1);
 const ABANDON_CHECK: Duration = Duration::from_secs(15);
 
-/// The compiled UI modules (`npm run build` writes them to web/dist).
-macro_rules! scripts {
-    ($($name:literal),* $(,)?) => {
-        &[$(($name, include_str!(concat!("../web/dist/", $name)))),*]
+/// Files embedded from one folder, each served only under its own name.
+macro_rules! assets {
+    ($folder:literal: $($name:literal),* $(,)?) => {
+        &[$(($name, include_str!(concat!($folder, $name)))),*]
     };
 }
 
-const SCRIPTS: &[(&str, &str)] = scripts!(
+/// The compiled UI modules (`npm run build` writes them to web/dist).
+const SCRIPTS: &[(&str, &str)] = assets!(
+    "../web/dist/":
     "api.js",
     "browser.js",
     "dialogs.js",
@@ -91,6 +93,25 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "version.js",
     "viewer.js",
     "zoom.js",
+);
+
+/// The stylesheets, in cascade order: index.html links them in this order.
+const STYLES: &[(&str, &str)] = assets!(
+    "../web/css/":
+    "tokens.css",
+    "base.css",
+    "lock.css",
+    "layout.css",
+    "browser.css",
+    "dialogs.css",
+    "progress.css",
+    "viewer.css",
+    "motion.css",
+    "list.css",
+    "art.css",
+    "settings.css",
+    "browsing.css",
+    "safety.css",
 );
 
 /// Applies screen-capture protection to the window, from any thread.
@@ -316,10 +337,7 @@ fn rejection(state: &AppState, request: &Request) -> Option<Response> {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
-        .route(
-            "/app.css",
-            get(|| async { static_asset("text/css; charset=utf-8", APP_CSS) }),
-        )
+        .route("/css/{name}", get(style))
         .route("/js/{name}", get(script))
         .route(
             "/favicon.svg",
@@ -373,15 +391,26 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-fn find_script(name: &str) -> Option<&'static str> {
-    SCRIPTS
+fn find_asset(assets: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    assets
         .iter()
         .find_map(|(file, body)| (*file == name).then_some(*body))
+}
+
+fn find_script(name: &str) -> Option<&'static str> {
+    find_asset(SCRIPTS, name)
 }
 
 async fn script(Path(name): Path<String>) -> Response {
     match find_script(&name) {
         Some(body) => static_asset(JAVASCRIPT, body),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn style(Path(name): Path<String>) -> Response {
+    match find_asset(STYLES, &name) {
+        Some(body) => static_asset(CSS, body),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -448,6 +477,18 @@ mod tests {
             .map(str::to_owned)
             .collect();
         assert_eq!(missing, Vec::<String>::new());
+    }
+
+    /// The cascade depends on order, so the page must link every stylesheet in `STYLES` order.
+    #[test]
+    fn index_links_exactly_the_styles_in_order() {
+        let linked: Vec<&str> = INDEX_HTML
+            .split("<link rel=\"stylesheet\" href=\"/css/")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let styles: Vec<&str> = STYLES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(linked, styles);
     }
 
     #[test]
