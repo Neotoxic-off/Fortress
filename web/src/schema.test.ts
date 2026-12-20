@@ -10,6 +10,7 @@ import {
   parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
+  parseShortcutCount,
   parseStatus,
   parseStringList,
   SchemaError,
@@ -34,6 +35,9 @@ const STATUS: Status = {
   minPasswordLength: 10,
   hasRecoveryKey: true,
   staleBackup: null,
+  rekeyPending: false,
+  lastBackup: null,
+  holdsFiles: false,
   oneDriveFolders: [],
 };
 const PROGRESS: ImportProgress = {
@@ -160,6 +164,8 @@ describe("parseStatus", () => {
     ["a status without vault path", { ...STATUS, vaultPath: null }],
     ["a status with a stale backup", { ...STATUS, staleBackup: "C:\\Vault\\vault.json.bak" }],
     ["a status with OneDrive folders", { ...STATUS, oneDriveFolders: ["C:\\Users\\me\\OneDrive"] }],
+    ["a status with a backup time", { ...STATUS, lastBackup: 1_800_000_000, holdsFiles: true }],
+    ["a status with an unfinished re-key", { ...STATUS, rekeyPending: true }],
   ])("parses %s", (_: string, status: Status): void => {
     const parsed = parseStatus(status);
 
@@ -175,6 +181,9 @@ describe("parseStatus", () => {
     ["a missing recovery key flag", { ...STATUS, hasRecoveryKey: undefined }, "hasRecoveryKey"],
     ["a missing stale backup", { ...STATUS, staleBackup: undefined }, "staleBackup"],
     ["a numeric stale backup", { ...STATUS, staleBackup: 1 }, "staleBackup"],
+    ["a missing re-key flag", { ...STATUS, rekeyPending: undefined }, "rekeyPending"],
+    ["a text backup time", { ...STATUS, lastBackup: "today" }, "lastBackup"],
+    ["a missing files flag", { ...STATUS, holdsFiles: undefined }, "holdsFiles"],
   ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
     const act: () => unknown = (): unknown => parseStatus(value);
 
@@ -354,5 +363,17 @@ describe("parsePreferences", () => {
     ["nothing", null],
   ])("rejects %s", (_case: string, value: unknown) => {
     expect(() => parsePreferences(value)).toThrow(SchemaError);
+  });
+});
+
+describe("parseShortcutCount", () => {
+  it("parses the count", () => {
+    expect(parseShortcutCount({ count: 3 })).toBe(3);
+  });
+
+  it("rejects a reply without a count", () => {
+    const act: () => unknown = (): unknown => parseShortcutCount({});
+
+    expect(act).toThrow(new SchemaError('The shortcut count has no valid "count".'));
   });
 });

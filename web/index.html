@@ -380,6 +380,12 @@
             <div id="folder-tree" class="nav-list"></div>
           </div>
           <div class="sidebar-footer">
+            <div id="backup-reminder" class="backup-reminder" hidden>
+              <p id="backup-reminder-text" class="fine-print"></p>
+              <button id="backup-reminder-button" type="button" class="button secondary small">
+                Back Up…
+              </button>
+            </div>
             <p id="storage-summary" class="fine-print"></p>
             <div class="sidebar-actions">
               <button
@@ -632,6 +638,25 @@
           <p id="backup-detail" class="import-detail"></p>
           <ul id="backup-failures" class="import-failures" hidden></ul>
         </aside>
+
+        <aside id="rekey-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="rekey-title" class="import-title"></p>
+            <button
+              id="rekey-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="rekey-current" class="import-current"></p>
+          <div class="meter"><div id="rekey-meter" class="meter-fill"></div></div>
+          <p id="rekey-detail" class="import-detail"></p>
+          <ul id="rekey-failures" class="import-failures" hidden></ul>
+        </aside>
       </div>
     </div>
 
@@ -718,10 +743,19 @@
           <button id="recovery-key-button" type="button" class="button secondary small">
             Create Recovery Key…
           </button>
+          <button id="rekey-button" type="button" class="button secondary small">
+            Re-key Vault…
+          </button>
         </div>
+        <p class="toggle-detail vault-care-detail">
+          A new password still lets an old copy of the vault open your files with the old one.
+          Re-key Vault encrypts every file again with a new key, so old copies and old passwords
+          stop working.
+        </p>
       </fieldset>
       <fieldset class="settings-group">
         <legend class="section-title">Vault</legend>
+        <p id="last-backup" class="toggle-detail"></p>
         <div class="settings-buttons">
           <button id="check-vault-button" type="button" class="button secondary small">
             Check Vault…
@@ -769,6 +803,34 @@
           <button id="change-cancel" type="button" class="button secondary">Cancel</button>
           <button id="change-submit" type="submit" class="button primary" disabled>
             Change Password
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="rekey-dialog" class="panel-dialog" aria-labelledby="rekey-title-heading">
+      <form id="rekey-form" class="fields" novalidate>
+        <h2 id="rekey-title-heading" class="dialog-title">Re-key Vault</h2>
+        <p class="dialog-detail">
+          Changing the password keeps the vault key, so an old password still opens an old copy of
+          the vault, such as a backup or a synced version of vault.json. Re-keying encrypts every
+          file again with a new key: old copies and old passwords stop opening anything here. You
+          also get a new recovery key.
+        </p>
+        <p class="dialog-detail">
+          A large vault takes a while. Until it ends the vault cannot lock, import, export or delete
+          for good. If Fortress stops halfway, nothing is lost: run Re-key Vault again to finish.
+        </p>
+        <label class="field">
+          <span class="field-label">Password</span>
+          <input id="rekey-password" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="rekey-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="rekey-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="rekey-submit" type="submit" class="button primary" disabled>
+            Re-key Vault
           </button>
         </div>
       </form>

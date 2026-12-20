@@ -14,6 +14,12 @@ export interface Status {
   readonly hasRecoveryKey: boolean;
   /** Only known while unlocked: a `vault.json.bak` that still opens with old secrets. */
   readonly staleBackup: string | null;
+  /** Only known while unlocked: a re-key started and did not finish. */
+  readonly rekeyPending: boolean;
+  /** Only known while unlocked: when Back Up Vault last finished, in seconds since 1970. */
+  readonly lastBackup: number | null;
+  /** Only known while unlocked: the vault lists at least one file. */
+  readonly holdsFiles: boolean;
   /** Where OneDrive syncs on this PC. */
   readonly oneDriveFolders: readonly string[];
 }
@@ -63,6 +69,8 @@ const isString: Guard<string> = (value: unknown): value is string => typeof valu
 const isBoolean: Guard<boolean> = (value: unknown): value is boolean => typeof value === "boolean";
 const isNumber: Guard<number> = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
+const isNullableNumber: Guard<number | null> = (value: unknown): value is number | null =>
+  value === null || isNumber(value);
 const isNullableString: Guard<string | null> = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
 
@@ -139,6 +147,9 @@ export function parseStatus(value: unknown): Status {
     minPasswordLength: read("minPasswordLength", isNumber),
     hasRecoveryKey: read("hasRecoveryKey", isBoolean),
     staleBackup: read("staleBackup", isNullableString),
+    rekeyPending: read("rekeyPending", isBoolean),
+    lastBackup: read("lastBackup", isNullableNumber),
+    holdsFiles: read("holdsFiles", isBoolean),
     oneDriveFolders: parseStringList(isObject(value) ? value["oneDriveFolders"] : undefined),
   };
 }
@@ -153,6 +164,11 @@ export function parseNewRecoveryKey(value: unknown): NewRecoveryKey {
     recoveryKey: read("recoveryKey", isString),
     staleBackup: read("staleBackup", isNullableString),
   };
+}
+
+/** How many Windows Recent shortcuts were found or removed. */
+export function parseShortcutCount(value: unknown): number {
+  return fields(value, "The shortcut count")("count", isNumber);
 }
 
 /** The `vault.json.bak` that still opens with the previous password, if any. */

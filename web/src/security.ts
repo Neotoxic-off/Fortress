@@ -1,12 +1,15 @@
 import {
   ApiError,
   changePassword,
+  fetchRekeyProgress,
   fetchStatus,
   recoverVault,
   replaceRecoveryKey,
+  startRekey,
   unlockVault,
 } from "./api.js";
 import { onSubmit, required, showMessage } from "./dom.js";
+import { type PanelCopy, ProgressPanel } from "./imports.js";
 import type { PasswordCheck } from "./model.js";
 import {
   checkPasswordChange,
@@ -16,7 +19,14 @@ import {
   recoverySymbols,
   staleBackupMessage,
 } from "./recovery.js";
+import type { ImportProgress } from "./schema.js";
 import { clearNotice, errorMessage, showNotice, showToast } from "./toast.js";
+import {
+  describeRekey,
+  PASSWORD_CHANGED_ADVICE,
+  REKEYED_ADVICE,
+  rekeyedMessage,
+} from "./vaultcare.js";
 
 const HTTP_UNAUTHORIZED = 401;
 const WRONG_PASSWORD = "Wrong password. Try again.";
@@ -193,7 +203,66 @@ class ChangePasswordDialog {
     const staleBackup = await changePassword(this.current.value, this.password.value);
     this.dialog.close();
     showToast("Password changed.");
+    showNotice("backup-advice", PASSWORD_CHANGED_ADVICE);
     warnStaleBackup(staleBackup);
+  }
+}
+
+const REKEY_COPY: PanelCopy = {
+  describe: describeRekey,
+  done: (progress: ImportProgress): string => rekeyedMessage(progress.totalFiles),
+  failedTitle: "The re-key did not finish",
+  finished: (progress: ImportProgress): void => {
+    if (progress.failures.length === 0) showNotice("backup-advice", REKEYED_ADVICE);
+  },
+};
+
+/** Re-key Vault: confirmed with the password, then followed in its panel; shows the new recovery key. */
+class RekeyDialog {
+  private readonly dialog: HTMLDialogElement = required("rekey-dialog", HTMLDialogElement);
+  private readonly password: HTMLInputElement = required("rekey-password", HTMLInputElement);
+  private readonly panel: ProgressPanel = new ProgressPanel("rekey", REKEY_COPY, () =>
+    Promise.resolve(),
+  );
+  private readonly form: GuardedForm;
+
+  public constructor() {
+    this.form = new GuardedForm(
+      {
+        form: required("rekey-form", HTMLFormElement),
+        fields: [this.password],
+        submit: required("rekey-submit", HTMLButtonElement),
+        error: required("rekey-error", HTMLElement),
+        hint: null,
+        check: (): PasswordCheck => ({ ready: this.password.value !== "", hint: "", strength: 0 }),
+        unauthorized: WRONG_PASSWORD,
+      },
+      () => this.rekey(),
+    );
+    closeOn("rekey-cancel", this.dialog);
+    this.dialog.addEventListener("close", () => {
+      this.form.clear();
+    });
+  }
+
+  /** True while a re-key is being followed to its end. */
+  public get running(): boolean {
+    return this.panel.running;
+  }
+
+  public open(): void {
+    this.form.clear();
+    this.dialog.showModal();
+    this.password.focus();
+  }
+
+  private async rekey(): Promise<void> {
+    const recoveryKey = await startRekey(this.password.value);
+    this.dialog.close();
+    required("settings-dialog", HTMLDialogElement).close();
+    clearNotice("rekey-pending");
+    this.panel.follow(await fetchRekeyProgress(), fetchRekeyProgress);
+    await showRecoveryKey(recoveryKey);
   }
 }
 
@@ -258,6 +327,7 @@ export class SecuritySettings {
   private readonly keyDialog: RecoveryKeyDialog = new RecoveryKeyDialog(() => {
     this.showHasKey(true);
   });
+  private readonly rekeyDialog: RekeyDialog = new RekeyDialog();
   private minimumLength: number = 0;
   private hasKey: boolean = false;
 
@@ -268,6 +338,19 @@ export class SecuritySettings {
     this.keyButton.addEventListener("click", () => {
       this.keyDialog.open(this.hasKey);
     });
+    required("rekey-button", HTMLButtonElement).addEventListener("click", () => {
+      this.rekeyDialog.open();
+    });
+  }
+
+  /** True while a re-key is being followed to its end. */
+  public get running(): boolean {
+    return this.rekeyDialog.running;
+  }
+
+  /** Opens Re-key Vault directly, as the notice about an unfinished re-key offers. */
+  public rekey(): void {
+    this.rekeyDialog.open();
   }
 
   /** Opens Replace Recovery Key directly, as the notice about an unconfirmed key offers. */

@@ -1,6 +1,7 @@
 import {
   fetchBackupProgress,
   fetchCheckProgress,
+  fetchStatus,
   pickPaths,
   startBackup,
   startCheck,
@@ -8,8 +9,62 @@ import {
 import { required } from "./dom.js";
 import { type PanelCopy, ProgressPanel } from "./imports.js";
 import { formatCount, type ImportSummary, progressRatio } from "./model.js";
-import type { ImportProgress } from "./schema.js";
+import type { ImportProgress, Status } from "./schema.js";
 import { reportError } from "./toast.js";
+
+const DAY_SECONDS = 86_400;
+const MILLISECONDS_PER_SECOND = 1000;
+/** Past this many days since the last backup, the sidebar reminds the user to back up. */
+export const BACKUP_REMINDER_DAYS = 14;
+
+/** Shown once a re-key finished: backups made before still open with the old secrets. */
+export const REKEYED_ADVICE =
+  "The vault has a new key. Back it up again into an empty folder, then delete older backups: they still open with your old password and recovery key.";
+
+/** Shown once the password changed: backups made before still hold the old one. */
+export const PASSWORD_CHANGED_ADVICE =
+  "Back up the vault again: backups made before still open with your old password. Re-key Vault in Settings makes them stop opening this vault's files.";
+
+/** Seconds since 1970, as the server counts them. */
+export function nowInSeconds(): number {
+  return Date.now() / MILLISECONDS_PER_SECOND;
+}
+
+function daysSince(lastBackup: number, now: number): number {
+  return Math.max(0, Math.floor((now - lastBackup) / DAY_SECONDS));
+}
+
+/** "Last backup: 12 days ago", "Last backup: today" or "Never backed up"; times in seconds. */
+export function lastBackupLabel(lastBackup: number | null, now: number): string {
+  if (lastBackup === null) return "Never backed up";
+  const days = daysSince(lastBackup, now);
+  if (days === 0) return "Last backup: today";
+  if (days === 1) return "Last backup: yesterday";
+  return `Last backup: ${formatCount(days, "day")} ago`;
+}
+
+/** True when a vault holding files was never backed up, or not for over 14 days. */
+export function backupDue(status: Pick<Status, "lastBackup" | "holdsFiles">, now: number): boolean {
+  if (!status.holdsFiles) return false;
+  return status.lastBackup === null || daysSince(status.lastBackup, now) > BACKUP_REMINDER_DAYS;
+}
+
+/** "Re-encrypting 12 of 40 files…" while running. */
+export function describeRekey(progress: ImportProgress): ImportSummary {
+  const done = progress.doneFiles.toLocaleString("en-US");
+  const title = progress.running
+    ? `Re-encrypting ${done} of ${formatCount(progress.totalFiles, "file")}…`
+    : "Re-key finished";
+  return {
+    title,
+    detail: "Each encrypted file is written again with the new key.",
+    ratio: progressRatio(progress),
+  };
+}
+
+export function rekeyedMessage(files: number): string {
+  return `Re-encrypted ${formatCount(files, "file")} with the new key.`;
+}
 
 /** "Checking 12 of 40 files…" while running. */
 export function describeCheck(progress: ImportProgress): ImportSummary {
@@ -59,19 +114,50 @@ const BACKUP_COPY: PanelCopy = {
 
 const noRefresh = (): Promise<void> => Promise.resolve();
 
-/** The Vault group of Settings: Check Vault and Back Up Vault, each followed in its own panel. */
+/**
+ * The Vault group of Settings: Check Vault and Back Up Vault, each followed in its own panel, and
+ * when the last backup was, with a reminder in the sidebar once one is due.
+ */
 export class VaultCare {
   private readonly settings: HTMLDialogElement = required("settings-dialog", HTMLDialogElement);
   private readonly checkPanel: ProgressPanel = new ProgressPanel("check", CHECK_COPY, noRefresh);
-  private readonly backupPanel: ProgressPanel = new ProgressPanel("backup", BACKUP_COPY, noRefresh);
+  private readonly backupPanel: ProgressPanel;
+  private readonly reminder: HTMLElement = required("backup-reminder", HTMLElement);
 
   public constructor() {
+    this.backupPanel = new ProgressPanel(
+      "backup",
+      {
+        ...BACKUP_COPY,
+        finished: (): void => {
+          void this.refreshBackupAge().catch(reportError);
+        },
+      },
+      noRefresh,
+    );
+    for (const id of ["backup-vault-button", "backup-reminder-button"]) {
+      required(id, HTMLButtonElement).addEventListener("click", () => {
+        void this.backUp().catch(reportError);
+      });
+    }
     required("check-vault-button", HTMLButtonElement).addEventListener("click", () => {
       void this.check().catch(reportError);
     });
-    required("backup-vault-button", HTMLButtonElement).addEventListener("click", () => {
-      void this.backUp().catch(reportError);
+    required("settings-button", HTMLButtonElement).addEventListener("click", () => {
+      void this.refreshBackupAge().catch(reportError);
     });
+  }
+
+  /** Says when the vault was last backed up, in Settings and, once one is due, in the sidebar. */
+  public showBackupAge(status: Status): void {
+    const label = lastBackupLabel(status.lastBackup, nowInSeconds());
+    required("last-backup", HTMLElement).textContent = label;
+    required("backup-reminder-text", HTMLElement).textContent = `${label}.`;
+    this.reminder.hidden = !backupDue(status, nowInSeconds());
+  }
+
+  private async refreshBackupAge(): Promise<void> {
+    this.showBackupAge(await fetchStatus());
   }
 
   /** True while a check or a backup is being followed to its end. */

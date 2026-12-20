@@ -23,7 +23,7 @@ import {
 } from "./security.js";
 import { installSettings } from "./settings.js";
 import { shellShortcut } from "./shortcuts.js";
-import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
+import { clearNotice, reportError, showNotice, showNoticesOnApp } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { showVersion } from "./version.js";
 import { Viewer } from "./viewer.js";
@@ -45,6 +45,8 @@ type Screen = "onboarding" | "lock" | "app";
 
 const UNCONFIRMED_KEY =
   "The vault locked before you confirmed your new recovery key. Make another one now.";
+const REKEY_UNFINISHED =
+  "A re-key did not finish. Your files are safe and open as before; run Re-key Vault again to finish it.";
 
 class Shell {
   private readonly screens: Readonly<Record<Screen, HTMLElement>> = {
@@ -76,7 +78,7 @@ class Shell {
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
       importRunning: (): boolean =>
-        this.imports.running || this.exports.running || this.care.running,
+        this.imports.running || this.exports.running || this.care.running || this.security.running,
       mediaPlaying: documentMediaPlaying,
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
@@ -124,11 +126,27 @@ class Shell {
     warnStaleBackup(status.staleBackup);
     warnOneDriveVault(status.vaultPath, status.oneDriveFolders);
     this.imports.setOneDriveFolders(status.oneDriveFolders);
+    this.care.showBackupAge(status);
+    this.warnUnfinishedRekey(status.rekeyPending);
     if (!takeUnconfirmedRecoveryKey()) return;
     showNotice("unconfirmed-recovery-key", UNCONFIRMED_KEY, {
       label: "Replace Recovery Key…",
       run: (): void => {
         this.security.replaceRecoveryKey();
+      },
+    });
+  }
+
+  /** Not while this window follows the re-key: it is unfinished because it is running. */
+  private warnUnfinishedRekey(pending: boolean): void {
+    if (!pending || this.security.running) {
+      clearNotice("rekey-pending");
+      return;
+    }
+    showNotice("rekey-pending", REKEY_UNFINISHED, {
+      label: "Re-key Vault…",
+      run: (): void => {
+        this.security.rekey();
       },
     });
   }
