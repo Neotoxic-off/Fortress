@@ -23,6 +23,14 @@ export interface ExportControl {
   start(ids: readonly NodeId[], destination: string, cleanPhotos: boolean): Promise<void>;
 }
 
+/** Sealed share packages (share.ts). */
+export interface ShareControl {
+  /** Seals `ids` into one encrypted file that opens with a passphrase shown once. */
+  seal(ids: readonly NodeId[]): Promise<void>;
+  /** Picks a package and adds what it holds to the vault. */
+  open(): Promise<void>;
+}
+
 /** The file browser: sidebar, toolbar, grid and every item action (browser.ts). */
 export interface BrowserControl {
   /** Fetches the vault contents again and renders them. */
@@ -40,5 +48,6 @@ export interface BrowserServices {
   readonly viewer: ViewerControl;
   readonly imports: ImportControl;
   readonly exports: ExportControl;
+  readonly shares: ShareControl;
   readonly onLock: () => void;
 }

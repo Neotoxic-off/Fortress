@@ -1,0 +1,126 @@
+import { fetchShareProgress, openPackage, pickPaths, startSeal } from "./api.js";
+import type { ShareControl } from "./contracts.js";
+import { required } from "./dom.js";
+import { type PanelCopy, ProgressPanel } from "./imports.js";
+import { formatCount, type ImportSummary, type NodeId, progressRatio } from "./model.js";
+import type { ImportProgress } from "./schema.js";
+import { errorMessage, reportError } from "./toast.js";
+
+/** "Shared – 2026-12-21", in the user's own date: the folder an opened package goes into. */
+export function sharedFolderName(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `Shared – ${String(date.getFullYear())}-${month}-${day}`;
+}
+
+/** "Sealing 2 of 5 files…" or "Opening 2 of 5 files…" while running. */
+export function describeShare(sealing: boolean, progress: ImportProgress): ImportSummary {
+  const done = progress.doneFiles.toLocaleString("en-US");
+  const total = formatCount(progress.totalFiles, "file");
+  const running = sealing ? `Sealing ${done} of ${total}…` : `Opening ${done} of ${total}…`;
+  const ended = sealing ? "Share package sealed" : "Share package opened";
+  return {
+    title: progress.running ? running : ended,
+    detail: sealing
+      ? "Each file is encrypted again for the passphrase."
+      : "Each file is checked, then encrypted into your vault.",
+    ratio: progressRatio(progress),
+  };
+}
+
+export function sharedMessage(sealing: boolean, progress: ImportProgress): string {
+  const files = formatCount(progress.totalFiles, "file");
+  return sealing
+    ? `Sealed ${files} into a share package.`
+    : `Added ${files} from the share package.`;
+}
+
+/** Share as Package… and Open Share Package…, followed in the share panel. */
+export class ShareMonitor implements ShareControl {
+  private readonly keyDialog: HTMLDialogElement = required("share-key-dialog", HTMLDialogElement);
+  private readonly key: HTMLElement = required("share-key", HTMLElement);
+  private readonly openDialog: HTMLDialogElement = required("share-open-dialog", HTMLDialogElement);
+  private readonly passphrase: HTMLInputElement = required("share-passphrase", HTMLInputElement);
+  private readonly error: HTMLElement = required("share-error", HTMLElement);
+  private readonly panel: ProgressPanel;
+  private sealing: boolean = true;
+  private packagePath: string = "";
+
+  public constructor(refresh: () => Promise<void>) {
+    const copy: PanelCopy = {
+      describe: (progress: ImportProgress): ImportSummary => describeShare(this.sealing, progress),
+      done: (progress: ImportProgress): string => sharedMessage(this.sealing, progress),
+      failedTitle: "Some items weren’t shared",
+    };
+    this.panel = new ProgressPanel("share", copy, () =>
+      this.sealing ? Promise.resolve() : refresh(),
+    );
+    this.install();
+  }
+
+  private install(): void {
+    required("share-key-done", HTMLButtonElement).addEventListener("click", () => {
+      this.keyDialog.close();
+    });
+    this.keyDialog.addEventListener("close", () => {
+      this.key.textContent = "";
+    });
+    required("share-open-cancel", HTMLButtonElement).addEventListener("click", () => {
+      this.openDialog.close();
+    });
+    this.openDialog.addEventListener("close", () => {
+      this.passphrase.value = "";
+    });
+    required("share-open-form", HTMLFormElement).addEventListener("submit", (event: Event) => {
+      event.preventDefault();
+      void this.submit().catch(reportError);
+    });
+  }
+
+  /** True while a package is being sealed or opened. */
+  public get running(): boolean {
+    return this.panel.running;
+  }
+
+  /** Seals `ids` into a package in a folder the user picks, then shows its passphrase once. */
+  public async seal(ids: readonly NodeId[]): Promise<void> {
+    if (ids.length === 0) return;
+    const [destination] = await pickPaths("export");
+    if (destination === undefined) return;
+    const started = await startSeal(ids, destination);
+    this.sealing = true;
+    this.panel.follow(started.progress, fetchShareProgress);
+    this.key.textContent = started.passphrase;
+    this.keyDialog.showModal();
+  }
+
+  /** Lets the user pick a package, then asks for its passphrase. */
+  public async open(): Promise<void> {
+    const [path] = await pickPaths("package");
+    if (path === undefined) return;
+    this.packagePath = path;
+    this.error.hidden = true;
+    this.openDialog.showModal();
+    this.passphrase.focus();
+  }
+
+  private async submit(): Promise<void> {
+    this.error.hidden = true;
+    try {
+      const folder = sharedFolderName(new Date());
+      const started = await openPackage(this.packagePath, this.passphrase.value, folder);
+      this.openDialog.close();
+      this.sealing = false;
+      this.panel.follow(started, fetchShareProgress);
+    } catch (error: unknown) {
+      this.error.textContent = errorMessage(error);
+      this.error.hidden = false;
+    }
+  }
+
+  /** Hides a shown passphrase and the passphrase form, as locking does. */
+  public dismiss(): void {
+    this.keyDialog.close();
+    this.openDialog.close();
+  }
+}

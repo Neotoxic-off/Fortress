@@ -880,6 +880,14 @@ export class Browser implements BrowserControl {
         },
       },
       {
+        label: "Share as Package…",
+        icon: "lock",
+        hint: "Seal a copy in one file that opens with a passphrase",
+        run: (): void => {
+          attempt(this.services.shares.seal(selected.map((node: VaultNode) => node.id)));
+        },
+      },
+      {
         label: TRASH_LABEL,
         icon: "trash",
         danger: true,
@@ -969,6 +977,13 @@ export class Browser implements BrowserControl {
         icon: "folder",
         run: (): void => {
           this.pickAndImport("folders");
+        },
+      },
+      {
+        label: "Open Share Package…",
+        icon: "lock",
+        run: (): void => {
+          attempt(this.services.shares.open());
         },
       },
     ];
