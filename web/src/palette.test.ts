@@ -27,7 +27,16 @@ function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
 }
 
 function file(id: NodeId, parent: NodeId | null, name: string): FileNode {
-  return { kind: "file", id, parent, name, modified: NOW, size: 1, mime: "image/jpeg" };
+  return {
+    kind: "file",
+    id,
+    parent,
+    name,
+    modified: NOW,
+    size: 1,
+    mime: "image/jpeg",
+    taken: null,
+  };
 }
 
 const travel = folder("travel", null, "Travel");
