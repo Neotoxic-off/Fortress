@@ -14,7 +14,7 @@ pub(super) fn internal(message: &str) -> ApiError {
     ApiError(VaultError::Internal(anyhow!(message.to_owned())))
 }
 
-pub struct ApiError(pub(super) VaultError);
+pub(super) struct ApiError(pub(super) VaultError);
 
 impl From<VaultError> for ApiError {
     fn from(error: VaultError) -> Self {

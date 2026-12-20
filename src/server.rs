@@ -444,6 +444,7 @@ async fn index(State(state): State<AppState>) -> Result<Response, ApiError> {
     let page = themed_index(state.preferences()?);
     Ok(static_asset("text/html; charset=utf-8", page))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
