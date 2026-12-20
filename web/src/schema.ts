@@ -39,6 +39,8 @@ export interface ImportProgress {
   readonly failures: readonly ImportFailure[];
   /** Set once the job was asked to stop; it stops after the file in hand. */
   readonly cancelled: boolean;
+  /** Files the vault already holds; while not zero, the import waits for "Skip them?". */
+  readonly duplicates: number;
 }
 
 export interface Preferences {
@@ -178,6 +180,7 @@ export function parseImportProgress(value: unknown): ImportProgress {
     current: read("current", isNullableString),
     failures: parseList(failures, "The import failures", parseFailure),
     cancelled: read("cancelled", isBoolean),
+    duplicates: read("duplicates", isNumber),
   };
 }
 

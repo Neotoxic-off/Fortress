@@ -89,6 +89,7 @@ function progress(fields: Partial<ImportProgress>): ImportProgress {
     current: null,
     failures: [],
     cancelled: false,
+    duplicates: 0,
     ...fields,
   };
 }

@@ -53,6 +53,19 @@ pub(super) async fn cancel_import(
 }
 
 #[derive(Deserialize)]
+pub(super) struct DuplicatesAnswer {
+    /// True imports the files the vault already holds anyway; false skips them.
+    import: bool,
+}
+
+pub(super) async fn answer_duplicates(
+    State(state): State<AppState>,
+    Json(answer): Json<DuplicatesAnswer>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.importer.answer_duplicates(answer.import)?))
+}
+
+#[derive(Deserialize)]
 pub(super) struct ExportRequest {
     ids: Vec<NodeId>,
     destination: String,

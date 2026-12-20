@@ -46,6 +46,7 @@ const PROGRESS: ImportProgress = {
   current: "C:\\photo.png",
   failures: [{ path: "C:\\locked.txt", reason: "Access denied" }],
   cancelled: false,
+  duplicates: 2,
 };
 
 describe("parseNode", () => {
@@ -299,6 +300,12 @@ describe("parseImportProgress", () => {
 
     expect(act).toThrow(SchemaError);
     expect(act).toThrow(new SchemaError('The import progress has no valid "doneBytes".'));
+  });
+
+  it("rejects a text duplicates count", () => {
+    const act: () => unknown = (): unknown => parseImportProgress({ ...PROGRESS, duplicates: "2" });
+
+    expect(act).toThrow(new SchemaError('The import progress has no valid "duplicates".'));
   });
 
   it("rejects a value that is not an object", () => {

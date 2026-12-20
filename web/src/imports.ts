@@ -1,4 +1,5 @@
 import {
+  answerDuplicates,
   cancelExport,
   cancelImport,
   fetchExportProgress,
@@ -7,6 +8,7 @@ import {
   startImport,
 } from "./api.js";
 import type { ExportControl, ImportControl } from "./contracts.js";
+import { confirmImportDuplicates } from "./dialogs.js";
 import { element, required } from "./dom.js";
 import {
   describeExport,
@@ -33,6 +35,8 @@ export interface PanelCopy {
   readonly finished?: () => void;
   /** Asks the server to stop the job; absent when the panel has no Cancel button. */
   readonly cancel?: () => Promise<ImportProgress>;
+  /** Runs after each poll, which waits for it: the job may be waiting for the user's answer. */
+  readonly review?: (progress: ImportProgress) => Promise<void>;
 }
 
 /** What the Cancel button of a running job shows. */
@@ -47,6 +51,7 @@ const IMPORT_COPY: PanelCopy = {
     `Encrypted ${formatCount(progress.doneFiles, "item")} into your vault.`,
   failedTitle: "Some items weren’t imported",
   cancel: cancelImport,
+  review: reviewDuplicates,
 };
 
 const EXPORT_COPY: PanelCopy = {
@@ -77,6 +82,22 @@ export function cancelState(progress: ImportProgress): CancelState {
  */
 export function showsCancelReply(following: boolean, reply: ImportProgress): boolean {
   return following && reply.running;
+}
+
+/** The question while the import waits for "Skip them?"; null when it asks nothing. */
+export function duplicatesQuestion(progress: ImportProgress): string | null {
+  if (progress.duplicates === 0) return null;
+  return progress.duplicates === 1
+    ? "1 of these files is already in the vault."
+    : `${String(progress.duplicates)} of these files are already in the vault.`;
+}
+
+/** Asks "Skip them?" when the import waits for it, then sends the answer. */
+async function reviewDuplicates(progress: ImportProgress): Promise<void> {
+  const question = duplicatesQuestion(progress);
+  if (question === null) return;
+  const importAnyway = await confirmImportDuplicates(question);
+  await answerDuplicates(importAnyway).catch(reportError);
 }
 
 /** The toast once every item went through: "Import cancelled. Encrypted 3 items…" after a cancel. */
@@ -169,6 +190,7 @@ export class ProgressPanel {
       await delay(POLL_MILLISECONDS);
       progress = await fetchProgress();
       this.render(progress);
+      if (this.copy.review !== undefined) await this.copy.review(progress);
       polls += 1;
       if (polls % POLLS_PER_REFRESH === 0) await this.refresh();
     } while (progress.running);

@@ -1,6 +1,7 @@
 //! A vault on disk: a header with the wrapped key, the encrypted index,
 //! one encrypted blob per file and encrypted thumbnails.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, TryLockError};
@@ -136,6 +137,11 @@ impl StagedFile {
     /// Plain bytes that were encrypted.
     pub fn size(&self) -> u64 {
         self.content.size
+    }
+
+    /// BLAKE3 of the plain bytes, as hex.
+    pub fn hash(&self) -> &str {
+        &self.content.hash
     }
 }
 
@@ -522,6 +528,13 @@ impl Vault {
         Ok((session.key.clone(), session.index.clone()))
     }
 
+    /// Content hashes of the files outside the Trash, to spot an import the vault already holds.
+    pub fn content_hashes(&self) -> Result<HashSet<String>, VaultError> {
+        let guard = self.session()?;
+        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        Ok(session.index.content_hashes())
+    }
+
     pub fn nodes(&self) -> Result<Vec<Node>, VaultError> {
         let guard = self.session()?;
         let session = guard.as_ref().ok_or(VaultError::Locked)?;
@@ -688,6 +701,11 @@ impl Vault {
             .collect();
         self.unlist(&unrenamed);
         Ok(outcomes)
+    }
+
+    /// Drops a staged file that will not be listed; its original was never touched.
+    pub fn discard(&self, staged: &StagedFile) {
+        self.discard_staged(&staged.id);
     }
 
     fn discard_staged(&self, id: &NodeId) {
@@ -896,6 +914,7 @@ pub mod tests {
             hash: Some(blake3::hash(&photo).to_hex().to_string()),
         };
         assert_eq!(node.kind, expected);
+        assert_eq!(vault.content_hashes()?.len(), 1);
         Ok(())
     }
 

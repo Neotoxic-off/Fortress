@@ -52,6 +52,75 @@ async fn import_of_a_granted_path_moves_it_into_the_vault() -> TestResult {
     Ok(())
 }
 
+/// Imports a second copy of stored content and waits until the run asks about it.
+async fn import_a_copy(server: &Server) -> Fallible<PathBuf> {
+    server.store("first.txt", b"same bytes").await?;
+    let copy = server.original("copy.txt", b"same bytes")?;
+    server.grants.allow(GrantKind::Import, [copy.clone()])?;
+    server.import(&copy).await?;
+    for _ in 0..super::MAX_POLLS {
+        let progress: Value = server.get("/api/import").await?.json()?;
+        if progress["duplicates"] == 1 {
+            return Ok(copy);
+        }
+        tokio::task::spawn_blocking(|| std::thread::sleep(super::POLL_INTERVAL)).await?;
+    }
+    Err("the import never asked about the copy".into())
+}
+
+#[tokio::test]
+async fn import_of_content_already_in_the_vault_skipped_on_answer_keeps_the_original() -> TestResult
+{
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = import_a_copy(&server).await?;
+    let reply = server
+        .post("/api/import/duplicates", json!({ "import": false }))
+        .await?;
+    server.wait_for_import().await?;
+    let names: Vec<String> = server
+        .nodes()
+        .await?
+        .into_iter()
+        .map(|node| node.name)
+        .collect();
+    assert_eq!(reply.status, 200);
+    assert_eq!(names, ["first.txt"]);
+    assert!(copy.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn import_of_content_already_in_the_vault_imported_anyway_on_answer() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = import_a_copy(&server).await?;
+    server
+        .post("/api/import/duplicates", json!({ "import": true }))
+        .await?;
+    server.wait_for_import().await?;
+    assert_eq!(server.nodes().await?.len(), 2);
+    assert!(!copy.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn answer_about_duplicates_while_nothing_asks_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let reply = server
+        .post("/api/import/duplicates", json!({ "import": true }))
+        .await?;
+    assert_eq!(reply.status, 400);
+    Ok(())
+}
+
+#[tokio::test]
+async fn imported_file_lists_taken_as_null_when_it_holds_no_photo_date() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.store("notes.txt", b"plain").await?;
+    let nodes: Value = server.get("/api/nodes").await?.json()?;
+    assert_eq!(nodes[0].get("taken"), Some(&Value::Null));
+    Ok(())
+}
+
 #[tokio::test]
 async fn import_while_locked_is_refused_with_locked() -> TestResult {
     let server = Server::start(VaultState::Locked).await?;

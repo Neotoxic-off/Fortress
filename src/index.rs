@@ -1,6 +1,6 @@
 //! The encrypted tree of folders and files: names, sizes and types.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -338,6 +338,19 @@ impl From<Index> for Vec<Node> {
 impl Index {
     pub fn nodes(&self) -> impl Iterator<Item = &Node> {
         self.nodes.values()
+    }
+
+    /// Content hashes of the files outside the Trash.
+    pub fn content_hashes(&self) -> HashSet<String> {
+        self.nodes
+            .values()
+            .filter_map(|node| match &node.kind {
+                NodeKind::File {
+                    hash: Some(hash), ..
+                } if !self.in_trash(&node.id) => Some(hash.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn get(&self, id: &NodeId) -> Result<&Node, IndexError> {
@@ -1401,6 +1414,18 @@ mod tests {
         let index: Index = serde_json::from_str(json)?;
         let node = serde_json::to_value(index.nodes().next())?;
         assert_eq!((node["taken"].is_null(), node.get("hash")), (true, None));
+        Ok(())
+    }
+
+    #[test]
+    fn content_hashes_skip_trashed_and_unhashed_files() -> TestResult {
+        let mut index = Index::default();
+        index.add_file(id()?, None, "kept.jpg", hashed("aa"), 1)?;
+        index.add_file(id()?, None, "old.jpg", file(1), 1)?;
+        let folder = index.create_folder(id()?, None, "Trip", 1)?;
+        index.add_file(id()?, Some(&folder.id), "gone.jpg", hashed("bb"), 1)?;
+        index.trash(std::slice::from_ref(&folder.id), 2)?;
+        assert_eq!(index.content_hashes(), HashSet::from(["aa".to_owned()]));
         Ok(())
     }
 }
