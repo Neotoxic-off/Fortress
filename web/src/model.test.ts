@@ -7,6 +7,7 @@ import {
   childrenOf,
   clickSelection,
   compareNodes,
+  describeExport,
   describeImport,
   describeItems,
   EMPTY_SELECTION,
@@ -20,7 +21,9 @@ import {
   isFile,
   isFolder,
   isPreviewable,
+  isTrashed,
   joinPath,
+  liveNodes,
   paletteIndex,
   retainSelection,
   searchNodes,
@@ -29,6 +32,7 @@ import {
   shortcutName,
   stripWindow,
   totalSize,
+  trashItems,
   withDescendants,
 } from "./model.js";
 import type {
@@ -743,6 +747,52 @@ describe("describeImport", () => {
     );
 
     expect(summary.ratio).toBe(1);
+  });
+});
+
+describe("describeExport", () => {
+  it.each<[string, Partial<ImportProgress>, string]>([
+    ["running", { running: true, totalFiles: 40, doneFiles: 12 }, "Exporting 12 of 40…"],
+    ["done", { totalFiles: 40, doneFiles: 40 }, "Export finished"],
+  ])("titles an export %s", (_case: string, fields: Partial<ImportProgress>, expected: string) => {
+    expect(describeExport(progress(fields)).title).toBe(expected);
+  });
+
+  it("measures progress in bytes and says the copies are unencrypted", () => {
+    const summary = describeExport(
+      progress({ running: true, totalFiles: 2, doneFiles: 1, totalBytes: 2000, doneBytes: 500 }),
+    );
+
+    expect(summary).toEqual({
+      title: "Exporting 1 of 2…",
+      detail: "500 bytes of 2.0 KB · unencrypted copies",
+      ratio: 0.25,
+    });
+  });
+});
+
+describe("trash filtering", () => {
+  const trips = folder("trips", null, "Trips");
+  const old: FolderNode = { ...folder("old", null, "Old"), trashedAt: 5 };
+  const inside = file("inside", "old", "inside.txt");
+  const loose: FileNode = { ...file("loose", null, "loose.txt"), trashedAt: 6 };
+  const kept = file("kept", "trips", "kept.txt");
+  const nodes: readonly VaultNode[] = [trips, old, inside, loose, kept];
+
+  it("keeps only what is outside the Trash", () => {
+    expect(idsOf(liveNodes(nodes))).toEqual(["trips", "kept"]);
+  });
+
+  it("lists the trashed items themselves, folders first", () => {
+    expect(idsOf(trashItems(nodes))).toEqual(["old", "loose"]);
+  });
+
+  it.each<[VaultNode, boolean]>([
+    [old, true],
+    [inside, false],
+    [kept, false],
+  ])("marks %o as trashed: %s", (node: VaultNode, expected: boolean) => {
+    expect(isTrashed(node)).toBe(expected);
   });
 });
 

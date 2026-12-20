@@ -1,29 +1,32 @@
 //! The native window: a system webview showing the local UI, plus file drops.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use anyhow::Result;
 use image::ImageFormat;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::window::{Icon, Theme, WindowBuilder};
-use wry::{DragDropEvent, NewWindowResponse, WebViewBuilder};
+use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
+use tao::window::{Icon, Theme, Window, WindowBuilder};
+use wry::{DragDropEvent, NewWindowResponse, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
 use crate::journal;
 
-const BACKGROUND: (u8, u8, u8, u8) = (17, 11, 16, 255);
+const BACKGROUND: (u8, u8, u8, u8) = (10, 10, 11, 255);
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
+const SAVE_TITLE: &str = "Save an unencrypted copy";
 
+/// What the page is told while files are dragged over the window.
 #[derive(Debug)]
-enum NativeEvent {
+enum PageEvent {
     DragEnter,
     DragLeave,
     Drop(Vec<String>),
 }
 
-impl NativeEvent {
+impl PageEvent {
     fn script(&self) -> Result<String> {
         Ok(match self {
             Self::DragEnter => "window.fortressNative?.dragEnter()".to_owned(),
@@ -36,17 +39,36 @@ impl NativeEvent {
     }
 }
 
+/// Work for the event-loop thread, the only one allowed to touch the window.
+#[derive(Debug)]
+enum NativeEvent {
+    Page(PageEvent),
+    ContentProtection(bool),
+}
+
 fn send(proxy: &EventLoopProxy<NativeEvent>, event: NativeEvent) {
     if let Err(error) = proxy.send_event(event) {
         journal::error(&format!("window event lost: {error}"));
     }
 }
 
+/// Turns screen-capture protection on or off from any thread.
+pub struct CaptureSwitch(Mutex<EventLoopProxy<NativeEvent>>);
+
+impl CaptureSwitch {
+    pub fn set(&self, protected: bool) {
+        match self.0.lock() {
+            Ok(proxy) => send(&proxy, NativeEvent::ContentProtection(protected)),
+            Err(_) => journal::error("capture switch lock poisoned"),
+        }
+    }
+}
+
 /// Dropped paths are granted for import, then handed to the page.
 fn on_drag_drop(proxy: &EventLoopProxy<NativeEvent>, grants: &Grants, event: DragDropEvent) {
     match event {
-        DragDropEvent::Enter { .. } => send(proxy, NativeEvent::DragEnter),
-        DragDropEvent::Leave => send(proxy, NativeEvent::DragLeave),
+        DragDropEvent::Enter { .. } => send(proxy, NativeEvent::Page(PageEvent::DragEnter)),
+        DragDropEvent::Leave => send(proxy, NativeEvent::Page(PageEvent::DragLeave)),
         DragDropEvent::Drop { paths, .. } => {
             let usable: Vec<PathBuf> = paths
                 .into_iter()
@@ -57,11 +79,35 @@ fn on_drag_drop(proxy: &EventLoopProxy<NativeEvent>, grants: &Grants, event: Dra
                 .filter_map(|path| path.to_str().map(str::to_owned))
                 .collect();
             match grants.allow(GrantKind::Import, usable) {
-                Ok(()) => send(proxy, NativeEvent::Drop(names)),
+                Ok(()) => send(proxy, NativeEvent::Page(PageEvent::Drop(names))),
                 Err(error) => journal::error(&format!("dropped items ignored: {error:#}")),
             }
         }
         _ => {}
+    }
+}
+
+/// A download leaves the vault decrypted, so the user picks where each copy goes.
+/// `path` comes in as the browser's default (the Downloads folder).
+fn ask_where_to_save(path: &mut PathBuf) -> bool {
+    let mut dialog = rfd::FileDialog::new().set_title(SAVE_TITLE);
+    if let Some(folder) = path.parent() {
+        dialog = dialog.set_directory(folder);
+    }
+    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        dialog = dialog.set_file_name(name);
+    }
+    accept_choice(dialog.save_file(), path)
+}
+
+/// A chosen path replaces the default; no choice cancels the download.
+fn accept_choice(choice: Option<PathBuf>, path: &mut PathBuf) -> bool {
+    match choice {
+        Some(chosen) => {
+            *path = chosen;
+            true
+        }
+        None => false,
     }
 }
 
@@ -81,46 +127,93 @@ fn window_icon() -> Result<Icon> {
     Ok(Icon::from_rgba(image.into_raw(), width, height)?)
 }
 
-pub fn run(start_url: &str, origin: String, grants: Grants) -> Result<()> {
-    let event_loop = EventLoopBuilder::<NativeEvent>::with_user_event().build();
-    let window = WindowBuilder::new()
-        .with_title("Fortress")
-        .with_inner_size(LogicalSize::new(1280.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(760.0, 540.0))
-        .with_theme(Some(Theme::Dark))
-        .with_window_icon(Some(window_icon()?))
-        .build(&event_loop)?;
-    let proxy = event_loop.create_proxy();
-    let webview = WebViewBuilder::new()
+pub struct Launch {
+    pub start_url: String,
+    pub origin: String,
+    pub grants: Grants,
+    pub content_protection: bool,
+}
+
+/// Built before the server starts, so the server can hold a `CaptureSwitch`.
+pub struct NativeWindow {
+    event_loop: EventLoop<NativeEvent>,
+}
+
+impl NativeWindow {
+    pub fn create() -> Self {
+        Self {
+            event_loop: EventLoopBuilder::<NativeEvent>::with_user_event().build(),
+        }
+    }
+
+    pub fn capture_switch(&self) -> CaptureSwitch {
+        CaptureSwitch(Mutex::new(self.event_loop.create_proxy()))
+    }
+
+    pub fn run(self, launch: Launch) -> Result<()> {
+        let event_loop = self.event_loop;
+        let window = WindowBuilder::new()
+            .with_title("Fortress")
+            .with_inner_size(LogicalSize::new(1280.0, 820.0))
+            .with_min_inner_size(LogicalSize::new(760.0, 540.0))
+            .with_theme(Some(Theme::Dark))
+            .with_window_icon(Some(window_icon()?))
+            .with_content_protection(launch.content_protection)
+            .build(&event_loop)?;
+        let webview = build_webview(&window, event_loop.create_proxy(), launch)?;
+        event_loop.run(move |event, _, control_flow| {
+            *control_flow = ControlFlow::Wait;
+            match event {
+                Event::UserEvent(NativeEvent::Page(page)) => update_page(&webview, &page),
+                Event::UserEvent(NativeEvent::ContentProtection(protected)) => {
+                    window.set_content_protection(protected);
+                }
+                Event::WindowEvent {
+                    event: WindowEvent::CloseRequested,
+                    ..
+                } => *control_flow = ControlFlow::Exit,
+                _ => {}
+            }
+        })
+    }
+}
+
+fn build_webview(
+    window: &Window,
+    proxy: EventLoopProxy<NativeEvent>,
+    launch: Launch,
+) -> Result<WebView> {
+    let Launch {
+        start_url,
+        origin,
+        grants,
+        ..
+    } = launch;
+    Ok(WebViewBuilder::new()
         .with_url(start_url)
+        // InPrivate: WebView2 keeps no history, cache or download list on disk.
+        .with_incognito(true)
         .with_background_color(BACKGROUND)
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |url| is_own_page(&url, &origin))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_download_started_handler(|_, path| ask_where_to_save(path))
         .with_drag_drop_handler(move |event| {
             on_drag_drop(&proxy, &grants, event);
             true
         })
-        .build(&window)?;
+        .build(window)?)
+}
 
-    event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
-        match event {
-            Event::UserEvent(native) => match native
-                .script()
-                .map(|script| webview.evaluate_script(&script))
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => journal::error(&format!("page update failed: {error}")),
-                Err(error) => journal::error(&format!("page update failed: {error:#}")),
-            },
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => *control_flow = ControlFlow::Exit,
-            _ => {}
-        }
-    })
+fn update_page(webview: &WebView, event: &PageEvent) {
+    match event
+        .script()
+        .map(|script| webview.evaluate_script(&script))
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => journal::error(&format!("page update failed: {error}")),
+        Err(error) => journal::error(&format!("page update failed: {error:#}")),
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +235,33 @@ mod tests {
         is_own_page_rejects_userinfo_tricks: "http://127.0.0.1:5123@evil.example/" => false,
         is_own_page_rejects_a_longer_port: "http://127.0.0.1:51234/" => false,
         is_own_page_rejects_other_sites: "https://example.com/" => false,
+    }
+
+    #[test]
+    fn accept_choice_with_a_chosen_path_saves_there() {
+        let mut path = PathBuf::from("C:/Users/me/Downloads/report.pdf");
+        assert!(accept_choice(
+            Some(PathBuf::from("D:/report.pdf")),
+            &mut path
+        ));
+        assert_eq!(path, PathBuf::from("D:/report.pdf"));
+    }
+
+    #[test]
+    fn accept_choice_without_a_choice_cancels_and_keeps_the_path() {
+        let mut path = PathBuf::from("C:/Users/me/Downloads/report.pdf");
+        assert!(!accept_choice(None, &mut path));
+        assert_eq!(path, PathBuf::from("C:/Users/me/Downloads/report.pdf"));
+    }
+
+    #[test]
+    fn page_event_drop_passes_the_paths_as_json() -> Result<()> {
+        let event = PageEvent::Drop(vec!["C:\\a \"b\".txt".to_owned()]);
+        assert_eq!(
+            event.script()?,
+            r#"window.fortressNative?.drop(["C:\\a \"b\".txt"])"#
+        );
+        Ok(())
     }
 
     #[test]

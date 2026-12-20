@@ -17,6 +17,12 @@ export interface ImportControl {
   setDragging(active: boolean, targetName: string): void;
 }
 
+/** Background export of vault items to a folder picked in a native dialog (imports.ts). */
+export interface ExportControl {
+  /** Starts copying `ids`, unencrypted, into the picked folder `destination`. */
+  start(ids: readonly NodeId[], destination: string): Promise<void>;
+}
+
 /** The file browser: sidebar, toolbar, grid and every item action (browser.ts). */
 export interface BrowserControl {
   /** Fetches the vault contents again and renders them. */
@@ -33,5 +39,6 @@ export interface BrowserControl {
 export interface BrowserServices {
   readonly viewer: ViewerControl;
   readonly imports: ImportControl;
+  readonly exports: ExportControl;
   readonly onLock: () => void;
 }

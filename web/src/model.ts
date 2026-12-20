@@ -8,6 +8,8 @@ interface NodeBase {
   readonly name: string;
   /** Seconds since the Unix epoch. */
   readonly modified: number;
+  /** When it was moved to the Trash, in seconds since the Unix epoch; unset on what is inside it. */
+  readonly trashedAt?: number;
 }
 
 export interface FolderNode extends NodeBase {
@@ -72,6 +74,8 @@ export interface KeyPress {
 }
 
 export const VAULT_FOLDER_NAME = "Fortress Vault";
+/** The Trash as a location; ids are 32 hex digits, so no folder has this one. */
+export const TRASH: Location = "trash";
 export const EMPTY_SELECTION: Selection = { ids: new Set(), anchor: null };
 
 const BYTE_UNITS = ["KB", "MB", "GB", "TB"] as const;
@@ -176,6 +180,23 @@ export function withDescendants(nodes: readonly VaultNode[], ids: Iterable<NodeI
     }
   }
   return result;
+}
+
+export function isTrashed(node: VaultNode): boolean {
+  return node.trashedAt !== undefined;
+}
+
+/** Everything outside the Trash: trashed items and whatever is inside them are left out. */
+export function liveNodes(nodes: readonly VaultNode[]): VaultNode[] {
+  const trashed = nodes.filter(isTrashed).map((node: VaultNode) => node.id);
+  if (trashed.length === 0) return [...nodes];
+  const hidden = withDescendants(nodes, trashed);
+  return nodes.filter((node: VaultNode) => !hidden.has(node.id));
+}
+
+/** The items moved to the Trash themselves, as the Trash lists them. */
+export function trashItems(nodes: readonly VaultNode[]): VaultNode[] {
+  return nodes.filter(isTrashed).sort(compareNodes);
 }
 
 /**
@@ -324,17 +345,38 @@ export function checkPassword(
   return { ready: true, hint: "Ready. Keep this password somewhere safe.", strength };
 }
 
-export function describeImport(progress: ImportProgress): ImportSummary {
+/** From 0 to 1: bytes when there are any, else files. */
+function progressRatio(progress: ImportProgress): number {
   const ratio =
     progress.totalBytes > 0
       ? progress.doneBytes / progress.totalBytes
       : progress.totalFiles > 0
         ? progress.doneFiles / progress.totalFiles
         : 0;
+  return Math.min(1, Math.max(0, ratio));
+}
+
+function bytesDone(progress: ImportProgress): string {
+  return `${formatBytes(progress.doneBytes)} of ${formatBytes(progress.totalBytes)}`;
+}
+
+export function describeImport(progress: ImportProgress): ImportSummary {
   const title = progress.running ? "Encrypting into your vault" : "Import finished";
   const counts = `${progress.doneFiles.toLocaleString("en-US")} of ${formatCount(progress.totalFiles, "item")}`;
-  const bytes = `${formatBytes(progress.doneBytes)} of ${formatBytes(progress.totalBytes)}`;
-  return { title, detail: `${counts} · ${bytes}`, ratio: Math.min(1, Math.max(0, ratio)) };
+  return { title, detail: `${counts} · ${bytesDone(progress)}`, ratio: progressRatio(progress) };
+}
+
+/** "Exporting 12 of 40…" while running. */
+export function describeExport(progress: ImportProgress): ImportSummary {
+  const done = progress.doneFiles.toLocaleString("en-US");
+  const title = progress.running
+    ? `Exporting ${done} of ${progress.totalFiles.toLocaleString("en-US")}…`
+    : "Export finished";
+  return {
+    title,
+    detail: `${bytesDone(progress)} · unencrypted copies`,
+    ratio: progressRatio(progress),
+  };
 }
 
 /** The visible slice of a filmstrip: `radius` items on each side of `index`. */

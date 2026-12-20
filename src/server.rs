@@ -15,8 +15,9 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::config::{Config, ConfigStore, vault_root};
+use crate::config::{ConfigStore, Preferences, vault_root};
 use crate::crypto::{BlobReader, KdfParams};
+use crate::exporter::Exporter;
 use crate::grants::{GrantKind, Grants};
 use crate::importer::{ImportProgress, Importer};
 use crate::index::{IndexError, Node, NodeId};
@@ -30,6 +31,7 @@ const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_THUMBNAIL_UPLOAD: usize = 4 * 1024 * 1024;
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const INDEX_HTML: &str = include_str!("../web/index.html");
+const HTML_TAG: &str = "<html lang=\"en\">";
 const APP_CSS: &str = include_str!("../web/app.css");
 const FAVICON: &str = include_str!("../assets/logo.svg");
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
@@ -58,12 +60,18 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "menu.js",
     "model.js",
     "onboarding.js",
+    "preferences.js",
     "schema.js",
+    "settings.js",
     "sidebar.js",
+    "theme.js",
     "thumbs.js",
     "toast.js",
     "viewer.js",
 );
+
+/// Applies screen-capture protection to the window, from any thread.
+pub type ProtectWindow = Box<dyn Fn(bool) + Send + Sync>;
 
 pub struct Settings {
     pub token: String,
@@ -72,7 +80,9 @@ pub struct Settings {
     pub default_location: PathBuf,
     pub kdf: KdfParams,
     pub vault_path: Option<PathBuf>,
+    pub preferences: Preferences,
     pub grants: Grants,
+    pub protect_window: ProtectWindow,
 }
 
 struct Shared {
@@ -82,8 +92,11 @@ struct Shared {
     default_location: PathBuf,
     kdf: KdfParams,
     vault: RwLock<Option<Arc<Vault>>>,
+    preferences: RwLock<Preferences>,
     grants: Grants,
     importer: Importer,
+    exporter: Exporter,
+    protect_window: ProtectWindow,
 }
 
 #[derive(Clone)]
@@ -101,9 +114,20 @@ impl AppState {
             default_location: settings.default_location,
             kdf: settings.kdf,
             vault: RwLock::new(vault),
+            preferences: RwLock::new(settings.preferences),
             grants: settings.grants,
             importer: Importer::default(),
+            exporter: Exporter::default(),
+            protect_window: settings.protect_window,
         }))
+    }
+
+    fn preferences(&self) -> Result<Preferences, ApiError> {
+        Ok(*self
+            .0
+            .preferences
+            .read()
+            .map_err(|_| internal("preferences lock poisoned"))?)
     }
 
     fn vault(&self) -> Result<Arc<Vault>, ApiError> {
@@ -115,14 +139,18 @@ impl AppState {
         current.clone().ok_or(ApiError(VaultError::NotInitialized))
     }
 
-    /// Switching vaults mid-import would keep importing into one the window no longer shows.
-    fn ensure_no_import(&self) -> Result<(), ApiError> {
-        if self.0.importer.is_running()? {
-            return Err(ApiError(VaultError::Rejected(
-                "Wait for the import to finish first.".to_owned(),
-            )));
-        }
-        Ok(())
+    /// Locking or switching vaults mid-import or mid-export would stop it halfway.
+    fn ensure_idle(&self) -> Result<(), ApiError> {
+        let busy = if self.0.importer.is_running()? {
+            "import"
+        } else if self.0.exporter.is_running()? {
+            "export"
+        } else {
+            return Ok(());
+        };
+        Err(ApiError(VaultError::Rejected(format!(
+            "Wait for the {busy} to finish first."
+        ))))
     }
 
     /// Locks the previous vault, so its key leaves memory, before showing the new one.
@@ -261,10 +289,7 @@ fn rejection(state: &AppState, request: &Request) -> Option<Response> {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route(
-            "/",
-            get(|| async { static_asset("text/html; charset=utf-8", INDEX_HTML) }),
-        )
+        .route("/", get(index))
         .route(
             "/app.css",
             get(|| async { static_asset("text/css; charset=utf-8", APP_CSS) }),
@@ -276,6 +301,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route(LAUNCH_PATH, get(launch))
         .route("/api/status", get(status))
+        .route(
+            "/api/preferences",
+            get(read_preferences).put(store_preferences),
+        )
         .route("/api/pick", post(pick))
         .route("/api/setup", post(setup))
         .route("/api/open", post(open_existing))
@@ -285,8 +314,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/folders", post(create_folder))
         .route("/api/nodes/{id}/rename", post(rename))
         .route("/api/move", post(move_nodes))
-        .route("/api/delete", post(delete_nodes))
+        .route("/api/trash", post(trash_nodes))
+        .route("/api/restore", post(restore_nodes))
+        .route("/api/purge", post(purge_nodes))
         .route("/api/import", get(import_progress).post(start_import))
+        .route("/api/export", get(export_progress).post(start_export))
         .route("/api/files/{id}", get(read_file))
         .route(
             "/api/thumbs/{id}",
@@ -311,7 +343,7 @@ async fn script(Path(name): Path<String>) -> Response {
     }
 }
 
-fn static_asset(content_type: &'static str, body: &'static str) -> Response {
+fn static_asset(content_type: &'static str, body: impl IntoResponse) -> Response {
     (
         [
             (header::CONTENT_TYPE, content_type),
@@ -320,6 +352,57 @@ fn static_asset(content_type: &'static str, body: &'static str) -> Response {
         body,
     )
         .into_response()
+}
+
+/// The saved theme is set on `<html>` here: the CSP forbids an inline script doing it early.
+fn themed_index(preferences: Preferences) -> String {
+    INDEX_HTML.replacen(
+        HTML_TAG,
+        &format!(
+            "<html lang=\"en\" data-theme=\"{}\">",
+            preferences.theme.name()
+        ),
+        1,
+    )
+}
+
+async fn index(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let page = themed_index(state.preferences()?);
+    Ok(static_asset("text/html; charset=utf-8", page))
+}
+
+async fn read_preferences(State(state): State<AppState>) -> Result<Json<Preferences>, ApiError> {
+    Ok(Json(state.preferences()?))
+}
+
+/// Parsed by hand: axum answers 422 to a well-formed body with a bad value, and this API uses 400.
+fn parse_preferences(body: &[u8]) -> Result<Preferences, ApiError> {
+    serde_json::from_slice(body).map_err(|_| {
+        ApiError(VaultError::Rejected(
+            "Those preferences are not valid.".to_owned(),
+        ))
+    })
+}
+
+async fn store_preferences(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<Preferences>, ApiError> {
+    let preferences = parse_preferences(&body)?;
+    // One lock over file, memory and window, so concurrent saves cannot end up disagreeing.
+    let mut current = state
+        .0
+        .preferences
+        .write()
+        .map_err(|_| internal("preferences lock poisoned"))?;
+    state
+        .0
+        .config
+        .update(|config| config.preferences = preferences)?;
+    *current = preferences;
+    (state.0.protect_window)(preferences.content_protection);
+    drop(current);
+    Ok(Json(preferences))
 }
 
 #[derive(Deserialize)]
@@ -378,6 +461,7 @@ enum PickMode {
     Files,
     Folders,
     Location,
+    Export,
 }
 
 #[derive(Deserialize)]
@@ -394,11 +478,16 @@ fn show_picker(mode: PickMode) -> Vec<PathBuf> {
             .set_title("Choose a Folder")
             .pick_folder()
             .map(|folder| vec![folder]),
+        PickMode::Export => dialog
+            .set_title("Export To")
+            .pick_folder()
+            .map(|folder| vec![folder]),
     }
     .unwrap_or_default()
 }
 
-/// Shows a native dialog; whatever the user picks may then be imported or used as a location.
+/// Shows a native dialog; whatever the user picks may then be imported, used as a location or
+/// exported to.
 async fn pick(
     State(state): State<AppState>,
     Json(request): Json<PickRequest>,
@@ -406,6 +495,7 @@ async fn pick(
     let mode = request.mode;
     let kind = match mode {
         PickMode::Location => GrantKind::Location,
+        PickMode::Export => GrantKind::Export,
         PickMode::Files | PickMode::Folders => GrantKind::Import,
     };
     let picked = blocking(move || Ok(show_picker(mode))).await?;
@@ -445,12 +535,14 @@ async fn setup(
     let password = Zeroizing::new(request.password);
     let location = PathBuf::from(request.location);
     require_granted(&state, &location)?;
-    state.ensure_no_import()?;
+    state.ensure_idle()?;
     let vault = Vault::new(vault_root(&location), state.0.kdf);
     let vault = blocking(move || vault.create(&password).map(|()| vault)).await?;
-    state.0.config.save(&Config {
-        vault_path: vault.root().to_path_buf(),
-    })?;
+    let root = vault.root().to_path_buf();
+    state
+        .0
+        .config
+        .update(|config| config.vault_path = Some(root))?;
     state.replace_vault(vault)?;
     status(State(state)).await
 }
@@ -466,7 +558,7 @@ async fn open_existing(
 ) -> Result<Json<Status>, ApiError> {
     let picked = PathBuf::from(request.path);
     require_granted(&state, &picked)?;
-    state.ensure_no_import()?;
+    state.ensure_idle()?;
     // The user may pick the vault folder itself or the folder that holds it.
     let path = [picked.clone(), vault_root(&picked)]
         .into_iter()
@@ -476,9 +568,11 @@ async fn open_existing(
                 "There is no Fortress vault in that folder.".to_owned(),
             ))
         })?;
-    state.0.config.save(&Config {
-        vault_path: path.clone(),
-    })?;
+    let saved = path.clone();
+    state
+        .0
+        .config
+        .update(|config| config.vault_path = Some(saved))?;
     state.replace_vault(Vault::new(path, state.0.kdf))?;
     status(State(state)).await
 }
@@ -499,7 +593,7 @@ async fn unlock(
 }
 
 async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
-    state.ensure_no_import()?;
+    state.ensure_idle()?;
     state.vault()?.lock()?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -556,17 +650,41 @@ async fn move_nodes(
 }
 
 #[derive(Deserialize)]
-struct DeleteRequest {
+struct ItemsRequest {
     ids: Vec<NodeId>,
 }
 
-async fn delete_nodes(
-    State(state): State<AppState>,
-    Json(request): Json<DeleteRequest>,
+type ItemsChange = fn(&Vault, &[NodeId]) -> Result<(), VaultError>;
+
+async fn change_items(
+    state: &AppState,
+    request: ItemsRequest,
+    change: ItemsChange,
 ) -> Result<StatusCode, ApiError> {
     let vault = state.vault()?;
-    blocking(move || vault.delete(&request.ids)).await?;
+    blocking(move || change(&vault, &request.ids)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn trash_nodes(
+    State(state): State<AppState>,
+    Json(request): Json<ItemsRequest>,
+) -> Result<StatusCode, ApiError> {
+    change_items(&state, request, Vault::trash).await
+}
+
+async fn restore_nodes(
+    State(state): State<AppState>,
+    Json(request): Json<ItemsRequest>,
+) -> Result<StatusCode, ApiError> {
+    change_items(&state, request, Vault::restore).await
+}
+
+async fn purge_nodes(
+    State(state): State<AppState>,
+    Json(request): Json<ItemsRequest>,
+) -> Result<StatusCode, ApiError> {
+    change_items(&state, request, Vault::purge).await
 }
 
 #[derive(Deserialize)]
@@ -598,6 +716,40 @@ async fn start_import(
 
 async fn import_progress(State(state): State<AppState>) -> Result<Json<ImportProgress>, ApiError> {
     Ok(Json(state.0.importer.progress()?))
+}
+
+#[derive(Deserialize)]
+struct ExportRequest {
+    ids: Vec<NodeId>,
+    destination: String,
+}
+
+/// Writes unencrypted copies, so only into a folder the user picked for that in a native dialog.
+async fn start_export(
+    State(state): State<AppState>,
+    Json(request): Json<ExportRequest>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = state.vault()?;
+    if !vault.is_unlocked()? {
+        return Err(ApiError(VaultError::Locked));
+    }
+    let destination = PathBuf::from(request.destination);
+    if !state
+        .0
+        .grants
+        .take_all(GrantKind::Export, std::slice::from_ref(&destination))?
+    {
+        return Err(ApiError(VaultError::Rejected(
+            "Choose the export folder with the folder picker.".to_owned(),
+        )));
+    }
+    let exporter = state.0.exporter.clone();
+    blocking(move || exporter.enqueue(&vault, &request.ids, destination)).await?;
+    Ok(Json(state.0.exporter.progress()?))
+}
+
+async fn export_progress(State(state): State<AppState>) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.exporter.progress()?))
 }
 
 /// Media and PDF keep their type; text is shown as plain text; anything else
@@ -823,6 +975,15 @@ mod tests {
     #[test]
     fn find_script_with_an_unknown_name_is_none() {
         assert_eq!(find_script("../vault.json"), None);
+    }
+
+    #[test]
+    fn themed_index_sets_the_theme_on_the_html_tag() {
+        let preferences = Preferences {
+            theme: crate::config::Theme::Rose,
+            ..Preferences::default()
+        };
+        assert!(themed_index(preferences).contains("<html lang=\"en\" data-theme=\"rose\">"));
     }
 
     #[test]

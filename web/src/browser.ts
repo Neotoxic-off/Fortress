@@ -1,21 +1,22 @@
 import {
   createFolder,
-  deleteNodes,
   downloadUrl,
   fetchNodes,
   moveNodes,
   pickPaths,
+  purgeNodes,
   renameNode,
+  restoreNodes,
+  trashNodes,
 } from "./api.js";
 import type { BrowserControl, BrowserServices } from "./contracts.js";
-import { chooseDestination, confirmDelete } from "./dialogs.js";
+import { chooseDestination, confirmDelete, confirmExport } from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
 import {
   createListHeader,
   createTile,
   editTileName,
   forgetTiles,
-  parseViewMode,
   setSelected,
   tileIdAt,
   tileMeta,
@@ -34,11 +35,14 @@ import {
   indexById,
   isFile,
   isPreviewable,
+  liveNodes,
   retainSelection,
   searchNodes,
   selectAll,
   selectOnly,
   shortcutName,
+  TRASH,
+  trashItems,
   type FileNode,
   type FolderNode,
   type Location,
@@ -46,9 +50,10 @@ import {
   type Selection,
   type VaultNode,
 } from "./model.js";
-import { renderSidebar, ROOT_NAME } from "./sidebar.js";
+import { preferences, updatePreferences } from "./preferences.js";
+import { renderSidebar, ROOT_NAME, TRASH_NAME } from "./sidebar.js";
 import { forgetThumbnails } from "./thumbs.js";
-import { reportError } from "./toast.js";
+import { reportError, showToast } from "./toast.js";
 
 export interface EmptyCopy {
   readonly title: string;
@@ -61,6 +66,7 @@ export interface Heading {
 }
 
 export interface ItemsView {
+  /** Everything in the vault, the Trash included. */
   readonly nodes: readonly VaultNode[];
   readonly location: Location;
   readonly query: string;
@@ -87,6 +93,7 @@ interface BrowserElements {
   readonly viewList: HTMLButtonElement;
   readonly newFolder: HTMLButtonElement;
   readonly importButton: HTMLButtonElement;
+  readonly emptyTrash: HTMLButtonElement;
   readonly lock: HTMLButtonElement;
   readonly actionBar: HTMLElement;
   readonly selectionCount: HTMLElement;
@@ -97,7 +104,6 @@ interface BrowserElements {
 type ImportMode = "files" | "folders";
 
 const NEW_FOLDER_NAME = "untitled folder";
-const VIEW_MODE_KEY = "fortress.view-mode";
 const MENU_GAP = 6;
 
 const FOLDER_EMPTY: EmptyCopy = {
@@ -105,9 +111,18 @@ const FOLDER_EMPTY: EmptyCopy = {
   detail: "Drop files and folders here, or use Import. Originals are moved into the vault.",
 };
 
+const TRASH_EMPTY: EmptyCopy = {
+  title: "The Trash is empty",
+  detail: "Deleted items wait here until you delete them permanently.",
+};
+
+export const TRASH_LABEL = "Move to Trash";
+
+/** Search and folders show only what is outside the Trash; the Trash shows what was moved there. */
 export function visibleItems(view: ItemsView): VaultNode[] {
-  if (view.query.trim() !== "") return searchNodes(view.nodes, view.query);
-  return childrenOf(view.nodes, view.location);
+  if (view.query.trim() !== "") return searchNodes(liveNodes(view.nodes), view.query);
+  if (view.location === TRASH) return trashItems(view.nodes);
+  return childrenOf(liveNodes(view.nodes), view.location);
 }
 
 /** Toolbar title and subtitle for what is on screen. */
@@ -117,6 +132,7 @@ export function locationHeading(view: HeadingView): Heading {
     return { name: "Search", detail: `${formatCount(view.items.length, "result")} for “${query}”` };
   }
   const summary = describeItems(view.items);
+  if (view.location === TRASH) return { name: TRASH_NAME, detail: summary };
   const chain = ancestry(view.byId, view.location);
   const folder = chain.pop();
   if (folder === undefined) return { name: ROOT_NAME, detail: summary };
@@ -124,22 +140,40 @@ export function locationHeading(view: HeadingView): Heading {
   return { name: folder.name, detail: `${path} · ${summary}` };
 }
 
-export function emptyCopy(query: string): EmptyCopy {
+export function emptyCopy(query: string, location: Location): EmptyCopy {
   const needle = query.trim();
   if (needle !== "") {
     return { title: "No results", detail: `Nothing in your vault matches “${needle}”.` };
   }
-  return FOLDER_EMPTY;
+  return location === TRASH ? TRASH_EMPTY : FOLDER_EMPTY;
+}
+
+/** "“beach.jpg”" for one item, "3 items" for more. */
+function itemsName(nodes: readonly VaultNode[]): string {
+  const [only] = nodes;
+  return nodes.length === 1 && only !== undefined
+    ? `“${only.name}”`
+    : formatCount(nodes.length, "item");
 }
 
 export function deleteQuestion(nodes: readonly VaultNode[]): string {
-  const [only] = nodes;
-  if (nodes.length === 1 && only !== undefined) return `Delete “${only.name}”?`;
-  return `Delete ${formatCount(nodes.length, "item")}?`;
+  return `Delete ${itemsName(nodes)} permanently?`;
 }
 
-export function deleteLabel(count: number): string {
-  return count === 1 ? "Delete" : `Delete ${formatCount(count, "Item")}`;
+export function emptyTrashQuestion(count: number): string {
+  return `Permanently delete ${formatCount(count, "item")} in the Trash?`;
+}
+
+export function exportQuestion(nodes: readonly VaultNode[]): string {
+  return `Export ${itemsName(nodes)}?`;
+}
+
+export function movedToTrashMessage(count: number): string {
+  return `Moved ${formatCount(count, "item")} to Trash`;
+}
+
+export function putBackMessage(count: number): string {
+  return `Put back ${formatCount(count, "item")}`;
 }
 
 export function moveTitle(nodes: readonly VaultNode[]): string {
@@ -182,6 +216,7 @@ function findElements(): BrowserElements {
     viewList: required("view-list", HTMLButtonElement),
     newFolder: required("new-folder", HTMLButtonElement),
     importButton: required("import-button", HTMLButtonElement),
+    emptyTrash: required("empty-trash", HTMLButtonElement),
     lock: required("lock-button", HTMLButtonElement),
     actionBar: required("action-bar", HTMLElement),
     selectionCount: required("selection-count", HTMLElement),
@@ -197,7 +232,10 @@ export class Browser implements BrowserControl {
   private readonly listHeader: HTMLElement = createListHeader();
   private readonly backStack: Location[] = [];
   private readonly forwardStack: Location[] = [];
+  /** Everything in the vault, the Trash included. */
   private nodes: readonly VaultNode[] = [];
+  /** What is outside the Trash. */
+  private live: readonly VaultNode[] = [];
   private byId: ReadonlyMap<NodeId, VaultNode> = new Map();
   private childCount: ReadonlyMap<NodeId, number> = new Map();
   private location: Location = null;
@@ -256,6 +294,7 @@ export class Browser implements BrowserControl {
   }
 
   public async reload(): Promise<void> {
+    this.showViewMode(preferences().viewMode);
     this.setNodes(await fetchNodes());
     this.render();
   }
@@ -318,6 +357,9 @@ export class Browser implements BrowserControl {
     lock.addEventListener("click", () => {
       this.services.onLock();
     });
+    this.elements.emptyTrash.addEventListener("click", () => {
+      attempt(this.emptyTrash());
+    });
   }
 
   private wireViewToggle(): void {
@@ -328,12 +370,11 @@ export class Browser implements BrowserControl {
     viewList.addEventListener("click", () => {
       this.setViewMode("list");
     });
-    this.showViewMode(parseViewMode(localStorage.getItem(VIEW_MODE_KEY)));
   }
 
   private setViewMode(mode: ViewMode): void {
-    localStorage.setItem(VIEW_MODE_KEY, mode);
     this.showViewMode(mode);
+    attempt(updatePreferences({ viewMode: mode }));
   }
 
   /** Both views share the same tiles: CSS lays them out as rows under `.is-list`. */
@@ -357,9 +398,11 @@ export class Browser implements BrowserControl {
     });
   }
 
+  /** Lookups cover only what is outside the Trash, so trashed items never open or rename. */
   private setNodes(nodes: readonly VaultNode[]): void {
     this.nodes = nodes;
-    this.byId = indexById(nodes);
+    this.live = liveNodes(nodes);
+    this.byId = indexById(this.live);
     this.childCount = childCounts(nodes);
   }
 
@@ -367,13 +410,18 @@ export class Browser implements BrowserControl {
     return this.query.trim() !== "";
   }
 
+  /** True while the Trash is on screen, not a search. */
+  private inTrash(): boolean {
+    return this.location === TRASH && !this.searching();
+  }
+
   /** The folder new items go into: the one on screen, or the root elsewhere. */
   private targetFolder(): NodeId | null {
-    return this.searching() ? null : this.location;
+    return this.searching() || this.location === TRASH ? null : this.location;
   }
 
   private exists(location: Location): boolean {
-    return location === null || this.byId.get(location)?.kind === "folder";
+    return location === null || location === TRASH || this.byId.get(location)?.kind === "folder";
   }
 
   private order(): NodeId[] {
@@ -382,6 +430,10 @@ export class Browser implements BrowserControl {
 
   private selectedNodes(): VaultNode[] {
     return this.items.filter((node: VaultNode) => this.selection.ids.has(node.id));
+  }
+
+  private selectedIds(): NodeId[] {
+    return this.selectedNodes().map((node: VaultNode) => node.id);
   }
 
   private render(): void {
@@ -411,7 +463,8 @@ export class Browser implements BrowserControl {
   }
 
   private renderToolbar(): void {
-    const { back, forward, locationName, locationDetail } = this.elements;
+    const { back, forward, locationName, locationDetail, emptyTrash } = this.elements;
+    const { newFolder, importButton } = this.elements;
     const heading = locationHeading({
       location: this.location,
       query: this.query,
@@ -422,6 +475,11 @@ export class Browser implements BrowserControl {
     forward.disabled = this.forwardStack.length === 0;
     locationName.textContent = heading.name;
     locationDetail.textContent = heading.detail;
+    const trash = this.inTrash();
+    emptyTrash.hidden = !trash;
+    emptyTrash.disabled = this.items.length === 0;
+    newFolder.hidden = trash;
+    importButton.hidden = trash;
   }
 
   private renderGrid(): void {
@@ -437,7 +495,7 @@ export class Browser implements BrowserControl {
     }
     this.elements.grid.replaceChildren(this.listHeader, fragment);
     const { emptyState, emptyTitle, emptyDetail } = this.elements;
-    const copy = emptyCopy(this.query);
+    const copy = emptyCopy(this.query, this.location);
     emptyState.hidden = this.items.length > 0;
     emptyTitle.textContent = copy.title;
     emptyDetail.textContent = copy.detail;
@@ -561,6 +619,7 @@ export class Browser implements BrowserControl {
   }
 
   private itemMenu(): MenuItem[] {
+    if (this.inTrash()) return this.trashMenu();
     const selected = this.selectedNodes();
     const [only] = selected;
     return [
@@ -580,7 +639,35 @@ export class Browser implements BrowserControl {
         },
       },
       {
-        label: deleteLabel(selected.length),
+        label: "Export…",
+        icon: "download",
+        hint: "Write unencrypted copies to a folder you choose",
+        run: (): void => {
+          attempt(this.exportSelection());
+        },
+      },
+      {
+        label: TRASH_LABEL,
+        icon: "trash",
+        danger: true,
+        run: (): void => {
+          attempt(this.deleteSelection());
+        },
+      },
+    ];
+  }
+
+  private trashMenu(): MenuItem[] {
+    return [
+      {
+        label: "Put Back",
+        icon: "back",
+        run: (): void => {
+          attempt(this.restoreSelection());
+        },
+      },
+      {
+        label: "Delete Permanently",
         icon: "trash",
         danger: true,
         run: (): void => {
@@ -602,8 +689,9 @@ export class Browser implements BrowserControl {
     if (node.kind === "folder") return [rename];
     return [
       {
-        label: "Download",
+        label: "Download…",
         icon: "download",
+        hint: "Save an unencrypted copy outside the vault",
         run: (): void => {
           download(node);
         },
@@ -613,6 +701,17 @@ export class Browser implements BrowserControl {
   }
 
   private backgroundMenu(): MenuItem[] {
+    if (this.inTrash()) {
+      const emptyTrash: MenuItem = {
+        label: "Empty Trash",
+        icon: "trash",
+        danger: true,
+        run: (): void => {
+          attempt(this.emptyTrash());
+        },
+      };
+      return this.items.length === 0 ? [] : [emptyTrash];
+    }
     const newFolder: MenuItem = {
       label: "New Folder",
       icon: "folder-plus",
@@ -652,6 +751,7 @@ export class Browser implements BrowserControl {
   }
 
   private openSelection(): void {
+    if (this.inTrash()) return;
     const [first] = this.selectedNodes();
     if (first !== undefined) this.open(first);
   }
@@ -717,7 +817,7 @@ export class Browser implements BrowserControl {
     const moving = new Set(selected.map((node: VaultNode) => node.id));
     const destination = await chooseDestination({
       title: moveTitle(selected),
-      nodes: (): readonly VaultNode[] => this.nodes,
+      nodes: (): readonly VaultNode[] => this.live,
       moving,
       createFolder: (parent: NodeId | null, name: string): Promise<NodeId> =>
         this.createFolderIn(parent, name),
@@ -728,12 +828,58 @@ export class Browser implements BrowserControl {
     await this.reload();
   }
 
+  private async afterChange(): Promise<void> {
+    this.select(EMPTY_SELECTION);
+    await this.reload();
+  }
+
+  /** Moves the selection to the Trash; in the Trash, deletes it for good after asking. */
   private async deleteSelection(): Promise<void> {
+    if (this.inTrash()) {
+      await this.purgeSelection();
+      return;
+    }
+    const ids = this.selectedIds();
+    if (ids.length === 0) return;
+    await trashNodes(ids);
+    await this.afterChange();
+    showToast(movedToTrashMessage(ids.length));
+  }
+
+  private async restoreSelection(): Promise<void> {
+    const ids = this.selectedIds();
+    if (ids.length === 0) return;
+    await restoreNodes(ids);
+    await this.afterChange();
+    showToast(putBackMessage(ids.length));
+  }
+
+  private async purgeSelection(): Promise<void> {
     const selected = this.selectedNodes();
     if (selected.length === 0) return;
     if (!(await confirmDelete(deleteQuestion(selected)))) return;
-    await deleteNodes(selected.map((node: VaultNode) => node.id));
-    this.select(EMPTY_SELECTION);
-    await this.reload();
+    await purgeNodes(selected.map((node: VaultNode) => node.id));
+    await this.afterChange();
+  }
+
+  private async emptyTrash(): Promise<void> {
+    const trashed = trashItems(this.nodes);
+    if (trashed.length === 0) return;
+    if (!(await confirmDelete(emptyTrashQuestion(trashed.length)))) return;
+    await purgeNodes(trashed.map((node: VaultNode) => node.id));
+    await this.afterChange();
+  }
+
+  /** Warns, lets the user pick a folder in a native dialog, then exports into it. */
+  private async exportSelection(): Promise<void> {
+    const selected = this.selectedNodes();
+    if (selected.length === 0) return;
+    if (!(await confirmExport(exportQuestion(selected)))) return;
+    const [destination] = await pickPaths("export");
+    if (destination === undefined) return;
+    await this.services.exports.start(
+      selected.map((node: VaultNode) => node.id),
+      destination,
+    );
   }
 }

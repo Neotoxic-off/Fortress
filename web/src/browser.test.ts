@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  deleteLabel,
   deleteQuestion,
   emptyCopy,
+  emptyTrashQuestion,
+  exportQuestion,
   locationHeading,
+  movedToTrashMessage,
   moveTitle,
+  putBackMessage,
   selectionLabel,
   visibleItems,
   type EmptyCopy,
@@ -13,7 +16,15 @@ import {
   type HeadingView,
   type ItemsView,
 } from "./browser.js";
-import { indexById, type FileNode, type FolderNode, type NodeId, type VaultNode } from "./model.js";
+import {
+  indexById,
+  TRASH,
+  type FileNode,
+  type FolderNode,
+  type Location,
+  type NodeId,
+  type VaultNode,
+} from "./model.js";
 
 const NOW = 1_000_000_000;
 
@@ -30,7 +41,10 @@ const trips = folder("trips", null, "Trips");
 const rome = folder("rome", "trips", "Rome");
 const beach = file("beach", null, "beach.jpg");
 const notes = file("notes", "rome", "notes.txt");
-const nodes: readonly VaultNode[] = [trips, rome, beach, notes];
+const old: FolderNode = { ...folder("old", null, "Old"), trashedAt: NOW };
+const oldNote = file("old-note", "old", "old notes.txt");
+const bin: FileNode = { ...file("bin", "trips", "bonus.jpg"), trashedAt: NOW };
+const nodes: readonly VaultNode[] = [trips, rome, beach, notes, old, oldNote, bin];
 const byId = indexById(nodes);
 
 describe("visibleItems", () => {
@@ -38,10 +52,12 @@ describe("visibleItems", () => {
     ["the root's children", { nodes, location: null, query: "" }, ["trips", "beach"]],
     ["a folder's children", { nodes, location: "rome", query: "" }, ["notes"]],
     [
-      "search matches across the vault",
+      "search matches across the vault, outside the Trash",
       { nodes, location: "rome", query: " o " },
       ["rome", "notes"],
     ],
+    ["the trashed items in the Trash", { nodes, location: TRASH, query: "" }, ["old", "bin"]],
+    ["search from the Trash, outside it", { nodes, location: TRASH, query: "bonus" }, []],
   ])("lists %s", (_case: string, view: ItemsView, expected: readonly NodeId[]) => {
     expect(visibleItems(view).map((node: VaultNode) => node.id)).toEqual(expected);
   });
@@ -69,33 +85,76 @@ describe("locationHeading", () => {
       { location: null, query: " be ", items: [beach, notes], byId },
       { name: "Search", detail: "2 results for “be”" },
     ],
+    [
+      "the Trash",
+      { location: TRASH, query: "", items: [old, bin], byId },
+      { name: "Trash", detail: "2 items · 1.0 KB" },
+    ],
   ])("names %s", (_case: string, view: HeadingView, expected: Heading) => {
     expect(locationHeading(view)).toEqual(expected);
   });
 });
 
 describe("emptyCopy", () => {
-  it.each<[string, string, EmptyCopy]>([
+  it.each<[string, string, Location, EmptyCopy]>([
     [
       "a folder",
       "",
+      "rome",
       {
         title: "This folder is empty",
         detail: "Drop files and folders here, or use Import. Originals are moved into the vault.",
       },
     ],
-    ["a search", " cat ", { title: "No results", detail: "Nothing in your vault matches “cat”." }],
-  ])("explains %s", (_case: string, query: string, expected: EmptyCopy) => {
-    expect(emptyCopy(query)).toEqual(expected);
+    [
+      "the Trash",
+      "",
+      TRASH,
+      {
+        title: "The Trash is empty",
+        detail: "Deleted items wait here until you delete them permanently.",
+      },
+    ],
+    [
+      "a search",
+      " cat ",
+      TRASH,
+      { title: "No results", detail: "Nothing in your vault matches “cat”." },
+    ],
+  ])("explains %s", (_case: string, query: string, location: Location, expected: EmptyCopy) => {
+    expect(emptyCopy(query, location)).toEqual(expected);
   });
 });
 
 describe("item action copy", () => {
   it.each<[readonly VaultNode[], string]>([
-    [[beach], "Delete “beach.jpg”?"],
-    [[beach, notes], "Delete 2 items?"],
-  ])("asks before deleting %#", (selected: readonly VaultNode[], expected: string) => {
+    [[beach], "Delete “beach.jpg” permanently?"],
+    [[beach, notes], "Delete 2 items permanently?"],
+  ])("asks before deleting for good %#", (selected: readonly VaultNode[], expected: string) => {
     expect(deleteQuestion(selected)).toBe(expected);
+  });
+
+  it.each<[readonly VaultNode[], string]>([
+    [[beach], "Export “beach.jpg”?"],
+    [[trips, beach], "Export 2 items?"],
+  ])("asks before exporting %#", (selected: readonly VaultNode[], expected: string) => {
+    expect(exportQuestion(selected)).toBe(expected);
+  });
+
+  it.each([
+    [1, "Moved 1 item to Trash", "Put back 1 item", "Permanently delete 1 item in the Trash?"],
+    [
+      12,
+      "Moved 12 items to Trash",
+      "Put back 12 items",
+      "Permanently delete 12 items in the Trash?",
+    ],
+  ])("names %s trashed items", (count: number, moved: string, back: string, question: string) => {
+    expect([movedToTrashMessage(count), putBackMessage(count), emptyTrashQuestion(count)]).toEqual([
+      moved,
+      back,
+      question,
+    ]);
   });
 
   it.each<[readonly VaultNode[], string]>([
@@ -103,13 +162,6 @@ describe("item action copy", () => {
     [[trips, beach, notes], "Move 3 Items"],
   ])("titles the move dialog %#", (selected: readonly VaultNode[], expected: string) => {
     expect(moveTitle(selected)).toBe(expected);
-  });
-
-  it.each([
-    [1, "Delete"],
-    [3, "Delete 3 Items"],
-  ])("labels delete for %s items as %s", (count: number, expected: string) => {
-    expect(deleteLabel(count)).toBe(expected);
   });
 
   it.each([

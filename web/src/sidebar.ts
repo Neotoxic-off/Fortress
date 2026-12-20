@@ -5,7 +5,10 @@ import {
   formatBytes,
   formatCount,
   isFile,
+  isTrashed,
+  liveNodes,
   totalSize,
+  TRASH,
   type FolderNode,
   type Location,
   type NodeId,
@@ -18,10 +21,14 @@ export interface NavEntry {
   readonly icon: IconName;
   readonly target: Location;
   readonly depth: number;
+  /** Items in it, shown next to the label. */
+  readonly count?: number;
 }
 
 export interface SidebarView {
+  /** Everything in the vault, the Trash included. */
   readonly nodes: readonly VaultNode[];
+  /** Folders outside the Trash by id. */
   readonly byId: ReadonlyMap<NodeId, VaultNode>;
   readonly location: Location;
   readonly searching: boolean;
@@ -30,22 +37,25 @@ export interface SidebarView {
 type Go = (location: Location) => void;
 
 export const ROOT_NAME = "Fortress";
+export const TRASH_NAME = "Trash";
 
 /** "12.4 GB encrypted · 1,284 items". */
 export function storageSummary(bytes: number, items: number): string {
   return `${formatBytes(bytes)} encrypted · ${formatCount(items, "item")}`;
 }
 
-/** The vault root, then its folders in tree order, opened down to the one on screen. */
+/** The vault root, its folders in tree order opened down to the one on screen, then the Trash. */
 export function navEntries(view: SidebarView): NavEntry[] {
   const root: NavEntry = { label: ROOT_NAME, icon: "all", target: null, depth: 0 };
-  const folders = folderRows(view.nodes, expandedFolders(view)).map((row: TreeRow): NavEntry => ({
+  const rows = folderRows(liveNodes(view.nodes), expandedFolders(view));
+  const folders = rows.map((row: TreeRow): NavEntry => ({
     label: row.folder.name,
     icon: "folder",
     target: row.folder.id,
     depth: row.depth + 1,
   }));
-  return [root, ...folders];
+  const count = view.nodes.filter(isTrashed).length;
+  return [root, ...folders, { label: TRASH_NAME, icon: "trash", target: TRASH, depth: 0, count }];
 }
 
 export function renderSidebar(view: SidebarView, go: Go): void {
@@ -76,5 +86,8 @@ function navRow(entry: NavEntry, active: boolean, go: Go): HTMLButtonElement {
   row.style.setProperty("--depth", String(entry.depth));
   row.title = entry.label;
   row.append(icon(entry.icon), element("span", "nav-label", entry.label));
+  if (entry.count !== undefined && entry.count > 0) {
+    row.append(element("span", "nav-count", entry.count.toLocaleString("en-US")));
+  }
   return row;
 }

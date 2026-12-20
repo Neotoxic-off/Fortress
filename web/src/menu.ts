@@ -3,6 +3,7 @@ import { button, element, icon, required, type IconName } from "./dom.js";
 export interface MenuItem {
   readonly label: string;
   readonly icon: IconName;
+  readonly hint?: string;
   readonly run: () => void;
   readonly danger?: true;
 }
@@ -37,6 +38,7 @@ export function itemButton(
   onClick: () => void,
 ): HTMLButtonElement {
   const created = button(item.danger === true ? `${className} danger` : className, "", onClick);
+  if (item.hint !== undefined) created.title = item.hint;
   created.append(icon(item.icon), element("span", "", item.label));
   return created;
 }

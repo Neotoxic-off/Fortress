@@ -31,6 +31,10 @@ interface MoveElements {
 
 const CONFIRM = "confirm";
 const CANCEL = "cancel";
+/** Alert dialogs in index.html, each with `<name>-dialog`, `-title`, `-cancel` and `-confirm`. */
+const ALERTS = ["delete", "export-warning"] as const;
+
+type AlertName = (typeof ALERTS)[number];
 const TREE_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 
 let installed = false;
@@ -49,22 +53,33 @@ export function alreadyInside(
 export function installDialogs(): void {
   if (installed) return;
   installed = true;
-  const dialog = required("delete-dialog", HTMLDialogElement);
-  required("delete-cancel", HTMLButtonElement).addEventListener("click", () => {
-    dialog.close(CANCEL);
-  });
-  required("delete-confirm", HTMLButtonElement).addEventListener("click", () => {
-    dialog.close(CONFIRM);
-  });
+  for (const name of ALERTS) {
+    const dialog = required(`${name}-dialog`, HTMLDialogElement);
+    required(`${name}-cancel`, HTMLButtonElement).addEventListener("click", () => {
+      dialog.close(CANCEL);
+    });
+    required(`${name}-confirm`, HTMLButtonElement).addEventListener("click", () => {
+      dialog.close(CONFIRM);
+    });
+  }
 }
 
-/** Asks before deleting; resolves true only when the user confirms. */
+/** Asks before deleting for good; resolves true only when the user confirms. */
 export function confirmDelete(title: string): Promise<boolean> {
-  const dialog = required("delete-dialog", HTMLDialogElement);
-  required("delete-title", HTMLElement).textContent = title;
+  return ask("delete", title);
+}
+
+/** Warns that an export writes unencrypted copies; resolves true when the user goes on. */
+export function confirmExport(title: string): Promise<boolean> {
+  return ask("export-warning", title);
+}
+
+function ask(name: AlertName, title: string): Promise<boolean> {
+  const dialog = required(`${name}-dialog`, HTMLDialogElement);
+  required(`${name}-title`, HTMLElement).textContent = title;
   dialog.returnValue = "";
   dialog.showModal();
-  required("delete-cancel", HTMLButtonElement).focus();
+  required(`${name}-cancel`, HTMLButtonElement).focus();
   return new Promise((resolve: (confirmed: boolean) => void) => {
     dialog.addEventListener(
       "close",

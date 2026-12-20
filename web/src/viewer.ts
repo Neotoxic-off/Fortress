@@ -153,7 +153,11 @@ function unavailable(): HTMLElement {
   fallback.append(
     icon("file"),
     element("h3", "", "Preview not available"),
-    element("p", "", "Fortress can’t show this format. Download it to open it in another app."),
+    element(
+      "p",
+      "",
+      "Fortress can’t show this format. Download an unencrypted copy to open it in another app.",
+    ),
   );
   return fallback;
 }

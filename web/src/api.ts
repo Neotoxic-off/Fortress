@@ -4,13 +4,15 @@ import {
   parseImportProgress,
   parseNode,
   parseNodes,
+  parsePreferences,
   parseStatus,
   parseStringList,
   type ImportProgress,
+  type Preferences,
   type Status,
 } from "./schema.js";
 
-export type PickMode = "files" | "folders" | "location";
+export type PickMode = "files" | "folders" | "location" | "export";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 const TEXT_PREVIEW_BYTES = 2048;
@@ -68,7 +70,16 @@ export async function fetchStatus(): Promise<Status> {
   return parseStatus(await getJson("/api/status"));
 }
 
-/** Shows a native picker; the paths it returns may then be imported or used as a location. */
+export async function fetchPreferences(): Promise<Preferences> {
+  return parsePreferences(await getJson("/api/preferences"));
+}
+
+export async function savePreferences(preferences: Preferences): Promise<Preferences> {
+  const init = { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(preferences) };
+  return parsePreferences(await readJson(await send("/api/preferences", init)));
+}
+
+/** Shows a native picker; the paths it returns may then be imported, used as a location or exported to. */
 export async function pickPaths(mode: PickMode): Promise<string[]> {
   return parseStringList(await readJson(await post("/api/pick", { mode })));
 }
@@ -105,8 +116,17 @@ export async function moveNodes(ids: readonly NodeId[], parent: NodeId | null): 
   await post("/api/move", { ids, parent });
 }
 
-export async function deleteNodes(ids: readonly NodeId[]): Promise<void> {
-  await post("/api/delete", { ids });
+export async function trashNodes(ids: readonly NodeId[]): Promise<void> {
+  await post("/api/trash", { ids });
+}
+
+export async function restoreNodes(ids: readonly NodeId[]): Promise<void> {
+  await post("/api/restore", { ids });
+}
+
+/** Deletes trashed items for good. */
+export async function purgeNodes(ids: readonly NodeId[]): Promise<void> {
+  await post("/api/purge", { ids });
 }
 
 export async function startImport(
@@ -118,6 +138,18 @@ export async function startImport(
 
 export async function fetchImportProgress(): Promise<ImportProgress> {
   return parseImportProgress(await getJson("/api/import"));
+}
+
+/** Copies items unencrypted into `destination`, a folder picked with `pickPaths("export")`. */
+export async function startExport(
+  ids: readonly NodeId[],
+  destination: string,
+): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/export", { ids, destination })));
+}
+
+export async function fetchExportProgress(): Promise<ImportProgress> {
+  return parseImportProgress(await getJson("/api/export"));
 }
 
 /** The stored JPEG thumbnail, or null when the item has none yet. */

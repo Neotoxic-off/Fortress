@@ -6,6 +6,7 @@ import {
   parseImportProgress,
   parseNode,
   parseNodes,
+  parsePreferences,
   parseStatus,
   parseStringList,
   SchemaError,
@@ -240,5 +241,25 @@ describe("parseErrorMessage", () => {
     const message = parseErrorMessage(body);
 
     expect(message).toBe(expected);
+  });
+});
+
+describe("parsePreferences", () => {
+  const valid = { theme: "midnight", viewMode: "list", contentProtection: false };
+
+  it("reads a valid payload", () => {
+    expect(parsePreferences(valid)).toEqual(valid);
+  });
+
+  it.each<[string, unknown]>([
+    ["an unknown theme", { ...valid, theme: "neon" }],
+    ["a capitalized theme", { ...valid, theme: "Rose" }],
+    ["an unknown view mode", { ...valid, viewMode: "columns" }],
+    ["a text flag", { ...valid, contentProtection: "yes" }],
+    ["a missing flag", { theme: "rose", viewMode: "grid" }],
+    ["a list", [valid]],
+    ["nothing", null],
+  ])("rejects %s", (_case: string, value: unknown) => {
+    expect(() => parsePreferences(value)).toThrow(SchemaError);
   });
 });

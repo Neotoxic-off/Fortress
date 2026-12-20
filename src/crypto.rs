@@ -11,7 +11,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use anyhow::{Result, anyhow, bail};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, Generate, KeyInit, Payload};
-use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -57,8 +57,13 @@ impl MasterKey {
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
-        XChaCha20Poly1305::new(&Key::from(*self.0))
+        cipher_for(&self.0)
     }
+}
+
+/// Borrows the key instead of copying it to the stack; the cipher wipes its own copy on drop.
+fn cipher_for(key: &[u8; 32]) -> XChaCha20Poly1305 {
+    XChaCha20Poly1305::new(key.into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,7 +112,7 @@ pub struct WrappedKey {
 
 pub fn wrap_key(key: &MasterKey, password_key: &[u8; 32]) -> Result<WrappedKey> {
     let nonce = random_bytes::<24>()?;
-    let ciphertext = XChaCha20Poly1305::new(&Key::from(*password_key))
+    let ciphertext = cipher_for(password_key)
         .encrypt(
             &XNonce::from(nonce),
             Payload {
@@ -130,7 +135,7 @@ pub fn unwrap_key(wrapped: &WrappedKey, password_key: &[u8; 32]) -> Result<Maste
         .try_into()
         .map_err(|_| anyhow!("wrapped key nonce has the wrong length"))?;
     let plain = Zeroizing::new(
-        XChaCha20Poly1305::new(&Key::from(*password_key))
+        cipher_for(password_key)
             .decrypt(
                 &XNonce::from(nonce),
                 Payload {
@@ -140,11 +145,12 @@ pub fn unwrap_key(wrapped: &WrappedKey, password_key: &[u8; 32]) -> Result<Maste
             )
             .map_err(|_| anyhow!("master key authentication failed"))?,
     );
-    let bytes: [u8; 32] = plain
-        .as_slice()
-        .try_into()
-        .map_err(|_| anyhow!("master key has the wrong length"))?;
-    Ok(MasterKey(Zeroizing::new(bytes)))
+    if plain.len() != 32 {
+        bail!("master key has the wrong length");
+    }
+    let mut bytes = Zeroizing::new([0_u8; 32]);
+    bytes.copy_from_slice(&plain);
+    Ok(MasterKey(bytes))
 }
 
 pub fn chunk_count(plain_size: u64) -> u64 {

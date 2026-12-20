@@ -1,0 +1,20 @@
+export const THEMES = ["graphite", "rose", "midnight", "sage"] as const;
+
+export type ThemeName = (typeof THEMES)[number];
+
+export const DEFAULT_THEME: ThemeName = "graphite";
+
+export const THEME_LABELS: Readonly<Record<ThemeName, string>> = {
+  graphite: "Graphite",
+  rose: "Rose",
+  midnight: "Midnight",
+  sage: "Sage",
+};
+
+/**
+ * Graphite lives in :root; the others override it through [data-theme] in app.css.
+ * The server puts the saved theme on <html>, so the page starts in it.
+ */
+export function applyTheme(name: ThemeName): void {
+  document.documentElement.dataset["theme"] = name;
+}

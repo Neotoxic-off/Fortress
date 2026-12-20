@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { baseName } from "./imports.js";
+import { baseName, exportedMessage } from "./imports.js";
 
 describe("baseName", () => {
   it.each([
@@ -12,5 +12,14 @@ describe("baseName", () => {
     ["", ""],
   ])("returns the last part of %j", (path: string, expected: string) => {
     expect(baseName(path)).toBe(expected);
+  });
+});
+
+describe("exportedMessage", () => {
+  it.each([
+    [1, "Exported 1 file."],
+    [1284, "Exported 1,284 files."],
+  ])("tells %s exported files as %s", (files: number, expected: string) => {
+    expect(exportedMessage(files)).toBe(expected);
   });
 });

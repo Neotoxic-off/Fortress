@@ -11,7 +11,7 @@ publish = false
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = "0.8.9"
-chacha20poly1305 = "0.11.0"
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 mime_guess = "2.0.5"

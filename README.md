@@ -25,16 +25,20 @@
 
 ## Screenshots
 
-|                                                                |                                                    |
-| -------------------------------------------------------------- | -------------------------------------------------- |
-| ![Setup wizard](docs/screenshots/welcome.png)                  | ![Lock screen](docs/screenshots/lock.png)          |
-| **Setup.** Choose where the encrypted vault lives.             | **Locked.** One master password opens everything.  |
-| ![List view](docs/screenshots/list.png)                        | ![Context menu](docs/screenshots/context-menu.png) |
-| **List view.** Kind, size and date, next to the grid view.     | **Organize.** Select, open, move, rename, delete.  |
-| ![Photo preview](docs/screenshots/viewer.png)                  | ![Video playback](docs/screenshots/video.png)      |
-| **Photos.** Full-window preview with a filmstrip.              | **Videos and audio** play inside the vault.        |
-| ![Markdown preview](docs/screenshots/markdown.png)             | ![PDF preview](docs/screenshots/pdf.png)           |
-| **Text and Markdown** render in the vault, never as live HTML. | **PDFs** open in the built-in viewer.              |
+|                                                                                            |                                                    |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| ![Setup wizard](docs/screenshots/welcome.png)                                              | ![Lock screen](docs/screenshots/lock.png)          |
+| **Setup.** Choose where the encrypted vault lives.                                         | **Locked.** One master password opens everything.  |
+| ![List view](docs/screenshots/list.png)                                                    | ![Context menu](docs/screenshots/context-menu.png) |
+| **List view.** Kind, size and date, next to the grid view.                                 | **Organize.** Select, open, move, export, trash.   |
+| ![Photo preview](docs/screenshots/viewer.png)                                              | ![Video playback](docs/screenshots/video.png)      |
+| **Photos.** Full-window preview with a filmstrip.                                          | **Videos and audio** play inside the vault.        |
+| ![Markdown preview](docs/screenshots/markdown.png)                                         | ![PDF preview](docs/screenshots/pdf.png)           |
+| **Text and Markdown** render in the vault, never as live HTML.                             | **PDFs** open in the built-in viewer.              |
+| ![Export](docs/screenshots/export.png)                                                     | ![Trash](docs/screenshots/trash.png)               |
+| **Export** files and folders as unencrypted copies, after a warning.                       | **Trash.** Put Back, or delete for good.           |
+| ![Settings](docs/screenshots/settings.png)                                                 |                                                    |
+| **Settings.** Graphite by default, or Rose, Midnight and Sage; hidden from screen capture. |                                                    |
 
 <sub>The screenshots show the real UI with demo content: rendered landscapes, generated audio and
 video.</sub>
@@ -50,9 +54,26 @@ video.</sub>
   overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
   original.
 - **Previews** for photos, videos, audio, PDF, plain text and Markdown. Thumbnails are generated
-  and stored encrypted. Other files download on demand.
-- **Grid and list views**, multi-select, context menu, rename, move, delete, new folders, search
-  by name.
+  and stored encrypted. Other files can be downloaded on demand.
+- **Downloads ask first:** a download is an unencrypted copy, so Fortress asks where to save
+  each one ("Save an unencrypted copy", Downloads folder by default). Cancel and nothing is
+  written.
+- **Export** files and folders, one or many, from the context menu or the selection bar. Fortress
+  warns first that the copies are unencrypted, then writes them to a folder you pick in a native
+  dialog, never inside the vault. Folders keep their whole tree and files their modified date.
+  Nothing is overwritten: a taken name becomes `name (2).ext`. The vault keeps the items.
+- **Trash:** deleting moves items to the Trash in the sidebar, at once and without a question.
+  From there, Put Back returns them to their folder (or to the top of the vault when that folder
+  is gone), and Delete Permanently or Empty Trash, after a confirmation, overwrites their
+  encrypted data with zeros and removes it. That is the only way to destroy an item.
+- **Grid and list views**, multi-select, context menu, rename, move, move to Trash, new folders,
+  search by name.
+- **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
+  grid or list view and the capture setting are saved in `%APPDATA%\Fortress\config.json`,
+  next to the vault location, so they hold across launches and show on the lock screen too.
+- **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
+  window blank, including your own screenshots of Fortress. Turn it off in Settings, under
+  Privacy.
 - **Setup wizard** to pick where the vault is saved, or open an existing one.
 
 ## How it works
@@ -67,7 +88,15 @@ video.</sub>
   folder itself, are left in place.
 - **App:** a Rust server on `127.0.0.1` with a per-launch session cookie, shown in a native
   WebView2 window. The UI is TypeScript and is embedded in the executable. Only paths you drop
-  on the window or pick in a native dialog can be imported.
+  on the window or pick in a native dialog can be imported, and exports go only to a folder
+  picked for that in a native dialog. The WebView runs in private
+  (InPrivate) mode, so it keeps no history, cache or download list on disk.
+- **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
+  the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
+  copy. If the index cannot be read at unlock, Fortress opens the backup; encrypted files the
+  restored index no longer lists come back in a **Recovered** folder. Otherwise, leftovers of an
+  interrupted import or deletion are overwritten with zeros and removed, so deleted files never
+  return. Imported files keep their original modified date.
 - **Log:** errors the window cannot show go to `%APPDATA%\Fortress\fortress.log`, rotated to
   `fortress.log.1` past 1 MiB.
 

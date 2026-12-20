@@ -1,0 +1,48 @@
+import { element, required } from "./dom.js";
+import { preferences, updatePreferences } from "./preferences.js";
+import type { Preferences } from "./schema.js";
+import { applyTheme, THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
+import { reportError } from "./toast.js";
+
+/** Wires the Settings button and dialog: every change applies and is saved at once. */
+export function installSettings(): void {
+  const dialog = required("settings-dialog", HTMLDialogElement);
+  const options = required("theme-options", HTMLElement);
+  const capture = required("capture-protection", HTMLInputElement);
+  options.replaceChildren(...THEMES.map(themeOption));
+  capture.addEventListener("change", () => {
+    save({ contentProtection: capture.checked });
+  });
+  required("settings-button", HTMLButtonElement).addEventListener("click", () => {
+    const current = preferences();
+    checkTheme(options, current.theme);
+    capture.checked = current.contentProtection;
+    dialog.showModal();
+  });
+  required("settings-done", HTMLButtonElement).addEventListener("click", () => {
+    dialog.close();
+  });
+}
+
+function save(change: Partial<Preferences>): void {
+  void updatePreferences(change).catch(reportError);
+}
+
+function themeOption(name: ThemeName): HTMLLabelElement {
+  const option = element("label", "theme-option");
+  const input = element("input");
+  input.type = "radio";
+  input.name = "theme";
+  input.value = name;
+  input.className = "visually-hidden";
+  input.addEventListener("change", () => {
+    applyTheme(name);
+    save({ theme: name });
+  });
+  option.append(input, element("span", `theme-swatch theme-swatch-${name}`), THEME_LABELS[name]);
+  return option;
+}
+
+function checkTheme(options: HTMLElement, name: ThemeName): void {
+  for (const input of options.querySelectorAll("input")) input.checked = input.value === name;
+}

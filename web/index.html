@@ -21,22 +21,22 @@
           <feGaussianBlur stdDeviation="60" />
         </filter>
       </defs>
-      <rect width="1440" height="900" fill="#110B10" />
-      <g filter="url(#wallpaper-blur)">
+      <rect class="wallpaper-base" width="1440" height="900" />
+      <g class="wallpaper-glow" filter="url(#wallpaper-blur)">
         <path
           d="M-100 700 C 220 520, 420 800, 760 640 S 1260 420, 1560 560 V 1000 H -100 Z"
-          fill="#6B2A4D"
+          class="wallpaper-glow-1"
         />
-        <ellipse cx="1180" cy="160" rx="320" ry="150" fill="#5A2346" />
-        <ellipse cx="200" cy="200" rx="240" ry="130" fill="#3A1F45" />
+        <ellipse cx="1180" cy="160" rx="320" ry="150" class="wallpaper-glow-2" />
+        <ellipse cx="200" cy="200" rx="240" ry="130" class="wallpaper-glow-3" />
       </g>
     </svg>
 
     <svg class="sprite" aria-hidden="true">
       <defs>
         <linearGradient id="logo-face" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#241019" />
-          <stop offset="1" stop-color="#0B0609" />
+          <stop class="logo-face-top" offset="0" />
+          <stop class="logo-face-bottom" offset="1" />
         </linearGradient>
       </defs>
       <symbol id="i-all" viewBox="0 0 20 20">
@@ -103,6 +103,13 @@
       <symbol id="i-trash" viewBox="0 0 20 20">
         <path d="M4 6 H16 M8 6 V4 H12 V6 M5.5 6 L6.5 17 H13.5 L14.5 6 M8.5 9 V14 M11.5 9 V14" />
       </symbol>
+      <symbol id="i-settings" viewBox="0 0 20 20">
+        <circle cx="10" cy="10" r="2.5" />
+        <circle cx="10" cy="10" r="5.5" />
+        <path
+          d="M10 2.5 V4.5 M10 15.5 V17.5 M2.5 10 H4.5 M15.5 10 H17.5 M4.7 4.7 L6.1 6.1 M13.9 13.9 L15.3 15.3 M4.7 15.3 L6.1 13.9 M13.9 6.1 L15.3 4.7"
+        />
+      </symbol>
       <symbol id="i-videos" viewBox="0 0 20 20">
         <rect x="3" y="5" width="10" height="10" rx="2" />
         <path d="M13 9 L17 6.5 V13.5 L13 11" />
@@ -130,16 +137,16 @@
           stroke="#FFFFFF"
           stroke-opacity=".10"
         />
-        <circle cx="32" cy="32" r="19" fill="none" stroke="#B8577F" stroke-width="3" />
+        <circle class="logo-ring" cx="32" cy="32" r="19" fill="none" stroke-width="3" />
         <path
           d="M32 9.5 V7 M32 57 V54.5 M9.5 32 H7 M57 32 H54.5 M47.9 16.1 L49.7 14.3 M14.3 49.7 L16.1 47.9 M16.1 16.1 L14.3 14.3 M49.7 49.7 L47.9 47.9"
-          stroke="#8E4466"
+          class="logo-ticks"
           stroke-width="2"
           stroke-linecap="round"
         />
-        <circle cx="32" cy="32" r="12" fill="#2E1623" stroke="#B8577F" stroke-width="1.5" />
-        <circle cx="32" cy="29.6" r="3.2" fill="#F4A6C6" />
-        <path d="M30.3 31 H33.7 L34.9 38 H29.1 Z" fill="#F4A6C6" />
+        <circle class="logo-core logo-ring" cx="32" cy="32" r="12" stroke-width="1.5" />
+        <circle class="logo-key" cx="32" cy="29.6" r="3.2" />
+        <path class="logo-key" d="M30.3 31 H33.7 L34.9 38 H29.1 Z" />
       </svg>
     </template>
 
@@ -147,11 +154,11 @@
       <svg class="folder-art" viewBox="0 0 78 62" aria-hidden="true">
         <path
           d="M4 8 A5 5 0 0 1 9 3 H28 L35 10 H69 A5 5 0 0 1 74 15 V53 A5 5 0 0 1 69 58 H9 A5 5 0 0 1 4 53 Z"
-          fill="#D9789F"
+          class="folder-back"
         />
         <path
           d="M4 20 A5 5 0 0 1 9 15 H69 A5 5 0 0 1 74 20 V53 A5 5 0 0 1 69 58 H9 A5 5 0 0 1 4 53 Z"
-          fill="#F4A6C6"
+          class="folder-front"
         />
         <path
           d="M4 20 A5 5 0 0 1 9 15 H69 A5 5 0 0 1 74 20 V24 H4 Z"
@@ -321,10 +328,21 @@
           </div>
           <div class="sidebar-footer">
             <p id="storage-summary" class="fine-print"></p>
-            <button id="lock-button" type="button" class="button secondary">
-              <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
-              Lock Vault
-            </button>
+            <div class="sidebar-actions">
+              <button id="lock-button" type="button" class="button secondary">
+                <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
+                Lock Vault
+              </button>
+              <button
+                id="settings-button"
+                type="button"
+                class="round-button"
+                aria-label="Settings"
+                title="Settings"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>
+              </button>
+            </div>
           </div>
         </nav>
 
@@ -390,6 +408,10 @@
             >
               <svg class="icon" aria-hidden="true"><use href="#i-folder-plus" /></svg>
             </button>
+            <button id="empty-trash" type="button" class="button secondary" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-trash" /></svg>
+              Empty Trash
+            </button>
             <button id="import-button" type="button" class="button primary" aria-haspopup="menu">
               <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
               Import
@@ -434,24 +456,45 @@
         </div>
       </div>
 
-      <aside id="import-panel" class="import-panel" aria-live="polite" hidden>
-        <div class="import-head">
-          <p id="import-title" class="import-title"></p>
-          <button
-            id="import-dismiss"
-            type="button"
-            class="round-button small"
-            aria-label="Dismiss"
-            hidden
-          >
-            <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
-          </button>
-        </div>
-        <p id="import-current" class="import-current"></p>
-        <div class="meter"><div id="import-meter" class="meter-fill"></div></div>
-        <p id="import-detail" class="import-detail"></p>
-        <ul id="import-failures" class="import-failures" hidden></ul>
-      </aside>
+      <div class="job-panels">
+        <aside id="import-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="import-title" class="import-title"></p>
+            <button
+              id="import-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="import-current" class="import-current"></p>
+          <div class="meter"><div id="import-meter" class="meter-fill"></div></div>
+          <p id="import-detail" class="import-detail"></p>
+          <ul id="import-failures" class="import-failures" hidden></ul>
+        </aside>
+
+        <aside id="export-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="export-title" class="import-title"></p>
+            <button
+              id="export-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="export-current" class="import-current"></p>
+          <div class="meter"><div id="export-meter" class="meter-fill"></div></div>
+          <p id="export-detail" class="import-detail"></p>
+          <ul id="export-failures" class="import-failures" hidden></ul>
+        </aside>
+      </div>
     </div>
 
     <div id="context-menu" class="menu" role="menu" hidden></div>
@@ -472,6 +515,51 @@
       <div class="alert-actions">
         <button id="delete-cancel" type="button" class="button secondary">Cancel</button>
         <button id="delete-confirm" type="button" class="button danger">Delete</button>
+      </div>
+    </dialog>
+
+    <dialog
+      id="export-warning-dialog"
+      class="alert"
+      aria-labelledby="export-warning-title"
+      aria-describedby="export-warning-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="export-warning-title" class="alert-title"></h2>
+      <p id="export-warning-detail" class="alert-detail">
+        Fortress writes unencrypted copies to the folder you choose.
+      </p>
+      <div class="alert-actions">
+        <button id="export-warning-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="export-warning-confirm" type="button" class="button primary">
+          Choose Folder…
+        </button>
+      </div>
+    </dialog>
+
+    <dialog id="settings-dialog" class="panel-dialog" aria-labelledby="settings-title">
+      <h2 id="settings-title" class="dialog-title">Settings</h2>
+      <fieldset class="settings-group">
+        <legend class="section-title">Appearance</legend>
+        <div id="theme-options" class="theme-options"></div>
+      </fieldset>
+      <fieldset class="settings-group">
+        <legend class="section-title">Privacy</legend>
+        <label class="toggle-row">
+          <input id="capture-protection" type="checkbox" aria-describedby="capture-detail" />
+          <span>
+            Hide from screen capture
+            <span id="capture-detail" class="toggle-detail">
+              Screenshots, recordings and screen sharing show the window blank, your own included.
+            </span>
+          </span>
+        </label>
+      </fieldset>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="settings-done" type="button" class="button primary">Done</button>
       </div>
     </dialog>
 
@@ -512,7 +600,13 @@
           <h2 id="viewer-title" class="viewer-title"></h2>
           <p id="viewer-counter" class="viewer-counter"></p>
         </div>
-        <a id="viewer-download" class="button secondary small" href="#" download>
+        <a
+          id="viewer-download"
+          class="button secondary small"
+          href="#"
+          download
+          title="Save an unencrypted copy outside the vault"
+        >
           <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
           Download
         </a>

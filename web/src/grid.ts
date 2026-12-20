@@ -75,11 +75,6 @@ export function dateFormats(locale: string | undefined): DateFormats {
 
 const LOCAL_DATES = dateFormats(undefined);
 
-/** A stored view mode; anything unknown falls back to the grid. */
-export function parseViewMode(stored: string | null): ViewMode {
-  return stored === "list" ? "list" : "grid";
-}
-
 /** "Folder", "JPEG image", or "Image" when the name has no extension. */
 export function kindLabel(node: VaultNode): string {
   if (node.kind === "folder") return "Folder";

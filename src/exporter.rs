@@ -1,0 +1,684 @@
+//! Copies items out of the vault on a background thread. Folders are recreated with
+//! everything inside them; each file is decrypted into a temporary name, then renamed.
+//! Nothing that already exists is overwritten: a taken name becomes "name (2).ext".
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, UNIX_EPOCH};
+
+use anyhow::{Result, anyhow, bail};
+use zeroize::Zeroizing;
+
+use crate::crypto::BlobReader;
+use crate::importer::{ImportFailure, ImportProgress, is_inside_vault};
+use crate::index::{ExportItem, Node, NodeId, NodeKind, split_extension};
+use crate::journal;
+use crate::vault::{Vault, VaultError, remove_leftover};
+
+const MAX_NAME_ATTEMPTS: u32 = 10_000;
+/// Windows limit for one path component, in UTF-16 units.
+const MAX_NAME_UNITS: usize = 255;
+/// A longer "extension" is part of the name, so shortening keeps some of what the user typed.
+const MAX_EXTENSION_UNITS: usize = 32;
+const RESERVED_CHARACTERS: &str = "<>:\"/\\|?*";
+/// Device names Windows opens instead of a file, with or without an extension.
+const DEVICE_NAMES: [&str; 24] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$",
+    "CONOUT$",
+];
+const FOLDER_MISSING: &str = "Its folder could not be created.";
+
+struct Job {
+    vault: Arc<Vault>,
+    items: Vec<ExportItem>,
+    destination: PathBuf,
+}
+
+/// Same shape as an import's progress, so the page shows both the same way.
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    progress: ImportProgress,
+}
+
+impl Queue {
+    /// Adds a job and its totals; true when the queue was idle, so a worker must start.
+    fn add(&mut self, job: Job) -> bool {
+        let idle = !self.progress.running;
+        if idle {
+            self.progress = ImportProgress {
+                running: true,
+                ..ImportProgress::default()
+            };
+        }
+        let sizes: Vec<u64> = job.items.iter().filter_map(file_size).collect();
+        self.progress.total_files += sizes.len() as u64;
+        self.progress.total_bytes += sizes.iter().sum::<u64>();
+        self.jobs.push_back(job);
+        idle
+    }
+}
+
+fn units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// `stem` cut so that stem, suffix and extension fit in one file name.
+fn fit(stem: &str, suffix: &str, extension: &str) -> String {
+    let room = MAX_NAME_UNITS.saturating_sub(units(suffix) + units(extension));
+    let mut used = 0;
+    let cut: String = stem
+        .chars()
+        .take_while(|character| {
+            used += character.len_utf16();
+            used <= room
+        })
+        .collect();
+    format!("{cut}{suffix}{extension}")
+}
+
+/// "photo.jpg", then "photo (2).jpg", "photo (3).jpg"…, each short enough for Windows.
+pub fn numbered(name: &str, attempt: u32) -> String {
+    let suffix = if attempt <= 1 {
+        String::new()
+    } else {
+        format!(" ({attempt})")
+    };
+    let (stem, extension) = match split_extension(name) {
+        (_, extension) if units(extension) > MAX_EXTENSION_UNITS => (name, ""),
+        parts => parts,
+    };
+    fit(stem, &suffix, extension)
+}
+
+fn is_device(name: &str) -> bool {
+    let stem = name
+        .split_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .trim_end();
+    DEVICE_NAMES
+        .iter()
+        .any(|device| device.eq_ignore_ascii_case(stem))
+}
+
+/// A name Windows stores as given, inside the chosen folder: reserved and control characters
+/// become "_", trailing dots and spaces go, a device name gets a "_" in front, and it fits.
+pub fn safe_name(name: &str) -> String {
+    let replaced: String = name
+        .chars()
+        .map(|character| {
+            if character.is_control() || RESERVED_CHARACTERS.contains(character) {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let trimmed = replaced.trim_end_matches(['.', ' ']);
+    let named = if trimmed.is_empty() || is_device(trimmed) {
+        format!("_{trimmed}")
+    } else {
+        trimmed.to_owned()
+    };
+    numbered(&named, 1)
+}
+
+/// Creates `name` in `directory` with `create`, or the first free numbered name; never replaces.
+fn reserve(
+    directory: &Path,
+    name: &str,
+    create: impl Fn(&Path) -> io::Result<()>,
+) -> Result<PathBuf> {
+    for attempt in 1..=MAX_NAME_ATTEMPTS {
+        let candidate = directory.join(numbered(name, attempt));
+        match create(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    bail!(
+        "Every name from “{name}” to “{}” is taken.",
+        numbered(name, MAX_NAME_ATTEMPTS)
+    )
+}
+
+/// Named from the id, so it stays short whatever the item is called.
+fn temp_path(directory: &Path, id: &NodeId) -> PathBuf {
+    directory.join(format!(".{}.part", id.as_str()))
+}
+
+fn decrypt_into(
+    reader: &mut BlobReader<File>,
+    temp: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> Result<File> {
+    let mut file = File::create_new(temp)?;
+    for index in 0..reader.chunk_count() {
+        let chunk = Zeroizing::new(reader.read_chunk(index)?);
+        file.write_all(&chunk)?;
+        progress(chunk.len() as u64);
+    }
+    Ok(file)
+}
+
+/// The destination must be a folder outside the vault, links resolved.
+fn check_destination(destination: &Path, vault_root: &Path) -> Result<(), VaultError> {
+    let root = vault_root.canonicalize()?;
+    let inside = is_inside_vault(destination, &root).map_err(|error| {
+        VaultError::Rejected(format!("The export folder can't be used: {error}"))
+    })?;
+    if inside {
+        return Err(VaultError::Rejected(
+            "Choose a folder outside the Fortress vault.".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn file_size(item: &ExportItem) -> Option<u64> {
+    match item.node.kind {
+        NodeKind::File { size, .. } => Some(size),
+        NodeKind::Folder => None,
+    }
+}
+
+impl Job {
+    /// Writes one item into `directory`; returns the folder it created, if it is one.
+    fn write(
+        &self,
+        item: &ExportItem,
+        directory: Option<PathBuf>,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<Option<PathBuf>> {
+        let directory = directory.ok_or_else(|| anyhow!(FOLDER_MISSING))?;
+        let name = safe_name(&item.node.name);
+        match item.node.kind {
+            NodeKind::Folder => Ok(Some(reserve(&directory, &name, |path| {
+                fs::create_dir(path)
+            })?)),
+            NodeKind::File { .. } => {
+                let target = reserve(&directory, &name, |path| File::create_new(path).map(drop))?;
+                self.write_file(&item.node, &target, progress)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Decrypts next to `target`, an empty file reserving the name, then renames over it.
+    fn write_file(&self, node: &Node, target: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
+        let directory = target.parent().ok_or_else(|| anyhow!(FOLDER_MISSING))?;
+        let temp = temp_path(directory, &node.id);
+        let written = self
+            .vault
+            .open_file(&node.id)
+            .map_err(anyhow::Error::from)
+            .and_then(|(mut reader, _)| {
+                let file = decrypt_into(&mut reader, &temp, progress)?;
+                file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
+                file.sync_all()?;
+                drop(file);
+                Ok(fs::rename(&temp, target)?)
+            });
+        if written.is_err() {
+            remove_leftover(&temp);
+            remove_leftover(target);
+        }
+        written
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Exporter(Arc<Mutex<Queue>>);
+
+impl Exporter {
+    fn queue(&self) -> Result<MutexGuard<'_, Queue>> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow!("export queue lock poisoned"))
+    }
+
+    pub fn progress(&self) -> Result<ImportProgress> {
+        Ok(self.queue()?.progress.clone())
+    }
+
+    pub fn is_running(&self) -> Result<bool> {
+        Ok(self.queue()?.progress.running)
+    }
+
+    /// Holds the exporter busy, as a long export would, without a worker.
+    #[cfg(test)]
+    pub fn mark_running(&self) -> Result<()> {
+        self.queue()?.progress.running = true;
+        Ok(())
+    }
+
+    /// Plans the export at once, so a missing or trashed item or a bad folder is refused first.
+    pub fn enqueue(
+        &self,
+        vault: &Arc<Vault>,
+        ids: &[NodeId],
+        destination: PathBuf,
+    ) -> Result<(), VaultError> {
+        let items = vault.export_plan(ids)?;
+        check_destination(&destination, vault.root())?;
+        let vault = Arc::clone(vault);
+        let idle = self.queue()?.add(Job {
+            vault,
+            items,
+            destination,
+        });
+        if idle && let Err(error) = self.spawn_worker() {
+            self.stop(&error);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    fn spawn_worker(&self) -> Result<()> {
+        let exporter = self.clone();
+        thread::Builder::new()
+            .name("fortress-export".to_owned())
+            .spawn(move || {
+                if let Err(error) = exporter.run() {
+                    journal::error(&format!("export stopped: {error:#}"));
+                    exporter.stop(&error);
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Ends a run that cannot go on, so the page stops waiting and a new export can start.
+    fn stop(&self, error: &anyhow::Error) {
+        match self.queue() {
+            Ok(mut queue) => {
+                queue.jobs.clear();
+                queue.progress.failures.push(ImportFailure {
+                    path: "Export".to_owned(),
+                    reason: format!("The export stopped: {error:#}"),
+                });
+                queue.progress.running = false;
+                queue.progress.current = None;
+            }
+            Err(lock_error) => journal::error(&format!("export state lost: {lock_error:#}")),
+        }
+    }
+
+    fn run(&self) -> Result<()> {
+        while let Some(job) = self.next_job()? {
+            self.process(&job)?;
+        }
+        Ok(())
+    }
+
+    fn next_job(&self) -> Result<Option<Job>> {
+        let mut queue = self.queue()?;
+        let job = queue.jobs.pop_front();
+        if job.is_none() {
+            queue.progress.running = false;
+            queue.progress.current = None;
+        }
+        Ok(job)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut ImportProgress)) -> Result<()> {
+        change(&mut self.queue()?.progress);
+        Ok(())
+    }
+
+    fn fail(&self, path: &str, reason: &dyn fmt::Display) -> Result<()> {
+        let failure = ImportFailure {
+            path: path.to_owned(),
+            reason: reason.to_string(),
+        };
+        self.update(|progress| progress.failures.push(failure))
+    }
+
+    fn process(&self, job: &Job) -> Result<()> {
+        let mut folders: Vec<Option<PathBuf>> = Vec::with_capacity(job.items.len());
+        for item in &job.items {
+            let directory = match item.parent {
+                None => Some(job.destination.clone()),
+                Some(position) => folders.get(position).cloned().flatten(),
+            };
+            folders.push(self.export_item(job, item, directory)?);
+        }
+        Ok(())
+    }
+
+    /// Writes one item; a failure is listed and never stops the others.
+    fn export_item(
+        &self,
+        job: &Job,
+        item: &ExportItem,
+        directory: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>> {
+        self.update(|progress| progress.current = Some(item.path.clone()))?;
+        let (written, counted) = self.write_counted(job, item, directory);
+        if let Some(size) = file_size(item) {
+            self.update(|progress| {
+                progress.done_files += 1;
+                progress.done_bytes += size.saturating_sub(counted);
+            })?;
+        }
+        match written {
+            Ok(folder) => Ok(folder),
+            Err(error) => {
+                self.fail(&item.path, &format!("{error:#}"))?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Writes one item while counting its bytes in the progress; returns the bytes counted.
+    fn write_counted(
+        &self,
+        job: &Job,
+        item: &ExportItem,
+        directory: Option<PathBuf>,
+    ) -> (Result<Option<PathBuf>>, u64) {
+        let mut counted = 0_u64;
+        let written = job.write(item, directory, &mut |bytes| {
+            counted += bytes;
+            if let Err(error) = self.update(|progress| progress.done_bytes += bytes) {
+                journal::error(&format!("export progress not updated: {error:#}"));
+            }
+        });
+        (written, counted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::NewFile;
+    use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
+
+    type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn unlocked_vault(scratch: &ScratchDir) -> Fallible<Arc<Vault>> {
+        let vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        vault.create(PASSWORD)?;
+        Ok(Arc::new(vault))
+    }
+
+    /// Imports a file whose content is its own name.
+    fn store(vault: &Vault, parent: Option<&NodeId>, name: &str) -> Fallible<Node> {
+        let source = vault.root().with_file_name("source");
+        fs::write(&source, name)?;
+        let staged = vault.stage_file(&source, &mut |_| {})?;
+        let mut results = vault.commit_files(vec![NewFile {
+            parent: parent.cloned(),
+            name: name.to_owned(),
+            staged,
+            modified: Some(UNIX_EPOCH + Duration::from_secs(1_000_000_000)),
+        }])?;
+        Ok(results.pop().ok_or("nothing committed")??)
+    }
+
+    fn destination(scratch: &ScratchDir) -> Fallible<PathBuf> {
+        let folder = scratch.0.join("Desktop");
+        fs::create_dir_all(&folder)?;
+        Ok(folder)
+    }
+
+    fn export(vault: &Arc<Vault>, ids: &[NodeId], destination: &Path) -> Fallible<ImportProgress> {
+        let exporter = Exporter::default();
+        let items = vault.export_plan(ids)?;
+        exporter.process(&Job {
+            vault: Arc::clone(vault),
+            items,
+            destination: destination.to_path_buf(),
+        })?;
+        Ok(exporter.progress()?)
+    }
+
+    /// Every file and folder under `root`, as sorted "a/b" paths.
+    fn listing(root: &Path) -> Fallible<Vec<String>> {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory)? {
+                let path = entry?.path();
+                let relative = path
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                found.push(relative);
+                if path.is_dir() {
+                    pending.push(path);
+                }
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    #[test]
+    fn numbered_keeps_the_extension_and_a_leading_dot() {
+        let names: Vec<String> = [
+            ("photo.jpg", 1),
+            ("photo.jpg", 2),
+            ("Trips", 3),
+            (".env", 2),
+        ]
+        .iter()
+        .map(|(name, attempt)| numbered(name, *attempt))
+        .collect();
+        assert_eq!(
+            names,
+            ["photo.jpg", "photo (2).jpg", "Trips (3)", ".env (2)"]
+        );
+    }
+
+    #[test]
+    fn safe_name_makes_every_name_usable_on_windows() {
+        let cases = [
+            ("photo.jpg", "photo.jpg"),
+            ("NUL", "_NUL"),
+            ("nul.txt", "_nul.txt"),
+            ("Com1.log", "_Com1.log"),
+            ("lpt9", "_lpt9"),
+            ("CON .txt", "_CON .txt"),
+            ("CONSOLE.txt", "CONSOLE.txt"),
+            ("notes.", "notes"),
+            ("notes. . ", "notes"),
+            ("a?b*c<d>e|f\"g", "a_b_c_d_e_f_g"),
+            ("tab\there", "tab_here"),
+            ("C:evil.txt", "C_evil.txt"),
+            ("a/b\\c", "a_b_c"),
+            ("..", "_"),
+            (".", "_"),
+            ("", "_"),
+        ];
+        let made: Vec<(&str, String)> = cases
+            .iter()
+            .map(|(name, _)| (*name, safe_name(name)))
+            .collect();
+        let expected: Vec<(&str, String)> = cases
+            .iter()
+            .map(|(name, safe)| (*name, (*safe).to_owned()))
+            .collect();
+        assert_eq!(made, expected);
+    }
+
+    #[test]
+    fn numbered_and_safe_name_shorten_long_names_to_255_units_keeping_the_extension() {
+        let long = format!("{}.jpg", "é".repeat(300));
+        let second = numbered(&long, 2);
+        let safe = safe_name(&long);
+        assert_eq!((units(&second), second.ends_with("é (2).jpg")), (255, true));
+        assert_eq!((units(&safe), safe.ends_with("é.jpg")), (255, true));
+    }
+
+    #[test]
+    fn numbered_treats_a_very_long_extension_as_part_of_the_name() {
+        let name = format!("a.{}", "x".repeat(300));
+        let second = numbered(&name, 2);
+        assert_eq!((units(&second), second.ends_with("x (2)")), (255, true));
+    }
+
+    #[test]
+    fn export_of_a_folder_writes_its_whole_tree_and_no_temporary_file() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let trips = vault.create_folder(None, "Trips")?;
+        let rome = vault.create_folder(Some(&trips.id), "Rome")?;
+        vault.create_folder(Some(&trips.id), "Empty")?;
+        store(&vault, Some(&rome.id), "notes.txt")?;
+        store(&vault, Some(&trips.id), "beach.jpg")?;
+        let target = destination(&scratch)?;
+        let progress = export(&vault, &[trips.id], &target)?;
+        assert_eq!(
+            listing(&target)?,
+            [
+                "Trips",
+                "Trips/Empty",
+                "Trips/Rome",
+                "Trips/Rome/notes.txt",
+                "Trips/beach.jpg"
+            ]
+        );
+        assert_eq!(fs::read(target.join("Trips/Rome/notes.txt"))?, b"notes.txt");
+        assert_eq!((progress.done_files, progress.failures.len()), (2, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn export_onto_a_taken_name_writes_a_numbered_copy_and_never_overwrites() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let notes = store(&vault, None, "notes.txt")?;
+        let target = destination(&scratch)?;
+        fs::write(target.join("notes.txt"), b"mine")?;
+        fs::write(target.join("notes (2).txt"), b"mine too")?;
+        export(&vault, &[notes.id], &target)?;
+        assert_eq!(fs::read(target.join("notes.txt"))?, b"mine");
+        assert_eq!(fs::read(target.join("notes (2).txt"))?, b"mine too");
+        assert_eq!(fs::read(target.join("notes (3).txt"))?, b"notes.txt");
+        Ok(())
+    }
+
+    #[test]
+    fn export_of_a_folder_onto_a_taken_name_creates_a_numbered_folder() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let trips = vault.create_folder(None, "Trips")?;
+        store(&vault, Some(&trips.id), "beach.jpg")?;
+        let target = destination(&scratch)?;
+        fs::create_dir(target.join("Trips"))?;
+        export(&vault, &[trips.id], &target)?;
+        assert_eq!(
+            listing(&target)?,
+            ["Trips", "Trips (2)", "Trips (2)/beach.jpg"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn export_with_one_unreadable_file_writes_the_others_and_lists_the_failure() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let broken = store(&vault, None, "broken.txt")?;
+        let fine = store(&vault, None, "fine.txt")?;
+        fs::remove_file(vault.root().join("blobs").join(broken.id.as_str()))?;
+        let target = destination(&scratch)?;
+        let progress = export(&vault, &[broken.id, fine.id], &target)?;
+        let failed: Vec<&str> = progress
+            .failures
+            .iter()
+            .map(|failure| failure.path.as_str())
+            .collect();
+        assert_eq!(listing(&target)?, ["fine.txt"]);
+        assert_eq!(failed, ["broken.txt"]);
+        assert_eq!(progress.done_files, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn export_of_names_windows_reserves_writes_safe_names() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let ids = ["NUL", "notes.", "a?b.txt"]
+            .iter()
+            .map(|name| Ok(store(&vault, None, name)?.id))
+            .collect::<Fallible<Vec<NodeId>>>()?;
+        let target = destination(&scratch)?;
+        let progress = export(&vault, &ids, &target)?;
+        assert_eq!(listing(&target)?, ["_NUL", "a_b.txt", "notes"]);
+        assert_eq!(progress.failures.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn export_of_a_255_unit_name_onto_a_taken_name_writes_a_shortened_numbered_copy() -> TestResult
+    {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let name = format!("{}.txt", "n".repeat(251));
+        let node = store(&vault, None, &name)?;
+        let target = destination(&scratch)?;
+        fs::write(target.join(&name), b"mine")?;
+        let progress = export(&vault, &[node.id], &target)?;
+        let copy = format!("{} (2).txt", "n".repeat(247));
+        assert_eq!(progress.failures.len(), 0);
+        assert_eq!(fs::read(target.join(&name))?, b"mine");
+        assert_eq!(fs::read(target.join(copy))?, name.as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn export_restores_the_original_modified_date() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let notes = store(&vault, None, "notes.txt")?;
+        let target = destination(&scratch)?;
+        export(&vault, &[notes.id], &target)?;
+        assert_eq!(
+            fs::metadata(target.join("notes.txt"))?.modified()?,
+            UNIX_EPOCH + Duration::from_secs(1_000_000_000)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn plan_of_a_folder_and_a_file_inside_it_lists_the_file_once() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let trips = vault.create_folder(None, "Trips")?;
+        let beach = store(&vault, Some(&trips.id), "beach.jpg")?;
+        let items = vault.export_plan(&[beach.id, trips.id])?;
+        let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+        assert_eq!(paths, ["Trips", "Trips/beach.jpg"]);
+        Ok(())
+    }
+
+    #[test]
+    fn plan_of_an_unknown_item_fails() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        assert!(matches!(
+            vault.export_plan(&[NodeId::generate()?]),
+            Err(VaultError::Index(crate::index::IndexError::NotFound))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn check_destination_inside_the_vault_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        assert!(matches!(
+            check_destination(&vault.root().join("blobs"), vault.root()),
+            Err(VaultError::Rejected(_))
+        ));
+        assert!(check_destination(&destination(&scratch)?, vault.root()).is_ok());
+        Ok(())
+    }
+}

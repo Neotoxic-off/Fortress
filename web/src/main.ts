@@ -3,10 +3,12 @@ import { Browser } from "./browser.js";
 import { installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
 import { documentMediaPlaying, IdleLock, repeatInWindow } from "./idle.js";
-import { ImportMonitor } from "./imports.js";
+import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
 import { Onboarding } from "./onboarding.js";
+import { loadPreferences } from "./preferences.js";
 import { parseStringList } from "./schema.js";
+import { installSettings } from "./settings.js";
 import { reportError } from "./toast.js";
 import { Viewer } from "./viewer.js";
 
@@ -33,6 +35,7 @@ class Shell {
   };
   private readonly viewer: Viewer = new Viewer();
   private readonly imports: ImportMonitor;
+  private readonly exports: ExportMonitor = new ExportMonitor();
   private readonly browser: Browser;
   private readonly onboarding: Onboarding;
   private readonly idle: IdleLock;
@@ -42,11 +45,16 @@ class Shell {
     const onLock = (): void => {
       void this.lock().catch(reportError);
     };
-    this.browser = new Browser({ viewer: this.viewer, imports: this.imports, onLock });
+    this.browser = new Browser({
+      viewer: this.viewer,
+      imports: this.imports,
+      exports: this.exports,
+      onLock,
+    });
     this.idle = new IdleLock({
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
-      importRunning: (): boolean => this.imports.running,
+      importRunning: (): boolean => this.imports.running || this.exports.running,
       mediaPlaying: documentMediaPlaying,
       now: (): number => Date.now(),
       repeat: repeatInWindow,
@@ -95,7 +103,7 @@ class Shell {
     try {
       await lockVault();
     } finally {
-      // A refused lock (an import is running) keeps the app open: reload it and restart the idle timer.
+      // A refused lock (an import or export is running) keeps the app open: reload it and restart the idle timer.
       await this.refresh();
     }
   }
@@ -141,14 +149,25 @@ function fillSlots(selector: string, templateId: string): void {
   for (const slot of document.querySelectorAll(selector)) slot.append(cloneTemplate(templateId));
 }
 
+/** Preferences first, so the browser opens in the saved view; the defaults if they fail. */
+async function start(shell: Shell): Promise<void> {
+  try {
+    await loadPreferences();
+  } catch (error: unknown) {
+    reportError(error);
+  }
+  await shell.refresh();
+}
+
 function boot(): void {
   fillSlots("[data-logo]", "tpl-logo");
   fillSlots("[data-folder-art]", "tpl-folder-art");
   installMenu();
   installDialogs();
+  installSettings();
   const shell = new Shell();
   shell.install();
-  void shell.refresh().catch(reportError);
+  void start(shell).catch(reportError);
 }
 
 boot();

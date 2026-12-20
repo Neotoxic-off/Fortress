@@ -100,7 +100,7 @@ fn file_name(path: &Path) -> Result<String> {
 }
 
 /// True when `path` is the vault folder or inside it, links resolved.
-fn is_inside_vault(path: &Path, vault_root: &Path) -> io::Result<bool> {
+pub fn is_inside_vault(path: &Path, vault_root: &Path) -> io::Result<bool> {
     Ok(path.canonicalize()?.starts_with(vault_root))
 }
 
@@ -410,6 +410,7 @@ impl Importer {
                 parent: parent.clone(),
                 name: name.to_owned(),
                 staged,
+                modified: file.modified,
             })
         });
         self.update(|progress| {
@@ -525,7 +526,7 @@ fn link_count(file: &File) -> io::Result<u64> {
 
 /// SSD wear-levelling may keep the old blocks elsewhere: this wipe is thorough
 /// on hard drives and only best-effort on SSDs.
-fn overwrite_with_zeros(mut file: &File, length: u64) -> io::Result<()> {
+pub fn overwrite_with_zeros(mut file: &File, length: u64) -> io::Result<()> {
     file.seek(SeekFrom::Start(0))?;
     let mut writer = BufWriter::with_capacity(WIPE_BUFFER_BYTES, file);
     io::copy(&mut io::repeat(0).take(length), &mut writer)?;
@@ -538,6 +539,7 @@ mod tests {
     use super::*;
     use crate::index::NodeKind;
     use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
+    use std::time::{Duration, UNIX_EPOCH};
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -645,6 +647,27 @@ mod tests {
     }
 
     #[test]
+    fn process_single_file_keeps_its_original_modified_date() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("old.txt");
+        fs::write(&source, b"from 2001")?;
+        let original_seconds = 1_000_000_000;
+        File::options()
+            .write(true)
+            .open(&source)?
+            .set_modified(UNIX_EPOCH + Duration::from_secs(original_seconds))?;
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        import(&vault, source)?;
+        let dates: Vec<u64> = vault
+            .nodes()?
+            .into_iter()
+            .map(|node| node.modified)
+            .collect();
+        assert_eq!(dates, [original_seconds]);
+        Ok(())
+    }
+
+    #[test]
     fn process_with_a_locked_vault_keeps_originals_and_reports_failures() -> TestResult {
         let scratch = ScratchDir::new()?;
         let root = photo_folder(&scratch.0)?;
@@ -679,6 +702,7 @@ mod tests {
         );
         assert!(Vault::exists_at(vault.root()));
         assert!(!documents.join("letter.txt").exists());
+        vault.lock()?;
         let reopened = Vault::new(vault.root().to_path_buf(), FAST_KDF);
         reopened.unlock(PASSWORD)?;
         assert_eq!(names(&reopened)?, ["Documents", "letter.txt"]);

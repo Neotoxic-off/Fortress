@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  dateFormats,
-  formatModified,
-  kindLabel,
-  nameStemLength,
-  parseViewMode,
-  tileMeta,
-  type ViewMode,
-} from "./grid.js";
+import { dateFormats, formatModified, kindLabel, nameStemLength, tileMeta } from "./grid.js";
 import type { VaultNode } from "./model.js";
 
 function fileNamed(name: string, mime: string): VaultNode {
@@ -85,18 +77,5 @@ describe("formatModified", () => {
     ["last year", new Date(2025, 0, 2, 9, 5), "2 Jan 2025, 09:05"],
   ])("dates an item modified %s", (_case: string, modified: Date, expected: string) => {
     expect(formatModified(seconds(modified), now, formats)).toBe(expected);
-  });
-});
-
-describe("parseViewMode", () => {
-  it.each<[string | null, ViewMode]>([
-    ["list", "list"],
-    ["grid", "grid"],
-    [null, "grid"],
-    ["", "grid"],
-    ["LIST", "grid"],
-    ["columns", "grid"],
-  ])("reads %j as %s", (stored: string | null, expected: ViewMode) => {
-    expect(parseViewMode(stored)).toBe(expected);
   });
 });

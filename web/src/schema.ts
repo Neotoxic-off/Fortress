@@ -1,4 +1,6 @@
+import type { ViewMode } from "./grid.js";
 import type { FileNode, FolderNode, VaultNode } from "./model.js";
+import { THEMES, type ThemeName } from "./theme.js";
 
 export interface Status {
   readonly vaultPath: string | null;
@@ -23,6 +25,14 @@ export interface ImportProgress {
   readonly failures: readonly ImportFailure[];
 }
 
+export interface Preferences {
+  readonly theme: ThemeName;
+  readonly viewMode: ViewMode;
+  readonly contentProtection: boolean;
+}
+
+const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
+
 export class SchemaError extends Error {
   public override readonly name: string = "SchemaError";
 }
@@ -37,6 +47,10 @@ const isNumber: Guard<number> = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 const isNullableString: Guard<string | null> = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
+
+function oneOf<T extends string>(allowed: readonly T[]): Guard<T> {
+  return (value: unknown): value is T => allowed.some((item: T) => item === value);
+}
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -57,6 +71,13 @@ function parseList<T>(value: unknown, what: string, parse: (item: unknown) => T)
   return items.map(parse);
 }
 
+/** `trashedAt` for an item moved to the Trash; nothing for any other. */
+function parseTrashed(value: unknown): { trashedAt?: number } {
+  const trashed = isObject(value) ? value["trashed"] : undefined;
+  if (trashed === undefined) return {};
+  return { trashedAt: fields(trashed, "A trashed item")("at", isNumber) };
+}
+
 export function parseNode(value: unknown): VaultNode {
   const read = fields(value, "A vault item");
   const base = {
@@ -64,6 +85,7 @@ export function parseNode(value: unknown): VaultNode {
     parent: read("parent", isNullableString),
     name: read("name", isString),
     modified: read("modified", isNumber),
+    ...parseTrashed(value),
   };
   const kind = read("kind", isString);
   if (kind === "folder") return { ...base, kind } satisfies FolderNode;
@@ -116,6 +138,15 @@ export function parseImportProgress(value: unknown): ImportProgress {
     doneBytes: read("doneBytes", isNumber),
     current: read("current", isNullableString),
     failures: parseList(failures, "The import failures", parseFailure),
+  };
+}
+
+export function parsePreferences(value: unknown): Preferences {
+  const read = fields(value, "The preferences");
+  return {
+    theme: read("theme", oneOf(THEMES)),
+    viewMode: read("viewMode", oneOf(VIEW_MODES)),
+    contentProtection: read("contentProtection", isBoolean),
   };
 }
 

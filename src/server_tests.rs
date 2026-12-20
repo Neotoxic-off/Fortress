@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -13,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{AppState, SESSION_COOKIE, Settings, router};
-use crate::config::{ConfigStore, vault_root};
+use crate::config::{ConfigStore, Preferences, Theme, vault_root};
 use crate::grants::{GrantKind, Grants};
 use crate::index::Node;
 use crate::vault::Vault;
@@ -91,6 +92,7 @@ enum VaultState {
 
 struct Server {
     addr: SocketAddr,
+    protections: Arc<Mutex<Vec<bool>>>,
     grants: Grants,
     default_location: PathBuf,
     scratch: ScratchDir,
@@ -113,6 +115,8 @@ impl Server {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         let grants = Grants::default();
+        let protections = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&protections);
         let state = AppState::new(Settings {
             token: TOKEN.to_owned(),
             host: addr.to_string(),
@@ -120,11 +124,20 @@ impl Server {
             default_location: default_location.clone(),
             kdf: FAST_KDF,
             vault_path,
+            preferences: Preferences::default(),
             grants: grants.clone(),
+            // Records even through a poisoned lock; `protections()` then fails the test.
+            protect_window: Box::new(move |protected| {
+                recorded
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(protected);
+            }),
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server = Self {
             addr,
+            protections,
             grants,
             default_location,
             scratch,
@@ -190,6 +203,22 @@ impl Server {
         Reply::parse(&raw)
     }
 
+    async fn put(&self, path: &str, json: Value) -> Fallible<Reply> {
+        self.send(Call {
+            json: Some(json),
+            ..self.call("PUT", path)
+        })
+        .await
+    }
+
+    fn protections(&self) -> Fallible<Vec<bool>> {
+        Ok(self
+            .protections
+            .lock()
+            .map_err(|_| "protection log poisoned")?
+            .clone())
+    }
+
     async fn get(&self, path: &str) -> Fallible<Reply> {
         self.send(self.call("GET", path)).await
     }
@@ -219,15 +248,47 @@ impl Server {
         .await
     }
 
-    async fn wait_for_import(&self) -> Fallible<()> {
+    /// Polls an import or export progress endpoint until its run ends.
+    async fn wait_until_done(&self, path: &str) -> Fallible<()> {
         for _ in 0..MAX_POLLS {
-            let progress: Progress = self.get("/api/import").await?.json()?;
+            let progress: Progress = self.get(path).await?.json()?;
             if !progress.running {
                 return Ok(());
             }
             tokio::task::spawn_blocking(|| std::thread::sleep(POLL_INTERVAL)).await?;
         }
-        Err("the import did not finish".into())
+        Err(format!("{path} did not finish").into())
+    }
+
+    async fn wait_for_import(&self) -> Fallible<()> {
+        self.wait_until_done("/api/import").await
+    }
+
+    /// An empty folder outside the vault, as the user would pick to export to.
+    fn export_folder(&self) -> Fallible<PathBuf> {
+        let folder = self.scratch.0.join("Desktop");
+        fs::create_dir_all(&folder)?;
+        Ok(folder)
+    }
+
+    async fn export(&self, node: &Node, destination: &Path) -> Fallible<Reply> {
+        let body =
+            json!({ "ids": [node.id.as_str()], "destination": destination.display().to_string() });
+        self.post("/api/export", body).await
+    }
+
+    /// A well-formed request from a process that never got the session cookie.
+    fn anonymous_post(&self, path: &str) -> Call {
+        Call {
+            cookie: None,
+            json: Some(json!({ "ids": [] })),
+            ..self.call("POST", path)
+        }
+    }
+
+    async fn trash(&self, node: &Node) -> Fallible<Reply> {
+        self.post("/api/trash", json!({ "ids": [node.id.as_str()] }))
+            .await
     }
 
     async fn nodes(&self) -> Fallible<Vec<Node>> {
@@ -533,5 +594,288 @@ async fn malformed_node_ids_are_refused_without_a_server_error() -> TestResult {
         uppercase.status
     );
     assert!(matches!(climbing.status, 400 | 404), "{}", climbing.status);
+    Ok(())
+}
+
+#[tokio::test]
+async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let reply = server.get("/api/preferences").await?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        reply.json::<Value>()?,
+        json!({ "theme": "graphite", "viewMode": "grid", "contentProtection": true })
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let wanted = json!({ "theme": "midnight", "viewMode": "list", "contentProtection": false });
+    let reply = server.put("/api/preferences", wanted.clone()).await?;
+    let saved = ConfigStore::new(server.scratch.0.join("config.json"))
+        .load()?
+        .ok_or("no config")?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        server.get("/api/preferences").await?.json::<Value>()?,
+        wanted
+    );
+    assert_eq!(saved.preferences.theme, Theme::Midnight);
+    assert_eq!(server.protections()?, [false]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let bad = json!({ "theme": "neon", "viewMode": "grid", "contentProtection": true });
+    let reply = server.put("/api/preferences", bad).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        server.get("/api/preferences").await?.json::<Value>()?["theme"],
+        "graphite"
+    );
+    assert_eq!(server.protections()?, Vec::<bool>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn preferences_with_a_missing_field_are_refused() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let reply = server
+        .put("/api/preferences", json!({ "theme": "rose" }))
+        .await?;
+    assert_eq!(reply.status, 400);
+    Ok(())
+}
+
+#[tokio::test]
+async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let read = server
+        .send(Call {
+            cookie: None,
+            ..server.call("GET", "/api/preferences")
+        })
+        .await?;
+    let write = server
+        .send(Call {
+            cookie: None,
+            json: Some(json!({ "theme": "rose", "viewMode": "grid", "contentProtection": false })),
+            ..server.call("PUT", "/api/preferences")
+        })
+        .await?;
+    assert_eq!(read.status, 401);
+    assert_eq!(write.status, 401);
+    assert_eq!(server.protections()?, Vec::<bool>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn index_page_carries_the_saved_theme() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let before = String::from_utf8(server.get("/").await?.body)?;
+    let wanted = json!({ "theme": "sage", "viewMode": "grid", "contentProtection": true });
+    server.put("/api/preferences", wanted).await?;
+    let after = String::from_utf8(server.get("/").await?.body)?;
+    assert!(before.contains("<html lang=\"en\" data-theme=\"graphite\">"));
+    assert!(after.contains("<html lang=\"en\" data-theme=\"sage\">"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_keeps_the_saved_preferences() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let wanted = json!({ "theme": "rose", "viewMode": "list", "contentProtection": true });
+    server.put("/api/preferences", wanted).await?;
+    server
+        .post(
+            "/api/setup",
+            json!({
+                "location": server.default_location.display().to_string(),
+                "password": PASSWORD,
+            }),
+        )
+        .await?;
+    let saved = ConfigStore::new(server.scratch.0.join("config.json"))
+        .load()?
+        .ok_or("no config")?;
+    assert_eq!(saved.preferences.theme, Theme::Rose);
+    assert!(saved.vault_path.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn export_to_a_folder_never_picked_is_rejected_and_writes_nothing() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"secret").await?;
+    let folder = server.export_folder()?;
+    let reply = server.export(&node, &folder).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(fs::read_dir(&folder)?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn export_to_a_folder_picked_only_for_import_or_as_a_location_is_rejected() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"secret").await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Import, [folder.clone()])?;
+    server.grants.allow(GrantKind::Location, [folder.clone()])?;
+    let reply = server.export(&node, &folder).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(fs::read_dir(&folder)?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn export_to_a_picked_folder_writes_an_unencrypted_copy_and_keeps_the_item() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"plain words").await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    let reply = server.export(&node, &folder).await?;
+    server.wait_until_done("/api/export").await?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(fs::read(folder.join("notes.txt"))?, b"plain words");
+    assert_eq!(server.nodes().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn export_into_the_vault_folder_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"secret").await?;
+    let inside = server.scratch.0.join("vault").join("blobs");
+    server.grants.allow(GrantKind::Export, [inside.clone()])?;
+    let reply = server.export(&node, &inside).await?;
+    assert_eq!(reply.status, 400);
+    assert!(!inside.join("notes.txt").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_during_an_export_is_refused_and_keeps_the_vault_unlocked() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.exporter.mark_running()?;
+    let reply = server.send(server.call("POST", "/api/lock")).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the export to finish first."
+    );
+    assert_eq!(server.get("/api/nodes").await?.status, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn trash_restore_purge_and_export_without_a_cookie_are_unauthorized() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let statuses = [
+        server
+            .send(server.anonymous_post("/api/trash"))
+            .await?
+            .status,
+        server
+            .send(server.anonymous_post("/api/restore"))
+            .await?
+            .status,
+        server
+            .send(server.anonymous_post("/api/purge"))
+            .await?
+            .status,
+        server
+            .send(server.anonymous_post("/api/export"))
+            .await?
+            .status,
+    ];
+    assert_eq!(statuses, [401, 401, 401, 401]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn trash_keeps_the_item_listed_as_trashed() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"later").await?;
+    let reply = server.trash(&node).await?;
+    let listed = server.nodes().await?;
+    assert_eq!(reply.status, 204);
+    assert!(listed.iter().all(|item| item.trashed.is_some()));
+    assert_eq!(listed.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restore_of_a_trashed_item_puts_it_back() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"back").await?;
+    server.trash(&node).await?;
+    let reply = server
+        .post("/api/restore", json!({ "ids": [node.id.as_str()] }))
+        .await?;
+    assert_eq!(reply.status, 204);
+    assert!(
+        server
+            .nodes()
+            .await?
+            .iter()
+            .all(|item| item.trashed.is_none())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn purge_of_a_trashed_item_deletes_it() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"gone").await?;
+    server.trash(&node).await?;
+    let reply = server
+        .post("/api/purge", json!({ "ids": [node.id.as_str()] }))
+        .await?;
+    assert_eq!(reply.status, 204);
+    assert_eq!(server.nodes().await?.len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn purge_of_an_item_not_in_the_trash_is_refused_and_keeps_it() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"stay").await?;
+    let reply = server
+        .post("/api/purge", json!({ "ids": [node.id.as_str()] }))
+        .await?;
+    assert_eq!(reply.status, 404);
+    assert_eq!(server.nodes().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn export_while_locked_is_refused_with_locked_and_writes_nothing() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    let body = json!({
+        "ids": ["0123456789abcdef0123456789abcdef"],
+        "destination": folder.display().to_string(),
+    });
+    let reply = server.post("/api/export", body).await?;
+    assert_eq!(reply.status, 423);
+    assert_eq!(fs::read_dir(&folder)?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn export_of_a_trashed_item_is_not_found_and_writes_nothing() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"trashed").await?;
+    server.trash(&node).await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    let reply = server.export(&node, &folder).await?;
+    assert_eq!(reply.status, 404);
+    assert_eq!(fs::read_dir(&folder)?.count(), 0);
     Ok(())
 }
