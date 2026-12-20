@@ -3,7 +3,7 @@
 This document describes the files Fortress keeps in a vault folder, byte by byte where it
 matters. It is written so that someone could build an independent decryptor in another
 language from it alone. Every fact cites the code it comes from (`file:line`). The files
-`src/importer.rs`, `src/exporter.rs` and `src/server.rs` change often, so they are cited by
+`src/importer.rs`, `src/exporter.rs`, `src/server.rs` and `src/server/` change often, so they are cited by
 function name. Where the code does not settle a detail, this document says so.
 
 Format version described: **vault format 1** (`src/vault.rs:44`).
@@ -170,7 +170,7 @@ The master key is the one key that encrypts every FTB1 container in the vault
    `parallelism`, output length 32, salt = the slot's 16 `salt` bytes, password = **the UTF-8
    bytes of the password exactly as typed** (`src/crypto.rs:86-105`). No Unicode
    normalization or trimming is applied anywhere on the way (`src/crypto.rs:102`; the
-   `unlock` handler in `src/server.rs` passes the request string unchanged).
+   `unlock` handler in `src/server/session.rs` passes the request string unchanged).
 3. Decrypt `wrappedKey.ciphertext` with XChaCha20-Poly1305: key = the derived key, nonce = the
    24 `wrappedKey.nonce` bytes, associated data = the 22 ASCII bytes
    `fortress/master-key/v1` (`src/crypto.rs:24`, `src/crypto.rs:131-147`).
