@@ -79,6 +79,8 @@ video.</sub>
   warns first that the copies are unencrypted, then writes them to a folder you pick in a native
   dialog, never inside the vault. Folders keep their whole tree and files their modified date.
   Nothing is overwritten: a taken name becomes `name (2).ext`. The vault keeps the items.
+- **Cancel** in the progress panel stops a running import or export after the file in hand:
+  items not yet imported stay where they were, items not yet exported are not written.
 - **Trash:** deleting moves items to the Trash in the sidebar, at once and without a question.
   From there, Put Back returns them to their folder (or to the top of the vault when that folder
   is gone), and Delete Permanently or Empty Trash, after a confirmation, overwrites their
@@ -107,6 +109,9 @@ video.</sub>
   [Backup and moving to another PC](#backup-and-moving-to-another-pc).
 
 ## How it works
+
+The on-disk format is published in [docs/FORMAT.md](docs/FORMAT.md), precise enough to write an
+independent decryptor.
 
 - **Key:** your password goes through Argon2id (64 MiB, 3 passes) and the result unwraps a
   random 256-bit vault key (XChaCha20-Poly1305). The recovery key (32 random bytes, shown in
