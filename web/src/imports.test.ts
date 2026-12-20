@@ -7,6 +7,7 @@ import {
   exportedMessage,
   finishedMessage,
   type PanelCopy,
+  showsCancelReply,
 } from "./imports.js";
 import { describeExport } from "./model.js";
 import type { ImportProgress } from "./schema.js";
@@ -75,4 +76,17 @@ describe("finishedMessage", () => {
   ])("tells %s", (_case: string, cancelled: boolean, expected: string) => {
     expect(finishedMessage(EXPORT_COPY, { ...FINISHED, cancelled })).toBe(expected);
   });
+});
+
+describe("showsCancelReply", () => {
+  it.each<[string, boolean, boolean, boolean]>([
+    ["while the panel follows a running job", true, true, true],
+    ["once the panel finished following the job", false, true, false],
+    ["when the job already ended", true, false, false],
+  ])(
+    "decides a Cancel reply %s",
+    (_case: string, following: boolean, running: boolean, shows: boolean) => {
+      expect(showsCancelReply(following, { ...FINISHED, running, cancelled: true })).toBe(shows);
+    },
+  );
 });

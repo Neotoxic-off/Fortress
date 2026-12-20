@@ -71,6 +71,14 @@ export function cancelState(progress: ImportProgress): CancelState {
   return { hidden: !progress.running, disabled: progress.cancelled };
 }
 
+/**
+ * A Cancel reply shows only while the panel still follows a running job: a reply that comes
+ * back after the job ended would reopen the finished panel with no way to dismiss it.
+ */
+export function showsCancelReply(following: boolean, reply: ImportProgress): boolean {
+  return following && reply.running;
+}
+
 /** The toast once every item went through: "Import cancelled. Encrypted 3 items…" after a cancel. */
 export function finishedMessage(copy: PanelCopy, progress: ImportProgress): string {
   const done = copy.done(progress);
@@ -127,7 +135,7 @@ export class ProgressPanel {
       button.disabled = true;
       void request()
         .then((progress: ImportProgress) => {
-          this.render(progress);
+          if (showsCancelReply(this.polling, progress)) this.render(progress);
         })
         .catch(reportError);
     });
