@@ -12,6 +12,7 @@ mod journal;
 mod onedrive;
 mod password;
 mod range;
+mod recent;
 mod recovery;
 mod repair;
 mod server;
@@ -85,6 +86,7 @@ fn start(config_path: PathBuf) -> Result<()> {
         grants: grants.clone(),
         protect_window: Box::new(move |protected| capture.set(protected)),
         one_drive_folders: onedrive::folders(env::var_os),
+        recent_folder: recent::recent_folder(),
     });
     let watched = state.clone();
     thread::spawn(move || server::watch_for_abandonment(&watched));

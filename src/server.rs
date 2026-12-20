@@ -5,11 +5,12 @@ mod error;
 mod files;
 mod nodes;
 mod preferences;
+mod recent;
 mod session;
 mod transfer;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -129,6 +130,8 @@ pub struct Settings {
     pub protect_window: ProtectWindow,
     /// Where `OneDrive` syncs on this PC, so the page can warn about a vault or import there.
     pub one_drive_folders: Vec<String>,
+    /// Windows Recent, whose shortcuts to erased originals the page offers to remove.
+    pub recent_folder: Option<PathBuf>,
 }
 
 struct Shared {
@@ -147,6 +150,9 @@ struct Shared {
     rekey: Task,
     protect_window: ProtectWindow,
     one_drive_folders: Vec<String>,
+    recent_folder: Option<PathBuf>,
+    /// What imports took since the vault was unlocked: shortcuts to these may be removed.
+    imported_sources: Mutex<Vec<PathBuf>>,
     /// When the window last made an authenticated request.
     last_request: Mutex<Instant>,
 }
@@ -175,6 +181,8 @@ impl AppState {
             rekey: Task::new("re-key"),
             protect_window: settings.protect_window,
             one_drive_folders: settings.one_drive_folders,
+            recent_folder: settings.recent_folder,
+            imported_sources: Mutex::default(),
             last_request: Mutex::new(Instant::now()),
         }))
     }
@@ -248,6 +256,13 @@ impl AppState {
         Err(ApiError(VaultError::Rejected(format!(
             "Wait for the {busy} to finish first."
         ))))
+    }
+
+    fn imported_sources(&self) -> Result<MutexGuard<'_, Vec<PathBuf>>, ApiError> {
+        self.0
+            .imported_sources
+            .lock()
+            .map_err(|_| internal("imported sources lock poisoned"))
     }
 
     fn last_backup(&self, vault: &std::path::Path) -> Result<Option<u64>, ApiError> {
@@ -391,6 +406,10 @@ pub fn router(state: AppState) -> Router {
             get(transfer::import_progress).post(transfer::start_import),
         )
         .route("/api/import/cancel", post(transfer::cancel_import))
+        .route(
+            "/api/recent-shortcuts",
+            get(recent::count_shortcuts).post(recent::remove_shortcuts),
+        )
         .route(
             "/api/export",
             get(transfer::export_progress).post(transfer::start_export),

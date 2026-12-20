@@ -35,6 +35,7 @@ pub(super) async fn start_import(
             "Fortress only imports items you dropped on its window or picked.".to_owned(),
         )));
     }
+    state.imported_sources()?.extend(paths.iter().cloned());
     state
         .0
         .importer

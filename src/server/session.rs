@@ -342,6 +342,7 @@ pub(super) async fn recover(
 pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
     state.ensure_idle()?;
     state.vault()?.lock()?;
+    state.imported_sources()?.clear();
     Ok(StatusCode::NO_CONTENT)
 }
 
