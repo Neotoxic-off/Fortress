@@ -40,22 +40,24 @@ pub fn remove_temp_files(directory: &Path) -> io::Result<usize> {
     Ok(removed)
 }
 
-fn blob_id(entry: &DirEntry) -> Option<NodeId> {
-    NodeId::try_from(entry.file_name().into_string().ok()?).ok()
+/// The id of a file named `<id>`, or `<id>.<extension>` when `extension` is not empty.
+fn id_named(entry: &DirEntry, extension: &str) -> Option<NodeId> {
+    let name = entry.file_name().into_string().ok()?;
+    let stem = if extension.is_empty() {
+        name.as_str()
+    } else {
+        name.strip_suffix(extension)?.strip_suffix('.')?
+    };
+    NodeId::try_from(stem.to_owned()).ok()
 }
 
-/// Blobs whose id is not listed; other files are left alone.
-pub fn unlisted_blobs(
-    directory: &Path,
-    is_listed: impl Fn(&NodeId) -> bool,
-) -> io::Result<Vec<NodeId>> {
-    let mut unlisted = Vec::new();
+/// Ids of the files named after an id with `extension` (none when empty); others are left out.
+pub fn ids_named(directory: &Path, extension: &str) -> io::Result<Vec<NodeId>> {
+    let mut ids = Vec::new();
     for entry in fs::read_dir(directory)? {
-        if let Some(id) = blob_id(&entry?).filter(|id| !is_listed(id)) {
-            unlisted.push(id);
-        }
+        ids.extend(id_named(&entry?, extension));
     }
-    Ok(unlisted)
+    Ok(ids)
 }
 
 /// Leftovers of an interrupted export. The empty file that reserved the final name goes only when
@@ -262,6 +264,25 @@ mod tests {
         assert_eq!(
             (removed, left),
             (2, vec!["keep".to_owned(), "keep.bin".to_owned()])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ids_named_finds_only_files_named_after_an_id_with_the_extension() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let id = NodeId::generate()?;
+        for name in [
+            id.as_str().to_owned(),
+            format!("{}.meta", id.as_str()),
+            format!("{}.part", id.as_str()),
+            "notes.meta".to_owned(),
+        ] {
+            fs::write(scratch.0.join(name), b"x")?;
+        }
+        assert_eq!(
+            (ids_named(&scratch.0, "")?, ids_named(&scratch.0, "meta")?),
+            (vec![id.clone()], vec![id])
         );
         Ok(())
     }

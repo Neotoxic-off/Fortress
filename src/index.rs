@@ -203,16 +203,51 @@ impl Children {
 }
 
 #[derive(Clone, Debug, Default, Eq, Serialize, Deserialize)]
-#[serde(from = "Vec<Node>", into = "Vec<Node>")]
+#[serde(from = "StoredIndex", into = "StoredIndex")]
 pub struct Index {
     nodes: BTreeMap<NodeId, Node>,
     children: Children,
+    /// Files deleted for good whose blob may still be on disk: the unlock repair wipes them.
+    purged: BTreeSet<NodeId>,
 }
 
-/// Two indexes are equal when they hold the same nodes; the lookup is derived from them.
+/// What `index.bin` holds; vaults saved before tombstones existed hold a bare list of nodes.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredIndex {
+    Full {
+        nodes: Vec<Node>,
+        #[serde(default)]
+        purged: BTreeSet<NodeId>,
+    },
+    Nodes(Vec<Node>),
+}
+
+impl From<StoredIndex> for Index {
+    fn from(stored: StoredIndex) -> Self {
+        match stored {
+            StoredIndex::Full { nodes, purged } => Self {
+                purged,
+                ..Self::from(nodes)
+            },
+            StoredIndex::Nodes(nodes) => Self::from(nodes),
+        }
+    }
+}
+
+impl From<Index> for StoredIndex {
+    fn from(index: Index) -> Self {
+        Self::Full {
+            nodes: index.nodes.into_values().collect(),
+            purged: index.purged,
+        }
+    }
+}
+
+/// Two indexes are equal when they hold the same nodes and tombstones; the lookup is derived.
 impl PartialEq for Index {
     fn eq(&self, other: &Self) -> bool {
-        self.nodes == other.nodes
+        self.nodes == other.nodes && self.purged == other.purged
     }
 }
 
@@ -226,7 +261,11 @@ impl From<Vec<Node>> for Index {
         for node in nodes.values() {
             children.link(node);
         }
-        Self { nodes, children }
+        Self {
+            nodes,
+            children,
+            purged: BTreeSet::new(),
+        }
     }
 }
 
@@ -497,11 +536,23 @@ impl Index {
     }
 
     /// Deletes trashed items and everything inside them; returns the removed file ids.
+    /// The ids are kept as tombstones until `forget_purged` drops them.
     pub fn purge(&mut self, ids: &[NodeId]) -> Result<Vec<NodeId>, IndexError> {
         for id in ids {
             self.trashed_top(id)?;
         }
-        self.remove(ids)
+        let removed = self.remove(ids)?;
+        self.purged.extend(removed.iter().cloned());
+        Ok(removed)
+    }
+
+    pub fn is_purged(&self, id: &NodeId) -> bool {
+        self.purged.contains(id)
+    }
+
+    /// Drops the tombstones `keep` says are no longer needed, such as those whose blob is gone.
+    pub fn forget_purged(&mut self, keep: impl Fn(&NodeId) -> bool) {
+        self.purged.retain(|id| keep(id));
     }
 
     /// The items outside the Trash with everything inside them, for an export; an item inside
@@ -1104,6 +1155,34 @@ mod tests {
         let index: Index = serde_json::from_str(json)?;
         let trashed: Vec<&Option<Trashed>> = index.nodes().map(|node| &node.trashed).collect();
         assert_eq!(trashed, [&None]);
+        Ok(())
+    }
+
+    #[test]
+    fn purge_keeps_a_tombstone_that_survives_a_save() -> TestResult {
+        let mut index = Index::default();
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        index.trash(std::slice::from_ref(&photo.id), 2)?;
+        index.purge(std::slice::from_ref(&photo.id))?;
+        let saved: Index = serde_json::from_str(&serde_json::to_string(&index)?)?;
+        assert!(saved.is_purged(&photo.id));
+        assert_eq!(saved, index);
+        Ok(())
+    }
+
+    #[test]
+    fn forget_purged_drops_only_the_tombstones_not_kept() -> TestResult {
+        let mut index = Index::default();
+        let kept = index.add_file(id()?, None, "kept.jpg", file(1), 1)?;
+        let gone = index.add_file(id()?, None, "gone.jpg", file(1), 1)?;
+        let both = [kept.id.clone(), gone.id.clone()];
+        index.trash(&both, 2)?;
+        index.purge(&both)?;
+        index.forget_purged(|purged| *purged == kept.id);
+        assert_eq!(
+            (index.is_purged(&kept.id), index.is_purged(&gone.id)),
+            (true, false)
+        );
         Ok(())
     }
 

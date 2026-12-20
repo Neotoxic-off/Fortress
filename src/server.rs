@@ -23,6 +23,7 @@ use crate::importer::{ImportProgress, Importer};
 use crate::index::{IndexError, Node, NodeId};
 use crate::journal;
 use crate::range::{self, RangeRequest};
+use crate::task::Task;
 use crate::vault::{FileInfo, MIN_PASSWORD_CHARS, Vault, VaultError};
 
 const SESSION_COOKIE: &str = "fortress_session";
@@ -85,6 +86,8 @@ pub struct Settings {
     pub preferences: Preferences,
     pub grants: Grants,
     pub protect_window: ProtectWindow,
+    /// Where `OneDrive` syncs on this PC, so the page can warn about a vault or import there.
+    pub one_drive_folders: Vec<String>,
 }
 
 struct Shared {
@@ -98,7 +101,10 @@ struct Shared {
     grants: Grants,
     importer: Importer,
     exporter: Exporter,
+    checker: Task,
+    backup: Task,
     protect_window: ProtectWindow,
+    one_drive_folders: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -120,7 +126,10 @@ impl AppState {
             grants: settings.grants,
             importer: Importer::default(),
             exporter: Exporter::default(),
+            checker: Task::new("check"),
+            backup: Task::new("backup"),
             protect_window: settings.protect_window,
+            one_drive_folders: settings.one_drive_folders,
         }))
     }
 
@@ -141,12 +150,16 @@ impl AppState {
         current.clone().ok_or(ApiError(VaultError::NotInitialized))
     }
 
-    /// Locking or switching vaults mid-import or mid-export would stop it halfway.
+    /// Locking or switching vaults mid-job would stop it halfway, or leave the key in memory.
     fn ensure_idle(&self) -> Result<(), ApiError> {
         let busy = if self.0.importer.is_running()? {
             "import"
         } else if self.0.exporter.is_running()? {
             "export"
+        } else if self.0.checker.is_running()? {
+            "check"
+        } else if self.0.backup.is_running()? {
+            "backup"
         } else {
             return Ok(());
         };
@@ -324,6 +337,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/purge", post(purge_nodes))
         .route("/api/import", get(import_progress).post(start_import))
         .route("/api/export", get(export_progress).post(start_export))
+        .route("/api/check", get(check_progress).post(start_check))
+        .route("/api/backup", get(backup_progress).post(start_backup))
         .route("/api/files/{id}", get(read_file))
         .route(
             "/api/thumbs/{id}",
@@ -444,6 +459,7 @@ struct Status {
     has_recovery_key: bool,
     /// Only known while unlocked.
     stale_backup: Option<String>,
+    one_drive_folders: Vec<String>,
 }
 
 /// `vault.json.bak` while it still opens with secrets the vault no longer uses.
@@ -476,6 +492,7 @@ async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError>
         min_password_length: MIN_PASSWORD_CHARS,
         has_recovery_key,
         stale_backup,
+        one_drive_folders: state.0.one_drive_folders.clone(),
     }))
 }
 
@@ -486,6 +503,7 @@ enum PickMode {
     Folders,
     Location,
     Export,
+    Backup,
 }
 
 #[derive(Deserialize)]
@@ -506,12 +524,16 @@ fn show_picker(mode: PickMode) -> Vec<PathBuf> {
             .set_title("Export To")
             .pick_folder()
             .map(|folder| vec![folder]),
+        PickMode::Backup => dialog
+            .set_title("Back Up To")
+            .pick_folder()
+            .map(|folder| vec![folder]),
     }
     .unwrap_or_default()
 }
 
-/// Shows a native dialog; whatever the user picks may then be imported, used as a location or
-/// exported to.
+/// Shows a native dialog; whatever the user picks may then be imported, used as a location,
+/// exported to or backed up to.
 async fn pick(
     State(state): State<AppState>,
     Json(request): Json<PickRequest>,
@@ -520,6 +542,7 @@ async fn pick(
     let kind = match mode {
         PickMode::Location => GrantKind::Location,
         PickMode::Export => GrantKind::Export,
+        PickMode::Backup => GrantKind::Backup,
         PickMode::Files | PickMode::Folders => GrantKind::Import,
     };
     let picked = blocking(move || Ok(show_picker(mode))).await?;
@@ -858,6 +881,60 @@ async fn start_export(
 
 async fn export_progress(State(state): State<AppState>) -> Result<Json<ImportProgress>, ApiError> {
     Ok(Json(state.0.exporter.progress()?))
+}
+
+fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
+    let vault = state.vault()?;
+    if !vault.is_unlocked()? {
+        return Err(ApiError(VaultError::Locked));
+    }
+    Ok(vault)
+}
+
+/// Decrypts every file on a worker thread and reports what is damaged; it changes nothing.
+async fn start_check(State(state): State<AppState>) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = unlocked_vault(&state)?;
+    state.0.checker.start(move |task| vault.check(task))?;
+    Ok(Json(state.0.checker.progress()?))
+}
+
+async fn check_progress(State(state): State<AppState>) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.checker.progress()?))
+}
+
+#[derive(Deserialize)]
+struct BackupRequest {
+    destination: String,
+}
+
+/// Mirrors the vault into a folder the user picked for that in a native dialog: the mirror
+/// removes files there, so no other path is accepted.
+async fn start_backup(
+    State(state): State<AppState>,
+    Json(request): Json<BackupRequest>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = unlocked_vault(&state)?;
+    let destination = PathBuf::from(request.destination);
+    if !state
+        .0
+        .grants
+        .take_all(GrantKind::Backup, std::slice::from_ref(&destination))?
+    {
+        return Err(ApiError(VaultError::Rejected(
+            "Choose the backup folder with the folder picker.".to_owned(),
+        )));
+    }
+    let checked = Arc::clone(&vault);
+    let target = blocking(move || checked.backup_target(&destination)).await?;
+    state
+        .0
+        .backup
+        .start(move |task| vault.back_up(&target, task))?;
+    Ok(Json(state.0.backup.progress()?))
+}
+
+async fn backup_progress(State(state): State<AppState>) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.backup.progress()?))
 }
 
 /// Media and PDF keep their type; text is shown as plain text; anything else

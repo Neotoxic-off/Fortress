@@ -28,6 +28,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_POLLS: u32 = 250;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
+const ONE_DRIVE: &str = r"C:\Users\me\OneDrive";
 
 /// One request; every field is sent as is, so tests can forge any of them.
 struct Call {
@@ -135,6 +136,7 @@ impl Server {
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(protected);
             }),
+            one_drive_folders: vec![ONE_DRIVE.to_owned()],
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server = Self {
@@ -1112,6 +1114,187 @@ async fn recover_while_another_window_has_the_vault_open_is_refused() -> TestRes
     assert_eq!(
         body["error"],
         json!("This vault is open in another Fortress window.")
+    );
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Failure {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct Finished {
+    failures: Vec<Failure>,
+}
+
+impl Server {
+    /// The folder a test picks as backup destination, granted as the backup picker does.
+    fn backup_drive(&self) -> Fallible<PathBuf> {
+        let drive = self.scratch.0.join("Backup drive");
+        fs::create_dir_all(&drive)?;
+        self.grants.allow(GrantKind::Backup, [drive.clone()])?;
+        Ok(drive)
+    }
+
+    async fn back_up(&self, destination: &Path) -> Fallible<Reply> {
+        let body = json!({ "destination": destination.display().to_string() });
+        self.post("/api/backup", body).await
+    }
+
+    /// Waits for the job at `path` to end and returns the paths of its failures.
+    async fn finished(&self, path: &str) -> Fallible<Vec<String>> {
+        self.wait_until_done(path).await?;
+        let progress: Finished = self.get(path).await?.json()?;
+        Ok(progress
+            .failures
+            .into_iter()
+            .map(|failure| failure.path)
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn status_lists_the_onedrive_folders() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let status: Value = server.get("/api/status").await?.json()?;
+    assert_eq!(status["oneDriveFolders"], json!([ONE_DRIVE]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_reports_a_file_whose_blob_is_missing_and_keeps_it_listed() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"gone").await?;
+    fs::remove_file(
+        server
+            .scratch
+            .0
+            .join("vault")
+            .join("blobs")
+            .join(node.id.as_str()),
+    )?;
+    let started = server.post("/api/check", json!({})).await?;
+    let failures = server.finished("/api/check").await?;
+    assert_eq!(started.status, 200);
+    assert_eq!(failures, ["notes.txt"]);
+    assert_eq!(server.nodes().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_or_backup_of_a_locked_vault_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let drive = server.backup_drive()?;
+    let statuses = [
+        server.post("/api/check", json!({})).await?.status,
+        server.back_up(&drive).await?.status,
+    ];
+    assert_eq!(statuses, [423, 423]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_and_backup_without_a_cookie_are_unauthorized() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let statuses = [
+        server
+            .send(server.anonymous_post("/api/check"))
+            .await?
+            .status,
+        server
+            .send(server.anonymous_post("/api/backup"))
+            .await?
+            .status,
+    ];
+    assert_eq!(statuses, [401, 401]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn backup_to_a_folder_not_picked_for_it_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    let reply = server.back_up(&folder).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Choose the backup folder with the folder picker."
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn backup_to_a_picked_folder_writes_a_vault_that_opens_with_the_password() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.store("notes.txt", b"backed up").await?;
+    let drive = server.backup_drive()?;
+    let reply = server.back_up(&drive).await?;
+    let failures = server.finished("/api/backup").await?;
+    let copy = Vault::new(vault_root(&drive), FAST_KDF);
+    copy.unlock(PASSWORD)?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(copy.nodes()?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn backup_inside_the_vault_is_refused_and_the_grant_is_used_up() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let inside = server.scratch.0.join("vault").join("blobs");
+    server.grants.allow(GrantKind::Backup, [inside.clone()])?;
+    let reply = server.back_up(&inside).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Choose a folder outside the Fortress vault."
+    );
+    assert!(!server.grants.contains(GrantKind::Backup, &inside)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_during_a_check_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.checker.mark_running()?;
+    let reply = server.send(server.call("POST", "/api/lock")).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the check to finish first."
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_during_a_backup_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    server.state.0.backup.mark_running()?;
+    let body = json!({
+        "location": server.default_location.display().to_string(),
+        "password": PASSWORD,
+    });
+    let reply = server.post("/api/setup", body).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the backup to finish first."
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn backup_while_one_runs_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.backup.mark_running()?;
+    let drive = server.backup_drive()?;
+    let reply = server.back_up(&drive).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the backup to finish first."
     );
     Ok(())
 }

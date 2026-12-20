@@ -1,8 +1,8 @@
 //! Paths the user handed to the app by dropping them on the window or picking
 //! them in a native dialog. Importing deletes the originals, so only these
 //! paths are accepted, never a path the page made up. A folder picked as the
-//! vault location or as an export destination is a separate kind of grant and
-//! can never be imported.
+//! vault location, an export destination or a backup destination is a separate
+//! kind of grant and can never be imported.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ pub enum GrantKind {
     Location,
     /// Picked as the folder unencrypted copies are written to.
     Export,
+    /// Picked as the folder the vault is backed up to, where a mirror removes files.
+    Backup,
 }
 
 #[derive(Clone, Default)]
@@ -91,6 +93,15 @@ mod tests {
         grants.allow(GrantKind::Import, [folder.clone()])?;
         grants.allow(GrantKind::Location, [folder.clone()])?;
         assert!(!grants.take_all(GrantKind::Export, &[folder])?);
+        Ok(())
+    }
+
+    #[test]
+    fn take_all_of_an_export_grant_for_backup_is_refused() -> TestResult {
+        let grants = Grants::default();
+        let folder = PathBuf::from("E:/");
+        grants.allow(GrantKind::Export, [folder.clone()])?;
+        assert!(!grants.take_all(GrantKind::Backup, &[folder])?);
         Ok(())
     }
 
