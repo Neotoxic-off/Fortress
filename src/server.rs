@@ -78,6 +78,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "onedrive.js",
     "palette.js",
     "password.js",
+    "photos.js",
     "preferences.js",
     "recovery.js",
     "schema.js",

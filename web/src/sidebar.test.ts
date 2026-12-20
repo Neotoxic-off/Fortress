@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { indexById, type FolderNode, type Location, type NodeId, type VaultNode } from "./model.js";
-import { navEntries, rowLocation, storageSummary, type NavEntry } from "./sidebar.js";
+import {
+  indexById,
+  type FileNode,
+  type FolderNode,
+  type Location,
+  type NodeId,
+  type VaultNode,
+} from "./model.js";
+import {
+  libraryEntries,
+  navEntries,
+  rowLocation,
+  storageSummary,
+  type NavEntry,
+} from "./sidebar.js";
 
 function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
   return { kind: "folder", id, parent, name, modified: 0 };
@@ -35,6 +48,23 @@ describe("navEntries", () => {
   ])("lists %s", (_case: string, location: Location, expected: NavEntry[]) => {
     const view = { nodes, byId: indexById(nodes), location, searching: false };
     expect(navEntries(view)).toEqual(expected);
+  });
+});
+
+function file(id: NodeId, parent: NodeId | null, mime: string): FileNode {
+  return { kind: "file", id, parent, name: id, modified: 0, size: 1, mime, taken: null };
+}
+
+describe("libraryEntries", () => {
+  const photos: NavEntry = { label: "Photos", icon: "photos", target: "photos", depth: 0 };
+
+  it.each<[string, readonly VaultNode[], NavEntry[]]>([
+    ["Photos once the vault holds a photo", [...nodes, file("p", "trips", "image/png")], [photos]],
+    ["Photos once the vault holds a video", [file("v", null, "video/mp4")], [photos]],
+    ["nothing for other files", [file("t", null, "text/plain")], []],
+    ["nothing for a photo in the Trash", [...nodes, file("p", "inside", "image/png")], []],
+  ])("lists %s", (_case: string, vault: readonly VaultNode[], expected: NavEntry[]) => {
+    expect(libraryEntries(vault)).toEqual(expected);
   });
 });
 
