@@ -320,7 +320,13 @@ describe("parseErrorMessage", () => {
 });
 
 describe("parsePreferences", () => {
-  const valid = { theme: "midnight", viewMode: "list", contentProtection: false };
+  const valid = {
+    theme: "midnight",
+    viewMode: "list",
+    contentProtection: false,
+    autoLockMinutes: 1,
+    sort: { key: "modified", direction: "descending" },
+  };
 
   it("reads a valid payload", () => {
     expect(parsePreferences(valid)).toEqual(valid);
@@ -331,7 +337,18 @@ describe("parsePreferences", () => {
     ["a capitalized theme", { ...valid, theme: "Rose" }],
     ["an unknown view mode", { ...valid, viewMode: "columns" }],
     ["a text flag", { ...valid, contentProtection: "yes" }],
-    ["a missing flag", { theme: "rose", viewMode: "grid" }],
+    ["a missing flag", { theme: "rose", viewMode: "grid", sort: valid.sort }],
+    ["a missing sort", { theme: "rose", viewMode: "grid", contentProtection: true }],
+    ["an unknown sort key", { ...valid, sort: { key: "colour", direction: "ascending" } }],
+    ["an unknown sort direction", { ...valid, sort: { key: "size", direction: "up" } }],
+    ["a sort without direction", { ...valid, sort: { key: "size" } }],
+    ["a text sort", { ...valid, sort: "size" }],
+    ["an auto-lock delay Settings does not offer", { ...valid, autoLockMinutes: 10 }],
+    ["an auto-lock delay as text", { ...valid, autoLockMinutes: "5" }],
+    [
+      "a missing auto-lock delay",
+      { theme: "rose", viewMode: "grid", contentProtection: true, sort: valid.sort },
+    ],
     ["a list", [valid]],
     ["nothing", null],
   ])("rejects %s", (_case: string, value: unknown) => {

@@ -1,4 +1,4 @@
-import { downloadUrl, fetchTextPreview, fetchTextStart, fileUrl } from "./api.js";
+import { downloadUrl, fetchTextPreview, fetchTextStart, fileUrl, pdfUrl } from "./api.js";
 import type { ViewerControl } from "./contracts.js";
 import { button, cloneTemplate, element, icon, required } from "./dom.js";
 import {
@@ -15,6 +15,18 @@ import {
 import { parseMarkdown, renderMarkdown } from "./markdown.js";
 import { thumbnailUrl } from "./thumbs.js";
 import { reportError } from "./toast.js";
+import { KEY_ZOOM_FACTOR, PhotoZoom } from "./zoom.js";
+
+/** What wry gives the page when the window handles its messages (src/window.rs). */
+interface NativeIpc {
+  postMessage(message: string): void;
+}
+
+declare global {
+  interface Window {
+    ipc?: NativeIpc;
+  }
+}
 
 interface StageHooks {
   /** The media of the stage failed to load. */
@@ -35,10 +47,30 @@ const ARROW_STEPS: ReadonlyMap<string, number> = new Map([
   ["ArrowLeft", -1],
   ["ArrowRight", 1],
 ]);
+const SLIDE_MILLISECONDS = 4000;
 
 /** `index` brought back into 0..length-1, so stepping wraps around. */
 export function wrapIndex(index: number, length: number): number {
   return ((index % length) + length) % length;
+}
+
+/** The next photo of a slideshow, or null after the last one: slideshows do not loop. */
+export function nextSlide(index: number, length: number): number | null {
+  return index + 1 < length ? index + 1 : null;
+}
+
+/**
+ * True when the focused element keeps `key` (lower case) for itself: a player keeps every key
+ * but Escape, a button or link keeps Space to press it. `tagName` is the element's, upper case.
+ */
+export function keepsOwnKey(key: string, tagName: string): boolean {
+  if (tagName === "VIDEO" || tagName === "AUDIO") return key !== "escape";
+  return key === " " && (tagName === "BUTTON" || tagName === "A");
+}
+
+/** The message that asks the native window to enter or leave full screen. */
+export function fullScreenMessage(on: boolean): string {
+  return on ? "fullScreen:on" : "fullScreen:off";
 }
 
 /** "3 of 12", or the file size when the file is shown alone. */
@@ -104,7 +136,7 @@ function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
 function pdfStage(file: FileNode): HTMLElement {
   const frame = element("iframe", "viewer-pdf");
   frame.title = `PDF preview of ${file.name}`;
-  frame.src = fileUrl(file.id);
+  frame.src = pdfUrl(file.id);
   return frame;
 }
 
@@ -195,9 +227,41 @@ export class Viewer implements ViewerControl {
   private readonly strip: HTMLElement = required("viewer-strip", HTMLElement);
   private readonly previous: HTMLButtonElement = required("viewer-prev", HTMLButtonElement);
   private readonly next: HTMLButtonElement = required("viewer-next", HTMLButtonElement);
+  private readonly play: HTMLButtonElement = required("viewer-play", HTMLButtonElement);
   private files: readonly FileNode[] = [];
   private index: number = 0;
   private returnFocus: HTMLElement | null = null;
+  /** Zoom of the photo on stage; null for any other kind. */
+  private zoom: PhotoZoom | null = null;
+  private slideTimer: number | null = null;
+  private fullScreen: boolean = false;
+  /** Keys without Ctrl, Alt or Cmd, by `event.key` in lower case. */
+  private readonly keys: Readonly<Record<string, () => void>> = {
+    escape: (): void => {
+      this.close();
+    },
+    " ": (): void => {
+      this.close();
+    },
+    f: (): void => {
+      this.setFullScreen(!this.fullScreen);
+    },
+    s: (): void => {
+      this.startSlideshow();
+    },
+    "+": (): void => {
+      this.zoom?.zoomBy(KEY_ZOOM_FACTOR);
+    },
+    "=": (): void => {
+      this.zoom?.zoomBy(KEY_ZOOM_FACTOR);
+    },
+    "-": (): void => {
+      this.zoom?.zoomBy(1 / KEY_ZOOM_FACTOR);
+    },
+    "0": (): void => {
+      this.zoom?.reset();
+    },
+  };
   /** First lines of the text files in the filmstrip, kept while the viewer is open. */
   private readonly snippets: Map<NodeId, Promise<string>> = new Map<NodeId, Promise<string>>();
   private readonly hooks: StageHooks = {
@@ -219,6 +283,20 @@ export class Viewer implements ViewerControl {
     this.next.addEventListener("click", () => {
       this.step(1);
     });
+    this.play.addEventListener("click", () => {
+      this.startSlideshow();
+    });
+    // Any click stops a slideshow, and does nothing else.
+    this.root.addEventListener(
+      "click",
+      (event: MouseEvent) => {
+        if (this.slideTimer === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.stopSlideshow();
+      },
+      true,
+    );
   }
 
   public get isOpen(): boolean {
@@ -240,7 +318,10 @@ export class Viewer implements ViewerControl {
 
   public close(): void {
     if (!this.isOpen) return;
+    this.stopSlideshow();
+    this.setFullScreen(false);
     this.root.hidden = true;
+    this.zoom = null;
     this.stage.replaceChildren();
     this.strip.replaceChildren();
     this.files = [];
@@ -250,15 +331,62 @@ export class Viewer implements ViewerControl {
   }
 
   public handleKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
+    if (this.slideTimer !== null) {
+      // Any key stops a slideshow, and does nothing else.
       event.preventDefault();
-      this.close();
+      this.stopSlideshow();
       return;
     }
-    const delta = ARROW_STEPS.get(event.key);
-    if (delta === undefined || event.target instanceof HTMLMediaElement) return;
+    const action = this.keyAction(event);
+    if (action === undefined) return;
     event.preventDefault();
-    this.step(delta);
+    action();
+  }
+
+  private keyAction(event: KeyboardEvent): (() => void) | undefined {
+    const key = event.key.toLowerCase();
+    const tagName = event.target instanceof Element ? event.target.tagName : "";
+    if (keepsOwnKey(key, tagName)) return undefined;
+    const delta = ARROW_STEPS.get(event.key);
+    if (delta !== undefined) {
+      return (): void => {
+        this.step(delta);
+      };
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return undefined;
+    return this.keys[key];
+  }
+
+  private setFullScreen(on: boolean): void {
+    if (this.fullScreen === on) return;
+    this.fullScreen = on;
+    window.ipc?.postMessage(fullScreenMessage(on));
+  }
+
+  /** Slideshows show photos only, so the play button is there only among photos. */
+  private canPlay(): boolean {
+    const file = this.files[this.index];
+    return this.files.length > 1 && file !== undefined && fileKind(file.mime) === "image";
+  }
+
+  private startSlideshow(): void {
+    if (!this.canPlay() || this.slideTimer !== null) return;
+    this.slideTimer = window.setInterval(() => {
+      this.advanceSlide();
+    }, SLIDE_MILLISECONDS);
+    this.root.classList.add("is-playing");
+  }
+
+  private advanceSlide(): void {
+    const next = nextSlide(this.index, this.files.length);
+    if (next === null) this.stopSlideshow();
+    else this.show(next);
+  }
+
+  private stopSlideshow(): void {
+    if (this.slideTimer !== null) window.clearInterval(this.slideTimer);
+    this.slideTimer = null;
+    this.root.classList.remove("is-playing");
   }
 
   private step(delta: number): void {
@@ -283,14 +411,15 @@ export class Viewer implements ViewerControl {
     this.download.download = file.name;
     this.previous.hidden = single;
     this.next.hidden = single;
+    this.play.hidden = !this.canPlay();
   }
 
   private renderStage(file: FileNode): void {
     const kind = fileKind(file.mime);
     this.root.dataset["kind"] = kind;
-    this.stage.replaceChildren(
-      isPreviewable(kind) ? STAGE_BUILDERS[kind](file, this.hooks) : unavailable(),
-    );
+    const shown = isPreviewable(kind) ? STAGE_BUILDERS[kind](file, this.hooks) : unavailable();
+    this.zoom = shown instanceof HTMLImageElement ? new PhotoZoom(shown, this.stage) : null;
+    this.stage.replaceChildren(shown);
   }
 
   /** True when the event comes from what the stage shows now, not from a file left behind. */

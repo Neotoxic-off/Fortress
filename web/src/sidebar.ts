@@ -38,6 +38,14 @@ type Go = (location: Location) => void;
 
 export const ROOT_NAME = "Fortress";
 export const TRASH_NAME = "Trash";
+/** The vault root in a row's `data-location`, which holds a folder id or the Trash otherwise. */
+const ROOT_LOCATION = "";
+
+/** The location a sidebar row's `data-location` names; undefined when it names none. */
+export function rowLocation(value: string | undefined): Location | undefined {
+  if (value === undefined) return undefined;
+  return value === ROOT_LOCATION ? null : value;
+}
 
 /** "12.4 GB encrypted · 1,284 items". */
 export function storageSummary(bytes: number, items: number): string {
@@ -84,6 +92,7 @@ function navRow(entry: NavEntry, active: boolean, go: Go): HTMLButtonElement {
   row.classList.toggle("is-active", active);
   if (active) row.setAttribute("aria-current", "page");
   row.style.setProperty("--depth", String(entry.depth));
+  row.dataset["location"] = entry.target ?? ROOT_LOCATION;
   row.title = entry.label;
   row.append(icon(entry.icon), element("span", "nav-label", entry.label));
   if (entry.count !== undefined && entry.count > 0) {

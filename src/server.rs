@@ -2,7 +2,9 @@
 //! answers only requests that carry the session cookie handed to the window.
 
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use axum::body::{Body, Bytes};
@@ -40,6 +42,9 @@ const PDF: &str = "application/pdf";
 const FILE_POLICY: &str = "sandbox; default-src 'none'";
 // Chromium's PDF viewer refuses sandboxed documents, so a PDF may only be framed by the page.
 const PDF_POLICY: &str = "frame-ancestors 'self'";
+/// Past the auto-lock delay, so the page's own timer and its heartbeat always act first.
+const ABANDON_GRACE: Duration = Duration::from_mins(1);
+const ABANDON_CHECK: Duration = Duration::from_secs(15);
 
 /// The compiled UI modules (`npm run build` writes them to web/dist).
 macro_rules! scripts {
@@ -53,6 +58,7 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "browser.js",
     "dialogs.js",
     "dom.js",
+    "drag.js",
     "grid.js",
     "idle.js",
     "imports.js",
@@ -60,19 +66,25 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "markdown.js",
     "menu.js",
     "model.js",
+    "navigation.js",
     "onboarding.js",
     "onedrive.js",
+    "password.js",
     "preferences.js",
     "recovery.js",
     "schema.js",
     "security.js",
     "settings.js",
+    "shortcuts.js",
     "sidebar.js",
+    "sort.js",
     "theme.js",
     "thumbs.js",
     "toast.js",
     "vaultcare.js",
+    "undo.js",
     "viewer.js",
+    "zoom.js",
 );
 
 /// Applies screen-capture protection to the window, from any thread.
@@ -107,6 +119,8 @@ struct Shared {
     backup: Task,
     protect_window: ProtectWindow,
     one_drive_folders: Vec<String>,
+    /// When the window last made an authenticated request.
+    last_request: Mutex<Instant>,
 }
 
 #[derive(Clone)]
@@ -132,7 +146,42 @@ impl AppState {
             backup: Task::new("backup"),
             protect_window: settings.protect_window,
             one_drive_folders: settings.one_drive_folders,
+            last_request: Mutex::new(Instant::now()),
         }))
+    }
+
+    fn record_request(&self, at: Instant) {
+        match self.0.last_request.lock() {
+            Ok(mut last) => *last = at,
+            Err(_) => journal::error("request clock lock poisoned"),
+        }
+    }
+
+    /// Locks the vault once the window has been silent past the auto-lock delay, so a hung or
+    /// crashed page cannot keep it open. Never during an import, export, check or backup.
+    fn lock_if_abandoned(&self, now: Instant) -> Result<bool, ApiError> {
+        let last = *self
+            .0
+            .last_request
+            .lock()
+            .map_err(|_| internal("request clock lock poisoned"))?;
+        let limit = self.preferences()?.auto_lock_minutes.delay() + ABANDON_GRACE;
+        if now.saturating_duration_since(last) < limit {
+            return Ok(false);
+        }
+        match self.ensure_idle() {
+            Err(ApiError(VaultError::Rejected(_))) => return Ok(false),
+            other => other?,
+        }
+        let vault = match self.vault() {
+            Err(ApiError(VaultError::NotInitialized)) => return Ok(false),
+            other => other?,
+        };
+        if !vault.is_unlocked()? {
+            return Ok(false);
+        }
+        vault.lock()?;
+        Ok(true)
     }
 
     fn preferences(&self) -> Result<Preferences, ApiError> {
@@ -268,11 +317,32 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
         .find_map(|pair| pair.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='))
 }
 
+/// Runs for the life of the app on its own thread.
+pub fn watch_for_abandonment(state: &AppState) {
+    loop {
+        thread::sleep(ABANDON_CHECK);
+        match state.lock_if_abandoned(Instant::now()) {
+            Ok(true) => journal::error("vault locked: the window stopped calling"),
+            Ok(false) => {}
+            Err(error) => journal::error(&format!("abandon check failed: {}", error.0)),
+        }
+    }
+}
+
+fn has_session(state: &AppState, headers: &HeaderMap) -> bool {
+    session_cookie(headers)
+        .is_some_and(|cookie| constant_time_eq(cookie.as_bytes(), state.0.token.as_bytes()))
+}
+
 /// Rejects other hosts (DNS rebinding) and any request without the session cookie.
 async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let mut response = match rejection(&state, &request) {
-        Some(rejected) => rejected,
-        None => next.run(request).await,
+    let mut response = if let Some(rejected) = rejection(&state, &request) {
+        rejected
+    } else {
+        if has_session(&state, request.headers()) {
+            state.record_request(Instant::now());
+        }
+        next.run(request).await
     };
     let headers = response.headers_mut();
     headers.insert(
@@ -295,9 +365,7 @@ fn rejection(state: &AppState, request: &Request) -> Option<Response> {
     if host != Some(state.0.host.as_str()) {
         return Some(StatusCode::FORBIDDEN.into_response());
     }
-    let has_session = session_cookie(request.headers())
-        .is_some_and(|cookie| constant_time_eq(cookie.as_bytes(), state.0.token.as_bytes()));
-    if request.uri().path() != LAUNCH_PATH && !has_session {
+    if request.uri().path() != LAUNCH_PATH && !has_session(state, request.headers()) {
         let message = "Open Fortress from its own window.";
         return Some((StatusCode::UNAUTHORIZED, message).into_response());
     }

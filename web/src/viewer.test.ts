@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import type { FileNode } from "./model.js";
-import { audioMeta, counterText, isMarkdown, truncationNote, wrapIndex } from "./viewer.js";
+import {
+  audioMeta,
+  counterText,
+  fullScreenMessage,
+  isMarkdown,
+  keepsOwnKey,
+  nextSlide,
+  truncationNote,
+  wrapIndex,
+} from "./viewer.js";
 
 function audioFile(name: string, size: number): FileNode {
   return { id: "a1", parent: null, name, modified: 0, kind: "file", size, mime: "audio/mpeg" };
@@ -74,5 +83,41 @@ describe("isMarkdown", () => {
     ["data.json", "application/json", false],
   ])("says %j (%s) is Markdown: %s", (name: string, mime: string, expected: boolean) => {
     expect(isMarkdown(textFile(name, mime))).toBe(expected);
+  });
+});
+
+describe("nextSlide", () => {
+  it.each<[number, number, number | null]>([
+    [0, 3, 1],
+    [1, 3, 2],
+    [2, 3, null],
+    [0, 1, null],
+  ])("after photo %s of %s shows %s", (index: number, length: number, expected: number | null) => {
+    expect(nextSlide(index, length)).toBe(expected);
+  });
+});
+
+describe("fullScreenMessage", () => {
+  it.each<[boolean, string]>([
+    [true, "fullScreen:on"],
+    [false, "fullScreen:off"],
+  ])("asks for full screen %s with %s", (on: boolean, expected: string) => {
+    expect(fullScreenMessage(on)).toBe(expected);
+  });
+});
+
+describe("keepsOwnKey", () => {
+  it.each<[string, string, string, boolean]>([
+    ["a focused button keeps Space", " ", "BUTTON", true],
+    ["a focused link keeps Space", " ", "A", true],
+    ["a focused button lets Escape close", "escape", "BUTTON", false],
+    ["a focused button lets arrows step", "arrowright", "BUTTON", false],
+    ["the stage lets Space close", " ", "DIV", false],
+    ["a player keeps Space", " ", "VIDEO", true],
+    ["a player keeps arrows", "arrowleft", "AUDIO", true],
+    ["a player lets Escape close", "escape", "VIDEO", false],
+    ["nothing focused lets Space close", " ", "", false],
+  ])("%s", (_case: string, key: string, tagName: string, expected: boolean) => {
+    expect(keepsOwnKey(key, tagName)).toBe(expected);
   });
 });

@@ -2431,33 +2431,30 @@ a {
   color: var(--color-accent);
 }
 
-.list-header,
 .tile-kind,
 .tile-date {
   display: none;
 }
 
-.grid.is-list {
+/* Shared by the column headers, above the grid, and the rows inside it. */
+.browser {
   --list-columns: 36px minmax(0, 1fr) minmax(0, 150px) minmax(0, 90px) minmax(0, 170px);
+}
 
+.grid.is-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding-top: 0;
 }
 
-.is-list .list-header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: var(--list-columns);
-  gap: 12px;
-  margin-bottom: 4px;
-  padding: 8px 10px;
+.list-header {
+  /* The grid's side padding, plus the room its scrollbar takes, keep the columns aligned. */
+  margin: 0 26px 4px 18px;
+  padding: 0 10px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
   border-bottom: 1px solid var(--hairline);
-  background: var(--glass-raised);
-  backdrop-filter: var(--blur-frost);
   color: var(--color-tertiary);
   font-size: 11px;
   line-height: 14px;
@@ -2779,6 +2776,171 @@ a {
   letter-spacing: 0.04em;
   text-align: center;
   user-select: none;
+}
+
+/* ==========================================================================
+   Browsing: keyboard focus, sorting, drag and drop, toasts, photo zoom, slideshow
+   ========================================================================== */
+
+.grid {
+  /* Reserved in both views, so the list column headers line up with the rows. */
+  scrollbar-gutter: stable;
+}
+
+/* The active item, moved with the arrow keys. */
+.grid.is-keyboard:focus .tile.is-active,
+.grid:focus-visible .tile.is-active {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.list-row {
+  display: grid;
+  grid-template-columns: var(--list-columns);
+  gap: 12px;
+}
+
+.sort-column {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.sort-column:hover,
+[aria-sort="ascending"] > .sort-column,
+[aria-sort="descending"] > .sort-column {
+  color: var(--color-text);
+}
+
+[aria-sort="ascending"] > .sort-column::after,
+[aria-sort="descending"] > .sort-column::after {
+  content: "";
+  border-right: 4px solid transparent;
+  border-left: 4px solid transparent;
+}
+
+[aria-sort="ascending"] > .sort-column::after {
+  border-bottom: 5px solid currentcolor;
+}
+
+[aria-sort="descending"] > .sort-column::after {
+  border-top: 5px solid currentcolor;
+}
+
+/* A choice in a menu (Sort By): only the chosen one shows its check. */
+.menu-item[aria-checked="false"] .icon {
+  visibility: hidden;
+}
+
+.is-dragging,
+.is-dragging * {
+  cursor: grabbing !important;
+}
+
+.drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--layer-toast);
+  max-width: 240px;
+  padding: 6px 12px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+  box-shadow: var(--shadow-raised);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.tile.is-drop-target,
+.folder-row.is-drop-target {
+  background: var(--tint-strong);
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* Toasts sit above the selection bar, never over the toolbar. */
+.toasts {
+  top: auto;
+  bottom: 108px;
+}
+
+/* On the browser they center on its pane, like the selection bar. */
+body:has(#app:not([hidden])) .toasts {
+  left: calc(50% + (var(--sidebar-width) + 20px) / 2);
+}
+
+.toast-action .button {
+  margin-right: -8px;
+}
+
+.viewer-stage:has(.is-zoomed) {
+  overflow: hidden;
+}
+
+.viewer-photo {
+  touch-action: none;
+  transition: transform var(--motion-fast) ease;
+}
+
+.viewer-photo.is-zoomed {
+  cursor: grab;
+}
+
+.viewer-photo.is-panning {
+  cursor: grabbing;
+  transition: none;
+}
+
+/* A slideshow shows the photos alone. */
+.viewer.is-playing .viewer-bar,
+.viewer.is-playing .viewer-nav,
+.viewer.is-playing .viewer-strip {
+  visibility: hidden;
+}
+
+/* --- Privacy: auto-lock delay (Settings) --- */
+
+.auto-lock-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.auto-lock-select {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--fill-control);
+  color: var(--color-text);
+  font: inherit;
+  outline: none;
+}
+
+.auto-lock-select option {
+  background: var(--color-sheet);
+}
+
+.auto-lock-select:focus-visible {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--ring);
 }
 
 /* Data safety: Vault settings group and OneDrive warning */

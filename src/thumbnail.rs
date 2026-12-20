@@ -3,28 +3,94 @@
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult};
+use image::imageops;
+use image::metadata::Orientation;
+use image::{
+    DynamicImage, ExtendedColorType, ImageBuffer, ImageDecoder, ImageReader, ImageResult, Pixel,
+    RgbImage,
+};
+use zeroize::{DefaultIsZeroes, Zeroize, Zeroizing};
 
 const MAX_EDGE: u32 = 480;
 const JPEG_QUALITY: u8 = 82;
 
 /// Decodes any supported image, applies its EXIF rotation and returns a JPEG thumbnail.
+/// Every pixel buffer Fortress makes on the way is wiped; the decoder's own scratch memory is not.
 pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
     let mut decoder = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
         .into_decoder()?;
     let orientation = decoder.orientation()?;
-    let mut image = DynamicImage::from_decoder(decoder)?;
-    image.apply_orientation(orientation);
-    let rgb = image.thumbnail(MAX_EDGE, MAX_EDGE).to_rgb8();
-    let mut output = Vec::new();
-    JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY).encode_image(&rgb)?;
+    let mut full = DynamicImage::from_decoder(decoder)?;
+    // Shrunk before it is turned: turning the full image would free an unwiped copy of it.
+    let mut small = full.thumbnail(MAX_EDGE, MAX_EDGE);
+    wipe(&mut full);
+    let rgb = small.to_rgb8();
+    wipe(&mut small);
+    let turned = orient(rgb, orientation);
+    let (width, height) = turned.dimensions();
+    let pixels = Zeroizing::new(turned.into_raw());
+    // Sized so the encoder rarely grows it, which would leave an unwiped copy behind.
+    let mut output = Vec::with_capacity(pixels.len());
+    JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY).encode(
+        &pixels,
+        width,
+        height,
+        ExtendedColorType::Rgb8,
+    )?;
     Ok(output)
+}
+
+/// Applies the EXIF orientation. A quarter turn makes a new buffer, so the old one is wiped.
+fn orient(mut rgb: RgbImage, orientation: Orientation) -> RgbImage {
+    let mut turned = match orientation {
+        Orientation::Rotate90 | Orientation::Rotate90FlipH => imageops::rotate90(&rgb),
+        Orientation::Rotate270 | Orientation::Rotate270FlipH => imageops::rotate270(&rgb),
+        _ => {
+            // The other orientations work in place.
+            let mut image = DynamicImage::ImageRgb8(rgb);
+            image.apply_orientation(orientation);
+            return image.into_rgb8();
+        }
+    };
+    wipe_samples(&mut rgb);
+    if matches!(
+        orientation,
+        Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+    ) {
+        imageops::flip_horizontal_in_place(&mut turned);
+    }
+    turned
+}
+
+/// Overwrites the pixels where they are; `into_bytes` would wipe only a copy of a 16-bit image.
+fn wipe(image: &mut DynamicImage) {
+    match image {
+        DynamicImage::ImageLuma8(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageLumaA8(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageRgb8(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageRgba8(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageLuma16(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageLumaA16(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageRgb16(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageRgba16(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageRgb32F(buffer) => wipe_samples(buffer),
+        DynamicImage::ImageRgba32F(buffer) => wipe_samples(buffer),
+        _ => crate::journal::error("an image of an unknown pixel type was not wiped"),
+    }
+}
+
+fn wipe_samples<P: Pixel>(buffer: &mut ImageBuffer<P, Vec<P::Subpixel>>)
+where
+    P::Subpixel: DefaultIsZeroes,
+{
+    let samples: &mut [P::Subpixel] = buffer;
+    samples.zeroize();
 }
 
 #[cfg(test)]
 mod tests {
-    use image::{ImageFormat, RgbImage};
+    use image::{ImageBuffer, ImageFormat, Rgb};
 
     use super::*;
 
@@ -42,5 +108,43 @@ mod tests {
     #[test]
     fn from_image_bytes_with_garbage_fails() {
         assert!(from_image_bytes(b"not an image").is_err());
+    }
+
+    /// A 2×1 image: red on the left, blue on the right.
+    fn red_blue() -> RgbImage {
+        RgbImage::from_fn(2, 1, |x, _| {
+            if x == 0 {
+                Rgb([255, 0, 0])
+            } else {
+                Rgb([0, 0, 255])
+            }
+        })
+    }
+
+    macro_rules! orient_tests {
+        ($($name:ident: $orientation:expr => $expected:expr,)*) => {$(
+            #[test]
+            fn $name() {
+                let turned = orient(red_blue(), $orientation);
+                let samples: Vec<u8> = turned.pixels().map(|pixel| pixel.0[0]).collect();
+                assert_eq!((turned.dimensions(), samples), $expected);
+            }
+        )*};
+    }
+
+    orient_tests! {
+        orient_without_a_transform_keeps_the_image: Orientation::NoTransforms => ((2, 1), vec![255, 0]),
+        orient_by_a_quarter_turn_puts_the_left_on_top: Orientation::Rotate90 => ((1, 2), vec![255, 0]),
+        orient_by_three_quarter_turns_puts_the_left_below: Orientation::Rotate270 => ((1, 2), vec![0, 255]),
+        orient_by_a_quarter_turn_and_flip_keeps_one_column: Orientation::Rotate90FlipH => ((1, 2), vec![255, 0]),
+        orient_with_a_flip_swaps_left_and_right: Orientation::FlipHorizontal => ((2, 1), vec![0, 255]),
+    }
+
+    #[test]
+    fn wipe_zeroes_a_16_bit_image_in_place() {
+        let mut image =
+            DynamicImage::ImageRgb16(ImageBuffer::from_pixel(3, 2, Rgb([65_535_u16; 3])));
+        wipe(&mut image);
+        assert!(image.as_bytes().iter().all(|byte| *byte == 0));
     }
 }

@@ -368,7 +368,13 @@
           <div class="sidebar-footer">
             <p id="storage-summary" class="fine-print"></p>
             <div class="sidebar-actions">
-              <button id="lock-button" type="button" class="button secondary">
+              <button
+                id="lock-button"
+                type="button"
+                class="button secondary"
+                title="Lock Vault (Ctrl+L)"
+                aria-keyshortcuts="Control+L"
+              >
                 <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
                 Lock Vault
               </button>
@@ -433,6 +439,19 @@
                 </svg>
               </button>
             </div>
+            <button
+              id="sort-button"
+              type="button"
+              class="round-button"
+              aria-haspopup="menu"
+              aria-label="Sort By"
+              title="Sort By"
+            >
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M6.5 4 V16 M3.5 13 L6.5 16 L9.5 13" />
+                <path d="M13.5 16 V4 M10.5 7 L13.5 4 L16.5 7" />
+              </svg>
+            </button>
             <label class="search">
               <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
               <span class="visually-hidden">Search</span>
@@ -456,6 +475,28 @@
               Import
             </button>
           </header>
+
+          <div id="list-header" class="list-header" role="table" aria-label="Sort items" hidden>
+            <div class="list-row" role="row">
+              <div class="list-column" role="columnheader" data-sort-key="name" aria-sort="none">
+                <button type="button" class="sort-column">Name</button>
+              </div>
+              <div class="list-column" role="columnheader" data-sort-key="kind" aria-sort="none">
+                <button type="button" class="sort-column">Kind</button>
+              </div>
+              <div class="list-column" role="columnheader" data-sort-key="size" aria-sort="none">
+                <button type="button" class="sort-column">Size</button>
+              </div>
+              <div
+                class="list-column"
+                role="columnheader"
+                data-sort-key="modified"
+                aria-sort="none"
+              >
+                <button type="button" class="sort-column">Date Modified</button>
+              </div>
+            </div>
+          </div>
 
           <section
             id="grid"
@@ -633,6 +674,20 @@
             </span>
           </span>
         </label>
+        <label class="auto-lock-row">
+          <span>
+            Lock after
+            <span class="toggle-detail">
+              Without input, playing media or a running import. Ctrl+L locks at once.
+            </span>
+          </span>
+          <select id="auto-lock" class="auto-lock-select">
+            <option value="1">1 minute</option>
+            <option value="5">5 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+          </select>
+        </label>
       </fieldset>
       <fieldset class="settings-group">
         <legend class="section-title">Security</legend>
@@ -779,6 +834,16 @@
           <h2 id="viewer-title" class="viewer-title"></h2>
           <p id="viewer-counter" class="viewer-counter"></p>
         </div>
+        <button
+          id="viewer-play"
+          type="button"
+          class="round-button"
+          aria-label="Play Slideshow"
+          title="Play Slideshow (S)"
+          hidden
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-play" /></svg>
+        </button>
         <a
           id="viewer-download"
           class="button secondary small"

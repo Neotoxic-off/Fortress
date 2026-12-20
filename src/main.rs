@@ -10,6 +10,7 @@ mod importer;
 mod index;
 mod journal;
 mod onedrive;
+mod password;
 mod range;
 mod recovery;
 mod repair;
@@ -22,6 +23,7 @@ mod window;
 use std::env;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use anyhow::Result;
 use tokio::net::TcpListener;
@@ -84,6 +86,8 @@ fn start(config_path: PathBuf) -> Result<()> {
         protect_window: Box::new(move |protected| capture.set(protected)),
         one_drive_folders: onedrive::folders(env::var_os),
     });
+    let watched = state.clone();
+    thread::spawn(move || server::watch_for_abandonment(&watched));
     runtime.spawn(serve(listener, state));
     let origin = format!("http://{address}");
     native.run(Launch {
@@ -91,6 +95,7 @@ fn start(config_path: PathBuf) -> Result<()> {
         origin,
         grants,
         content_protection: saved.preferences.content_protection,
+        webview_folder: config::webview_folder()?,
     })
 }
 

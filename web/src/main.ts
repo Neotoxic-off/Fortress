@@ -2,12 +2,18 @@ import { fetchStatus, lockVault } from "./api.js";
 import { Browser } from "./browser.js";
 import { installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
-import { documentMediaPlaying, IdleLock, repeatInWindow } from "./idle.js";
+import {
+  documentMediaPlaying,
+  IdleLock,
+  MINUTE_MILLISECONDS,
+  repeatInWindow,
+  startHeartbeat,
+} from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
 import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
-import { loadPreferences } from "./preferences.js";
+import { loadPreferences, preferences } from "./preferences.js";
 import { parseStringList, type Status } from "./schema.js";
 import {
   dismissRecoveryKey,
@@ -16,6 +22,7 @@ import {
   warnStaleBackup,
 } from "./security.js";
 import { installSettings } from "./settings.js";
+import { shellShortcut } from "./shortcuts.js";
 import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { Viewer } from "./viewer.js";
@@ -56,14 +63,13 @@ class Shell {
   public constructor(security: SecuritySettings) {
     this.security = security;
     this.imports = new ImportMonitor(() => this.browser.reload());
-    const onLock = (): void => {
-      void this.lock().catch(reportError);
-    };
     this.browser = new Browser({
       viewer: this.viewer,
       imports: this.imports,
       exports: this.exports,
-      onLock,
+      onLock: (): void => {
+        this.requestLock();
+      },
     });
     this.idle = new IdleLock({
       onIdle: (): Promise<void> => this.lock(),
@@ -71,6 +77,8 @@ class Shell {
       importRunning: (): boolean =>
         this.imports.running || this.exports.running || this.care.running,
       mediaPlaying: documentMediaPlaying,
+      visible: (): boolean => document.visibilityState === "visible",
+      limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
       now: (): number => Date.now(),
       repeat: repeatInWindow,
     });
@@ -83,8 +91,15 @@ class Shell {
     document.addEventListener("keydown", (event: KeyboardEvent) => {
       this.handleKey(event);
     });
+    // The app's own menus open first; Edge's would offer Save as, Print and Inspect.
+    document.addEventListener("contextmenu", (event: MouseEvent) => {
+      event.preventDefault();
+    });
     window.fortressNative = this.nativeBridge();
     this.idle.install();
+    startHeartbeat((): void => {
+      void this.lockIfServerLocked().catch(reportError);
+    }, repeatInWindow);
   }
 
   /** Shows the screen the vault state calls for: setup, lock or the browser. */
@@ -128,6 +143,16 @@ class Shell {
     return !this.screens.app.hidden;
   }
 
+  private requestLock(): void {
+    void this.lock().catch(reportError);
+  }
+
+  /** The server locks a vault whose window went silent (src/server.rs); show that here too. */
+  private async lockIfServerLocked(): Promise<void> {
+    const status = await fetchStatus();
+    if (!status.unlocked && this.onApp()) await this.lock();
+  }
+
   private async lock(): Promise<void> {
     dismissRecoveryKey();
     this.viewer.close();
@@ -141,6 +166,12 @@ class Shell {
   }
 
   private handleKey(event: KeyboardEvent): void {
+    const shortcut = shellShortcut(event);
+    if (shortcut !== null) {
+      event.preventDefault();
+      if (shortcut === "lock" && this.onApp()) this.requestLock();
+      return;
+    }
     if (!this.onApp()) return;
     if (this.viewer.isOpen) {
       this.viewer.handleKey(event);

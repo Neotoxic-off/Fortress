@@ -57,8 +57,14 @@ video.</sub>
   old copy of `vault.json` kept elsewhere (a backup of the vault folder, for example) still opens
   with the old password, and with the recovery key of that time. If Fortress cannot update
   `vault.json.bak`, it shows a notice that names the file to delete by hand.
-- **Auto-lock** after 5 minutes without activity. Playing media and a running import count as
-  activity; waking the computer after the limit locks at once.
+- **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
+  Privacy. Playing media and a running import count as activity. Waking the computer from sleep
+  or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
+  the server locks the vault on its own a minute after the delay, unless an import or export
+  runs.
+- **Password rules:** at least 15 characters, not one character repeated and not a straight run
+  like `abcdefghijklmnop`. They apply to a new password (setup, change, reset with the recovery key); a vault keeps opening with the password
+  it has.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
   structure is kept.
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
@@ -78,10 +84,21 @@ video.</sub>
   is gone), and Delete Permanently or Empty Trash, after a confirmation, overwrites their
   encrypted data with zeros and removes it. That is the only way to destroy an item.
 - **Grid and list views**, multi-select, context menu, rename, move, move to Trash, new folders,
-  search by name.
+  search by name. Drag items onto a folder, in the grid or the sidebar, to move them there, or
+  onto the Trash. After Move to Trash or a move, the toast offers **Undo** (or Ctrl+Z while it
+  shows).
+- **Sort** by name, kind, date modified or size, either way, from the list column headers or the
+  Sort By button; folders stay first.
+- **Keyboard:** arrows, Home and End move between items (Shift extends the selection, Ctrl moves
+  without selecting, Ctrl+Space toggles the item), Enter opens, Space previews and closes the
+  preview, Backspace or Alt+Left goes back, Delete moves to Trash, F2 renames, Ctrl+Z undoes.
+- **Photo viewer:** double-click switches between fit and 100%, Ctrl+wheel or + and - zoom
+  around the pointer, drag to pan, 0 fits again, F toggles full screen, S or the play button
+  starts a slideshow (4 seconds a photo; any key or click stops it).
 - **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
-  grid or list view and the capture setting are saved in `%APPDATA%\Fortress\config.json`,
-  next to the vault location, so they hold across launches and show on the lock screen too.
+  grid or list view, the sort order, the capture setting and the auto-lock delay are saved in
+  `%APPDATA%\Fortress\config.json`, next to the vault location, so they hold across launches
+  and show on the lock screen too.
 - **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
   Privacy.
@@ -107,7 +124,11 @@ video.</sub>
   picked for that in a native dialog. While an export runs, the vault keeps an encrypted list of
   the files it is writing; if Fortress stops mid-export, the partial unencrypted copy is
   overwritten with zeros and deleted at the next unlock. The WebView runs in private
-  (InPrivate) mode, so it keeps no history, cache or download list on disk.
+  (InPrivate) mode, so it keeps no history, cache or download list on disk. Its own data folder
+  is `%LOCALAPPDATA%\Fortress\WebView2`; Fortress deletes WebView2's crash dumps there
+  (`EBWebView\Crashpad\reports`) at each start and exit, since a dump can hold decrypted
+  content. Edge's context menu, its shortcuts (Save, Print, View source, developer tools) and the
+  PDF viewer's toolbar are turned off.
 - **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
   the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
   copy. A copy that differs from `vault.json` is rewritten from it, or removed, at each
@@ -127,11 +148,30 @@ video.</sub>
 > the system cannot reach. File names may also remain in the file system journal. Encrypt your
 > drive (BitLocker) for full protection.
 
+> [!WARNING]
+> **Traces Windows may keep.** Fortress cannot erase what Windows saved about your files before
+> they were imported:
+>
+> - **Explorer thumbnails** of your photos and videos stay in the thumbnail cache. Run Disk
+>   Cleanup, tick **Thumbnails**, and clean.
+> - **Windows Search** may have indexed the names and text of the originals.
+> - **Recent files and jump lists** (Explorer, Start, the apps you opened them with) keep their
+>   names and paths.
+> - **Earlier copies of the originals** may survive in shadow copies (System Restore), File
+>   History, OneDrive version history or another backup.
+> - **Memory written to disk:** the page file, the hibernation file (`hiberfil.sys`) and crash
+>   dumps can hold whatever Fortress had decrypted in memory.
+>
+> Turn on BitLocker for the **system drive** (C:) too, not only the drive that holds the vault:
+> that is where Windows keeps all of the above. WebView2 crash reporting cannot be switched to
+> local-only without unsafe code, so a WebView2 crash may still be reported to Microsoft as your
+> Windows diagnostic data settings allow.
+
 ## Backup and moving to another PC
 
 Everything Fortress needs is in the vault folder, `Fortress Vault` (in Documents unless you chose
 another place). Your password and recovery key open it on any PC. Settings are not needed: the
-theme and the vault location are only remembered on each PC.
+theme, the other preferences and the vault location are only remembered on each PC.
 
 - **Back Up Vault** (Settings, under Vault) copies the vault, still encrypted, into a folder you
   pick, such as an external drive. Fortress makes a `Fortress Vault` folder there. The next

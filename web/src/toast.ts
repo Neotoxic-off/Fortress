@@ -1,6 +1,7 @@
 import { button, element, icon, required } from "./dom.js";
 
-const TOAST_MILLISECONDS = 4200;
+/** How long a toast, and the Undo it may offer, stays. */
+export const TOAST_MILLISECONDS = 4200;
 
 export type ToastTone = "info" | "error";
 
@@ -69,12 +70,28 @@ function toastElement(message: string, tone: ToastTone): HTMLDivElement {
   return toast;
 }
 
-export function showToast(message: string, tone: ToastTone = "info"): void {
+/** Shows a toast for `TOAST_MILLISECONDS`; returns what removes it sooner. */
+export function showToast(
+  message: string,
+  tone: ToastTone = "info",
+  action?: ToastAction,
+): () => void {
   const toast = toastElement(message, tone);
-  required("toasts", HTMLElement).append(toast);
-  window.setTimeout(() => {
+  const dismiss = (): void => {
     toast.remove();
-  }, TOAST_MILLISECONDS);
+  };
+  if (action !== undefined) {
+    toast.classList.add("toast-action");
+    toast.append(
+      button("button secondary small", action.label, () => {
+        dismiss();
+        action.run();
+      }),
+    );
+  }
+  required("toasts", HTMLElement).append(toast);
+  window.setTimeout(dismiss, TOAST_MILLISECONDS);
+  return dismiss;
 }
 
 /** An error toast that stays, across screens, until dismissed or cleared with `clearNotice`. */

@@ -1,5 +1,7 @@
 import type { ViewMode } from "./grid.js";
+import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
 import type { FileNode, FolderNode, VaultNode } from "./model.js";
+import { SORT_DIRECTIONS, SORT_KEYS, type SortOrder } from "./sort.js";
 import { THEMES, type ThemeName } from "./theme.js";
 
 export interface Status {
@@ -41,6 +43,8 @@ export interface Preferences {
   readonly theme: ThemeName;
   readonly viewMode: ViewMode;
   readonly contentProtection: boolean;
+  readonly autoLockMinutes: AutoLockMinutes;
+  readonly sort: SortOrder;
 }
 
 const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
@@ -60,7 +64,7 @@ const isNumber: Guard<number> = (value: unknown): value is number =>
 const isNullableString: Guard<string | null> = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
 
-function oneOf<T extends string>(allowed: readonly T[]): Guard<T> {
+function oneOf<T extends string | number>(allowed: readonly T[]): Guard<T> {
   return (value: unknown): value is T => allowed.some((item: T) => item === value);
 }
 
@@ -179,6 +183,16 @@ export function parsePreferences(value: unknown): Preferences {
     theme: read("theme", oneOf(THEMES)),
     viewMode: read("viewMode", oneOf(VIEW_MODES)),
     contentProtection: read("contentProtection", isBoolean),
+    autoLockMinutes: read("autoLockMinutes", oneOf(AUTO_LOCK_MINUTES)),
+    sort: parseSort(isObject(value) ? value["sort"] : undefined),
+  };
+}
+
+function parseSort(value: unknown): SortOrder {
+  const read = fields(value, "The sort order");
+  return {
+    key: read("key", oneOf(SORT_KEYS)),
+    direction: read("direction", oneOf(SORT_DIRECTIONS)),
   };
 }
 

@@ -50,7 +50,6 @@ const KIND_NOUNS: Readonly<Record<FileKind, string>> = {
   other: "file",
 };
 
-const LIST_COLUMNS = ["Name", "Kind", "Size", "Date Modified"] as const;
 const MILLISECONDS_PER_SECOND = 1000;
 
 /** Keys that end inline renaming: true commits, false cancels. */
@@ -97,12 +96,9 @@ export function formatModified(
   return formats.dateTime.format(modified);
 }
 
-/** Column titles of the list view; hidden from assistive tech, each row reads on its own. */
-export function createListHeader(): HTMLElement {
-  const header = element("div", "list-header");
-  header.setAttribute("aria-hidden", "true");
-  header.append(...LIST_COLUMNS.map((title: string) => element("span", "list-column", title)));
-  return header;
+/** The DOM id of an item's tile, for `aria-activedescendant`. */
+function tileElementId(id: NodeId): string {
+  return `tile-${id}`;
 }
 
 /** "12 items" or "Empty" under a folder, the size under a file. */
@@ -121,6 +117,7 @@ export function createTile(node: VaultNode, meta: string, now: Date): HTMLElemen
   const tile = element("div", "tile");
   tile.setAttribute("role", "option");
   tile.setAttribute("aria-selected", "false");
+  tile.id = tileElementId(node.id);
   tile.dataset["id"] = node.id;
   tile.title = node.name;
   tile.append(

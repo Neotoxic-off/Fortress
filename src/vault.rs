@@ -21,6 +21,7 @@ use crate::crypto::{
 use crate::export_list::{self, PendingExport};
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
 use crate::journal;
+use crate::password;
 use crate::recovery;
 use crate::repair;
 use crate::thumbnail;
@@ -149,11 +150,15 @@ impl KeySlot {
     }
 }
 
+/// Applies to new passwords only: a vault keeps unlocking with the password it has.
 fn check_strength(password: &str) -> Result<(), VaultError> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
         return Err(VaultError::WeakPassword);
     }
-    Ok(())
+    match password::weakness(password) {
+        Some(reason) => Err(VaultError::Rejected(reason.to_owned())),
+        None => Ok(()),
+    }
 }
 
 /// A file encrypted into the vault's blob folder but not yet listed in the index.
@@ -1279,8 +1284,10 @@ impl Vault {
         if !can_render {
             return Ok(None);
         }
-        let source = BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?
-            .read_range(0, info.size - 1)?;
+        let source = Zeroizing::new(
+            BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?
+                .read_range(0, info.size - 1)?,
+        );
         match thumbnail::from_image_bytes(&source) {
             Ok(jpeg) => {
                 write_atomic(&path, &encrypt_bytes(&key, &jpeg)?)?;
@@ -1295,9 +1302,9 @@ impl Vault {
 
     pub fn store_thumbnail(&self, id: &NodeId, image: &[u8]) -> Result<(), VaultError> {
         let (key, _) = self.key_and_file(id)?;
-        let jpeg = thumbnail::from_image_bytes(image).map_err(|error| {
+        let jpeg = Zeroizing::new(thumbnail::from_image_bytes(image).map_err(|error| {
             VaultError::Rejected(format!("The thumbnail is not a valid image: {error}"))
-        })?;
+        })?);
         Ok(write_atomic(
             &self.thumbnail_path(id),
             &encrypt_bytes(&key, &jpeg)?,
@@ -1371,6 +1378,57 @@ pub mod tests {
             vault.create("too short"),
             Err(VaultError::WeakPassword)
         ));
+        Ok(())
+    }
+
+    fn is_rejected_as(result: &Result<impl Sized, VaultError>, reason: &str) -> bool {
+        matches!(result, Err(VaultError::Rejected(message)) if message == reason)
+    }
+
+    #[test]
+    fn create_with_one_repeated_character_is_rejected() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        let result = vault.create("zzzzzzzzzzzzzzzz");
+        assert!(is_rejected_as(&result, password::PATTERN));
+        assert!(!vault.is_initialized());
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_to_a_falling_run_is_rejected() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let result = vault.change_password(PASSWORD, "zyxwvutsrqponmlk");
+        assert!(is_rejected_as(&result, password::PATTERN));
+        Ok(())
+    }
+
+    #[test]
+    fn recover_password_to_a_straight_run_is_rejected() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        let recovery_key = vault.create(PASSWORD)?;
+        vault.lock()?;
+        let result = vault.recover_password(&recovery_key, "abcdefghijklmnopq");
+        assert!(is_rejected_as(&result, password::PATTERN));
+        Ok(())
+    }
+
+    /// The rules only apply to new passwords: a vault made before them keeps opening.
+    #[test]
+    fn unlock_with_a_password_the_rules_now_refuse_still_works() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let weak = "aaaaaaaaaaaaaaaa";
+        let mut header = vault.read_header()?;
+        let key = header.password.open(PASSWORD)?;
+        header.password = KeySlot::seal(weak, &key, FAST_KDF)?;
+        vault.write_header(&header)?;
+        vault.lock()?;
+        let reopened = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        reopened.unlock(weak)?;
+        assert!(reopened.is_unlocked()?);
         Ok(())
     }
 

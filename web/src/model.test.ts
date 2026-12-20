@@ -24,6 +24,7 @@ import {
   isTrashed,
   joinPath,
   liveNodes,
+  outermost,
   paletteIndex,
   retainSelection,
   searchNodes,
@@ -47,6 +48,7 @@ import type {
   TreeRow,
   VaultNode,
 } from "./model.js";
+import { PATTERN_HINT } from "./password.js";
 import type { ImportProgress } from "./schema.js";
 
 type FileFields = Partial<Pick<FileNode, "mime" | "size" | "modified">>;
@@ -633,7 +635,7 @@ describe("joinPath", () => {
 
 describe("checkPassword", () => {
   const minimum = 10;
-  const enough = "a".repeat(minimum);
+  const enough = "tulip-moon";
 
   it.each<{ name: string; password: string; confirmation: string; expected: PasswordCheck }>([
     {
@@ -650,7 +652,7 @@ describe("checkPassword", () => {
     },
     {
       name: "says one more character when one short",
-      password: "a".repeat(9),
+      password: "tulip-moo",
       confirmation: "",
       expected: { ready: false, hint: "1 more character needed.", strength: 0.5625 },
     },
@@ -674,14 +676,26 @@ describe("checkPassword", () => {
     },
     {
       name: "counts an emoji as one character",
-      password: "🔒".repeat(minimum),
-      confirmation: "🔒".repeat(minimum),
+      password: "🔒🔑".repeat(minimum / 2),
+      confirmation: "🔒🔑".repeat(minimum / 2),
       expected: { ready: true, hint: "Ready. Keep this password somewhere safe.", strength: 0.625 },
     },
     {
+      name: "refuses one repeated character",
+      password: "a".repeat(minimum),
+      confirmation: "a".repeat(minimum),
+      expected: { ready: false, hint: PATTERN_HINT, strength: 0 },
+    },
+    {
+      name: "refuses a straight run",
+      password: "0123456789",
+      confirmation: "0123456789",
+      expected: { ready: false, hint: PATTERN_HINT, strength: 0 },
+    },
+    {
       name: "caps the strength at 1",
-      password: "a".repeat(40),
-      confirmation: "a".repeat(40),
+      password: enough.repeat(4),
+      confirmation: enough.repeat(4),
       expected: { ready: true, hint: "Ready. Keep this password somewhere safe.", strength: 1 },
     },
   ])(
@@ -828,5 +842,25 @@ describe("shortcutName", () => {
     const name = shortcutName(keyPress);
 
     expect(name).toBe(expected);
+  });
+});
+
+describe("outermost", () => {
+  const tree: readonly VaultNode[] = [
+    { kind: "folder", id: "trips", parent: null, name: "Trips", modified: 0 },
+    { kind: "folder", id: "rome", parent: "trips", name: "Rome", modified: 0 },
+    { kind: "file", id: "note", parent: "rome", name: "n.txt", modified: 0, size: 1, mime: "" },
+    { kind: "file", id: "beach", parent: null, name: "b.jpg", modified: 0, size: 1, mime: "" },
+  ];
+
+  it.each<[string, string[], string[]]>([
+    ["keeps items side by side", ["trips", "beach"], ["trips", "beach"]],
+    ["drops a child of a given folder", ["trips", "rome"], ["trips"]],
+    ["drops a grandchild of a given folder", ["note", "trips"], ["trips"]],
+    ["keeps a child whose folder is not given", ["note"], ["note"]],
+    ["keeps an unknown id", ["gone"], ["gone"]],
+    ["gives nothing for nothing", [], []],
+  ])("%s", (_case: string, ids: string[], expected: string[]) => {
+    expect(outermost(tree, ids)).toEqual(expected);
   });
 });
