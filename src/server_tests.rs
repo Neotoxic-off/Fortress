@@ -714,8 +714,8 @@ async fn index_page_carries_the_saved_theme() -> TestResult {
     });
     server.put("/api/preferences", wanted).await?;
     let after = String::from_utf8(server.get("/").await?.body)?;
-    assert!(before.contains("<html lang=\"en\" data-theme=\"graphite\">"));
-    assert!(after.contains("<html lang=\"en\" data-theme=\"sage\">"));
+    assert!(before.contains("<html lang=\"en\" data-theme=\"graphite\" "));
+    assert!(after.contains("<html lang=\"en\" data-theme=\"sage\" "));
     Ok(())
 }
 

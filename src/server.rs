@@ -35,6 +35,13 @@ const MAX_THUMBNAIL_UPLOAD: usize = 4 * 1024 * 1024;
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const HTML_TAG: &str = "<html lang=\"en\">";
+/// The app version and the commit it was built from, shown on the lock screen and in Settings.
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("FORTRESS_COMMIT"),
+    ")"
+);
 const APP_CSS: &str = include_str!("../web/app.css");
 const FAVICON: &str = include_str!("../assets/logo.svg");
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
@@ -83,6 +90,7 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "toast.js",
     "vaultcare.js",
     "undo.js",
+    "version.js",
     "viewer.js",
     "zoom.js",
 );
@@ -444,12 +452,12 @@ fn static_asset(content_type: &'static str, body: impl IntoResponse) -> Response
         .into_response()
 }
 
-/// The saved theme is set on `<html>` here: the CSP forbids an inline script doing it early.
+/// The saved theme and the version are set on `<html>` here: the CSP forbids an inline script.
 fn themed_index(preferences: Preferences) -> String {
     INDEX_HTML.replacen(
         HTML_TAG,
         &format!(
-            "<html lang=\"en\" data-theme=\"{}\">",
+            "<html lang=\"en\" data-theme=\"{}\" data-version=\"{VERSION}\">",
             preferences.theme.name()
         ),
         1,
@@ -1238,7 +1246,13 @@ mod tests {
             theme: crate::config::Theme::Rose,
             ..Preferences::default()
         };
-        assert!(themed_index(preferences).contains("<html lang=\"en\" data-theme=\"rose\">"));
+        assert!(themed_index(preferences).contains("<html lang=\"en\" data-theme=\"rose\" "));
+    }
+
+    #[test]
+    fn themed_index_sets_the_version_on_the_html_tag() {
+        let expected = format!("data-version=\"{}", env!("CARGO_PKG_VERSION"));
+        assert!(themed_index(Preferences::default()).contains(&expected));
     }
 
     #[test]

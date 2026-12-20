@@ -25,6 +25,7 @@ import { installSettings } from "./settings.js";
 import { shellShortcut } from "./shortcuts.js";
 import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
+import { showVersion } from "./version.js";
 import { Viewer } from "./viewer.js";
 
 /** What the native window calls while files are dragged over it (src/window.rs). */
@@ -227,6 +228,7 @@ function boot(): void {
   fillSlots("[data-folder-art]", "tpl-folder-art");
   installMenu();
   installDialogs();
+  showVersion();
   const shell = new Shell(installSettings());
   shell.install();
   void start(shell).catch(reportError);
