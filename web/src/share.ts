@@ -35,6 +35,26 @@ export function sharedMessage(sealing: boolean, progress: ImportProgress): strin
     : `Added ${files} from the share package.`;
 }
 
+/** Locks, then hides `hide`'s secrets; a refused lock (a package is still sealed) hides nothing. */
+export async function lockThenHide(lock: () => Promise<void>, hide: () => void): Promise<void> {
+  await lock();
+  hide();
+}
+
+/** `run`, ignored while a previous call has not settled, so a double submit sends one request. */
+export function oneAtATime(run: () => Promise<void>): () => Promise<void> {
+  let pending = false;
+  return async (): Promise<void> => {
+    if (pending) return;
+    pending = true;
+    try {
+      await run();
+    } finally {
+      pending = false;
+    }
+  };
+}
+
 /** Share as Package… and Open Share Package…, followed in the share panel. */
 export class ShareMonitor implements ShareControl {
   private readonly keyDialog: HTMLDialogElement = required("share-key-dialog", HTMLDialogElement);
@@ -42,6 +62,11 @@ export class ShareMonitor implements ShareControl {
   private readonly openDialog: HTMLDialogElement = required("share-open-dialog", HTMLDialogElement);
   private readonly passphrase: HTMLInputElement = required("share-passphrase", HTMLInputElement);
   private readonly error: HTMLElement = required("share-error", HTMLElement);
+  private readonly submitButton: HTMLButtonElement = required(
+    "share-open-submit",
+    HTMLButtonElement,
+  );
+  private readonly submitOnce: () => Promise<void> = oneAtATime(() => this.submit());
   private readonly panel: ProgressPanel;
   private sealing: boolean = true;
   private packagePath: string = "";
@@ -73,7 +98,7 @@ export class ShareMonitor implements ShareControl {
     });
     required("share-open-form", HTMLFormElement).addEventListener("submit", (event: Event) => {
       event.preventDefault();
-      void this.submit().catch(reportError);
+      void this.submitOnce().catch(reportError);
     });
   }
 
@@ -106,6 +131,7 @@ export class ShareMonitor implements ShareControl {
 
   private async submit(): Promise<void> {
     this.error.hidden = true;
+    this.submitButton.disabled = true;
     try {
       const folder = sharedFolderName(new Date());
       const started = await openPackage(this.packagePath, this.passphrase.value, folder);
@@ -115,6 +141,8 @@ export class ShareMonitor implements ShareControl {
     } catch (error: unknown) {
       this.error.textContent = errorMessage(error);
       this.error.hidden = false;
+    } finally {
+      this.submitButton.disabled = false;
     }
   }
 

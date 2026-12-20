@@ -24,7 +24,7 @@ import {
   warnStaleBackup,
 } from "./security.js";
 import { installSettings } from "./settings.js";
-import { ShareMonitor } from "./share.js";
+import { lockThenHide, ShareMonitor } from "./share.js";
 import { shellShortcut } from "./shortcuts.js";
 import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
@@ -164,11 +164,13 @@ class Shell {
 
   private async lock(): Promise<void> {
     dismissRecoveryKey();
-    this.shares.dismiss();
     this.viewer.close();
     this.browser.reset();
     try {
-      await lockVault();
+      // The share passphrase stays while the server refuses the lock: its package is still sealed.
+      await lockThenHide(lockVault, () => {
+        this.shares.dismiss();
+      });
     } finally {
       // A refused lock (an import or export is running) keeps the app open: reload it and restart the idle timer.
       await this.refresh();
