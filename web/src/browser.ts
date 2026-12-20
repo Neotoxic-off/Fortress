@@ -12,8 +12,8 @@ import {
 import type { BrowserControl, BrowserServices } from "./contracts.js";
 import { chooseDestination, confirmDelete, confirmExport } from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
+import { canDrop, PointerDrag, type DragItems, type DropSpot } from "./drag.js";
 import {
-  createListHeader,
   createTile,
   editTileName,
   forgetTiles,
@@ -32,6 +32,7 @@ import {
   EMPTY_SELECTION,
   fileKind,
   formatCount,
+  groupByParent,
   indexById,
   isFile,
   isPreviewable,
@@ -50,10 +51,25 @@ import {
   type Selection,
   type VaultNode,
 } from "./model.js";
+import { columnCount, keyMove, selectionAfterKey, targetIndex } from "./navigation.js";
 import { preferences, updatePreferences } from "./preferences.js";
-import { renderSidebar, ROOT_NAME, TRASH_NAME } from "./sidebar.js";
+import { renderSidebar, ROOT_NAME, rowLocation, TRASH_NAME } from "./sidebar.js";
+import {
+  ariaSort,
+  DEFAULT_SORT,
+  nextSort,
+  SORT_DIRECTIONS,
+  SORT_KEYS,
+  SORT_LABELS,
+  sortKeyNamed,
+  sortNodes,
+  type SortDirection,
+  type SortKey,
+  type SortOrder,
+} from "./sort.js";
 import { forgetThumbnails } from "./thumbs.js";
-import { reportError, showToast } from "./toast.js";
+import { reportError, showToast, TOAST_MILLISECONDS } from "./toast.js";
+import { UndoSlot } from "./undo.js";
 
 export interface EmptyCopy {
   readonly title: string;
@@ -99,9 +115,25 @@ interface BrowserElements {
   readonly selectionCount: HTMLElement;
   readonly selectionActions: HTMLElement;
   readonly selectionClear: HTMLButtonElement;
+  readonly listHeader: HTMLElement;
+  readonly sortButton: HTMLButtonElement;
 }
 
 type ImportMode = "files" | "folders";
+
+/** An action the toast after it can take back. */
+interface Undo {
+  readonly run: () => Promise<void>;
+  /** Removes the toast offering it. */
+  readonly dismiss: () => void;
+}
+
+/** Where items were before a move, by their parent then. */
+type Origins = ReadonlyMap<NodeId | null, readonly VaultNode[]>;
+
+/** Keys a focused button handles itself. */
+const BUTTON_KEYS: ReadonlySet<string> = new Set(["Enter", " "]);
+const UNDO_LABEL = "Undo";
 
 const NEW_FOLDER_NAME = "untitled folder";
 const MENU_GAP = 6;
@@ -176,6 +208,17 @@ export function putBackMessage(count: number): string {
   return `Put back ${formatCount(count, "item")}`;
 }
 
+/** "Moved “beach.jpg” to “Trips”". */
+export function movedMessage(nodes: readonly VaultNode[], folder: string): string {
+  return `Moved ${itemsName(nodes)} to “${folder}”`;
+}
+
+/** What the label under the pointer says while items are dragged. */
+export function dragLabel(nodes: readonly VaultNode[]): string {
+  const [only] = nodes;
+  return nodes.length === 1 && only !== undefined ? only.name : formatCount(nodes.length, "item");
+}
+
 export function moveTitle(nodes: readonly VaultNode[]): string {
   const [only] = nodes;
   if (nodes.length === 1 && only !== undefined) return `Move “${only.name}”`;
@@ -222,6 +265,8 @@ function findElements(): BrowserElements {
     selectionCount: required("selection-count", HTMLElement),
     selectionActions: required("selection-actions", HTMLElement),
     selectionClear: required("selection-clear", HTMLButtonElement),
+    listHeader: required("list-header", HTMLElement),
+    sortButton: required("sort-button", HTMLButtonElement),
   };
 }
 
@@ -229,7 +274,7 @@ export class Browser implements BrowserControl {
   private readonly services: BrowserServices;
   private readonly elements: BrowserElements;
   private readonly tiles: Map<NodeId, HTMLElement> = new Map<NodeId, HTMLElement>();
-  private readonly listHeader: HTMLElement = createListHeader();
+  private readonly undoSlot: UndoSlot<Undo> = new UndoSlot<Undo>(() => Date.now());
   private readonly backStack: Location[] = [];
   private readonly forwardStack: Location[] = [];
   /** Everything in the vault, the Trash included. */
@@ -242,6 +287,9 @@ export class Browser implements BrowserControl {
   private query: string = "";
   private selection: Selection = EMPTY_SELECTION;
   private items: readonly VaultNode[] = [];
+  /** The item arrow keys move from, marked with a focus ring. */
+  private active: NodeId | null = null;
+  private sort: SortOrder = DEFAULT_SORT;
   private readonly shortcuts: Readonly<Record<string, () => void>> = {
     "mod+a": (): void => {
       this.select(selectAll(this.order()));
@@ -253,7 +301,16 @@ export class Browser implements BrowserControl {
       attempt(this.deleteSelection());
     },
     backspace: (): void => {
-      attempt(this.deleteSelection());
+      this.travel(this.backStack, this.forwardStack);
+    },
+    " ": (): void => {
+      this.quickLook();
+    },
+    "mod+ ": (): void => {
+      this.toggleActive();
+    },
+    "mod+z": (): void => {
+      this.undo();
     },
     f2: (): void => {
       this.renameSelection();
@@ -288,6 +345,8 @@ export class Browser implements BrowserControl {
     this.wireToolbar();
     this.wireViewToggle();
     this.wireGrid();
+    this.wireSort();
+    this.wireDrag();
     this.elements.selectionClear.addEventListener("click", () => {
       this.select(EMPTY_SELECTION);
     });
@@ -295,6 +354,7 @@ export class Browser implements BrowserControl {
 
   public async reload(): Promise<void> {
     this.showViewMode(preferences().viewMode);
+    this.sort = preferences().sort;
     this.setNodes(await fetchNodes());
     this.render();
   }
@@ -311,13 +371,16 @@ export class Browser implements BrowserControl {
     this.forwardStack.length = 0;
     this.setQuery("");
     this.selection = EMPTY_SELECTION;
+    this.active = null;
+    this.undoSlot.clear()?.dismiss();
     this.render();
   }
 
   public handleKey(event: KeyboardEvent): void {
     if (isTyping(event.target)) return;
-    // Enter on a focused button presses it instead of opening the selection.
-    if (event.key === "Enter" && event.target instanceof HTMLButtonElement) return;
+    // Enter or Space on a focused button presses it instead of acting on the selection.
+    if (BUTTON_KEYS.has(event.key) && event.target instanceof HTMLButtonElement) return;
+    if (this.moveActive(event)) return;
     const action = this.shortcuts[shortcutName(event)];
     if (action === undefined) return;
     event.preventDefault();
@@ -325,8 +388,7 @@ export class Browser implements BrowserControl {
   }
 
   public dropTargetName(): string {
-    const target = this.targetFolder();
-    return target === null ? ROOT_NAME : (this.byId.get(target)?.name ?? ROOT_NAME);
+    return this.folderName(this.targetFolder());
   }
 
   public importPaths(paths: readonly string[]): void {
@@ -381,6 +443,7 @@ export class Browser implements BrowserControl {
   private showViewMode(mode: ViewMode): void {
     const { grid, viewGrid, viewList } = this.elements;
     grid.classList.toggle("is-list", mode === "list");
+    this.elements.listHeader.hidden = mode !== "list";
     viewGrid.setAttribute("aria-pressed", String(mode === "grid"));
     viewList.setAttribute("aria-pressed", String(mode === "list"));
   }
@@ -396,6 +459,108 @@ export class Browser implements BrowserControl {
     grid.addEventListener("contextmenu", (event: MouseEvent) => {
       this.onContextMenu(event);
     });
+    // The focus ring on the active item is for the keyboard; the pointer hides it.
+    grid.addEventListener("pointerdown", () => {
+      grid.classList.remove("is-keyboard");
+    });
+  }
+
+  private wireSort(): void {
+    const { listHeader, sortButton } = this.elements;
+    for (const column of listHeader.querySelectorAll<HTMLElement>("[data-sort-key]")) {
+      const key = sortKeyNamed(column.dataset["sortKey"]);
+      column.querySelector("button")?.addEventListener("click", () => {
+        if (key !== undefined) this.setSort(nextSort(this.sort, key));
+      });
+    }
+    sortButton.addEventListener("click", () => {
+      const box = sortButton.getBoundingClientRect();
+      openMenu(this.sortItems(), box.left, box.bottom + MENU_GAP);
+    });
+  }
+
+  private sortItems(): MenuItem[] {
+    const keys = SORT_KEYS.map((key: SortKey) =>
+      this.sortItem(SORT_LABELS[key], key === this.sort.key, { ...this.sort, key }),
+    );
+    const directions = SORT_DIRECTIONS.map((direction: SortDirection) =>
+      this.sortItem(SORT_LABELS[direction], direction === this.sort.direction, {
+        ...this.sort,
+        direction,
+      }),
+    );
+    return [...keys, ...directions];
+  }
+
+  private sortItem(label: string, checked: boolean, order: SortOrder): MenuItem {
+    return {
+      label,
+      icon: "check",
+      checked,
+      run: (): void => {
+        this.setSort(order);
+      },
+    };
+  }
+
+  private setSort(order: SortOrder): void {
+    this.sort = order;
+    this.render();
+    attempt(updatePreferences({ sort: order }));
+  }
+
+  private renderSortHeader(): void {
+    for (const column of this.elements.listHeader.querySelectorAll<HTMLElement>(
+      "[data-sort-key]",
+    )) {
+      const key = sortKeyNamed(column.dataset["sortKey"]);
+      if (key !== undefined) column.setAttribute("aria-sort", ariaSort(this.sort, key));
+    }
+  }
+
+  private wireDrag(): void {
+    new PointerDrag(this.elements.grid, {
+      start: (id: NodeId): DragItems | null => this.dragStart(id),
+      spotAt: (target: Element, moving: ReadonlySet<NodeId>): DropSpot | null =>
+        this.dropSpot(target, moving),
+      drop: (ids: ReadonlySet<NodeId>, location: Location): void => {
+        this.dropOn(ids, location);
+      },
+    });
+  }
+
+  /** A drag carries the selection, or only the item it starts on when that is not selected. */
+  private dragStart(id: NodeId): DragItems | null {
+    if (this.inTrash()) return null;
+    if (!this.selection.ids.has(id)) this.select(selectOnly(id));
+    const nodes = this.selectedNodes();
+    return { ids: new Set(nodes.map((node: VaultNode) => node.id)), label: dragLabel(nodes) };
+  }
+
+  private dropSpot(target: Element, moving: ReadonlySet<NodeId>): DropSpot | null {
+    const spot = this.spotUnder(target);
+    if (spot === null) return null;
+    return canDrop({ nodes: this.live, moving, target: spot.location }) ? spot : null;
+  }
+
+  /** A folder tile in the grid, or a row of the sidebar. */
+  private spotUnder(target: Element): DropSpot | null {
+    const row = target.closest<HTMLElement>(".folder-row");
+    const location = row === null ? undefined : rowLocation(row.dataset["location"]);
+    if (row !== null && location !== undefined) return { element: row, location };
+    const id = tileIdAt(target);
+    const tile = id === null ? undefined : this.tiles.get(id);
+    if (id === null || tile === undefined || this.byId.get(id)?.kind !== "folder") return null;
+    return { element: tile, location: id };
+  }
+
+  private dropOn(ids: ReadonlySet<NodeId>, location: Location): void {
+    if (location === TRASH) {
+      attempt(this.trash([...ids]));
+      return;
+    }
+    const nodes = this.live.filter((node: VaultNode) => ids.has(node.id));
+    attempt(this.move(nodes, location));
   }
 
   /** Lookups cover only what is outside the Trash, so trashed items never open or rename. */
@@ -420,6 +585,10 @@ export class Browser implements BrowserControl {
     return this.searching() || this.location === TRASH ? null : this.location;
   }
 
+  private folderName(id: NodeId | null): string {
+    return id === null ? ROOT_NAME : (this.byId.get(id)?.name ?? ROOT_NAME);
+  }
+
   private exists(location: Location): boolean {
     return location === null || location === TRASH || this.byId.get(location)?.kind === "folder";
   }
@@ -438,13 +607,15 @@ export class Browser implements BrowserControl {
 
   private render(): void {
     if (!this.exists(this.location)) this.location = null;
-    this.items = visibleItems({
+    const visible = visibleItems({
       nodes: this.nodes,
       location: this.location,
       query: this.query,
     });
+    this.items = sortNodes(visible, this.sort);
     this.selection = retainSelection(this.selection, this.order());
     this.renderSidebar();
+    this.renderSortHeader();
     this.renderToolbar();
     this.renderGrid();
     this.renderActionBar();
@@ -493,7 +664,9 @@ export class Browser implements BrowserControl {
       this.tiles.set(node.id, tile);
       fragment.append(tile);
     }
-    this.elements.grid.replaceChildren(this.listHeader, fragment);
+    this.elements.grid.replaceChildren(fragment);
+    if (this.active !== null && !this.tiles.has(this.active)) this.active = null;
+    this.markActive(this.active);
     const { emptyState, emptyTitle, emptyDetail } = this.elements;
     const copy = emptyCopy(this.query, this.location);
     emptyState.hidden = this.items.length > 0;
@@ -522,6 +695,67 @@ export class Browser implements BrowserControl {
   private paint(id: NodeId, selected: boolean): void {
     const tile = this.tiles.get(id);
     if (tile !== undefined) setSelected(tile, selected);
+  }
+
+  /** Arrows, Home and End move the active item; true when the key was one of them. */
+  private moveActive(event: KeyboardEvent): boolean {
+    const { grid } = this.elements;
+    if (event.altKey || (event.target !== grid && event.target !== document.body)) return false;
+    const index = targetIndex({
+      key: event.key,
+      index: this.items.findIndex((node: VaultNode) => node.id === this.active),
+      length: this.items.length,
+      columns: this.columns(),
+      list: grid.classList.contains("is-list"),
+    });
+    const target = index === null ? undefined : this.items[index];
+    if (target === undefined) return false;
+    event.preventDefault();
+    const move = keyMove(event);
+    const order = this.order();
+    this.select(selectionAfterKey({ selection: this.selection, order, target: target.id, move }));
+    this.setActive(target.id);
+    return true;
+  }
+
+  /** Tiles in the first row: the grid reflows with the window width. */
+  private columns(): number {
+    if (this.elements.grid.classList.contains("is-list")) return 1;
+    return columnCount([...this.tiles.values()].map((tile: HTMLElement) => tile.offsetTop));
+  }
+
+  /** Makes `id` the active item from the keyboard: focused, ringed and scrolled into view. */
+  private setActive(id: NodeId): void {
+    const { grid } = this.elements;
+    this.markActive(id);
+    grid.classList.add("is-keyboard");
+    if (document.activeElement !== grid) grid.focus({ preventScroll: true });
+    this.tiles.get(id)?.scrollIntoView({ block: "nearest" });
+  }
+
+  private markActive(id: NodeId | null): void {
+    const { grid } = this.elements;
+    if (this.active !== null) this.tiles.get(this.active)?.classList.remove("is-active");
+    this.active = id;
+    const tile = id === null ? undefined : this.tiles.get(id);
+    tile?.classList.add("is-active");
+    if (tile === undefined) grid.removeAttribute("aria-activedescendant");
+    else grid.setAttribute("aria-activedescendant", tile.id);
+  }
+
+  /** Ctrl+Space adds or removes the active item, after Ctrl+arrows moved to it. */
+  private toggleActive(): void {
+    if (this.active === null) return;
+    const modifiers = { toggle: true, range: false };
+    this.select(clickSelection(this.selection, this.order(), this.active, modifiers));
+  }
+
+  /** Space previews the active file, as Quick Look does; folders and other files stay put. */
+  private quickLook(): void {
+    const id = this.active ?? this.selectedIds()[0];
+    const node = id === undefined ? undefined : this.byId.get(id);
+    if (node === undefined || this.inTrash() || !isFile(node)) return;
+    if (isPreviewable(fileKind(node.mime))) this.open(node);
   }
 
   /** Updates location and search without rendering; true when anything changed. */
@@ -597,6 +831,7 @@ export class Browser implements BrowserControl {
     }
     const modifiers = { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey };
     this.select(clickSelection(this.selection, this.order(), id, modifiers));
+    this.markActive(id);
   }
 
   private onGridOpen(event: MouseEvent): void {
@@ -823,9 +1058,52 @@ export class Browser implements BrowserControl {
         this.createFolderIn(parent, name),
     });
     if (destination === null) return;
-    await moveNodes([...moving], destination.parent);
-    this.select(EMPTY_SELECTION);
-    await this.reload();
+    await this.move(selected, destination.parent);
+  }
+
+  /** Moves `nodes` into `parent`; the toast after it can move each back where it was. */
+  private async move(nodes: readonly VaultNode[], parent: NodeId | null): Promise<void> {
+    if (nodes.length === 0) return;
+    await moveNodes(
+      nodes.map((node: VaultNode) => node.id),
+      parent,
+    );
+    await this.afterChange();
+    const origins: Origins = groupByParent(nodes);
+    this.offerUndo(movedMessage(nodes, this.folderName(parent)), () => this.moveBack(origins));
+  }
+
+  private async moveBack(origins: Origins): Promise<void> {
+    try {
+      for (const [parent, nodes] of origins) {
+        await moveNodes(
+          nodes.map((node: VaultNode) => node.id),
+          parent,
+        );
+      }
+    } finally {
+      await this.reload();
+    }
+  }
+
+  /** Shows `message` with an Undo button; Ctrl+Z does the same while the toast is shown. */
+  private offerUndo(message: string, run: () => Promise<void>): void {
+    // Only the last action can be undone: an older toast would undo the wrong one.
+    this.undoSlot.clear()?.dismiss();
+    const dismiss = showToast(message, "info", {
+      label: UNDO_LABEL,
+      run: (): void => {
+        this.undo();
+      },
+    });
+    this.undoSlot.offer({ run, dismiss }, TOAST_MILLISECONDS);
+  }
+
+  private undo(): void {
+    const undo = this.undoSlot.take();
+    if (undo === null) return;
+    undo.dismiss();
+    attempt(undo.run());
   }
 
   private async afterChange(): Promise<void> {
@@ -839,11 +1117,21 @@ export class Browser implements BrowserControl {
       await this.purgeSelection();
       return;
     }
-    const ids = this.selectedIds();
+    await this.trash(this.selectedIds());
+  }
+
+  /** Moves `ids` to the Trash; the toast after it can put them back. */
+  private async trash(ids: readonly NodeId[]): Promise<void> {
     if (ids.length === 0) return;
     await trashNodes(ids);
     await this.afterChange();
-    showToast(movedToTrashMessage(ids.length));
+    this.offerUndo(movedToTrashMessage(ids.length), async (): Promise<void> => {
+      try {
+        await restoreNodes(ids);
+      } finally {
+        await this.reload();
+      }
+    });
   }
 
   private async restoreSelection(): Promise<void> {

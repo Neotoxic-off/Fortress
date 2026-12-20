@@ -606,7 +606,12 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
     assert_eq!(reply.status, 200);
     assert_eq!(
         reply.json::<Value>()?,
-        json!({ "theme": "graphite", "viewMode": "grid", "contentProtection": true })
+        json!({
+            "theme": "graphite",
+            "viewMode": "grid",
+            "contentProtection": true,
+            "sort": { "key": "name", "direction": "ascending" }
+        })
     );
     Ok(())
 }
@@ -614,7 +619,12 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
 #[tokio::test]
 async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestResult {
     let server = Server::start(VaultState::Locked).await?;
-    let wanted = json!({ "theme": "midnight", "viewMode": "list", "contentProtection": false });
+    let wanted = json!({
+        "theme": "midnight",
+        "viewMode": "list",
+        "contentProtection": false,
+        "sort": { "key": "size", "direction": "descending" }
+    });
     let reply = server.put("/api/preferences", wanted.clone()).await?;
     let saved = ConfigStore::new(server.scratch.0.join("config.json"))
         .load()?
@@ -632,7 +642,12 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
 #[tokio::test]
 async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
-    let bad = json!({ "theme": "neon", "viewMode": "grid", "contentProtection": true });
+    let bad = json!({
+        "theme": "neon",
+        "viewMode": "grid",
+        "contentProtection": true,
+        "sort": { "key": "name", "direction": "ascending" }
+    });
     let reply = server.put("/api/preferences", bad).await?;
     assert_eq!(reply.status, 400);
     assert_eq!(
@@ -665,7 +680,12 @@ async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
     let write = server
         .send(Call {
             cookie: None,
-            json: Some(json!({ "theme": "rose", "viewMode": "grid", "contentProtection": false })),
+            json: Some(json!({
+                "theme": "rose",
+                "viewMode": "grid",
+                "contentProtection": false,
+                "sort": { "key": "name", "direction": "ascending" }
+            })),
             ..server.call("PUT", "/api/preferences")
         })
         .await?;
@@ -679,7 +699,12 @@ async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
 async fn index_page_carries_the_saved_theme() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
     let before = String::from_utf8(server.get("/").await?.body)?;
-    let wanted = json!({ "theme": "sage", "viewMode": "grid", "contentProtection": true });
+    let wanted = json!({
+        "theme": "sage",
+        "viewMode": "grid",
+        "contentProtection": true,
+        "sort": { "key": "name", "direction": "ascending" }
+    });
     server.put("/api/preferences", wanted).await?;
     let after = String::from_utf8(server.get("/").await?.body)?;
     assert!(before.contains("<html lang=\"en\" data-theme=\"graphite\">"));
@@ -690,7 +715,12 @@ async fn index_page_carries_the_saved_theme() -> TestResult {
 #[tokio::test]
 async fn setup_keeps_the_saved_preferences() -> TestResult {
     let server = Server::start(VaultState::Missing).await?;
-    let wanted = json!({ "theme": "rose", "viewMode": "list", "contentProtection": true });
+    let wanted = json!({
+        "theme": "rose",
+        "viewMode": "list",
+        "contentProtection": true,
+        "sort": { "key": "name", "direction": "ascending" }
+    });
     server.put("/api/preferences", wanted).await?;
     server
         .post(

@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   deleteQuestion,
+  dragLabel,
   emptyCopy,
   emptyTrashQuestion,
   exportQuestion,
   locationHeading,
+  movedMessage,
   movedToTrashMessage,
   moveTitle,
   putBackMessage,
@@ -169,5 +171,23 @@ describe("item action copy", () => {
     [1284, "1,284 items selected"],
   ])("counts %s selected items as %s", (count: number, expected: string) => {
     expect(selectionLabel(count)).toBe(expected);
+  });
+});
+
+describe("movedMessage", () => {
+  it.each<[string, VaultNode[], string, string]>([
+    ["names one item", [beach], "Trips", "Moved “beach.jpg” to “Trips”"],
+    ["counts several items", [beach, notes], "Fortress", "Moved 2 items to “Fortress”"],
+  ])("%s", (_case: string, moved: VaultNode[], folderName: string, expected: string) => {
+    expect(movedMessage(moved, folderName)).toBe(expected);
+  });
+});
+
+describe("dragLabel", () => {
+  it.each<[string, VaultNode[], string]>([
+    ["names one item", [trips], "Trips"],
+    ["counts several items", [trips, beach, notes], "3 items"],
+  ])("%s", (_case: string, dragged: VaultNode[], expected: string) => {
+    expect(dragLabel(dragged)).toBe(expected);
   });
 });

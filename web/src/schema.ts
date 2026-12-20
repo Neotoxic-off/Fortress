@@ -1,5 +1,6 @@
 import type { ViewMode } from "./grid.js";
 import type { FileNode, FolderNode, VaultNode } from "./model.js";
+import { SORT_DIRECTIONS, SORT_KEYS, type SortOrder } from "./sort.js";
 import { THEMES, type ThemeName } from "./theme.js";
 
 export interface Status {
@@ -39,6 +40,7 @@ export interface Preferences {
   readonly theme: ThemeName;
   readonly viewMode: ViewMode;
   readonly contentProtection: boolean;
+  readonly sort: SortOrder;
 }
 
 const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
@@ -176,6 +178,15 @@ export function parsePreferences(value: unknown): Preferences {
     theme: read("theme", oneOf(THEMES)),
     viewMode: read("viewMode", oneOf(VIEW_MODES)),
     contentProtection: read("contentProtection", isBoolean),
+    sort: parseSort(isObject(value) ? value["sort"] : undefined),
+  };
+}
+
+function parseSort(value: unknown): SortOrder {
+  const read = fields(value, "The sort order");
+  return {
+    key: read("key", oneOf(SORT_KEYS)),
+    direction: read("direction", oneOf(SORT_DIRECTIONS)),
   };
 }
 

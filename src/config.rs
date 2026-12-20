@@ -46,6 +46,32 @@ pub enum ViewMode {
     List,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SortKey {
+    #[default]
+    Name,
+    Modified,
+    Size,
+    Kind,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SortDirection {
+    #[default]
+    Ascending,
+    Descending,
+}
+
+/// The order of the items in a folder; folders always come first.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sort {
+    pub key: SortKey,
+    pub direction: SortDirection,
+}
+
 /// Every field is required and nothing else is accepted, so a bad update is refused whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -53,6 +79,7 @@ pub struct Preferences {
     pub theme: Theme,
     pub view_mode: ViewMode,
     pub content_protection: bool,
+    pub sort: Sort,
 }
 
 impl Default for Preferences {
@@ -61,6 +88,7 @@ impl Default for Preferences {
             theme: Theme::default(),
             view_mode: ViewMode::default(),
             content_protection: true,
+            sort: Sort::default(),
         }
     }
 }
@@ -81,10 +109,26 @@ fn lenient_preferences<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Preferences, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(Preferences::deserialize(value).unwrap_or_else(|error| {
-        journal::error(&format!("saved preferences ignored: {error}"));
-        Preferences::default()
-    }))
+    Ok(
+        Preferences::deserialize(with_new_defaults(value)).unwrap_or_else(|error| {
+            journal::error(&format!("saved preferences ignored: {error}"));
+            Preferences::default()
+        }),
+    )
+}
+
+/// A file saved before a preference existed lacks it: it takes its default, and the saved
+/// preferences still load.
+fn with_new_defaults(saved: serde_json::Value) -> serde_json::Value {
+    let serde_json::Value::Object(saved) = saved else {
+        return saved;
+    };
+    let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(Preferences::default())
+    else {
+        return serde_json::Value::Object(saved);
+    };
+    merged.extend(saved);
+    serde_json::Value::Object(merged)
 }
 
 pub struct ConfigStore {
@@ -190,6 +234,10 @@ mod tests {
                 theme: Theme::Midnight,
                 view_mode: ViewMode::List,
                 content_protection: false,
+                sort: Sort {
+                    key: SortKey::Size,
+                    direction: SortDirection::Descending,
+                },
             },
         };
         store.save(&config)?;
@@ -232,8 +280,10 @@ mod tests {
     bad_saved_preferences_tests! {
         load_with_an_unknown_saved_theme_keeps_the_vault_and_uses_defaults:
             r#"{"theme":"neon","viewMode":"grid","contentProtection":false}"#,
-        load_with_a_partial_saved_preferences_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"rose"}"#,
+        load_with_an_unknown_saved_sort_key_keeps_the_vault_and_uses_defaults:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"colour","direction":"ascending"}}"#,
+        load_with_an_extra_saved_sort_field_keeps_the_vault_and_uses_defaults:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"size","direction":"ascending","x":1}}"#,
         load_with_an_extra_saved_field_keeps_the_vault_and_uses_defaults:
             r#"{"theme":"rose","viewMode":"list","contentProtection":false,"x":1}"#,
         load_with_null_saved_preferences_keeps_the_vault_and_uses_defaults: "null",
@@ -262,19 +312,49 @@ mod tests {
 
     preference_tests! {
         preferences_with_every_field_are_valid:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false}"# => true,
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"modified","direction":"descending"}}"# => true,
         preferences_with_an_unknown_theme_are_invalid:
-            r#"{"theme":"neon","viewMode":"grid","contentProtection":true}"# => false,
+            r#"{"theme":"neon","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"}}"# => false,
         preferences_with_a_capitalized_theme_are_invalid:
-            r#"{"theme":"Rose","viewMode":"grid","contentProtection":true}"# => false,
+            r#"{"theme":"Rose","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"}}"# => false,
         preferences_with_an_unknown_view_mode_are_invalid:
-            r#"{"theme":"sage","viewMode":"table","contentProtection":true}"# => false,
+            r#"{"theme":"sage","viewMode":"table","contentProtection":true,"sort":{"key":"name","direction":"ascending"}}"# => false,
         preferences_with_a_text_flag_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":"yes"}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":"yes","sort":{"key":"name","direction":"ascending"}}"# => false,
         preferences_with_a_missing_field_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid"}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true}"# => false,
         preferences_with_an_extra_field_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"x":1}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"x":1}"# => false,
+        preferences_with_an_unknown_sort_key_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"colour","direction":"ascending"}}"# => false,
+        preferences_with_an_unknown_sort_direction_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"up"}}"# => false,
+        preferences_with_a_sort_without_direction_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size"}}"# => false,
+        preferences_with_an_extra_sort_field_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"ascending","x":1}}"# => false,
+        preferences_with_a_text_sort_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":"size"}"# => false,
+    }
+
+    #[test]
+    fn load_of_preferences_saved_before_sorting_keeps_them_and_sorts_by_name() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let path = scratch.0.join("config.json");
+        let saved = r#"{"theme":"rose","viewMode":"list","contentProtection":false}"#;
+        fs::write(
+            &path,
+            format!(r#"{{ "vaultPath": "D:/Vault", "preferences": {saved} }}"#),
+        )?;
+        let config = ConfigStore::new(path).load()?.ok_or("no config")?;
+        let expected = Preferences {
+            theme: Theme::Rose,
+            view_mode: ViewMode::List,
+            content_protection: false,
+            sort: Sort::default(),
+        };
+        assert_eq!(config.preferences, expected);
+        Ok(())
     }
 
     #[test]

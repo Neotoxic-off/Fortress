@@ -297,7 +297,7 @@ impl Index {
         let (stem, extension) = split_extension(name);
         let mut counter = 2_u64;
         loop {
-            let candidate = format!("{stem} {counter}{extension}");
+            let candidate = format!("{stem} ({counter}){extension}");
             if self.child_named(parent, &candidate, None).is_none() {
                 return candidate;
             }
@@ -629,7 +629,7 @@ mod tests {
         let mut index = Index::default();
         index.create_folder(id()?, None, "untitled folder", 1)?;
         let second = index.create_folder(id()?, None, "Untitled Folder", 1)?;
-        assert_eq!(second.name, "Untitled Folder 2");
+        assert_eq!(second.name, "Untitled Folder (2)");
         Ok(())
     }
 
@@ -638,7 +638,17 @@ mod tests {
         let mut index = Index::default();
         index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         let second = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        assert_eq!(second.name, "photo 2.jpg");
+        assert_eq!(second.name, "photo (2).jpg");
+        Ok(())
+    }
+
+    #[test]
+    fn add_file_with_a_taken_numbered_name_takes_the_next_number() -> TestResult {
+        let mut index = Index::default();
+        index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let third = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        assert_eq!(third.name, "photo (3).jpg");
         Ok(())
     }
 
@@ -884,7 +894,7 @@ mod tests {
         );
         assert_eq!(
             index.add_file(id()?, None, "b.jpg", file(1), 3)?.name,
-            "b 2.jpg"
+            "b (2).jpg"
         );
         Ok(())
     }
@@ -899,7 +909,7 @@ mod tests {
         let in_folder = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 3)?;
         assert_eq!(
             (at_root.name.as_str(), in_folder.name.as_str()),
-            ("photo.jpg", "photo 2.jpg")
+            ("photo.jpg", "photo (2).jpg")
         );
         Ok(())
     }
@@ -1026,7 +1036,7 @@ mod tests {
         index.trash(std::slice::from_ref(&photo.id), 2)?;
         index.add_file(id()?, None, "photo.jpg", file(1), 3)?;
         index.restore(std::slice::from_ref(&photo.id))?;
-        assert_eq!(index.get(&photo.id)?.name, "photo 2.jpg");
+        assert_eq!(index.get(&photo.id)?.name, "photo (2).jpg");
         Ok(())
     }
 
@@ -1155,7 +1165,7 @@ mod tests {
     fn add_file_into_a_folder_of_20000_files_finishes() -> TestResult {
         let (mut index, folder) = folder_with_files(20_000)?;
         let added = index.add_file(id()?, Some(&folder), "file 0.jpg", file(1), 2)?;
-        assert_eq!(added.name, "file 0 2.jpg");
+        assert_eq!(added.name, "file 0 (2).jpg");
         assert_eq!(index.nodes().count(), 20_002);
         Ok(())
     }

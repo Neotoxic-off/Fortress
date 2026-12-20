@@ -1,11 +1,13 @@
 import { fetchPreferences, savePreferences } from "./api.js";
 import type { Preferences } from "./schema.js";
+import { DEFAULT_SORT } from "./sort.js";
 import { DEFAULT_THEME } from "./theme.js";
 
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: DEFAULT_THEME,
   viewMode: "grid",
   contentProtection: true,
+  sort: DEFAULT_SORT,
 };
 
 let current: Preferences = DEFAULT_PREFERENCES;

@@ -6,6 +6,8 @@ export interface MenuItem {
   readonly hint?: string;
   readonly run: () => void;
   readonly danger?: true;
+  /** Set on a choice among several (a sort order): the menu marks the chosen one. */
+  readonly checked?: boolean;
 }
 
 const VIEWPORT_MARGIN = 8;
@@ -84,7 +86,12 @@ function menuChildren(items: readonly MenuItem[]): HTMLElement[] {
       closeMenu();
       item.run();
     });
-    entry.setAttribute("role", "menuitem");
+    if (item.checked === undefined) {
+      entry.setAttribute("role", "menuitem");
+    } else {
+      entry.setAttribute("role", "menuitemradio");
+      entry.setAttribute("aria-checked", String(item.checked));
+    }
     return startsDangerGroup(items, index) ? [separator(), entry] : [entry];
   });
 }

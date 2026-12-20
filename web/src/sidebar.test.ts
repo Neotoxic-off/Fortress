@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { indexById, type FolderNode, type Location, type NodeId, type VaultNode } from "./model.js";
-import { navEntries, storageSummary, type NavEntry } from "./sidebar.js";
+import { navEntries, rowLocation, storageSummary, type NavEntry } from "./sidebar.js";
 
 function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
   return { kind: "folder", id, parent, name, modified: 0 };
@@ -35,5 +35,16 @@ describe("navEntries", () => {
   ])("lists %s", (_case: string, location: Location, expected: NavEntry[]) => {
     const view = { nodes, byId: indexById(nodes), location, searching: false };
     expect(navEntries(view)).toEqual(expected);
+  });
+});
+
+describe("rowLocation", () => {
+  it.each<[string | undefined, Location | undefined]>([
+    ["", null],
+    ["trash", "trash"],
+    ["0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef"],
+    [undefined, undefined],
+  ])("reads %o as %o", (value: string | undefined, expected: Location | undefined) => {
+    expect(rowLocation(value)).toBe(expected);
   });
 });
