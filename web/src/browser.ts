@@ -35,6 +35,7 @@ import {
   groupByParent,
   indexById,
   isFile,
+  outermost,
   isPreviewable,
   liveNodes,
   retainSelection,
@@ -372,7 +373,7 @@ export class Browser implements BrowserControl {
     this.setQuery("");
     this.selection = EMPTY_SELECTION;
     this.active = null;
-    this.undoSlot.clear()?.dismiss();
+    this.dropUndo();
     this.render();
   }
 
@@ -1062,7 +1063,14 @@ export class Browser implements BrowserControl {
   }
 
   /** Moves `nodes` into `parent`; the toast after it can move each back where it was. */
-  private async move(nodes: readonly VaultNode[], parent: NodeId | null): Promise<void> {
+  private async move(selected: readonly VaultNode[], parent: NodeId | null): Promise<void> {
+    const top = new Set(
+      outermost(
+        this.live,
+        selected.map((node: VaultNode) => node.id),
+      ),
+    );
+    const nodes = selected.filter((node: VaultNode) => top.has(node.id));
     if (nodes.length === 0) return;
     await moveNodes(
       nodes.map((node: VaultNode) => node.id),
@@ -1089,7 +1097,7 @@ export class Browser implements BrowserControl {
   /** Shows `message` with an Undo button; Ctrl+Z does the same while the toast is shown. */
   private offerUndo(message: string, run: () => Promise<void>): void {
     // Only the last action can be undone: an older toast would undo the wrong one.
-    this.undoSlot.clear()?.dismiss();
+    this.dropUndo();
     const dismiss = showToast(message, "info", {
       label: UNDO_LABEL,
       run: (): void => {
@@ -1097,6 +1105,11 @@ export class Browser implements BrowserControl {
       },
     });
     this.undoSlot.offer({ run, dismiss }, TOAST_MILLISECONDS);
+  }
+
+  /** After Put Back or a permanent delete, the last Undo no longer describes the vault. */
+  private dropUndo(): void {
+    this.undoSlot.clear()?.dismiss();
   }
 
   private undo(): void {
@@ -1121,7 +1134,9 @@ export class Browser implements BrowserControl {
   }
 
   /** Moves `ids` to the Trash; the toast after it can put them back. */
-  private async trash(ids: readonly NodeId[]): Promise<void> {
+  private async trash(selected: readonly NodeId[]): Promise<void> {
+    // Put Back takes only what was moved to the Trash itself, not what was inside it.
+    const ids = outermost(this.live, selected);
     if (ids.length === 0) return;
     await trashNodes(ids);
     await this.afterChange();
@@ -1138,6 +1153,7 @@ export class Browser implements BrowserControl {
     const ids = this.selectedIds();
     if (ids.length === 0) return;
     await restoreNodes(ids);
+    this.dropUndo();
     await this.afterChange();
     showToast(putBackMessage(ids.length));
   }
@@ -1147,6 +1163,7 @@ export class Browser implements BrowserControl {
     if (selected.length === 0) return;
     if (!(await confirmDelete(deleteQuestion(selected)))) return;
     await purgeNodes(selected.map((node: VaultNode) => node.id));
+    this.dropUndo();
     await this.afterChange();
   }
 
@@ -1155,6 +1172,7 @@ export class Browser implements BrowserControl {
     if (trashed.length === 0) return;
     if (!(await confirmDelete(emptyTrashQuestion(trashed.length)))) return;
     await purgeNodes(trashed.map((node: VaultNode) => node.id));
+    this.dropUndo();
     await this.afterChange();
   }
 

@@ -24,6 +24,7 @@ import {
   isTrashed,
   joinPath,
   liveNodes,
+  outermost,
   paletteIndex,
   retainSelection,
   searchNodes,
@@ -828,5 +829,25 @@ describe("shortcutName", () => {
     const name = shortcutName(keyPress);
 
     expect(name).toBe(expected);
+  });
+});
+
+describe("outermost", () => {
+  const tree: readonly VaultNode[] = [
+    { kind: "folder", id: "trips", parent: null, name: "Trips", modified: 0 },
+    { kind: "folder", id: "rome", parent: "trips", name: "Rome", modified: 0 },
+    { kind: "file", id: "note", parent: "rome", name: "n.txt", modified: 0, size: 1, mime: "" },
+    { kind: "file", id: "beach", parent: null, name: "b.jpg", modified: 0, size: 1, mime: "" },
+  ];
+
+  it.each<[string, string[], string[]]>([
+    ["keeps items side by side", ["trips", "beach"], ["trips", "beach"]],
+    ["drops a child of a given folder", ["trips", "rome"], ["trips"]],
+    ["drops a grandchild of a given folder", ["note", "trips"], ["trips"]],
+    ["keeps a child whose folder is not given", ["note"], ["note"]],
+    ["keeps an unknown id", ["gone"], ["gone"]],
+    ["gives nothing for nothing", [], []],
+  ])("%s", (_case: string, ids: string[], expected: string[]) => {
+    expect(outermost(tree, ids)).toEqual(expected);
   });
 });

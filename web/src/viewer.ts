@@ -59,6 +59,15 @@ export function nextSlide(index: number, length: number): number | null {
   return index + 1 < length ? index + 1 : null;
 }
 
+/**
+ * True when the focused element keeps `key` (lower case) for itself: a player keeps every key
+ * but Escape, a button or link keeps Space to press it. `tagName` is the element's, upper case.
+ */
+export function keepsOwnKey(key: string, tagName: string): boolean {
+  if (tagName === "VIDEO" || tagName === "AUDIO") return key !== "escape";
+  return key === " " && (tagName === "BUTTON" || tagName === "A");
+}
+
 /** The message that asks the native window to enter or leave full screen. */
 export function fullScreenMessage(on: boolean): string {
   return on ? "fullScreen:on" : "fullScreen:off";
@@ -336,8 +345,8 @@ export class Viewer implements ViewerControl {
 
   private keyAction(event: KeyboardEvent): (() => void) | undefined {
     const key = event.key.toLowerCase();
-    // A focused player keeps its own keys: Space plays, arrows seek.
-    if (key !== "escape" && event.target instanceof HTMLMediaElement) return undefined;
+    const tagName = event.target instanceof Element ? event.target.tagName : "";
+    if (keepsOwnKey(key, tagName)) return undefined;
     const delta = ARROW_STEPS.get(event.key);
     if (delta !== undefined) {
       return (): void => {

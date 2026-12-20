@@ -103,32 +103,33 @@ pub struct Config {
     pub preferences: Preferences,
 }
 
-/// Saved preferences that no longer parse fall back to the defaults, so the vault location
-/// still loads and the app still starts.
+/// Saved preferences load field by field over the defaults: a field that is missing (saved
+/// before it existed), unknown or no longer valid falls back alone, so the others, the vault
+/// location and the app start still hold.
 fn lenient_preferences<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Preferences, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(
-        Preferences::deserialize(with_new_defaults(value)).unwrap_or_else(|error| {
-            journal::error(&format!("saved preferences ignored: {error}"));
-            Preferences::default()
-        }),
-    )
+    let saved = serde_json::Value::deserialize(deserializer)?;
+    Ok(parse_saved_preferences(saved))
 }
 
-/// A file saved before a preference existed lacks it: it takes its default, and the saved
-/// preferences still load.
-fn with_new_defaults(saved: serde_json::Value) -> serde_json::Value {
-    let serde_json::Value::Object(saved) = saved else {
-        return saved;
+fn parse_saved_preferences(saved: serde_json::Value) -> Preferences {
+    let mut kept = Preferences::default();
+    let serde_json::Value::Object(fields) = saved else {
+        journal::error("saved preferences ignored: not an object");
+        return kept;
     };
-    let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(Preferences::default())
-    else {
-        return serde_json::Value::Object(saved);
-    };
-    merged.extend(saved);
-    serde_json::Value::Object(merged)
+    for (key, value) in fields {
+        let Ok(serde_json::Value::Object(mut candidate)) = serde_json::to_value(kept) else {
+            return kept;
+        };
+        candidate.insert(key.clone(), value);
+        match Preferences::deserialize(serde_json::Value::Object(candidate)) {
+            Ok(preferences) => kept = preferences,
+            Err(error) => journal::error(&format!("saved preference {key} ignored: {error}")),
+        }
+    }
+    kept
 }
 
 pub struct ConfigStore {
@@ -262,7 +263,7 @@ mod tests {
     }
 
     macro_rules! bad_saved_preferences_tests {
-        ($($name:ident: $preferences:expr,)*) => {$(
+        ($($name:ident: $preferences:expr => $expected:expr,)*) => {$(
             #[test]
             fn $name() -> TestResult {
                 let scratch = ScratchDir::new()?;
@@ -271,22 +272,37 @@ mod tests {
                 fs::write(&path, json)?;
                 let config = ConfigStore::new(path).load()?.ok_or("no config")?;
                 assert_eq!(config.vault_path, Some(PathBuf::from("D:/Vault")));
-                assert_eq!(config.preferences, Preferences::default());
+                assert_eq!(config.preferences, $expected);
                 Ok(())
             }
         )*};
     }
 
+    /// Rose, list, capture off, sorted by name.
+    fn saved_rose() -> Preferences {
+        Preferences {
+            theme: Theme::Rose,
+            view_mode: ViewMode::List,
+            content_protection: false,
+            sort: Sort::default(),
+        }
+    }
+
     bad_saved_preferences_tests! {
-        load_with_an_unknown_saved_theme_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"neon","viewMode":"grid","contentProtection":false}"#,
-        load_with_an_unknown_saved_sort_key_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"colour","direction":"ascending"}}"#,
-        load_with_an_extra_saved_sort_field_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"size","direction":"ascending","x":1}}"#,
-        load_with_an_extra_saved_field_keeps_the_vault_and_uses_defaults:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"x":1}"#,
-        load_with_null_saved_preferences_keeps_the_vault_and_uses_defaults: "null",
+        load_with_an_unknown_saved_theme_keeps_the_other_preferences:
+            r#"{"theme":"neon","viewMode":"list","contentProtection":false}"#
+            => Preferences { theme: Theme::Graphite, ..saved_rose() },
+        load_with_an_unknown_saved_sort_key_keeps_the_other_preferences:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"colour","direction":"descending"}}"#
+            => saved_rose(),
+        load_with_an_extra_saved_sort_field_keeps_the_other_preferences:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"size","direction":"ascending","x":1}}"#
+            => saved_rose(),
+        load_with_an_extra_saved_field_keeps_the_other_preferences:
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"x":1}"#
+            => saved_rose(),
+        load_with_null_saved_preferences_keeps_the_vault_and_uses_defaults:
+            "null" => Preferences::default(),
     }
 
     #[test]

@@ -6,6 +6,7 @@ import {
   counterText,
   fullScreenMessage,
   isMarkdown,
+  keepsOwnKey,
   nextSlide,
   truncationNote,
   wrapIndex,
@@ -102,5 +103,21 @@ describe("fullScreenMessage", () => {
     [false, "fullScreen:off"],
   ])("asks for full screen %s with %s", (on: boolean, expected: string) => {
     expect(fullScreenMessage(on)).toBe(expected);
+  });
+});
+
+describe("keepsOwnKey", () => {
+  it.each<[string, string, string, boolean]>([
+    ["a focused button keeps Space", " ", "BUTTON", true],
+    ["a focused link keeps Space", " ", "A", true],
+    ["a focused button lets Escape close", "escape", "BUTTON", false],
+    ["a focused button lets arrows step", "arrowright", "BUTTON", false],
+    ["the stage lets Space close", " ", "DIV", false],
+    ["a player keeps Space", " ", "VIDEO", true],
+    ["a player keeps arrows", "arrowleft", "AUDIO", true],
+    ["a player lets Escape close", "escape", "VIDEO", false],
+    ["nothing focused lets Space close", " ", "", false],
+  ])("%s", (_case: string, key: string, tagName: string, expected: boolean) => {
+    expect(keepsOwnKey(key, tagName)).toBe(expected);
   });
 });

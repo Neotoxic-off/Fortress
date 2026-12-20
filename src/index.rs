@@ -147,6 +147,23 @@ pub fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
+/// "photo (2).jpg" for "photo.jpg", the stem cut at a character boundary so the name stays
+/// within `MAX_NAME_BYTES`; an extension too long to keep is cut along with the stem.
+fn numbered_name(name: &str, counter: u64) -> String {
+    let suffix = format!(" ({counter})");
+    let (mut stem, mut extension) = split_extension(name);
+    if suffix.len() + extension.len() >= MAX_NAME_BYTES {
+        (stem, extension) = (name, "");
+    }
+    let mut end = stem
+        .len()
+        .min(MAX_NAME_BYTES - suffix.len() - extension.len());
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{suffix}{extension}", &stem[..end])
+}
+
 /// Child ids per parent, grouped by name key; derived from the nodes so name lookups avoid full scans.
 /// A set per name keeps loaded data that already holds case-only duplicates exact.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -294,10 +311,9 @@ impl Index {
         if self.child_named(parent, name, None).is_none() {
             return name.to_owned();
         }
-        let (stem, extension) = split_extension(name);
         let mut counter = 2_u64;
         loop {
-            let candidate = format!("{stem} ({counter}){extension}");
+            let candidate = numbered_name(name, counter);
             if self.child_named(parent, &candidate, None).is_none() {
                 return candidate;
             }
@@ -639,6 +655,49 @@ mod tests {
         index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         let second = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(second.name, "photo (2).jpg");
+        Ok(())
+    }
+
+    #[test]
+    fn numbered_name_keeps_short_names_whole() {
+        assert_eq!(numbered_name("photo.jpg", 12), "photo (12).jpg");
+    }
+
+    #[test]
+    fn numbered_name_shortens_a_255_byte_name_to_255_bytes_keeping_the_extension() {
+        let name = format!("{}.jpg", "x".repeat(251));
+        let numbered = numbered_name(&name, 2);
+        assert_eq!(
+            (numbered.len(), numbered.ends_with("x (2).jpg")),
+            (255, true)
+        );
+    }
+
+    #[test]
+    fn numbered_name_cuts_at_a_character_boundary() {
+        let name = format!("{}.jpg", "é".repeat(125));
+        let numbered = numbered_name(&name, 2);
+        assert_eq!(
+            (numbered.len(), numbered.ends_with("é (2).jpg")),
+            (254, true)
+        );
+    }
+
+    #[test]
+    fn numbered_name_with_a_huge_extension_cuts_the_whole_name() {
+        let name = format!("a.{}", "x".repeat(253));
+        let numbered = numbered_name(&name, 2);
+        assert_eq!((numbered.len(), numbered.starts_with("a.x")), (255, true));
+        assert_eq!(validate_name(&numbered), Ok(()));
+    }
+
+    #[test]
+    fn add_file_with_a_taken_255_byte_name_stores_a_valid_name() -> TestResult {
+        let mut index = Index::default();
+        let name = format!("{}.jpg", "x".repeat(251));
+        index.add_file(id()?, None, &name, file(1), 1)?;
+        let second = index.add_file(id()?, None, &name, file(1), 1)?;
+        assert_eq!(validate_name(&second.name), Ok(()));
         Ok(())
     }
 
