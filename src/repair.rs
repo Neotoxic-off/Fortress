@@ -27,12 +27,13 @@ fn is_temp(path: &Path) -> bool {
         .is_some_and(|extension| TEMP_EXTENSIONS.contains(&extension))
 }
 
-/// Deletes interrupted writes; ids have no extension, so no index entry names one.
-pub fn remove_temp_files(directory: &Path) -> io::Result<usize> {
+/// Deletes interrupted writes, except those `keep` holds on to.
+pub fn remove_temp_files(directory: &Path, keep: impl Fn(&Path) -> bool) -> io::Result<usize> {
     let mut removed = 0;
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        if entry.file_type()?.is_file() && is_temp(&entry.path()) {
+        let path = entry.path();
+        if entry.file_type()?.is_file() && is_temp(&path) && !keep(&path) {
             fs::remove_file(entry.path())?;
             removed += 1;
         }
@@ -256,7 +257,7 @@ mod tests {
         for name in names {
             fs::write(scratch.0.join(name), b"x")?;
         }
-        let removed = remove_temp_files(&scratch.0)?;
+        let removed = remove_temp_files(&scratch.0, |_| false)?;
         let mut left: Vec<String> = fs::read_dir(&scratch.0)?
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
             .collect::<io::Result<_>>()?;

@@ -16,22 +16,28 @@ const MISSING: &str = "Its encrypted file is missing from the vault folder.";
 const DAMAGED: &str = "It is damaged: its encrypted file does not decrypt.";
 const UNLISTED: &str = "The vault folder holds this encrypted file, but the vault does not list it. The next unlock puts it in the \u{201c}Recovered\u{201d} folder.";
 
-/// Every file the index lists, trashed ones included, with its plain size.
-pub(super) fn file_nodes(index: &Index) -> Vec<(&Node, u64)> {
+/// A file the index lists, with the plain size of its blob.
+pub(super) struct ListedFile<'a> {
+    pub node: &'a Node,
+    pub size: u64,
+}
+
+/// Every file the index lists, trashed ones included.
+pub(super) fn file_nodes(index: &Index) -> Vec<ListedFile<'_>> {
     index
         .nodes()
         .filter_map(|node| match node.kind {
-            NodeKind::File { size, .. } => Some((node, size)),
+            NodeKind::File { size, .. } => Some(ListedFile { node, size }),
             NodeKind::Folder => None,
         })
         .collect()
 }
 
 /// Sets the totals of a run over `files`.
-pub(super) fn announce(task: &Task, files: &[(&Node, u64)]) -> Result<()> {
+pub(super) fn announce(task: &Task, files: &[ListedFile<'_>]) -> Result<()> {
     task.update(|progress| {
         progress.total_files = files.len() as u64;
-        progress.total_bytes = files.iter().map(|(_, size)| size).sum();
+        progress.total_bytes = files.iter().map(|file| file.size).sum();
     })
 }
 
@@ -49,15 +55,18 @@ impl Vault {
         let (key, index) = self.snapshot()?;
         let files = file_nodes(&index);
         announce(task, &files)?;
-        for (node, size) in files {
-            task.update(|progress| progress.current = Some(node.name.clone()))?;
-            if let Some(reason) = self.blob_problem(&key, &node.id, size) {
-                task.fail(&node.name, &reason)?;
+        for file in files {
+            task.update(|progress| progress.current = Some(file.node.name.clone()))?;
+            if let Some(reason) = self.blob_problem(&key, &file.node.id, file.size) {
+                task.fail(&file.node.name, &reason)?;
             }
-            count_done(task, size)?;
+            count_done(task, file.size)?;
         }
-        let unlisted = self.unlisted("", &index)?;
-        for id in unlisted.iter().filter(|id| !index.is_purged(id)) {
+        // Imports and deletions made during the check changed the blob folder: compare it with
+        // the index as it is now.
+        let (_, current) = self.snapshot()?;
+        let unlisted = self.unlisted("", &current)?;
+        for id in unlisted.iter().filter(|id| !current.is_purged(id)) {
             task.fail(id.as_str(), UNLISTED)?;
         }
         Ok(())

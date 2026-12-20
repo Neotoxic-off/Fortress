@@ -136,8 +136,9 @@ theme and the vault location are only remembered on each PC.
 - **Back Up Vault** (Settings, under Vault) copies the vault, still encrypted, into a folder you
   pick, such as an external drive. Fortress makes a `Fortress Vault` folder there. The next
   backups copy only what changed, and remove from the backup what you deleted for good, so the
-  backup matches the vault. Every copied file is checked, and the backup is updated last, so a
-  backup that stops halfway still opens as it was.
+  backup matches the vault. Every file in the backup is checked, and a damaged one is copied
+  again. Old files are removed from the backup only after its new list of files is saved, so a
+  backup that stops halfway still opens.
 - **Restore or move:** copy the `Fortress Vault` folder to the new place while Fortress is
   closed, or plug in the backup drive. Start Fortress, choose **Open Existing Vault…** and pick
   that folder. Your password and recovery key work as before.
@@ -146,7 +147,7 @@ theme and the vault location are only remembered on each PC.
 - **The Recovered folder:** if the vault's list of files was lost or is older than the files
   themselves (for example after copying back an old copy of the vault folder), Fortress does not
   throw away the files it finds without a place. It puts them in a folder named **Recovered**,
-  with their original names. Move them where you want, or delete them.
+  with their original names. Move them where you want, or delete them. After updating from an older Fortress, a file deleted for good with the older version may come back there once if a piece of it was left behind; delete it again.
 
 ### Where do my originals go?
 

@@ -1,7 +1,7 @@
 //! A vault on disk: a header with the wrapped key, the encrypted index,
 //! one encrypted blob per file and encrypted thumbnails.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufWriter, Read, Write};
@@ -40,6 +40,7 @@ const BLOBS_DIR: &str = "blobs";
 const STAGING_EXTENSION: &str = "part";
 /// The encrypted sidecar next to a blob, holding the file's name for the Recovered folder.
 const META_EXTENSION: &str = "meta";
+const STAYS_STAGED: &str = "It is in the vault, but Fortress could not finish saving it, so the original was kept. It opens after the vault is locked and unlocked again.";
 const THUMBS_DIR: &str = "thumbs";
 const RECOVERED_FOLDER: &str = "Recovered";
 const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
@@ -195,6 +196,13 @@ fn file_kind(name: &str, size: u64) -> NodeKind {
         size,
         mime: mime_of(name),
     }
+}
+
+/// A blob the index does not list that opens with the vault key.
+struct UnlistedBlob {
+    id: NodeId,
+    /// Plain bytes it holds.
+    size: u64,
 }
 
 pub struct FileInfo {
@@ -814,7 +822,7 @@ impl Vault {
     /// unlisted blob is wiped only when the index says it was deleted for good.
     fn repair(&self, key: &MasterKey, index: Index) -> Index {
         self.promote_listed_staging(&index);
-        self.remove_interrupted_writes();
+        self.remove_interrupted_writes(&index);
         let mut repaired = index.clone();
         if let Err(error) = self.settle_unlisted_blobs(key, &mut repaired) {
             journal::error(&format!("could not settle unlisted blobs: {error}"));
@@ -847,21 +855,22 @@ impl Vault {
         match repair::ids_named(&self.root.join(BLOBS_DIR), STAGING_EXTENSION) {
             Ok(staged) => {
                 for id in staged.iter().filter(|id| index.get(id).is_ok()) {
-                    self.promote(id);
+                    if let Err(error) = self.promote(id) {
+                        journal::error(&format!(
+                            "blob {} stays staged until the next unlock: {error}",
+                            id.as_str()
+                        ));
+                    }
                 }
             }
             Err(error) => journal::error(&format!("could not look for staged blobs: {error}")),
         }
     }
 
-    /// Gives a committed blob its final name; a failure leaves it staged for the next unlock.
-    fn promote(&self, id: &NodeId) {
-        if let Err(error) = fs::rename(self.staging_path(id), self.blob_path(id)) {
-            journal::error(&format!(
-                "blob {} stays staged until the next unlock: {error}",
-                id.as_str()
-            ));
-        }
+    /// Gives a committed blob its final name; a failure leaves it staged, and listed, so the
+    /// next unlock tries again and never removes it.
+    fn promote(&self, id: &NodeId) -> io::Result<()> {
+        fs::rename(self.staging_path(id), self.blob_path(id))
     }
 
     /// An unlisted blob deleted for good is wiped; any other is listed under "Recovered".
@@ -911,13 +920,22 @@ impl Vault {
         }
     }
 
-    fn remove_interrupted_writes(&self) {
+    /// Removes unfinished writes, except a staged blob the index lists: it is a committed file.
+    fn remove_interrupted_writes(&self, index: &Index) {
+        let listed_staging = |path: &Path| {
+            path.extension() == Some(OsStr::new(STAGING_EXTENSION))
+                && path
+                    .file_stem()
+                    .and_then(OsStr::to_str)
+                    .and_then(|stem| NodeId::try_from(stem.to_owned()).ok())
+                    .is_some_and(|id| index.get(&id).is_ok())
+        };
         for directory in [
             self.root.clone(),
             self.root.join(BLOBS_DIR),
             self.root.join(THUMBS_DIR),
         ] {
-            if let Err(error) = repair::remove_temp_files(&directory) {
+            if let Err(error) = repair::remove_temp_files(&directory, listed_staging) {
                 journal::error(&format!("could not clean {}: {error}", directory.display()));
             }
         }
@@ -930,9 +948,11 @@ impl Vault {
         index: &mut Index,
         unlisted: Vec<NodeId>,
     ) -> Result<usize, VaultError> {
-        let readable: Vec<(NodeId, u64)> = unlisted
+        let readable: Vec<UnlistedBlob> = unlisted
             .into_iter()
-            .filter_map(|id| readable_size(key, &self.blob_path(&id)).map(|size| (id, size)))
+            .filter_map(|id| {
+                readable_size(key, &self.blob_path(&id)).map(|size| UnlistedBlob { id, size })
+            })
             .collect();
         if readable.is_empty() {
             return Ok(0);
@@ -943,7 +963,7 @@ impl Vault {
             index.ensure_folder_path(None, &folder_path, vec![NodeId::generate()?], time)?;
         for blob in &readable {
             let (name, kind, modified) = self.recovered_entry(key, blob, time);
-            let id = blob.0.clone();
+            let id = blob.id.clone();
             index
                 .add_file(id.clone(), folder.as_ref(), &name, kind.clone(), modified)
                 .or_else(|_| {
@@ -957,19 +977,23 @@ impl Vault {
     fn recovered_entry(
         &self,
         key: &MasterKey,
-        (id, size): &(NodeId, u64),
+        blob: &UnlistedBlob,
         time: u64,
     ) -> (String, NodeKind, u64) {
-        match self.read_meta(key, id) {
+        match self.read_meta(key, &blob.id) {
             Some(meta) => (
                 meta.name,
                 NodeKind::File {
-                    size: *size,
+                    size: blob.size,
                     mime: meta.mime,
                 },
                 meta.modified,
             ),
-            None => (id.as_str().to_owned(), file_kind(id.as_str(), *size), time),
+            None => (
+                blob.id.as_str().to_owned(),
+                file_kind(blob.id.as_str(), blob.size),
+                time,
+            ),
         }
     }
 
@@ -1130,28 +1154,49 @@ impl Vault {
     }
 
     /// Lists staged files in the index with one write, then gives their blobs the final name;
-    /// a rejected file's blob and sidecar are removed.
+    /// a rejected file's blob and sidecar are removed. A file whose blob keeps its staging name
+    /// fails, so its original is kept; the next unlock finishes it.
     pub fn commit_files(
         &self,
         files: Vec<NewFile>,
-    ) -> Result<Vec<Result<Node, IndexError>>, VaultError> {
+    ) -> Result<Vec<Result<Node, VaultError>>, VaultError> {
         let ids: Vec<NodeId> = files.iter().map(|file| file.staged.id.clone()).collect();
         let committed = now().and_then(|time| {
             self.write_sidecars(&files, time)?;
             self.list_files(files, time)
         });
-        for (position, id) in ids.iter().enumerate() {
-            let listed = committed
-                .as_ref()
-                .is_ok_and(|results| results.get(position).is_some_and(Result::is_ok));
-            if listed {
-                self.promote(id);
-            } else {
-                remove_leftover(&self.staging_path(id));
-                remove_leftover(&self.meta_path(id));
+        let results = match committed {
+            Ok(results) => results,
+            Err(error) => {
+                for id in &ids {
+                    self.discard_staged(id);
+                }
+                return Err(error);
             }
-        }
-        committed
+        };
+        Ok(ids
+            .iter()
+            .zip(results)
+            .map(|(id, listed)| self.settle_commit(id, listed))
+            .collect())
+    }
+
+    fn discard_staged(&self, id: &NodeId) {
+        remove_leftover(&self.staging_path(id));
+        remove_leftover(&self.meta_path(id));
+    }
+
+    fn settle_commit(
+        &self,
+        id: &NodeId,
+        listed: Result<Node, IndexError>,
+    ) -> Result<Node, VaultError> {
+        let node = listed.inspect_err(|_| self.discard_staged(id))?;
+        self.promote(id).map_err(|error| {
+            journal::error(&format!("blob {} stays staged: {error}", id.as_str()));
+            VaultError::Rejected(format!("{STAYS_STAGED} ({error})"))
+        })?;
+        Ok(node)
     }
 
     /// Written before the index save, so a listed blob always has its name next to it.
@@ -1893,6 +1938,38 @@ pub mod tests {
         fs::rename(vault.blob_path(&node.id), vault.staging_path(&node.id))?;
         relock(&vault)?;
         assert_eq!(read_back(&vault, &node)?, b"committed");
+        Ok(())
+    }
+
+    #[test]
+    fn commit_whose_rename_fails_keeps_the_original_and_the_staged_blob_until_it_works()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let source = scratch.0.join("notes.txt");
+        fs::write(&source, b"kept staged")?;
+        let staged = vault.stage_file(&source, &mut |_| {})?;
+        let id = staged.id.clone();
+        // A folder under the final name makes every rename onto it fail.
+        fs::create_dir(vault.blob_path(&id))?;
+        let results = vault.commit_files(vec![NewFile {
+            parent: None,
+            name: "notes.txt".to_owned(),
+            staged,
+            modified: None,
+        }])?;
+        relock(&vault)?;
+        let survived = vault.staging_path(&id).exists();
+        fs::remove_dir(vault.blob_path(&id))?;
+        relock(&vault)?;
+        let node = vault
+            .nodes()?
+            .into_iter()
+            .find(|node| node.id == id)
+            .ok_or("not listed")?;
+        assert!(results[0].is_err());
+        assert!(survived);
+        assert_eq!(read_back(&vault, &node)?, b"kept staged");
         Ok(())
     }
 
