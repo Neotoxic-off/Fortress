@@ -514,12 +514,12 @@ fn open_original(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(windows)]
-fn link_count(file: &File) -> io::Result<u64> {
+pub fn link_count(file: &File) -> io::Result<u64> {
     Ok(winapi_util::file::information(file)?.number_of_links())
 }
 
 #[cfg(unix)]
-fn link_count(file: &File) -> io::Result<u64> {
+pub fn link_count(file: &File) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     Ok(file.metadata()?.nlink())
 }

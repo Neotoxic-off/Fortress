@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 
 use crate::crypto::CHUNK_SIZE;
-use crate::importer::overwrite_with_zeros;
+use crate::importer::{link_count, overwrite_with_zeros};
 use crate::index::NodeId;
 
 const TEMP_EXTENSIONS: [&str; 2] = ["part", "tmp"];
@@ -56,6 +56,97 @@ pub fn unlisted_blobs(
         }
     }
     Ok(unlisted)
+}
+
+/// Leftovers of an interrupted export. The empty file that reserved the final name goes only when
+/// the partial copy was wiped here: otherwise it may be a finished empty export, or the user's.
+pub fn clean_export(part: &Path, placeholder: &Path) -> io::Result<()> {
+    if !remove_part(part)? {
+        return Ok(());
+    }
+    remove_if_empty(placeholder)
+}
+
+/// Removes the file that reserved an export's name only while it is still empty: content in it
+/// was written by someone else, so it stays.
+pub fn remove_if_empty(placeholder: &Path) -> io::Result<()> {
+    match fs::metadata(placeholder) {
+        Ok(metadata) if metadata.is_file() && metadata.len() == 0 => fs::remove_file(placeholder),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Removes an export's partial copy. It is wiped only when it is a plain file with no other name;
+/// a link, a junction or a file with other names only loses this name, so whatever it points to
+/// is never touched. True when it was wiped.
+pub fn remove_part(part: &Path) -> io::Result<bool> {
+    let metadata = match fs::symlink_metadata(part) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        other => other?,
+    };
+    if metadata.is_symlink() {
+        remove_link(part, &metadata)?;
+        return Ok(false);
+    }
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let file = open_without_following(part)?;
+    let plain = has_one_plain_name(&file)?;
+    if plain {
+        overwrite_with_zeros(&file, file.metadata()?.len())?;
+    }
+    drop(file);
+    fs::remove_file(part)?;
+    Ok(plain)
+}
+
+#[cfg(windows)]
+fn remove_link(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+    use std::os::windows::fs::FileTypeExt;
+    if metadata.file_type().is_symlink_dir() {
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+#[cfg(not(windows))]
+fn remove_link(path: &Path, _metadata: &fs::Metadata) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
+/// Opens a link or junction itself, so a swap after the check above still never reaches its target.
+#[cfg(windows)]
+fn open_without_following(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    File::options()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+// shortcut: follows a link swapped in after the check, upgrade with O_NOFOLLOW if Fortress ships off Windows.
+#[cfg(not(windows))]
+fn open_without_following(path: &Path) -> io::Result<File> {
+    File::options().read(true).write(true).open(path)
+}
+
+#[cfg(windows)]
+fn has_one_plain_name(file: &File) -> io::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    let metadata = file.metadata()?;
+    let reparse = metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    Ok(metadata.is_file() && !reparse && link_count(file)? == 1)
+}
+
+#[cfg(not(windows))]
+fn has_one_plain_name(file: &File) -> io::Result<bool> {
+    Ok(file.metadata()?.is_file() && link_count(file)? == 1)
 }
 
 /// Overwrites a file with zeros, then deletes it.
@@ -108,6 +199,44 @@ mod tests {
         fs::write(&path, b"secret bytes")?;
         wipe_file(&path)?;
         assert!(!path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn clean_export_of_a_hard_link_keeps_the_other_name_and_the_placeholder() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let victim = scratch.0.join("thesis.docx");
+        fs::write(&victim, b"years of work")?;
+        let part = scratch.0.join(".part");
+        fs::hard_link(&victim, &part)?;
+        let placeholder = scratch.0.join("notes.txt");
+        fs::write(&placeholder, b"")?;
+        clean_export(&part, &placeholder)?;
+        assert_eq!(fs::read(&victim)?, b"years of work");
+        assert!(!part.exists());
+        assert!(placeholder.exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_export_of_a_junction_removes_only_the_junction() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let target = scratch.0.join("Documents");
+        fs::create_dir(&target)?;
+        fs::write(target.join("thesis.docx"), b"years of work")?;
+        let part = scratch.0.join(".part");
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&part)
+            .arg(&target)
+            .output()?;
+        assert!(made.status.success());
+        clean_export(&part, &scratch.0.join("notes.txt"))?;
+        assert!(fs::symlink_metadata(&part).is_err());
+        assert_eq!(fs::read(target.join("thesis.docx"))?, b"years of work");
         Ok(())
     }
 

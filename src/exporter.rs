@@ -15,10 +15,12 @@ use anyhow::{Result, anyhow, bail};
 use zeroize::Zeroizing;
 
 use crate::crypto::BlobReader;
+use crate::export_list::PendingExport;
 use crate::importer::{ImportFailure, ImportProgress, is_inside_vault};
 use crate::index::{ExportItem, Node, NodeId, NodeKind, split_extension};
 use crate::journal;
-use crate::vault::{Vault, VaultError, remove_leftover};
+use crate::repair;
+use crate::vault::{Vault, VaultError};
 
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
 /// Windows limit for one path component, in UTF-16 units.
@@ -149,25 +151,41 @@ fn reserve(
     )
 }
 
-/// Named from the id, so it stays short whatever the item is called.
-fn temp_path(directory: &Path, id: &NodeId) -> PathBuf {
-    directory.join(format!(".{}.part", id.as_str()))
-}
-
+/// Decrypts every chunk into `file`, a new file this export created.
 fn decrypt_into(
     reader: &mut BlobReader<File>,
-    temp: &Path,
+    mut file: &File,
     progress: &mut dyn FnMut(u64),
-) -> Result<File> {
-    let mut file = File::create_new(temp)?;
+) -> Result<()> {
     for index in 0..reader.chunk_count() {
         let chunk = Zeroizing::new(reader.read_chunk(index)?);
         file.write_all(&chunk)?;
         progress(chunk.len() as u64);
     }
-    Ok(file)
+    Ok(())
 }
 
+/// One file being exported: what the vault lists, and what this run created on disk, which is
+/// all a failed write may clean up.
+struct FileExport {
+    pending: PendingExport,
+    /// The empty file this run created to hold the final name.
+    reserved: Option<PathBuf>,
+    /// True once this run created the partial copy; a file already there is never ours.
+    part_created: bool,
+}
+
+impl FileExport {
+    fn clean_up(&self) -> io::Result<()> {
+        if self.part_created {
+            repair::remove_part(&self.pending.part)?;
+        }
+        match &self.reserved {
+            Some(reserved) => repair::remove_if_empty(reserved),
+            None => Ok(()),
+        }
+    }
+}
 /// The destination must be a folder outside the vault, links resolved.
 fn check_destination(destination: &Path, vault_root: &Path) -> Result<(), VaultError> {
     let root = vault_root.canonicalize()?;
@@ -198,39 +216,89 @@ impl Job {
         progress: &mut dyn FnMut(u64),
     ) -> Result<Option<PathBuf>> {
         let directory = directory.ok_or_else(|| anyhow!(FOLDER_MISSING))?;
-        let name = safe_name(&item.node.name);
         match item.node.kind {
-            NodeKind::Folder => Ok(Some(reserve(&directory, &name, |path| {
-                fs::create_dir(path)
-            })?)),
+            NodeKind::Folder => {
+                let name = safe_name(&item.node.name);
+                Ok(Some(reserve(&directory, &name, |path| {
+                    fs::create_dir(path)
+                })?))
+            }
             NodeKind::File { .. } => {
-                let target = reserve(&directory, &name, |path| File::create_new(path).map(drop))?;
-                self.write_file(&item.node, &target, progress)?;
+                self.write_file(&item.node, &directory, progress)?;
                 Ok(None)
             }
         }
     }
 
-    /// Decrypts next to `target`, an empty file reserving the name, then renames over it.
-    fn write_file(&self, node: &Node, target: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
-        let directory = target.parent().ok_or_else(|| anyhow!(FOLDER_MISSING))?;
-        let temp = temp_path(directory, &node.id);
-        let written = self
-            .vault
-            .open_file(&node.id)
-            .map_err(anyhow::Error::from)
-            .and_then(|(mut reader, _)| {
-                let file = decrypt_into(&mut reader, &temp, progress)?;
-                file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
-                file.sync_all()?;
-                drop(file);
-                Ok(fs::rename(&temp, target)?)
-            });
-        if written.is_err() {
-            remove_leftover(&temp);
-            remove_leftover(target);
-        }
+    /// Lists the files in the vault first, so a crash's leftovers are wiped at the next unlock;
+    /// then reserves the final name with an empty file, decrypts next to it and renames over it.
+    fn write_file(
+        &self,
+        node: &Node,
+        directory: &Path,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<()> {
+        let pending = PendingExport::start(directory, &safe_name(&node.name))?;
+        self.vault.begin_export(&pending)?;
+        let mut export = FileExport {
+            pending,
+            reserved: None,
+            part_created: false,
+        };
+        let written = self.fill(node, &mut export, progress);
+        self.settle(&export, written.is_ok());
         written
+    }
+
+    fn fill(
+        &self,
+        node: &Node,
+        export: &mut FileExport,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<()> {
+        let (mut reader, _) = self.vault.open_file(&node.id)?;
+        let target = self.claim_name(export)?;
+        let part = export.pending.part.clone();
+        let file = File::create_new(&part)?;
+        export.part_created = true;
+        decrypt_into(&mut reader, &file, progress)?;
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
+        file.sync_all()?;
+        drop(file);
+        Ok(fs::rename(&part, &target)?)
+    }
+
+    /// Reserves the first free name next to the recorded one and lists that name instead.
+    fn claim_name(&self, export: &mut FileExport) -> Result<PathBuf> {
+        let recorded = export.pending.clone();
+        let (directory, name) = recorded
+            .placeholder_parts()
+            .ok_or_else(|| anyhow!(FOLDER_MISSING))?;
+        let target = reserve(directory, name, |path| File::create_new(path).map(drop))?;
+        export.reserved = Some(target.clone());
+        if target != recorded.placeholder {
+            let moved = PendingExport {
+                placeholder: target.clone(),
+                ..recorded.clone()
+            };
+            self.vault.move_export(&recorded, &moved)?;
+            export.pending = moved;
+        }
+        Ok(target)
+    }
+
+    /// Cleans up what a failed write created, then forgets the files; what is left stays listed.
+    fn settle(&self, export: &FileExport, written: bool) {
+        let cleaned = if written { Ok(()) } else { export.clean_up() };
+        let settled = cleaned
+            .map_err(VaultError::from)
+            .and_then(|()| self.vault.end_export(&export.pending));
+        if let Err(error) = settled {
+            journal::error(&format!(
+                "{} stays listed for the next unlock: {error}",
+                export.pending.part.display()
+            ));
+        }
     }
 }
 
@@ -630,6 +698,134 @@ mod tests {
         assert_eq!(progress.failures.len(), 0);
         assert_eq!(fs::read(target.join(&name))?, b"mine");
         assert_eq!(fs::read(target.join(copy))?, name.as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn export_that_succeeded_or_failed_leaves_nothing_listed_and_no_leftover() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let broken = store(&vault, None, "broken.txt")?;
+        let fine = store(&vault, None, "fine.txt")?;
+        fs::remove_file(vault.root().join("blobs").join(broken.id.as_str()))?;
+        let target = destination(&scratch)?;
+        export(&vault, &[broken.id, fine.id], &target)?;
+        assert_eq!(listing(&target)?, ["fine.txt"]);
+        assert_eq!(vault.pending_exports()?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn export_that_cannot_be_recorded_writes_no_plaintext_and_no_placeholder() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let notes = store(&vault, None, "notes.txt")?;
+        let items = vault.export_plan(&[notes.id])?;
+        vault.lock()?;
+        let target = destination(&scratch)?;
+        let exporter = Exporter::default();
+        exporter.process(&Job {
+            vault: Arc::clone(&vault),
+            items,
+            destination: target.clone(),
+        })?;
+        assert_eq!(listing(&target)?, Vec::<String>::new());
+        assert_eq!(exporter.progress()?.failures.len(), 1);
+        Ok(())
+    }
+
+    /// A failed write's files: a partial copy and the reserved name, both with content.
+    fn failed_write(scratch: &ScratchDir, part_created: bool) -> Fallible<FileExport> {
+        let folder = destination(scratch)?;
+        let pending = PendingExport::start(&folder, "notes.txt")?;
+        fs::write(&pending.part, b"plaintext")?;
+        fs::write(&pending.placeholder, b"")?;
+        Ok(FileExport {
+            reserved: Some(pending.placeholder.clone()),
+            pending,
+            part_created,
+        })
+    }
+
+    #[test]
+    fn settle_after_a_failure_cleans_up_even_when_the_list_cannot_be_saved() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let export = failed_write(&scratch, true)?;
+        vault.lock()?;
+        let job = Job {
+            vault,
+            items: Vec::new(),
+            destination: scratch.0.clone(),
+        };
+        job.settle(&export, false);
+        assert!(!export.pending.part.exists());
+        assert!(!export.pending.placeholder.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn settle_after_a_failure_keeps_a_reserved_name_someone_wrote_into() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let export = failed_write(&scratch, true)?;
+        fs::write(&export.pending.placeholder, b"the user's notes")?;
+        let job = Job {
+            vault,
+            items: Vec::new(),
+            destination: scratch.0.clone(),
+        };
+        job.settle(&export, false);
+        assert!(!export.pending.part.exists());
+        assert_eq!(fs::read(&export.pending.placeholder)?, b"the user's notes");
+        Ok(())
+    }
+
+    #[test]
+    fn export_into_a_taken_name_lists_the_new_name_and_keeps_the_old_file() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let node = store(&vault, None, "notes.txt")?;
+        let folder = destination(&scratch)?;
+        fs::write(folder.join("notes.txt"), b"the user's notes")?;
+        let job = Job {
+            vault: Arc::clone(&vault),
+            items: Vec::new(),
+            destination: folder.clone(),
+        };
+        let mut listed = Vec::new();
+        job.write_file(&node, &folder, &mut |_| {
+            listed.push(vault.pending_exports().map(|pending| {
+                pending
+                    .into_iter()
+                    .map(|entry| entry.placeholder)
+                    .collect::<Vec<PathBuf>>()
+            }));
+        })?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed.pop().transpose()?,
+            Some(vec![folder.join("notes (2).txt")])
+        );
+        assert_eq!(fs::read(folder.join("notes.txt"))?, b"the user's notes");
+        assert_eq!(fs::read(folder.join("notes (2).txt"))?, b"notes.txt");
+        Ok(())
+    }
+
+    #[test]
+    fn settle_never_touches_a_part_file_this_run_did_not_create() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = unlocked_vault(&scratch)?;
+        let export = failed_write(&scratch, false)?;
+        vault.begin_export(&export.pending)?;
+        let job = Job {
+            vault: Arc::clone(&vault),
+            items: Vec::new(),
+            destination: scratch.0.clone(),
+        };
+        job.settle(&export, false);
+        assert_eq!(fs::read(&export.pending.part)?, b"plaintext");
+        assert_eq!(vault.pending_exports()?, []);
         Ok(())
     }
 
