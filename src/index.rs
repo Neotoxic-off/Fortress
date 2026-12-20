@@ -546,6 +546,12 @@ impl Index {
         Ok(removed)
     }
 
+    /// Removes files whose blob was never saved under its final name, with no tombstone: their
+    /// staged blob is wiped like any unlisted one.
+    pub fn unlist(&mut self, ids: &[NodeId]) -> Result<(), IndexError> {
+        self.remove(ids).map(drop)
+    }
+
     pub fn is_purged(&self, id: &NodeId) -> bool {
         self.purged.contains(id)
     }

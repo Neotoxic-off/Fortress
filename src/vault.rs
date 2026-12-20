@@ -40,7 +40,7 @@ const BLOBS_DIR: &str = "blobs";
 const STAGING_EXTENSION: &str = "part";
 /// The encrypted sidecar next to a blob, holding the file's name for the Recovered folder.
 const META_EXTENSION: &str = "meta";
-const STAYS_STAGED: &str = "It is in the vault, but Fortress could not finish saving it, so the original was kept. It opens after the vault is locked and unlocked again.";
+const NOT_SAVED: &str = "Fortress could not finish saving it in the vault, so it was left out and the original was kept.";
 const THUMBS_DIR: &str = "thumbs";
 const RECOVERED_FOLDER: &str = "Recovered";
 const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
@@ -1174,11 +1174,20 @@ impl Vault {
                 return Err(error);
             }
         };
-        Ok(ids
+        let mut unrenamed = Vec::new();
+        let outcomes = ids
             .iter()
             .zip(results)
-            .map(|(id, listed)| self.settle_commit(id, listed))
-            .collect())
+            .map(|(id, listed)| {
+                let outcome = self.settle_commit(id, listed);
+                if matches!(outcome, Err(VaultError::Rejected(_))) {
+                    unrenamed.push(id.clone());
+                }
+                outcome
+            })
+            .collect();
+        self.unlist(&unrenamed);
+        Ok(outcomes)
     }
 
     fn discard_staged(&self, id: &NodeId) {
@@ -1186,6 +1195,7 @@ impl Vault {
         remove_leftover(&self.meta_path(id));
     }
 
+    /// A listed file whose blob kept its staging name fails: its original stays on disk.
     fn settle_commit(
         &self,
         id: &NodeId,
@@ -1193,10 +1203,25 @@ impl Vault {
     ) -> Result<Node, VaultError> {
         let node = listed.inspect_err(|_| self.discard_staged(id))?;
         self.promote(id).map_err(|error| {
-            journal::error(&format!("blob {} stays staged: {error}", id.as_str()));
-            VaultError::Rejected(format!("{STAYS_STAGED} ({error})"))
+            journal::error(&format!(
+                "blob {} kept its staging name: {error}",
+                id.as_str()
+            ));
+            VaultError::Rejected(format!("{NOT_SAVED} ({error})"))
         })?;
         Ok(node)
+    }
+
+    /// Takes failed files out of the index again, then removes their staged blobs. If that save
+    /// fails they stay listed, and the next unlock gives their blobs the final name.
+    fn unlist(&self, ids: &[NodeId]) {
+        if ids.is_empty() {
+            return;
+        }
+        match self.mutate(|index| index.unlist(ids)) {
+            Ok(()) => ids.iter().for_each(|id| self.discard_staged(id)),
+            Err(error) => journal::error(&format!("failed imports stay listed: {error}")),
+        }
     }
 
     /// Written before the index save, so a listed blob always has its name next to it.
@@ -1942,12 +1967,11 @@ pub mod tests {
     }
 
     #[test]
-    fn commit_whose_rename_fails_keeps_the_original_and_the_staged_blob_until_it_works()
-    -> TestResult {
+    fn commit_whose_rename_fails_fails_cleanly_and_leaves_nothing_behind() -> TestResult {
         let scratch = ScratchDir::new()?;
         let vault = new_vault(&scratch)?;
         let source = scratch.0.join("notes.txt");
-        fs::write(&source, b"kept staged")?;
+        fs::write(&source, b"original")?;
         let staged = vault.stage_file(&source, &mut |_| {})?;
         let id = staged.id.clone();
         // A folder under the final name makes every rename onto it fail.
@@ -1958,18 +1982,31 @@ pub mod tests {
             staged,
             modified: None,
         }])?;
+        let listed = names(&vault)?;
         relock(&vault)?;
-        let survived = vault.staging_path(&id).exists();
-        fs::remove_dir(vault.blob_path(&id))?;
+        assert!(
+            matches!(results[0], Err(VaultError::Rejected(ref reason)) if reason.starts_with(NOT_SAVED))
+        );
+        assert_eq!(listed, Vec::<String>::new());
+        assert_eq!(names(&vault)?, Vec::<String>::new());
+        assert_eq!(fs::read(&source)?, b"original");
+        assert!(!vault.staging_path(&id).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_keeps_a_listed_staged_blob_it_cannot_rename_and_finishes_it_later() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let node = import(&vault, &scratch, "notes.txt", b"committed")?;
+        fs::rename(vault.blob_path(&node.id), vault.staging_path(&node.id))?;
+        fs::create_dir(vault.blob_path(&node.id))?;
         relock(&vault)?;
-        let node = vault
-            .nodes()?
-            .into_iter()
-            .find(|node| node.id == id)
-            .ok_or("not listed")?;
-        assert!(results[0].is_err());
+        let survived = vault.staging_path(&node.id).exists();
+        fs::remove_dir(vault.blob_path(&node.id))?;
+        relock(&vault)?;
         assert!(survived);
-        assert_eq!(read_back(&vault, &node)?, b"kept staged");
+        assert_eq!(read_back(&vault, &node)?, b"committed");
         Ok(())
     }
 
