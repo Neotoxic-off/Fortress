@@ -62,7 +62,15 @@ video.</sub>
   vault key is sealed with the new password, in `vault.json` and its `vault.json.bak` copy. An
   old copy of `vault.json` kept elsewhere (a backup of the vault folder, for example) still opens
   with the old password, and with the recovery key of that time. If Fortress cannot update
-  `vault.json.bak`, it shows a notice that names the file to delete by hand.
+  `vault.json.bak`, it shows a notice that names the file to delete by hand. After a change,
+  Fortress reminds you to back up again.
+- **Re-key Vault** in Settings, under Security, encrypts every file again with a new vault key,
+  so old copies of `vault.json` and the passwords and recovery keys of their time stop opening
+  anything in the vault. It asks for the password, shows a new recovery key and runs in the
+  background with a progress panel; the vault cannot lock, import, export or delete for good
+  until it ends. If Fortress stops halfway, nothing is lost: the vault opens as before and Re-key
+  Vault finishes the work when run again. Afterwards, back up into an empty folder and delete
+  older backups: they still open with the old secrets.
 - **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
   Privacy. Playing media and a running import count as activity. Waking the computer from sleep
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
@@ -168,7 +176,9 @@ independent decryptor.
 >   Cleanup, tick **Thumbnails**, and clean.
 > - **Windows Search** may have indexed the names and text of the originals.
 > - **Recent files and jump lists** (Explorer, Start, the apps you opened them with) keep their
->   names and paths.
+>   names and paths. After an import, Fortress offers to remove the shortcuts in Windows Recent
+>   (`%APPDATA%\Microsoft\Windows\Recent`) that point to the originals it erased; jump lists and
+>   the thumbnail cache are not covered.
 > - **Earlier copies of the originals** may survive in shadow copies (System Restore), File
 >   History, OneDrive version history or another backup.
 > - **Memory written to disk:** the page file, the hibernation file (`hiberfil.sys`) and crash
@@ -190,7 +200,9 @@ theme, the other preferences and the vault location are only remembered on each 
   backups copy only what changed, and remove from the backup what you deleted for good, so the
   backup matches the vault. Every file in the backup is checked, and a damaged one is copied
   again. Old files are removed from the backup only after its new list of files is saved, so a
-  backup that stops halfway still opens.
+  backup that stops halfway still opens. Settings says when the last backup finished (kept in
+  `config.json` per vault, as a date only); once a vault with files was never backed up, or not
+  for 14 days, the sidebar offers **Back Up…**.
 - **Restore or move:** copy the `Fortress Vault` folder to the new place while Fortress is
   closed, or plug in the backup drive. Start Fortress, choose **Open Existing Vault…** and pick
   that folder. Your password and recovery key work as before.
