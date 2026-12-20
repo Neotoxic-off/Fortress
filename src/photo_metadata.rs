@@ -18,18 +18,27 @@ const APP15: u8 = 0xEF;
 const COM: u8 = 0xFE;
 const EXIF_SIGNATURE: &[u8] = b"Exif\0\0";
 const ICC_SIGNATURE: &[u8] = b"ICC_PROFILE\0";
+const JFIF_SIGNATURE: &[u8] = b"JFIF\0";
+const ADOBE_SIGNATURE: &[u8] = b"Adobe";
 const ORIENTATION_TAG: u16 = 0x0112;
 const SHORT_TYPE: u16 = 3;
 const IFD_ENTRY_SIZE: usize = 12;
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-const PNG_DROPPED: [&[u8]; 5] = [b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME"];
+/// The image itself, its colors, transparency, density and animation; every other chunk goes.
+const PNG_KEPT: [&[u8]; 16] = [
+    b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP",
+    b"sBIT", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT",
+];
 const PNG_END: &[u8] = b"IEND";
 /// Length, type and CRC around a PNG chunk's data.
 const PNG_CHUNK_OVERHEAD: usize = 12;
 
 const WEBP_HEADER_SIZE: usize = 12;
-const WEBP_DROPPED: [&[u8]; 2] = [b"EXIF", b"XMP "];
+/// The image, its alpha, animation and color profile; every other chunk goes.
+const WEBP_KEPT: [&[u8]; 7] = [
+    b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP",
+];
 const WEBP_EXTENDED: &[u8] = b"VP8X";
 /// The VP8X flags that announce EXIF and XMP chunks.
 const WEBP_METADATA_FLAGS: u8 = 0x08 | 0x04;
@@ -115,12 +124,13 @@ fn strip_jpeg(photo: &[u8]) -> Option<Vec<u8>> {
 fn kept_segment(marker: u8, segment: &[u8]) -> Vec<u8> {
     let payload = segment.get(4..).unwrap_or_default();
     match marker {
-        APP0 | APP14 => segment.to_vec(),
+        APP0 if payload.starts_with(JFIF_SIGNATURE) => segment.to_vec(),
+        APP14 if payload.starts_with(ADOBE_SIGNATURE) => segment.to_vec(),
         APP1 => orientation(payload)
             .map(orientation_segment)
             .unwrap_or_default(),
         APP2 if payload.starts_with(ICC_SIGNATURE) => segment.to_vec(),
-        APP1..=APP15 | COM => Vec::new(),
+        APP0..=APP15 | COM => Vec::new(),
         _ => segment.to_vec(),
     }
 }
@@ -176,7 +186,7 @@ fn strip_png(photo: &[u8]) -> Option<Vec<u8>> {
             .checked_add(PNG_CHUNK_OVERHEAD)?
             .checked_add(length)?;
         let chunk = photo.get(position..end)?;
-        if !PNG_DROPPED.contains(&kind) {
+        if PNG_KEPT.contains(&kind) {
             output.extend_from_slice(chunk);
         }
         if kind == PNG_END {
@@ -196,7 +206,7 @@ fn strip_webp(photo: &[u8]) -> Option<Vec<u8>> {
         let size = read_u32(photo, position + 4, false)?;
         let end = position.checked_add(8)?.checked_add(size + size % 2)?;
         let chunk = photo.get(position..end).filter(|_| end <= riff_end)?;
-        if !WEBP_DROPPED.contains(&kind) {
+        if WEBP_KEPT.contains(&kind) {
             let flags = output.len() + 8;
             output.extend_from_slice(chunk);
             if kind == WEBP_EXTENDED {
@@ -239,6 +249,7 @@ mod tests {
     fn jpeg_parts(orientation: u16) -> (Vec<u8>, Vec<u8>) {
         let jfif = jpeg_segment(APP0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0");
         let icc = jpeg_segment(APP2, b"ICC_PROFILE\0\x01\x01profile");
+        let adobe = jpeg_segment(APP14, b"Adobe\0\x64\0\0\0\0\x01");
         let tables = jpeg_segment(0xDB, &[0; 65]);
         let scan = jpeg_segment(SOS, &[1, 1, 0, 0, 0x3F, 0]);
         let mut photo = vec![MARKER, SOI];
@@ -250,6 +261,9 @@ mod tests {
             jpeg_segment(APP2, b"MPF\0preview"),
             jpeg_segment(0xED, b"Photoshop 3.0\0caption"),
             jpeg_segment(COM, b"taken at home"),
+            jpeg_segment(APP0, b"JFXX\0\x10thumbnail"),
+            jpeg_segment(APP14, b"Ducky\0camera notes"),
+            adobe.clone(),
             tables.clone(),
             scan.clone(),
             SCAN.to_vec(),
@@ -259,7 +273,14 @@ mod tests {
             photo.extend_from_slice(&part);
         }
         let mut expected = vec![MARKER, SOI];
-        for part in [jfif, orientation_segment(orientation), icc, tables, scan] {
+        for part in [
+            jfif,
+            orientation_segment(orientation),
+            icc,
+            adobe,
+            tables,
+            scan,
+        ] {
             expected.extend_from_slice(&part);
         }
         expected.extend_from_slice(SCAN);
@@ -323,6 +344,9 @@ mod tests {
             png_chunk(*b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0<x/>"),
             png_chunk(*b"zTXt", b"Comment\0\0zz"),
             png_chunk(*b"tIME", &[7, 234, 12, 20, 10, 0, 0]),
+            png_chunk(*b"caBX", b"content credentials"),
+            png_chunk(*b"zxIf", b"compressed exif"),
+            png_chunk(*b"prVt", b"private"),
             image.clone(),
             end.clone(),
             b"trailing".to_vec(),
@@ -379,6 +403,7 @@ mod tests {
             image.clone(),
             webp_chunk(*b"EXIF", &exif(3)[6..]),
             webp_chunk(*b"XMP ", b"<x:xmpmeta/>"),
+            webp_chunk(*b"XYZW", b"unknown"),
         ]);
         let expected = webp(&[
             webp_chunk(*b"VP8X", &[0x20, 0, 0, 0, 1, 0, 0, 1, 0, 0]),

@@ -90,7 +90,8 @@ video.</sub>
   **Remove location and camera details from photos** is on by default in the export warning:
   JPEG, PNG and WebP photos lose their Exif (GPS, camera, dates), XMP, IPTC, comments and text
   blocks without being re-encoded; a JPEG keeps only its orientation. A photo Fortress cannot
-  read to its end is exported unchanged and listed as not cleaned. Other files are untouched.
+  read to its end, one over 256 MB, and every other image or video (HEIC, TIFF, MP4…) are
+  exported unchanged and listed as not cleaned. Other files are untouched.
 - **Share as Package…** seals the selection into one encrypted `<name>.fortress-share` file in a
   folder you pick, protected by a passphrase Fortress makes and shows once, to write down or
   read out (it cannot be copied). **Open Share Package…**, in the Import menu, asks for that

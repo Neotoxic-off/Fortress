@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 use super::{ApiError, AppState, blocking};
+use crate::exporter::check_destination;
 use crate::grants::GrantKind;
 use crate::importer::ImportProgress;
 use crate::index::{NodeId, validate_name};
@@ -34,8 +35,13 @@ pub(super) struct SealRequest {
 #[serde(rename_all = "camelCase")]
 pub(super) struct SealStarted {
     /// Shown once by the page; the server keeps no copy.
-    passphrase: String,
+    #[serde(serialize_with = "plain_text")]
+    passphrase: Zeroizing<String>,
     progress: ImportProgress,
+}
+
+fn plain_text<S: Serializer>(text: &Zeroizing<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(text)
 }
 
 /// Seals the items into a new package in a folder the user picked in a native dialog.
@@ -45,24 +51,25 @@ pub(super) async fn start_seal(
 ) -> Result<Json<SealStarted>, ApiError> {
     let vault = unlocked_vault(&state)?;
     let folder = PathBuf::from(request.destination);
-    if !state
-        .0
-        .grants
-        .take_all(GrantKind::Export, slice::from_ref(&folder))?
-    {
+    if !state.0.grants.contains(GrantKind::Export, &folder)? {
         return Err(ApiError(VaultError::Rejected(
             "Choose the folder with the folder picker.".to_owned(),
         )));
     }
+    check_destination(&folder, vault.root())?;
     let job = SealJob {
         items: vault.export_plan(&request.ids)?,
         vault,
         kdf: state.0.kdf,
-        folder,
+        folder: folder.clone(),
         passphrase: share::new_passphrase()?,
     };
-    let passphrase = job.passphrase.to_string();
+    let passphrase = job.passphrase.clone();
     state.0.sharing.start(move |task| job.run(task))?;
+    state
+        .0
+        .grants
+        .take_all(GrantKind::Export, slice::from_ref(&folder))?;
     Ok(Json(SealStarted {
         passphrase,
         progress: state.0.sharing.progress()?,

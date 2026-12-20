@@ -106,3 +106,32 @@ async fn lock_while_a_share_package_is_sealed_is_refused() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn seal_into_the_vault_folder_is_refused_and_keeps_the_grant() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"words").await?;
+    let inside = server.scratch.0.join("vault");
+    server.grants.allow(GrantKind::Export, [inside.clone()])?;
+    let body = json!({ "ids": [node.id.as_str()], "destination": inside.display().to_string() });
+    let reply = server.post("/api/share", body).await?;
+    assert_eq!(reply.status, 400);
+    assert!(server.grants.contains(GrantKind::Export, &inside)?);
+    assert!(!inside.join("notes.txt.fortress-share").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn seal_of_an_unknown_item_is_not_found_and_keeps_the_grant() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let folder = server.export_folder()?;
+    server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    let body = json!({
+        "ids": ["0123456789abcdef0123456789abcdef"],
+        "destination": folder.display().to_string(),
+    });
+    let reply = server.post("/api/share", body).await?;
+    assert_eq!(reply.status, 404);
+    assert!(server.grants.contains(GrantKind::Export, &folder)?);
+    Ok(())
+}

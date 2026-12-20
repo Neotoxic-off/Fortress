@@ -764,8 +764,9 @@ FTB1 size of section 5. A package one byte shorter or longer is refused (`check_
 ```
 
 Unknown fields are refused. `salt` must be 16 bytes. The passphrase key is Argon2id over the
-canonical passphrase text with `kdf` and `salt`, as for the password (section 4, same bounds on
-`kdf`). `key` is the **manifest key**, wrapped with the passphrase key exactly like the master
+canonical passphrase text with `kdf` and `salt`, as for the password (section 4). Each `kdf`
+value may not exceed the cost Fortress seals with (64 MiB, 3 passes, 1 lane): a package asking
+for more is refused before Argon2 runs (`affordable` in `src/share.rs`). `key` is the **manifest key**, wrapped with the passphrase key exactly like the master
 key (same AAD `fortress/master-key/v1`). A tag failure there means a wrong passphrase.
 
 ### Manifest
@@ -789,7 +790,8 @@ entries, parents before their children.
 - `file`: `null` for a folder. For a file, its plain `size` and its own random **file key**,
   wrapped with the passphrase key like the manifest key. Each file has its own key, so the
   containers cannot be swapped between entries without failing authentication.
-- At most 100,000 entries.
+- At most 100,000 entries, 200,000 names across all paths and 100,000 distinct folders
+  (`within_limits` in `src/share.rs`).
 
 ### Opening a package
 
@@ -800,3 +802,7 @@ every file decrypted does it create a new folder at the top of the vault, named 
 `Shared – <date>`, and list the content there in one index save (`Package::add_to`). If one
 file fails, every staged file is removed and nothing is listed. The package file is only read,
 never changed or deleted.
+
+While Fortress seals a package it writes `<name>.fortress-share.part` next to an empty
+`<name>.fortress-share` that holds the name, and renames the first over the second once
+complete. A failed seal removes both (`SealJob::run`).

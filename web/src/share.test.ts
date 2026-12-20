@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ImportProgress } from "./schema.js";
-import { describeShare, sharedFolderName, sharedMessage } from "./share.js";
+import {
+  describeShare,
+  lockThenHide,
+  oneAtATime,
+  sharedFolderName,
+  sharedMessage,
+} from "./share.js";
 
 const RUNNING: ImportProgress = {
   running: true,
@@ -47,5 +53,46 @@ describe("sharedMessage", () => {
     [false, 5, "Added 5 files from the share package."],
   ])("says what was done (sealing: %s)", (sealing: boolean, files: number, expected: string) => {
     expect(sharedMessage(sealing, { ...RUNNING, totalFiles: files })).toBe(expected);
+  });
+});
+
+describe("lockThenHide", () => {
+  it("keeps the passphrase when the server refuses the lock", async () => {
+    const hide = vi.fn<() => void>();
+    const refused = lockThenHide(() => Promise.reject(new Error("Wait")), hide);
+
+    await expect(refused).rejects.toThrow("Wait");
+    expect(hide).not.toHaveBeenCalled();
+  });
+
+  it("hides the passphrase once the vault locked", async () => {
+    const hide = vi.fn<() => void>();
+
+    await lockThenHide(() => Promise.resolve(), hide);
+
+    expect(hide).toHaveBeenCalledOnce();
+  });
+});
+
+describe("oneAtATime", () => {
+  it("ignores a second call while the first one runs, then accepts the next", async () => {
+    let finish: () => void = () => undefined;
+    const run = vi.fn<() => Promise<void>>(
+      () =>
+        new Promise<void>((resolve: () => void) => {
+          finish = resolve;
+        }),
+    );
+    const once = oneAtATime(run);
+
+    const first = once();
+    await once();
+    finish();
+    await first;
+    const third = once();
+    finish();
+    await third;
+
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
