@@ -21,7 +21,6 @@ const WEBVIEW_FOLDER_NAME: &str = "WebView2";
 /// The delays Settings offers (web/src/idle.ts holds the same list).
 const AUTO_LOCK_CHOICES: [u8; 4] = [1, 5, 15, 30];
 const DEFAULT_AUTO_LOCK_MINUTES: u8 = 5;
-const SECONDS_PER_MINUTE: u64 = 60;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,7 +58,7 @@ pub struct AutoLockMinutes(u8);
 
 impl AutoLockMinutes {
     pub fn delay(self) -> Duration {
-        Duration::from_secs(u64::from(self.0) * SECONDS_PER_MINUTE)
+        Duration::from_mins(u64::from(self.0))
     }
 }
 

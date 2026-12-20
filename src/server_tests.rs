@@ -1240,3 +1240,22 @@ async fn silent_window_without_a_vault_changes_nothing() -> TestResult {
     assert!(matches!(locked, Ok(false)));
     Ok(())
 }
+
+/// The setup's recovery key shows with the vault unlocked; the page's heartbeat keeps it open.
+#[tokio::test]
+async fn vault_made_by_setup_stays_open_while_the_window_calls() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let location = server.default_location.display().to_string();
+    server
+        .post(
+            "/api/setup",
+            json!({ "location": location, "password": PASSWORD }),
+        )
+        .await?;
+    server.last_request_was(ABANDONED)?;
+    server.get("/api/status").await?;
+    let locked = server.state.lock_if_abandoned(Instant::now());
+    assert!(matches!(locked, Ok(false)));
+    assert!(server.unlocked().await?);
+    Ok(())
+}

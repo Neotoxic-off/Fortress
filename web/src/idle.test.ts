@@ -6,7 +6,9 @@ import {
   HEARTBEAT_MILLISECONDS,
   IdleLock,
   shouldLock,
+  startHeartbeat,
   type IdleCheck,
+  type Repeat,
 } from "./idle.js";
 
 const LAST_ACTIVITY = 1_800_000_000_000;
@@ -22,6 +24,7 @@ function idleFor(elapsed: number): IdleCheck {
     now,
     lastActivity: LAST_ACTIVITY,
     lastCheck: now - CHECK_MILLISECONDS,
+    lastCheckVisible: true,
     limit: LIMIT,
     mediaPlaying: false,
     importRunning: false,
@@ -51,6 +54,11 @@ describe("shouldLock", () => {
     ["a late check while media plays", checkedAfter(HOUR, { mediaPlaying: true }), true],
     ["a late check while an import runs", checkedAfter(HOUR, { importRunning: true }), false],
     ["a late check on a hidden, throttled page", checkedAfter(HOUR, { visible: false }), false],
+    [
+      "a late first check after the page became visible",
+      checkedAfter(HOUR, { lastCheckVisible: false }),
+      false,
+    ],
   ])("%s", (_case: string, check: IdleCheck, expected: boolean) => {
     expect(shouldLock(check)).toBe(expected);
   });
@@ -65,7 +73,6 @@ interface World {
   tick: (() => void) | null;
   intervalsStarted: number;
   idleCalls: number;
-  heartbeats: number;
   errors: unknown[];
 }
 
@@ -79,7 +86,6 @@ function idleLock(onIdle: () => Promise<void>): { world: World; lock: IdleLock }
     tick: null,
     intervalsStarted: 0,
     idleCalls: 0,
-    heartbeats: 0,
     errors: [],
   };
   const lock = new IdleLock({
@@ -89,9 +95,6 @@ function idleLock(onIdle: () => Promise<void>): { world: World; lock: IdleLock }
     },
     onError: (error: unknown): void => {
       world.errors.push(error);
-    },
-    onActive: (): void => {
-      world.heartbeats += 1;
     },
     importRunning: (): boolean => world.importing,
     mediaPlaying: (): boolean => world.media,
@@ -194,29 +197,25 @@ describe("IdleLock", () => {
     expect([world.intervalsStarted, world.tick === null]).toEqual([2, false]);
   });
 
-  it("activity tells the server at most once per heartbeat interval", () => {
+  it("a page hidden for long, then visible, does not count its throttled gap as sleep", () => {
     const { world, lock } = idleLock(locks);
     lock.start();
-    world.time += HEARTBEAT_MILLISECONDS - 1;
-    lock.recordActivity();
-    world.time += 1;
-    lock.recordActivity();
-    lock.recordActivity();
-    expect(world.heartbeats).toBe(1);
-  });
-
-  it("playing media tells the server too, with no input", () => {
-    const { world, lock } = idleLock(locks);
-    lock.start();
-    Object.assign(world, { media: true, time: world.time + HEARTBEAT_MILLISECONDS });
+    world.time += 60_000;
     fire(world);
-    expect(world.heartbeats).toBe(1);
+    world.visible = true;
+    world.time += 60_000;
+    fire(world);
+    expect(world.idleCalls).toBe(0);
   });
+});
 
-  it("activity while stopped, as on the lock screen, tells the server nothing", () => {
-    const { world, lock } = idleLock(locks);
-    world.time += HOUR;
-    lock.recordActivity();
-    expect([world.heartbeats, world.idleCalls]).toEqual([0, 0]);
+describe("startHeartbeat", () => {
+  it("beats on the heartbeat interval until stopped", () => {
+    const beat = vi.fn<() => void>();
+    const stop = vi.fn<() => void>();
+    const repeat = vi.fn<Repeat>(() => stop);
+    startHeartbeat(beat, repeat)();
+    expect(repeat).toHaveBeenCalledWith(beat, HEARTBEAT_MILLISECONDS);
+    expect(stop).toHaveBeenCalledOnce();
   });
 });

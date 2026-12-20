@@ -2,7 +2,13 @@ import { fetchStatus, lockVault } from "./api.js";
 import { Browser } from "./browser.js";
 import { installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
-import { documentMediaPlaying, IdleLock, MINUTE_MILLISECONDS, repeatInWindow } from "./idle.js";
+import {
+  documentMediaPlaying,
+  IdleLock,
+  MINUTE_MILLISECONDS,
+  repeatInWindow,
+  startHeartbeat,
+} from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
 import { Onboarding } from "./onboarding.js";
@@ -65,9 +71,6 @@ class Shell {
     this.idle = new IdleLock({
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
-      onActive: (): void => {
-        void this.lockIfServerLocked().catch(reportError);
-      },
       importRunning: (): boolean => this.imports.running || this.exports.running,
       mediaPlaying: documentMediaPlaying,
       visible: (): boolean => document.visibilityState === "visible",
@@ -90,6 +93,9 @@ class Shell {
     });
     window.fortressNative = this.nativeBridge();
     this.idle.install();
+    startHeartbeat((): void => {
+      void this.lockIfServerLocked().catch(reportError);
+    }, repeatInWindow);
   }
 
   /** Shows the screen the vault state calls for: setup, lock or the browser. */

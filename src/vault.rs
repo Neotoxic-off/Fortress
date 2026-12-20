@@ -1176,11 +1176,11 @@ pub mod tests {
     }
 
     #[test]
-    fn change_password_to_a_common_password_is_rejected() -> TestResult {
+    fn change_password_to_a_falling_run_is_rejected() -> TestResult {
         let scratch = ScratchDir::new()?;
         let vault = new_vault(&scratch)?;
-        let result = vault.change_password(PASSWORD, "films+pic+galeries");
-        assert!(is_rejected_as(&result, password::COMMON));
+        let result = vault.change_password(PASSWORD, "zyxwvutsrqponmlk");
+        assert!(is_rejected_as(&result, password::PATTERN));
         Ok(())
     }
 

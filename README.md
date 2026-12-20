@@ -62,9 +62,8 @@ video.</sub>
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
   the server locks the vault on its own a minute after the delay, unless an import or export
   runs.
-- **Password rules:** at least 15 characters, not one character repeated, not a straight run
-  like `abcdefghijklmnop`, and not one of the 10,000 most common passwords. They apply to a new
-  password (setup, change, reset with the recovery key); a vault keeps opening with the password
+- **Password rules:** at least 15 characters, not one character repeated and not a straight run
+  like `abcdefghijklmnop`. They apply to a new password (setup, change, reset with the recovery key); a vault keeps opening with the password
   it has.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
   structure is kept.
@@ -167,11 +166,6 @@ The cargo build stops with a message if `web/dist` is missing or older than `web
 ## License
 
 [MIT](LICENSE)
-
-`assets/common-passwords/10k-most-common.txt` is the
-[SecLists](https://github.com/danielmiessler/SecLists) list
-`Passwords/Common-Credentials/10k-most-common.txt`, by Daniel Miessler and contributors, under
-the MIT license in `assets/common-passwords/LICENSE`.
 
 ## Checks
 
