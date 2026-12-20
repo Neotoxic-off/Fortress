@@ -25,6 +25,7 @@ const FILE: FileNode = {
   kind: "file",
   size: 1500,
   mime: "text/plain",
+  taken: "2021-07-04T09:30:15",
 };
 const STATUS: Status = {
   vaultPath: "C:\\Vault",
@@ -51,6 +52,7 @@ describe("parseNode", () => {
   it.each<[string, FolderNode | FileNode]>([
     ["a folder", FOLDER],
     ["a file", FILE],
+    ["a file with no date taken", { ...FILE, taken: null }],
   ])("parses %s", (_: string, node: FolderNode | FileNode): void => {
     const parsed = parseNode(node);
 
@@ -77,6 +79,8 @@ describe("parseNode", () => {
     ["a file without size", { ...FILE, size: undefined }, "size"],
     ["a file with a text size", { ...FILE, size: "1500" }, "size"],
     ["a file without mime", { ...FILE, mime: undefined }, "mime"],
+    ["a file without taken", { ...FILE, taken: undefined }, "taken"],
+    ["a file with a numeric taken", { ...FILE, taken: 1_625_391_015 }, "taken"],
   ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
     const act: () => unknown = (): unknown => parseNode(value);
 

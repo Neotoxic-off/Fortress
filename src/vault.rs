@@ -20,6 +20,7 @@ use crate::export_list::PendingExport;
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
 use crate::journal;
 use crate::thumbnail;
+use crate::{exif, index};
 
 mod backup;
 mod check;
@@ -111,7 +112,16 @@ impl From<serde_json::Error> for VaultError {
 /// A file encrypted into the vault's blob folder but not yet listed in the index.
 pub struct StagedFile {
     id: NodeId,
+    content: Content,
+}
+
+/// What staging learns from the plain bytes on its one read of the original.
+struct Content {
     size: u64,
+    /// BLAKE3, as hex.
+    hash: String,
+    /// When a photo was taken, from the Exif block in its first chunk.
+    taken: Option<String>,
 }
 
 pub struct NewFile {
@@ -125,7 +135,7 @@ pub struct NewFile {
 impl StagedFile {
     /// Plain bytes that were encrypted.
     pub fn size(&self) -> u64 {
-        self.size
+        self.content.size
     }
 }
 
@@ -147,6 +157,17 @@ fn file_kind(name: &str, size: u64) -> NodeKind {
     NodeKind::File {
         size,
         mime: mime_of(name),
+        taken: None,
+        hash: None,
+    }
+}
+
+fn staged_kind(name: &str, content: Content) -> NodeKind {
+    NodeKind::File {
+        size: content.size,
+        mime: mime_of(name),
+        taken: content.taken,
+        hash: Some(content.hash),
     }
 }
 
@@ -233,19 +254,25 @@ fn save_index(root: &Path, key: &MasterKey, index: &Index) -> Result<(), VaultEr
     Ok(write_keeping_backup(&root.join(INDEX_FILE), &blob)?)
 }
 
-fn decode_index(key: &MasterKey, bytes: &[u8]) -> anyhow::Result<Index> {
-    let plain = Zeroizing::new(decrypt_bytes(key, bytes)?);
-    Ok(serde_json::from_slice(&plain)?)
+/// The inner result is the damage check; an index from a newer build fails the outer one.
+fn decode_index(key: &MasterKey, bytes: &[u8]) -> Result<anyhow::Result<Index>, IndexError> {
+    let plain = match decrypt_bytes(key, bytes) {
+        Ok(plain) => Zeroizing::new(plain),
+        Err(error) => return Ok(Err(error)),
+    };
+    index::check_version(&plain)?;
+    Ok(serde_json::from_slice(&plain).map_err(anyhow::Error::from))
 }
 
 /// Reads an index file with its encrypted bytes; `None` when it is missing or damaged.
-/// Any other read error is returned: it says nothing about the file's content.
-fn load_index(key: &MasterKey, path: &Path) -> io::Result<Option<(Index, Vec<u8>)>> {
+/// Any other read error is returned: it says nothing about the file's content. So is an index
+/// saved by a newer build: falling back to an older copy would lose its latest changes.
+fn load_index(key: &MasterKey, path: &Path) -> Result<Option<(Index, Vec<u8>)>, VaultError> {
     let bytes = match fs::read(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
-    match decode_index(key, &bytes) {
+    match decode_index(key, &bytes)? {
         Ok(index) => Ok(Some((index, bytes))),
         Err(error) => {
             journal::error(&format!("{} is damaged: {error:#}", path.display()));
@@ -289,12 +316,15 @@ fn encrypt_file(
     source: &Path,
     target: &Path,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
-) -> anyhow::Result<u64> {
+) -> anyhow::Result<Content> {
     let mut input =
         File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
     let mut writer = BlobWriter::new(BufWriter::new(File::create(target)?), key)?;
     let mut current = read_up_to_chunk(&mut input)?;
+    let taken = exif::date_taken(&current);
+    let mut hasher = blake3::Hasher::new();
     loop {
+        hasher.update(&current);
         let next = if current.len() == CHUNK_SIZE {
             read_up_to_chunk(&mut input)?
         } else {
@@ -313,7 +343,11 @@ fn encrypt_file(
         .into_inner()
         .map_err(io::IntoInnerError::into_error)?
         .sync_all()?;
-    Ok(size)
+    Ok(Content {
+        size,
+        hash: hasher.finalize().to_hex().to_string(),
+        taken,
+    })
 }
 
 impl Vault {
@@ -582,7 +616,7 @@ impl Vault {
         let session = guard.as_ref().ok_or(VaultError::Locked)?;
         let node = session.index.get(id)?;
         match &node.kind {
-            NodeKind::File { size, mime } => Ok((
+            NodeKind::File { size, mime, .. } => Ok((
                 session.key.clone(),
                 FileInfo {
                     name: node.name.clone(),
@@ -606,12 +640,12 @@ impl Vault {
         let key = self.key()?;
         let id = NodeId::generate()?;
         let staging = self.staging_path(&id);
-        let sealed = encrypt_file(&key, source, &staging, progress).and_then(|size| {
-            BlobReader::open(File::open(&staging)?, &key, size)?.verify_all()?;
-            Ok(size)
+        let sealed = encrypt_file(&key, source, &staging, progress).and_then(|content| {
+            BlobReader::open(File::open(&staging)?, &key, content.size)?.verify_all()?;
+            Ok(content)
         });
         match sealed {
-            Ok(size) => Ok(StagedFile { id, size }),
+            Ok(content) => Ok(StagedFile { id, content }),
             Err(error) => {
                 remove_leftover(&staging);
                 Err(error.into())
@@ -698,7 +732,7 @@ impl Vault {
                 name: file.name.clone(),
                 mime: mime_of(&file.name),
                 modified: modified_secs(file, time),
-                size: file.staged.size,
+                size: file.staged.size(),
             };
             write_atomic(
                 &self.meta_path(&file.staged.id),
@@ -715,8 +749,8 @@ impl Vault {
     ) -> Result<Vec<Result<Node, IndexError>>, VaultError> {
         self.mutate(|index| {
             let added = files.into_iter().map(|file| {
-                let kind = file_kind(&file.name, file.staged.size);
                 let modified = modified_secs(&file, time);
+                let kind = staged_kind(&file.name, file.staged.content);
                 let parent = file.parent.as_ref();
                 index.add_file(file.staged.id, parent, &file.name, kind, modified)
             });
@@ -829,6 +863,40 @@ pub mod tests {
             modified: None,
         }])?;
         Ok(results.pop().ok_or("nothing committed")??)
+    }
+
+    #[test]
+    fn unlock_of_an_index_saved_by_a_newer_build_is_refused_and_keeps_it() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let key = vault.key()?;
+        vault.lock()?;
+        let index = vault.root.join(INDEX_FILE);
+        let newer = encrypt_bytes(&key, br#"{"version":99,"nodes":[],"albums":[]}"#)?;
+        fs::write(&index, &newer)?;
+        let unlocked = vault.unlock(PASSWORD);
+        assert!(matches!(
+            unlocked,
+            Err(VaultError::Index(IndexError::NewerFormat))
+        ));
+        assert_eq!(fs::read(&index)?, newer);
+        Ok(())
+    }
+
+    #[test]
+    fn import_records_when_a_photo_was_taken_and_its_content_hash() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let photo = crate::exif::tests::photo();
+        let node = import(&vault, &scratch, "photo.jpg", &photo)?;
+        let expected = NodeKind::File {
+            size: photo.len() as u64,
+            mime: "image/jpeg".to_owned(),
+            taken: Some("2021-07-04T09:30:15".to_owned()),
+            hash: Some(blake3::hash(&photo).to_hex().to_string()),
+        };
+        assert_eq!(node.kind, expected);
+        Ok(())
     }
 
     #[test]

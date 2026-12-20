@@ -4,7 +4,7 @@ import { dateFormats, formatModified, kindLabel, nameStemLength, tileMeta } from
 import type { VaultNode } from "./model.js";
 
 function fileNamed(name: string, mime: string): VaultNode {
-  return { kind: "file", id: name, parent: null, name, modified: 0, size: 1, mime };
+  return { kind: "file", id: name, parent: null, name, modified: 0, size: 1, mime, taken: null };
 }
 
 function seconds(date: Date): number {
@@ -20,6 +20,7 @@ const file: VaultNode = {
   modified: 0,
   size: 2_400_000,
   mime: "image/jpeg",
+  taken: null,
 };
 
 describe("tileMeta", () => {

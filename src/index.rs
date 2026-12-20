@@ -9,6 +9,10 @@ use crate::crypto::{random_bytes, to_hex};
 
 const NODE_ID_LENGTH: usize = 32;
 const MAX_NAME_BYTES: usize = 255;
+/// Raised whenever the index gains something an older build would drop on its next save.
+const INDEX_VERSION: u32 = 2;
+/// Indexes saved before the version field existed.
+const UNVERSIONED: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -74,7 +78,16 @@ pub struct Trashed {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum NodeKind {
     Folder,
-    File { size: u64, mime: String },
+    File {
+        size: u64,
+        mime: String,
+        /// When a photo was taken, "YYYY-MM-DDTHH:MM:SS" in the camera's local time.
+        #[serde(default)]
+        taken: Option<String>,
+        /// BLAKE3 of the plain content, as hex; files imported before it existed have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash: Option<String>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -86,6 +99,7 @@ pub enum IndexError {
     NotAFolder,
     NameTaken(String),
     IntoItself,
+    NewerFormat,
 }
 
 impl fmt::Display for IndexError {
@@ -103,6 +117,9 @@ impl fmt::Display for IndexError {
                 "An item named \u{201c}{name}\u{201d} already exists there."
             ),
             Self::IntoItself => formatter.write_str("A folder cannot be moved into itself."),
+            Self::NewerFormat => {
+                formatter.write_str("This vault was saved by a newer Fortress: update the app.")
+            }
         }
     }
 }
@@ -233,6 +250,8 @@ pub struct Index {
 #[serde(untagged)]
 enum StoredIndex {
     Full {
+        #[serde(default = "unversioned")]
+        version: u32,
         nodes: Vec<Node>,
         #[serde(default)]
         purged: BTreeSet<NodeId>,
@@ -243,7 +262,7 @@ enum StoredIndex {
 impl From<StoredIndex> for Index {
     fn from(stored: StoredIndex) -> Self {
         match stored {
-            StoredIndex::Full { nodes, purged } => Self {
+            StoredIndex::Full { nodes, purged, .. } => Self {
                 purged,
                 ..Self::from(nodes)
             },
@@ -255,9 +274,33 @@ impl From<StoredIndex> for Index {
 impl From<Index> for StoredIndex {
     fn from(index: Index) -> Self {
         Self::Full {
+            version: INDEX_VERSION,
             nodes: index.nodes.into_values().collect(),
             purged: index.purged,
         }
+    }
+}
+
+fn unversioned() -> u32 {
+    UNVERSIONED
+}
+
+#[derive(Deserialize)]
+struct VersionProbe {
+    #[serde(default = "unversioned")]
+    version: u32,
+}
+
+/// Refuses an index saved by a newer build, which this one would silently cut down on its next
+/// save. Read before the index itself, so a newer shape that no longer parses still gets this
+/// error rather than being taken for damage.
+pub fn check_version(plain: &[u8]) -> Result<(), IndexError> {
+    let version =
+        serde_json::from_slice::<VersionProbe>(plain).map_or(UNVERSIONED, |probe| probe.version);
+    if version > INDEX_VERSION {
+        Err(IndexError::NewerFormat)
+    } else {
+        Ok(())
     }
 }
 
@@ -661,6 +704,8 @@ mod tests {
         NodeKind::File {
             size,
             mime: "image/jpeg".to_owned(),
+            taken: None,
+            hash: None,
         }
     }
 
@@ -1311,6 +1356,51 @@ mod tests {
         let added = index.add_file(id()?, Some(&folder), "file 0.jpg", file(1), 2)?;
         assert_eq!(added.name, "file 0 (2).jpg");
         assert_eq!(index.nodes().count(), 20_002);
+        Ok(())
+    }
+
+    fn hashed(hash: &str) -> NodeKind {
+        NodeKind::File {
+            size: 1,
+            mime: "image/jpeg".to_owned(),
+            taken: Some("2021-07-04T09:30:15".to_owned()),
+            hash: Some(hash.to_owned()),
+        }
+    }
+
+    #[test]
+    fn check_version_refuses_only_a_newer_index() {
+        let results = [
+            &br#"{"version":3,"nodes":[]}"#[..],
+            br#"{"version":2,"nodes":[]}"#,
+            br#"{"nodes":[]}"#,
+            b"[]",
+            b"not json",
+        ]
+        .map(check_version);
+        assert_eq!(
+            results,
+            [Err(IndexError::NewerFormat), Ok(()), Ok(()), Ok(()), Ok(())]
+        );
+    }
+
+    #[test]
+    fn saved_index_carries_its_version_and_keeps_taken_and_hash() -> TestResult {
+        let mut index = Index::default();
+        index.add_file(id()?, None, "photo.jpg", hashed("ab"), 1)?;
+        let json = serde_json::to_value(&index)?;
+        let saved: Index = serde_json::from_value(json.clone())?;
+        assert_eq!(json["version"], INDEX_VERSION);
+        assert_eq!(saved, index);
+        Ok(())
+    }
+
+    #[test]
+    fn file_saved_before_taken_existed_serializes_taken_as_null() -> TestResult {
+        let json = r#"[{"id":"0123456789abcdef0123456789abcdef","parent":null,"name":"a.jpg","modified":1,"kind":"file","size":3,"mime":"image/jpeg"}]"#;
+        let index: Index = serde_json::from_str(json)?;
+        let node = serde_json::to_value(index.nodes().next())?;
+        assert_eq!((node["taken"].is_null(), node.get("hash")), (true, None));
         Ok(())
     }
 }

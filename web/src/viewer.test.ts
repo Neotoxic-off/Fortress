@@ -13,11 +13,20 @@ import {
 } from "./viewer.js";
 
 function audioFile(name: string, size: number): FileNode {
-  return { id: "a1", parent: null, name, modified: 0, kind: "file", size, mime: "audio/mpeg" };
+  return {
+    id: "a1",
+    parent: null,
+    name,
+    modified: 0,
+    kind: "file",
+    size,
+    mime: "audio/mpeg",
+    taken: null,
+  };
 }
 
 function textFile(name: string, mime: string): FileNode {
-  return { id: "t1", parent: null, name, modified: 0, kind: "file", size: 10, mime };
+  return { id: "t1", parent: null, name, modified: 0, kind: "file", size: 10, mime, taken: null };
 }
 
 describe("wrapIndex", () => {

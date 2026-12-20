@@ -21,6 +21,8 @@ export interface FileNode extends NodeBase {
   readonly kind: "file";
   readonly size: number;
   readonly mime: string;
+  /** When a photo was taken, "YYYY-MM-DDTHH:MM:SS" in the camera's local time. */
+  readonly taken: string | null;
 }
 
 export type VaultNode = FolderNode | FileNode;

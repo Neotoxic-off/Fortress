@@ -113,6 +113,7 @@ export function parseNode(value: unknown): VaultNode {
       kind,
       size: read("size", isNumber),
       mime: read("mime", isString),
+      taken: read("taken", isNullableString),
     } satisfies FileNode;
   }
   throw new SchemaError(`A vault item has an unknown kind "${kind}".`);

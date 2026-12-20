@@ -710,7 +710,9 @@ mod tests {
             kinds,
             [NodeKind::File {
                 size: 3000,
-                mime: "video/mp4".to_owned()
+                mime: "video/mp4".to_owned(),
+                taken: None,
+                hash: Some(blake3::hash(&[7_u8; 3000]).to_hex().to_string()),
             }]
         );
         Ok(())

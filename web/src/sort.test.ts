@@ -15,7 +15,7 @@ function folder(name: string, modified: number): FolderNode {
 }
 
 function file(name: string, size: number, modified: number, mime: string): FileNode {
-  return { kind: "file", id: name, parent: null, name, modified, size, mime };
+  return { kind: "file", id: name, parent: null, name, modified, size, mime, taken: null };
 }
 
 const photos = folder("Photos", 30);

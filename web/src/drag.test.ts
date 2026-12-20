@@ -12,7 +12,16 @@ const nodes: readonly VaultNode[] = [
   folder("rome", "trips"),
   folder("venice", "rome"),
   folder("work", null),
-  { kind: "file", id: "beach", parent: "trips", name: "beach.jpg", modified: 0, size: 1, mime: "" },
+  {
+    kind: "file",
+    id: "beach",
+    parent: "trips",
+    name: "beach.jpg",
+    modified: 0,
+    size: 1,
+    mime: "",
+    taken: null,
+  },
 ];
 
 describe("canDrop", () => {

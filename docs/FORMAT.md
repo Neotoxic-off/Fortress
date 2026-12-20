@@ -301,13 +301,13 @@ chunk of a new blob before it deletes the original (`src/crypto.rs:318-324`,
 ## 6. The index: `index.bin`
 
 `index.bin` is an FTB1 container (section 5) whose plaintext is compact UTF-8 JSON
-(`serde_json::to_vec`, `src/vault.rs:230-234`; read back at `src/vault.rs:236-239`). It has no
-version field of its own.
+(`serde_json::to_vec`, `src/vault.rs:230-234`; read back at `src/vault.rs:264-271`). Its
+`version` field says which format wrote it (see "Version" below).
 
 ### Top-level shape
 
 ```json
-{"nodes":[ <node>, ... ],"purged":[ "<id>", ... ]}
+{"version":2,"nodes":[ <node>, ... ],"purged":[ "<id>", ... ]}
 ```
 
 (`src/index.rs:231-241`, `src/index.rs:255-262`). Nodes are written in ascending id order and
@@ -316,18 +316,32 @@ tombstones in ascending order, because both come from sorted maps (`src/index.rs
 also accepted: a bare JSON array of nodes, with no tombstones (`src/index.rs:231`,
 `src/index.rs:240`, test `src/index.rs:1228-1234`).
 
+### Version
+
+`version` is an integer, written as 2 by this build (`src/index.rs:13`). Indexes saved before
+the field existed have none and count as version 1 (`src/index.rs:15`); so does the bare-array
+shape. Version 2 added `taken` and `hash` to file nodes. A build reads `version` before the
+rest of the index and refuses one newer than it knows, with "This vault was saved by a newer
+Fortress: update the app." (`src/index.rs:294-305`): saving it would silently drop the fields
+it does not know. An older index is read as it is and upgraded by the next save, which writes
+the current version. The version is raised whenever the index gains something an older build
+would lose on its next save. Builds from before the field existed ignore it and still open a
+version 2 index; they drop `taken` and `hash` when they save it.
+
 ### Node
 
-| Field      | Type                            | Meaning                                               | Source                                    |
-| ---------- | ------------------------------- | ----------------------------------------------------- | ----------------------------------------- |
-| `id`       | string                          | 32 lowercase hex digits                               | `src/index.rs:53`, `src/index.rs:13-15`   |
-| `parent`   | string or `null`                | id of the folder holding it; `null` is the vault root | `src/index.rs:54`                         |
-| `name`     | string                          | its name, 1 to 255 UTF-8 bytes                        | `src/index.rs:55`, `src/index.rs:121-135` |
-| `modified` | integer                         | seconds since the epoch                               | `src/index.rs:56`                         |
-| `kind`     | string                          | `"folder"` or `"file"`                                | `src/index.rs:73-78`                      |
-| `size`     | integer                         | files only: plaintext size in bytes                   | `src/index.rs:77`                         |
-| `mime`     | string                          | files only: media type guessed from the name          | `src/index.rs:77`, `src/vault.rs:139-151` |
-| `trashed`  | object, absent when not trashed | see below                                             | `src/index.rs:59-61`                      |
+| Field      | Type                            | Meaning                                                | Source                                    |
+| ---------- | ------------------------------- | ------------------------------------------------------ | ----------------------------------------- |
+| `id`       | string                          | 32 lowercase hex digits                                | `src/index.rs:53`, `src/index.rs:13-15`   |
+| `parent`   | string or `null`                | id of the folder holding it; `null` is the vault root  | `src/index.rs:54`                         |
+| `name`     | string                          | its name, 1 to 255 UTF-8 bytes                         | `src/index.rs:55`, `src/index.rs:121-135` |
+| `modified` | integer                         | seconds since the epoch                                | `src/index.rs:56`                         |
+| `kind`     | string                          | `"folder"` or `"file"`                                 | `src/index.rs:73-78`                      |
+| `size`     | integer                         | files only: plaintext size in bytes                    | `src/index.rs:77`                         |
+| `mime`     | string                          | files only: media type guessed from the name           | `src/index.rs:77`, `src/vault.rs:139-151` |
+| `taken`    | string or `null`                | files only: when a photo was taken (below)             | `src/index.rs:84-86`                      |
+| `hash`     | string, absent when unknown     | files only: BLAKE3 of the plain content, 64 hex digits | `src/index.rs:87-89`                      |
+| `trashed`  | object, absent when not trashed | see below                                              | `src/index.rs:59-61`                      |
 
 `kind`, `size` and `mime` sit at the node's top level: the kind enum is internally tagged
 by `kind` and flattened (`src/index.rs:57-58`, `src/index.rs:74`). Example
@@ -344,6 +358,15 @@ by `kind` and flattened (`src/index.rs:57-58`, `src/index.rs:74`). Example
   "mime": "image/jpeg"
 }
 ```
+
+`taken` is the Exif `DateTimeOriginal` (tag `0x9003` in the Exif directory), else `DateTime`
+(tag `0x0132` in the first directory), of a JPEG whose Exif block lies in its first 1 MiB,
+written `"YYYY-MM-DDTHH:MM:SS"` in the camera's local time, with no time zone (`src/exif.rs`).
+It is `null` for any other file, and missing (read as `null`) in version 1 indexes. `hash` is
+computed while the file is encrypted at import (`src/vault.rs:320-357`); files imported
+before version 2, or recovered from a blob, have none. An import compares it with the hashes
+of the files outside the Trash to find content the vault already holds, and asks whether to
+skip those files (`src/importer.rs:495-525`).
 
 A file node's `id` is also the name of its blob (`src/vault.rs:351-353`, `src/vault.rs:727-731`).
 A folder has no blob. For a file, `modified` is the original file's last change, or the import
@@ -385,7 +408,8 @@ So `index.bin.bak` is the save before the last one. The index is saved after eve
 
 At unlock, Fortress tries `index.bin`, then `index.tmp`, then `index.bin.bak`, and takes the
 first that is present and decrypts and parses. A missing or damaged file is skipped
-(`src/vault.rs:243-255`, `src/vault.rs:372-388`). When a fallback is used, its bytes are
+(`src/vault.rs:276-288`, `src/vault.rs:412-428`). One whose `version` is newer than the build
+knows stops the unlock instead: an older copy would lose its latest changes. When a fallback is used, its bytes are
 written back to `index.bin` (`src/vault.rs:380-381`).
 
 ## 7. File blobs: `blobs/<id>`
@@ -541,16 +565,16 @@ written as byte copies of the vault's header, and files the index does not list 
 
 ## 15. Versioning
 
-| Item              | Version marker                                           | Source                                           |
-| ----------------- | -------------------------------------------------------- | ------------------------------------------------ |
-| Vault             | `vault.json` `version`, must equal 1                     | `src/vault.rs:44`, `src/vault/header.rs:160-165` |
-| FTB1 container    | the magic `FTB1`                                         | `src/crypto.rs:22`                               |
-| Key wrap          | the AAD string `fortress/master-key/v1`                  | `src/crypto.rs:24`                               |
-| Sidecar           | `kind` + `version` 1                                     | `src/blob_meta.rs:11-12`                         |
-| Export list       | `kind` + `version` 1                                     | `src/export_list.rs:16-17`                       |
-| Index             | none; two accepted shapes (object, or legacy bare array) | `src/index.rs:231-241`                           |
-| Recovery slot     | optional; older vaults lack it                           | `src/vault/header.rs:29-31`                      |
-| Trash, tombstones | optional fields; older indexes lack them                 | `src/index.rs:59-61`, `src/index.rs:237`         |
+| Item              | Version marker                                             | Source                                           |
+| ----------------- | ---------------------------------------------------------- | ------------------------------------------------ |
+| Vault             | `vault.json` `version`, must equal 1                       | `src/vault.rs:44`, `src/vault/header.rs:160-165` |
+| FTB1 container    | the magic `FTB1`                                           | `src/crypto.rs:22`                               |
+| Key wrap          | the AAD string `fortress/master-key/v1`                    | `src/crypto.rs:24`                               |
+| Sidecar           | `kind` + `version` 1                                       | `src/blob_meta.rs:11-12`                         |
+| Export list       | `kind` + `version` 1                                       | `src/export_list.rs:16-17`                       |
+| Index             | `version`, at most 2; missing means 1 (and the bare array) | `src/index.rs:13-15`, `src/index.rs:294-305`     |
+| Recovery slot     | optional; older vaults lack it                             | `src/vault/header.rs:29-31`                      |
+| Trash, tombstones | optional fields; older indexes lack them                   | `src/index.rs:59-61`, `src/index.rs:237`         |
 
 ## 16. Decrypting a file, step by step
 
