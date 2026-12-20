@@ -26,7 +26,7 @@ const FINISHED: ImportProgress = {
 const EXPORT_COPY: PanelCopy = {
   describe: describeExport,
   done: (progress: ImportProgress): string => exportedMessage(progress.doneFiles),
-  failedTitle: "Some items weren’t exported",
+  failedTitle: "Some items weren’t exported as asked",
 };
 
 describe("baseName", () => {

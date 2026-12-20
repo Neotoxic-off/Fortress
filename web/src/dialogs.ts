@@ -71,7 +71,13 @@ export function confirmDelete(title: string): Promise<boolean> {
 
 /** Warns that an export writes unencrypted copies; resolves true when the user goes on. */
 export function confirmExport(title: string): Promise<boolean> {
+  required("export-clean", HTMLInputElement).checked = true;
   return ask("export-warning", title);
+}
+
+/** Whether the export just confirmed removes location and camera details from photos. */
+export function exportCleansPhotos(): boolean {
+  return required("export-clean", HTMLInputElement).checked;
 }
 
 function ask(name: AlertName, title: string): Promise<boolean> {

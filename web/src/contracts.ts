@@ -20,7 +20,7 @@ export interface ImportControl {
 /** Background export of vault items to a folder picked in a native dialog (imports.ts). */
 export interface ExportControl {
   /** Starts copying `ids`, unencrypted, into the picked folder `destination`. */
-  start(ids: readonly NodeId[], destination: string): Promise<void>;
+  start(ids: readonly NodeId[], destination: string, cleanPhotos: boolean): Promise<void>;
 }
 
 /** The file browser: sidebar, toolbar, grid and every item action (browser.ts). */

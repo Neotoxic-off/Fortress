@@ -8,6 +8,7 @@ use axum::extract::State;
 use serde::Deserialize;
 
 use super::{ApiError, AppState, blocking};
+use crate::exporter::ExportTarget;
 use crate::grants::GrantKind;
 use crate::importer::ImportProgress;
 use crate::index::NodeId;
@@ -53,9 +54,12 @@ pub(super) async fn cancel_import(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct ExportRequest {
     ids: Vec<NodeId>,
     destination: String,
+    /// Removes location and camera details from JPEG, PNG and WebP photos.
+    clean_photos: bool,
 }
 
 /// Writes unencrypted copies, so only into a folder the user picked for that in a native dialog.
@@ -78,7 +82,11 @@ pub(super) async fn start_export(
         )));
     }
     let exporter = state.0.exporter.clone();
-    blocking(move || exporter.enqueue(&vault, &request.ids, destination)).await?;
+    let target = ExportTarget {
+        folder: destination,
+        clean_photos: request.clean_photos,
+    };
+    blocking(move || exporter.enqueue(&vault, &request.ids, target)).await?;
     Ok(Json(state.0.exporter.progress()?))
 }
 

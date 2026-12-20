@@ -11,6 +11,7 @@ mod index;
 mod journal;
 mod onedrive;
 mod password;
+mod photo_metadata;
 mod range;
 mod recovery;
 mod repair;

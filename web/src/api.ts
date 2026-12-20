@@ -170,12 +170,17 @@ export async function cancelImport(): Promise<ImportProgress> {
   return parseImportProgress(await readJson(await post("/api/import/cancel", {})));
 }
 
-/** Copies items unencrypted into `destination`, a folder picked with `pickPaths("export")`. */
+/**
+ * Copies items unencrypted into `destination`, a folder picked with `pickPaths("export")`;
+ * `cleanPhotos` removes location and camera details from JPEG, PNG and WebP photos.
+ */
 export async function startExport(
   ids: readonly NodeId[],
   destination: string,
+  cleanPhotos: boolean,
 ): Promise<ImportProgress> {
-  return parseImportProgress(await readJson(await post("/api/export", { ids, destination })));
+  const body = { ids, destination, cleanPhotos };
+  return parseImportProgress(await readJson(await post("/api/export", body)));
 }
 
 export async function fetchExportProgress(): Promise<ImportProgress> {

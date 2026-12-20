@@ -10,7 +10,7 @@ import {
   trashNodes,
 } from "./api.js";
 import type { BrowserControl, BrowserServices } from "./contracts.js";
-import { chooseDestination, confirmDelete, confirmExport } from "./dialogs.js";
+import { chooseDestination, confirmDelete, confirmExport, exportCleansPhotos } from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
 import { canDrop, PointerDrag, type DragItems, type DropSpot } from "./drag.js";
 import {
@@ -1178,11 +1178,13 @@ export class Browser implements BrowserControl {
     const selected = this.selectedNodes();
     if (selected.length === 0) return;
     if (!(await confirmExport(exportQuestion(selected)))) return;
+    const cleanPhotos = exportCleansPhotos();
     const [destination] = await pickPaths("export");
     if (destination === undefined) return;
     await this.services.exports.start(
       selected.map((node: VaultNode) => node.id),
       destination,
+      cleanPhotos,
     );
   }
 }
