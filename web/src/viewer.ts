@@ -1,4 +1,4 @@
-import { downloadUrl, fetchTextPreview, fetchTextStart, fileUrl } from "./api.js";
+import { downloadUrl, fetchTextPreview, fetchTextStart, fileUrl, pdfUrl } from "./api.js";
 import type { ViewerControl } from "./contracts.js";
 import { button, cloneTemplate, element, icon, required } from "./dom.js";
 import {
@@ -104,7 +104,7 @@ function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
 function pdfStage(file: FileNode): HTMLElement {
   const frame = element("iframe", "viewer-pdf");
   frame.title = `PDF preview of ${file.name}`;
-  frame.src = fileUrl(file.id);
+  frame.src = pdfUrl(file.id);
   return frame;
 }
 

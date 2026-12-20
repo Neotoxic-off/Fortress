@@ -363,7 +363,13 @@
           <div class="sidebar-footer">
             <p id="storage-summary" class="fine-print"></p>
             <div class="sidebar-actions">
-              <button id="lock-button" type="button" class="button secondary">
+              <button
+                id="lock-button"
+                type="button"
+                class="button secondary"
+                title="Lock Vault (Ctrl+L)"
+                aria-keyshortcuts="Control+L"
+              >
                 <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
                 Lock Vault
               </button>
@@ -589,6 +595,20 @@
               Screenshots, recordings and screen sharing show the window blank, your own included.
             </span>
           </span>
+        </label>
+        <label class="auto-lock-row">
+          <span>
+            Lock after
+            <span class="toggle-detail">
+              Without input, playing media or a running import. Ctrl+L locks at once.
+            </span>
+          </span>
+          <select id="auto-lock" class="auto-lock-select">
+            <option value="1">1 minute</option>
+            <option value="5">5 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+          </select>
         </label>
       </fieldset>
       <fieldset class="settings-group">

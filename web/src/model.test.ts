@@ -47,6 +47,7 @@ import type {
   TreeRow,
   VaultNode,
 } from "./model.js";
+import { PATTERN_HINT } from "./password.js";
 import type { ImportProgress } from "./schema.js";
 
 type FileFields = Partial<Pick<FileNode, "mime" | "size" | "modified">>;
@@ -633,7 +634,7 @@ describe("joinPath", () => {
 
 describe("checkPassword", () => {
   const minimum = 10;
-  const enough = "a".repeat(minimum);
+  const enough = "tulip-moon";
 
   it.each<{ name: string; password: string; confirmation: string; expected: PasswordCheck }>([
     {
@@ -650,7 +651,7 @@ describe("checkPassword", () => {
     },
     {
       name: "says one more character when one short",
-      password: "a".repeat(9),
+      password: "tulip-moo",
       confirmation: "",
       expected: { ready: false, hint: "1 more character needed.", strength: 0.5625 },
     },
@@ -674,14 +675,26 @@ describe("checkPassword", () => {
     },
     {
       name: "counts an emoji as one character",
-      password: "🔒".repeat(minimum),
-      confirmation: "🔒".repeat(minimum),
+      password: "🔒🔑".repeat(minimum / 2),
+      confirmation: "🔒🔑".repeat(minimum / 2),
       expected: { ready: true, hint: "Ready. Keep this password somewhere safe.", strength: 0.625 },
     },
     {
+      name: "refuses one repeated character",
+      password: "a".repeat(minimum),
+      confirmation: "a".repeat(minimum),
+      expected: { ready: false, hint: PATTERN_HINT, strength: 0 },
+    },
+    {
+      name: "refuses a straight run",
+      password: "0123456789",
+      confirmation: "0123456789",
+      expected: { ready: false, hint: PATTERN_HINT, strength: 0 },
+    },
+    {
       name: "caps the strength at 1",
-      password: "a".repeat(40),
-      confirmation: "a".repeat(40),
+      password: enough.repeat(4),
+      confirmation: enough.repeat(4),
       expected: { ready: true, hint: "Ready. Keep this password somewhere safe.", strength: 1 },
     },
   ])(

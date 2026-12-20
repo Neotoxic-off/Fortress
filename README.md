@@ -57,8 +57,15 @@ video.</sub>
   old copy of `vault.json` kept elsewhere (a backup of the vault folder, for example) still opens
   with the old password, and with the recovery key of that time. If Fortress cannot update
   `vault.json.bak`, it shows a notice that names the file to delete by hand.
-- **Auto-lock** after 5 minutes without activity. Playing media and a running import count as
-  activity; waking the computer after the limit locks at once.
+- **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
+  Privacy. Playing media and a running import count as activity. Waking the computer from sleep
+  or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
+  the server locks the vault on its own a minute after the delay, unless an import or export
+  runs.
+- **Password rules:** at least 15 characters, not one character repeated, not a straight run
+  like `abcdefghijklmnop`, and not one of the 10,000 most common passwords. They apply to a new
+  password (setup, change, reset with the recovery key); a vault keeps opening with the password
+  it has.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
   structure is kept.
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
@@ -80,7 +87,7 @@ video.</sub>
 - **Grid and list views**, multi-select, context menu, rename, move, move to Trash, new folders,
   search by name.
 - **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
-  grid or list view and the capture setting are saved in `%APPDATA%\Fortress\config.json`,
+  grid or list view, the capture setting and the auto-lock delay are saved in `%APPDATA%\Fortress\config.json`,
   next to the vault location, so they hold across launches and show on the lock screen too.
 - **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
@@ -105,7 +112,11 @@ video.</sub>
   picked for that in a native dialog. While an export runs, the vault keeps an encrypted list of
   the files it is writing; if Fortress stops mid-export, the partial unencrypted copy is
   overwritten with zeros and deleted at the next unlock. The WebView runs in private
-  (InPrivate) mode, so it keeps no history, cache or download list on disk.
+  (InPrivate) mode, so it keeps no history, cache or download list on disk. Its own data folder
+  is `%LOCALAPPDATA%\Fortress\WebView2`; Fortress deletes WebView2's crash dumps there
+  (`EBWebView\Crashpad\reports`) at each start and exit, since a dump can hold decrypted
+  content. Edge's context menu, its shortcuts (Save, Print, View source, developer tools) and the
+  PDF viewer's toolbar are turned off.
 - **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
   the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
   copy. A copy that differs from `vault.json` is rewritten from it, or removed, at each
@@ -122,6 +133,25 @@ video.</sub>
 > the system cannot reach. File names may also remain in the file system journal. Encrypt your
 > drive (BitLocker) for full protection.
 
+> [!WARNING]
+> **Traces Windows may keep.** Fortress cannot erase what Windows saved about your files before
+> they were imported:
+>
+> - **Explorer thumbnails** of your photos and videos stay in the thumbnail cache. Run Disk
+>   Cleanup, tick **Thumbnails**, and clean.
+> - **Windows Search** may have indexed the names and text of the originals.
+> - **Recent files and jump lists** (Explorer, Start, the apps you opened them with) keep their
+>   names and paths.
+> - **Earlier copies of the originals** may survive in shadow copies (System Restore), File
+>   History, OneDrive version history or another backup.
+> - **Memory written to disk:** the page file, the hibernation file (`hiberfil.sys`) and crash
+>   dumps can hold whatever Fortress had decrypted in memory.
+>
+> Turn on BitLocker for the **system drive** (C:) too, not only the drive that holds the vault:
+> that is where Windows keeps all of the above. WebView2 crash reporting cannot be switched to
+> local-only without unsafe code, so a WebView2 crash may still be reported to Microsoft as your
+> Windows diagnostic data settings allow.
+
 ## Build
 
 Requirements: Rust 1.99+, Node.js 22+, and on Windows the WebView2 runtime (Windows 11 has it).
@@ -137,6 +167,11 @@ The cargo build stops with a message if `web/dist` is missing or older than `web
 ## License
 
 [MIT](LICENSE)
+
+`assets/common-passwords/10k-most-common.txt` is the
+[SecLists](https://github.com/danielmiessler/SecLists) list
+`Passwords/Common-Credentials/10k-most-common.txt`, by Daniel Miessler and contributors, under
+the MIT license in `assets/common-passwords/LICENSE`.
 
 ## Checks
 

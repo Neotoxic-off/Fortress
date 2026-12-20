@@ -309,7 +309,12 @@ describe("parseErrorMessage", () => {
 });
 
 describe("parsePreferences", () => {
-  const valid = { theme: "midnight", viewMode: "list", contentProtection: false };
+  const valid = {
+    theme: "midnight",
+    viewMode: "list",
+    contentProtection: false,
+    autoLockMinutes: 1,
+  };
 
   it("reads a valid payload", () => {
     expect(parsePreferences(valid)).toEqual(valid);
@@ -321,6 +326,9 @@ describe("parsePreferences", () => {
     ["an unknown view mode", { ...valid, viewMode: "columns" }],
     ["a text flag", { ...valid, contentProtection: "yes" }],
     ["a missing flag", { theme: "rose", viewMode: "grid" }],
+    ["an auto-lock delay Settings does not offer", { ...valid, autoLockMinutes: 10 }],
+    ["an auto-lock delay as text", { ...valid, autoLockMinutes: "5" }],
+    ["a missing auto-lock delay", { theme: "rose", viewMode: "grid", contentProtection: true }],
     ["a list", [valid]],
     ["nothing", null],
   ])("rejects %s", (_case: string, value: unknown) => {

@@ -306,7 +306,7 @@ impl<R: Read + Seek> BlobReader<R> {
         }
         let mut output = Vec::with_capacity(usize::try_from(end - start + 1)?);
         for index in start / CHUNK_SIZE_U64..=end / CHUNK_SIZE_U64 {
-            let chunk = self.read_chunk(index)?;
+            let chunk = Zeroizing::new(self.read_chunk(index)?);
             let chunk_start = index * CHUNK_SIZE_U64;
             let from = usize::try_from(start.saturating_sub(chunk_start))?;
             let to = usize::try_from((end - chunk_start + 1).min(chunk.len() as u64))?;
@@ -347,7 +347,7 @@ pub fn decrypt_bytes(key: &MasterKey, blob: &[u8]) -> Result<Vec<u8>> {
     let mut reader = BlobReader::open(std::io::Cursor::new(blob), key, plain_size)?;
     let mut output = Vec::with_capacity(usize::try_from(plain_size)?);
     for index in 0..reader.chunk_count() {
-        output.extend_from_slice(&reader.read_chunk(index)?);
+        output.extend_from_slice(&Zeroizing::new(reader.read_chunk(index)?));
     }
     Ok(output)
 }

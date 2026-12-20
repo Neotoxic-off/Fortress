@@ -4,7 +4,12 @@ import type { Preferences } from "./schema.js";
 
 type PreferencesModule = typeof import("./preferences.js");
 
-const SAVED: Preferences = { theme: "rose", viewMode: "list", contentProtection: false };
+const SAVED: Preferences = {
+  theme: "rose",
+  viewMode: "list",
+  contentProtection: false,
+  autoLockMinutes: 15,
+};
 
 interface FakeServer {
   readonly sent: unknown[];
@@ -52,6 +57,7 @@ describe("preferences", () => {
       theme: "graphite",
       viewMode: "grid",
       contentProtection: true,
+      autoLockMinutes: 5,
     });
   });
 

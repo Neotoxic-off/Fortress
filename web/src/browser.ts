@@ -274,9 +274,6 @@ export class Browser implements BrowserControl {
       this.elements.search.focus();
       this.elements.search.select();
     },
-    "mod+l": (): void => {
-      this.services.onLock();
-    },
   };
 
   public constructor(services: BrowserServices) {

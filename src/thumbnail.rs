@@ -3,12 +3,14 @@
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageReader, ImageResult};
+use zeroize::{Zeroize, Zeroizing};
 
 const MAX_EDGE: u32 = 480;
 const JPEG_QUALITY: u8 = 82;
 
 /// Decodes any supported image, applies its EXIF rotation and returns a JPEG thumbnail.
+/// The decoded pixels, full size and small, are wiped once encoded.
 pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
     let mut decoder = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
@@ -16,9 +18,20 @@ pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    let rgb = image.thumbnail(MAX_EDGE, MAX_EDGE).to_rgb8();
-    let mut output = Vec::new();
-    JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY).encode_image(&rgb)?;
+    let small = image.thumbnail(MAX_EDGE, MAX_EDGE);
+    image.into_bytes().zeroize();
+    let rgb = small.to_rgb8();
+    small.into_bytes().zeroize();
+    let (width, height) = rgb.dimensions();
+    let pixels = Zeroizing::new(rgb.into_raw());
+    // Sized so the encoder rarely grows it, which would leave an unwiped copy behind.
+    let mut output = Vec::with_capacity(pixels.len());
+    JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY).encode(
+        &pixels,
+        width,
+        height,
+        ExtendedColorType::Rgb8,
+    )?;
     Ok(output)
 }
 

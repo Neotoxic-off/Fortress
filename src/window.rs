@@ -1,6 +1,8 @@
 //! The native window: a system webview showing the local UI, plus file drops.
 
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::Result;
@@ -8,8 +10,8 @@ use image::ImageFormat;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tao::window::{Icon, Theme, Window, WindowBuilder};
-use wry::{DragDropEvent, NewWindowResponse, WebView, WebViewBuilder};
+use tao::window::{Icon, Theme, WindowBuilder};
+use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
 use crate::journal;
@@ -17,6 +19,8 @@ use crate::journal;
 const BACKGROUND: (u8, u8, u8, u8) = (10, 10, 11, 255);
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 const SAVE_TITLE: &str = "Save an unencrypted copy";
+/// Where `WebView2` keeps crash dumps inside its user data folder.
+const CRASH_REPORTS: [&str; 3] = ["EBWebView", "Crashpad", "reports"];
 
 /// What the page is told while files are dragged over the window.
 #[derive(Debug)]
@@ -132,6 +136,20 @@ pub struct Launch {
     pub origin: String,
     pub grants: Grants,
     pub content_protection: bool,
+    /// The `WebView2` user data folder.
+    pub webview_folder: PathBuf,
+}
+
+/// A crash dump of the page can hold decrypted files, so none is kept past a run.
+fn remove_crash_reports(webview_folder: &Path) {
+    let reports: PathBuf = CRASH_REPORTS
+        .iter()
+        .fold(webview_folder.to_path_buf(), |path, part| path.join(part));
+    match fs::remove_dir_all(&reports) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => journal::error(&format!("could not remove {}: {error}", reports.display())),
+    }
 }
 
 /// Built before the server starts, so the server can hold a `CaptureSwitch`.
@@ -160,7 +178,12 @@ impl NativeWindow {
             .with_window_icon(Some(window_icon()?))
             .with_content_protection(launch.content_protection)
             .build(&event_loop)?;
-        let webview = build_webview(&window, event_loop.create_proxy(), launch)?;
+        let webview_folder = launch.webview_folder.clone();
+        remove_crash_reports(&webview_folder);
+        let mut context = WebContext::new(Some(webview_folder.clone()));
+        let builder = WebViewBuilder::new_with_web_context(&mut context);
+        let webview =
+            configure_webview(builder, event_loop.create_proxy(), launch).build(&window)?;
         event_loop.run(move |event, _, control_flow| {
             *control_flow = ControlFlow::Wait;
             match event {
@@ -172,24 +195,25 @@ impl NativeWindow {
                     event: WindowEvent::CloseRequested,
                     ..
                 } => *control_flow = ControlFlow::Exit,
+                Event::LoopDestroyed => remove_crash_reports(&webview_folder),
                 _ => {}
             }
         })
     }
 }
 
-fn build_webview(
-    window: &Window,
+fn configure_webview(
+    builder: WebViewBuilder<'_>,
     proxy: EventLoopProxy<NativeEvent>,
     launch: Launch,
-) -> Result<WebView> {
+) -> WebViewBuilder<'_> {
     let Launch {
         start_url,
         origin,
         grants,
         ..
     } = launch;
-    Ok(WebViewBuilder::new()
+    without_browser_features(builder)
         .with_url(start_url)
         // InPrivate: WebView2 keeps no history, cache or download list on disk.
         .with_incognito(true)
@@ -202,7 +226,21 @@ fn build_webview(
             on_drag_drop(&proxy, &grants, event);
             true
         })
-        .build(window)?)
+}
+
+/// No Edge context menu (Save as, Print, Inspect) and no browser shortcuts (Ctrl+S, Ctrl+P,
+/// F12, Ctrl+Shift+I): each would reach a decrypted page. The page blocks them too (main.ts).
+#[cfg(windows)]
+fn without_browser_features(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    use wry::WebViewBuilderExtWindows;
+    builder
+        .with_default_context_menus(false)
+        .with_browser_accelerator_keys(false)
+}
+
+#[cfg(not(windows))]
+fn without_browser_features(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    builder
 }
 
 fn update_page(webview: &WebView, event: &PageEvent) {
@@ -219,6 +257,7 @@ fn update_page(webview: &WebView, event: &PageEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::tests::{ScratchDir, TestResult};
 
     macro_rules! own_page_tests {
         ($($name:ident: $url:expr => $expected:expr,)*) => {$(
@@ -261,6 +300,27 @@ mod tests {
             event.script()?,
             r#"window.fortressNative?.drop(["C:\\a \"b\".txt"])"#
         );
+        Ok(())
+    }
+
+    #[test]
+    fn remove_crash_reports_deletes_the_dumps_and_keeps_the_rest() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let crashpad = scratch.0.join("EBWebView").join("Crashpad");
+        fs::create_dir_all(crashpad.join("reports"))?;
+        fs::write(crashpad.join("reports").join("dump.dmp"), b"page memory")?;
+        fs::write(crashpad.join("settings.dat"), b"kept")?;
+        remove_crash_reports(&scratch.0);
+        assert!(!crashpad.join("reports").exists());
+        assert!(crashpad.join("settings.dat").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn remove_crash_reports_without_any_does_nothing() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        remove_crash_reports(&scratch.0);
+        assert!(scratch.0.exists());
         Ok(())
     }
 

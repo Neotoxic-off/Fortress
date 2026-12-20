@@ -1,4 +1,5 @@
 import type { ViewMode } from "./grid.js";
+import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
 import type { FileNode, FolderNode, VaultNode } from "./model.js";
 import { THEMES, type ThemeName } from "./theme.js";
 
@@ -39,6 +40,7 @@ export interface Preferences {
   readonly theme: ThemeName;
   readonly viewMode: ViewMode;
   readonly contentProtection: boolean;
+  readonly autoLockMinutes: AutoLockMinutes;
 }
 
 const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
@@ -58,7 +60,7 @@ const isNumber: Guard<number> = (value: unknown): value is number =>
 const isNullableString: Guard<string | null> = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
 
-function oneOf<T extends string>(allowed: readonly T[]): Guard<T> {
+function oneOf<T extends string | number>(allowed: readonly T[]): Guard<T> {
   return (value: unknown): value is T => allowed.some((item: T) => item === value);
 }
 
@@ -176,6 +178,7 @@ export function parsePreferences(value: unknown): Preferences {
     theme: read("theme", oneOf(THEMES)),
     viewMode: read("viewMode", oneOf(VIEW_MODES)),
     contentProtection: read("contentProtection", isBoolean),
+    autoLockMinutes: read("autoLockMinutes", oneOf(AUTO_LOCK_MINUTES)),
   };
 }
 

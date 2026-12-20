@@ -8,6 +8,7 @@ mod grants;
 mod importer;
 mod index;
 mod journal;
+mod password;
 mod range;
 mod recovery;
 mod repair;
@@ -18,6 +19,7 @@ mod window;
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::thread;
 
 use anyhow::Result;
 use tokio::net::TcpListener;
@@ -59,6 +61,8 @@ fn start(config_path: PathBuf) -> Result<()> {
         grants: grants.clone(),
         protect_window: Box::new(move |protected| capture.set(protected)),
     });
+    let watched = state.clone();
+    thread::spawn(move || server::watch_for_abandonment(&watched));
     runtime.spawn(serve(listener, state));
     let origin = format!("http://{address}");
     native.run(Launch {
@@ -66,6 +70,7 @@ fn start(config_path: PathBuf) -> Result<()> {
         origin,
         grants,
         content_protection: saved.preferences.content_protection,
+        webview_folder: config::webview_folder()?,
     })
 }
 

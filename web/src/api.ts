@@ -66,6 +66,11 @@ export function fileUrl(id: NodeId): string {
   return `/api/files/${encodeURIComponent(id)}`;
 }
 
+/** Without the viewer's toolbar, so it shows no Save or Print button. */
+export function pdfUrl(id: NodeId): string {
+  return `${fileUrl(id)}#toolbar=0`;
+}
+
 export function downloadUrl(id: NodeId): string {
   return `${fileUrl(id)}?download=true`;
 }

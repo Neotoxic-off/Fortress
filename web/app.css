@@ -2780,3 +2780,34 @@ a {
   text-align: center;
   user-select: none;
 }
+
+/* --- Privacy: auto-lock delay (Settings) --- */
+
+.auto-lock-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.auto-lock-select {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--fill-control);
+  color: var(--color-text);
+  font: inherit;
+  outline: none;
+}
+
+.auto-lock-select option {
+  background: var(--color-sheet);
+}
+
+.auto-lock-select:focus-visible {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}

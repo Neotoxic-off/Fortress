@@ -1,4 +1,5 @@
 import { element, required } from "./dom.js";
+import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import type { Preferences } from "./schema.js";
 import { SecuritySettings } from "./security.js";
@@ -10,15 +11,23 @@ export function installSettings(): SecuritySettings {
   const dialog = required("settings-dialog", HTMLDialogElement);
   const options = required("theme-options", HTMLElement);
   const capture = required("capture-protection", HTMLInputElement);
+  const autoLock = required("auto-lock", HTMLSelectElement);
   const security = new SecuritySettings();
   options.replaceChildren(...THEMES.map(themeOption));
   capture.addEventListener("change", () => {
     save({ contentProtection: capture.checked });
   });
+  autoLock.addEventListener("change", () => {
+    const minutes = AUTO_LOCK_MINUTES.find(
+      (choice: AutoLockMinutes) => String(choice) === autoLock.value,
+    );
+    if (minutes !== undefined) save({ autoLockMinutes: minutes });
+  });
   required("settings-button", HTMLButtonElement).addEventListener("click", () => {
     const current = preferences();
     checkTheme(options, current.theme);
     capture.checked = current.contentProtection;
+    autoLock.value = String(current.autoLockMinutes);
     void security.refresh().catch(reportError);
     dialog.showModal();
   });
