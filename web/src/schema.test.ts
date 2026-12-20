@@ -34,6 +34,7 @@ const STATUS: Status = {
   minPasswordLength: 10,
   hasRecoveryKey: true,
   staleBackup: null,
+  oneDriveFolders: [],
 };
 const PROGRESS: ImportProgress = {
   running: true,
@@ -157,6 +158,7 @@ describe("parseStatus", () => {
     ["a status with a vault path", STATUS],
     ["a status without vault path", { ...STATUS, vaultPath: null }],
     ["a status with a stale backup", { ...STATUS, staleBackup: "C:\\Vault\\vault.json.bak" }],
+    ["a status with OneDrive folders", { ...STATUS, oneDriveFolders: ["C:\\Users\\me\\OneDrive"] }],
   ])("parses %s", (_: string, status: Status): void => {
     const parsed = parseStatus(status);
 
@@ -177,6 +179,15 @@ describe("parseStatus", () => {
 
     expect(act).toThrow(SchemaError);
     expect(act).toThrow(new SchemaError(`The vault status has no valid "${key}".`));
+  });
+
+  it.each<[string, unknown]>([
+    ["missing", undefined],
+    ["holding a number", [1]],
+  ])("rejects OneDrive folders %s", (_: string, folders: unknown): void => {
+    const act: () => unknown = (): unknown => parseStatus({ ...STATUS, oneDriveFolders: folders });
+
+    expect(act).toThrow(SchemaError);
   });
 
   it("rejects a value that is not an object", () => {

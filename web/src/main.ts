@@ -6,8 +6,9 @@ import { documentMediaPlaying, IdleLock, repeatInWindow } from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
 import { Onboarding } from "./onboarding.js";
+import { warnOneDriveVault } from "./onedrive.js";
 import { loadPreferences } from "./preferences.js";
-import { parseStringList } from "./schema.js";
+import { parseStringList, type Status } from "./schema.js";
 import {
   dismissRecoveryKey,
   type SecuritySettings,
@@ -16,6 +17,7 @@ import {
 } from "./security.js";
 import { installSettings } from "./settings.js";
 import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
+import { VaultCare } from "./vaultcare.js";
 import { Viewer } from "./viewer.js";
 
 /** What the native window calls while files are dragged over it (src/window.rs). */
@@ -45,6 +47,7 @@ class Shell {
   private readonly viewer: Viewer = new Viewer();
   private readonly imports: ImportMonitor;
   private readonly exports: ExportMonitor = new ExportMonitor();
+  private readonly care: VaultCare = new VaultCare();
   private readonly browser: Browser;
   private readonly onboarding: Onboarding;
   private readonly idle: IdleLock;
@@ -65,7 +68,8 @@ class Shell {
     this.idle = new IdleLock({
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
-      importRunning: (): boolean => this.imports.running || this.exports.running,
+      importRunning: (): boolean =>
+        this.imports.running || this.exports.running || this.care.running,
       mediaPlaying: documentMediaPlaying,
       now: (): number => Date.now(),
       repeat: repeatInWindow,
@@ -95,13 +99,15 @@ class Shell {
     } else {
       this.show("app");
       await this.browser.reload();
-      this.showNotices(status.staleBackup);
+      this.showNotices(status);
     }
   }
 
   /** Warnings that stay on screen until dismissed or resolved. */
-  private showNotices(staleBackup: string | null): void {
-    warnStaleBackup(staleBackup);
+  private showNotices(status: Status): void {
+    warnStaleBackup(status.staleBackup);
+    warnOneDriveVault(status.vaultPath, status.oneDriveFolders);
+    this.imports.setOneDriveFolders(status.oneDriveFolders);
     if (!takeUnconfirmedRecoveryKey()) return;
     showNotice("unconfirmed-recovery-key", UNCONFIRMED_KEY, {
       label: "Replace Recovery Key…",

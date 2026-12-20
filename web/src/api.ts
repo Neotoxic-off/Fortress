@@ -16,7 +16,7 @@ import {
   type Status,
 } from "./schema.js";
 
-export type PickMode = "files" | "folders" | "location" | "export";
+export type PickMode = "files" | "folders" | "location" | "export" | "backup";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 const TEXT_PREVIEW_BYTES = 2048;
@@ -170,6 +170,24 @@ export async function startExport(
 
 export async function fetchExportProgress(): Promise<ImportProgress> {
   return parseImportProgress(await getJson("/api/export"));
+}
+
+/** Decrypts every file in the background to find damage; nothing is changed. */
+export async function startCheck(): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/check", {})));
+}
+
+export async function fetchCheckProgress(): Promise<ImportProgress> {
+  return parseImportProgress(await getJson("/api/check"));
+}
+
+/** Mirrors the vault into `destination`, a folder picked with `pickPaths("backup")`. */
+export async function startBackup(destination: string): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/backup", { destination })));
+}
+
+export async function fetchBackupProgress(): Promise<ImportProgress> {
+  return parseImportProgress(await getJson("/api/backup"));
 }
 
 /** The stored JPEG thumbnail, or null when the item has none yet. */

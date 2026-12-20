@@ -1,6 +1,7 @@
 import { ApiError, createVault, openVault, pickPaths, unlockVault } from "./api.js";
 import { onSubmit, required, showMessage } from "./dom.js";
 import { checkPassword, joinPath, VAULT_FOLDER_NAME, type PasswordCheck } from "./model.js";
+import { isInOneDrive } from "./onedrive.js";
 import type { Status } from "./schema.js";
 import { RecoverPanel, showRecoveryKey } from "./security.js";
 import { errorMessage, reportError } from "./toast.js";
@@ -29,6 +30,7 @@ export class Onboarding {
   };
   private readonly locationPath: HTMLElement = required("location-path", HTMLElement);
   private readonly locationError: HTMLElement = required("location-error", HTMLElement);
+  private readonly oneDriveWarning: HTMLElement = required("location-onedrive", HTMLElement);
   private readonly passwordField: HTMLInputElement = required("password-new", HTMLInputElement);
   private readonly confirmField: HTMLInputElement = required("password-confirm", HTMLInputElement);
   private readonly passwordHint: HTMLElement = required("password-hint", HTMLElement);
@@ -41,6 +43,7 @@ export class Onboarding {
   private readonly lockPath: HTMLElement = required("lock-path", HTMLElement);
   private readonly recoverPanel: RecoverPanel;
   private location: string = "";
+  private oneDriveFolders: readonly string[] = [];
   private minimumLength: number = 0;
   private busy: boolean = false;
 
@@ -59,6 +62,7 @@ export class Onboarding {
 
   public showWizard(status: Status): void {
     this.location = status.defaultLocation;
+    this.oneDriveFolders = status.oneDriveFolders;
     this.minimumLength = status.minPasswordLength;
     this.renderLocation();
     showMessage(this.locationError, "");
@@ -122,6 +126,7 @@ export class Onboarding {
 
   private renderLocation(): void {
     this.locationPath.textContent = joinPath(this.location, VAULT_FOLDER_NAME);
+    this.oneDriveWarning.hidden = !isInOneDrive(this.location, this.oneDriveFolders);
   }
 
   private async openExisting(): Promise<void> {

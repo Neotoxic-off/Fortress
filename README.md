@@ -86,6 +86,8 @@ video.</sub>
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
   Privacy.
 - **Setup wizard** to pick where the vault is saved, or open an existing one.
+- **Check Vault** and **Back Up Vault** in Settings, under Vault: see
+  [Backup and moving to another PC](#backup-and-moving-to-another-pc).
 
 ## How it works
 
@@ -109,10 +111,13 @@ video.</sub>
 - **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
   the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
   copy. A copy that differs from `vault.json` is rewritten from it, or removed, at each
-  unlock and before each header change; one that can be neither stays, and a notice says so. If the index cannot be read at unlock, Fortress opens the backup; encrypted files the
-  restored index no longer lists come back in a **Recovered** folder. Otherwise, leftovers of an
-  interrupted import or deletion are overwritten with zeros and removed, so deleted files never
-  return. Imported files keep their original modified date.
+  unlock and before each header change; one that can be neither stays, and a notice says so. If
+  the index cannot be read at unlock, Fortress opens the backup. An imported file keeps a
+  temporary name until the index lists it, and next to it a small encrypted note of its name and
+  type. Deleting for good keeps the file's id in the index until its encrypted data is gone. At
+  unlock, Fortress wipes the leftovers of an unfinished import or of a deletion; any other
+  encrypted file the index does not list comes back in the **Recovered** folder, never wiped.
+  Imported files keep their original modified date.
 - **Log:** errors the window cannot show go to `%APPDATA%\Fortress\fortress.log`, rotated to
   `fortress.log.1` past 1 MiB.
 
@@ -121,6 +126,43 @@ video.</sub>
 > but best effort on SSDs and flash: wear levelling can keep old copies of the data in blocks
 > the system cannot reach. File names may also remain in the file system journal. Encrypt your
 > drive (BitLocker) for full protection.
+
+## Backup and moving to another PC
+
+Everything Fortress needs is in the vault folder, `Fortress Vault` (in Documents unless you chose
+another place). Your password and recovery key open it on any PC. Settings are not needed: the
+theme and the vault location are only remembered on each PC.
+
+- **Back Up Vault** (Settings, under Vault) copies the vault, still encrypted, into a folder you
+  pick, such as an external drive. Fortress makes a `Fortress Vault` folder there. The next
+  backups copy only what changed, and remove from the backup what you deleted for good, so the
+  backup matches the vault. Every copied file is checked, and the backup is updated last, so a
+  backup that stops halfway still opens as it was.
+- **Restore or move:** copy the `Fortress Vault` folder to the new place while Fortress is
+  closed, or plug in the backup drive. Start Fortress, choose **Open Existing Vault…** and pick
+  that folder. Your password and recovery key work as before.
+- **Check Vault** (Settings, under Vault) reads and decrypts every file and lists any that is
+  damaged or missing. It changes nothing.
+- **The Recovered folder:** if the vault's list of files was lost or is older than the files
+  themselves (for example after copying back an old copy of the vault folder), Fortress does not
+  throw away the files it finds without a place. It puts them in a folder named **Recovered**,
+  with their original names. Move them where you want, or delete them.
+
+### Where do my originals go?
+
+When you import, Fortress encrypts each file, checks the encrypted copy, then overwrites the
+original with zeros and deletes it. The original does **not** go to the Recycle Bin. Export a file
+to get an unencrypted copy back.
+
+### OneDrive
+
+Do not keep the vault in a folder OneDrive syncs. OneDrive can sync the vault's files while
+Fortress writes them, and its sync conflicts can damage the vault. OneDrive also keeps its own
+copies of everything in its version history. Fortress shows a warning when the vault, or a place
+you are about to choose for it, is inside OneDrive.
+
+Files you import from a OneDrive folder are deleted from this PC, but OneDrive may keep copies in
+its version history and its online recycle bin. Delete them there too if they must be gone.
 
 ## Build
 

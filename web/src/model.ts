@@ -346,7 +346,7 @@ export function checkPassword(
 }
 
 /** From 0 to 1: bytes when there are any, else files. */
-function progressRatio(progress: ImportProgress): number {
+export function progressRatio(progress: ImportProgress): number {
   const ratio =
     progress.totalBytes > 0
       ? progress.doneBytes / progress.totalBytes

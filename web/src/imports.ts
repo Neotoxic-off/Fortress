@@ -8,19 +8,22 @@ import {
   type ImportSummary,
   type NodeId,
 } from "./model.js";
+import { isInOneDrive, ONEDRIVE_IMPORT_WARNING } from "./onedrive.js";
 import type { ImportFailure, ImportProgress } from "./schema.js";
-import { reportError, showToast } from "./toast.js";
+import { reportError, showNotice, showToast } from "./toast.js";
 
 const POLL_MILLISECONDS = 600;
 /** Reload the vault every few polls so imported items show up while the import runs. */
 const POLLS_PER_REFRESH = 4;
 
 /** What a progress panel says about its kind of job. */
-interface PanelCopy {
+export interface PanelCopy {
   readonly describe: (progress: ImportProgress) => ImportSummary;
   /** The toast once every item went through. */
   readonly done: (progress: ImportProgress) => string;
   readonly failedTitle: string;
+  /** Runs once the job has ended, with or without failures. */
+  readonly finished?: () => void;
 }
 
 const IMPORT_COPY: PanelCopy = {
@@ -61,7 +64,7 @@ function failureRow(failure: ImportFailure): HTMLLIElement {
 }
 
 /** The floating card of one kind of background job (`<prefix>-panel` in index.html). */
-class ProgressPanel {
+export class ProgressPanel {
   private readonly copy: PanelCopy;
   private readonly refresh: () => Promise<void>;
   private readonly panel: HTMLElement;
@@ -135,6 +138,7 @@ class ProgressPanel {
   }
 
   private finish(progress: ImportProgress): void {
+    this.copy.finished?.();
     if (progress.failures.length === 0) {
       this.panel.hidden = true;
       showToast(this.copy.done(progress));
@@ -153,14 +157,36 @@ export class ImportMonitor implements ImportControl {
   private readonly panel: ProgressPanel;
   private readonly overlay: HTMLElement = required("drop-overlay", HTMLElement);
   private readonly dropTitle: HTMLElement = required("drop-title", HTMLElement);
+  private oneDriveFolders: readonly string[] = [];
+  /** True once an import from OneDrive started; the notice shows when the run ends. */
+  private fromOneDrive: boolean = false;
 
   public constructor(refresh: () => Promise<void>) {
-    this.panel = new ProgressPanel("import", IMPORT_COPY, refresh);
+    const copy: PanelCopy = {
+      ...IMPORT_COPY,
+      finished: (): void => {
+        this.warnAboutOneDrive();
+      },
+    };
+    this.panel = new ProgressPanel("import", copy, refresh);
+  }
+
+  public setOneDriveFolders(folders: readonly string[]): void {
+    this.oneDriveFolders = folders;
   }
 
   public async start(parent: NodeId | null, paths: readonly string[]): Promise<void> {
     if (paths.length === 0) return;
-    this.panel.follow(await startImport(parent, paths), fetchImportProgress);
+    const started = await startImport(parent, paths);
+    if (paths.some((path: string) => isInOneDrive(path, this.oneDriveFolders)))
+      this.fromOneDrive = true;
+    this.panel.follow(started, fetchImportProgress);
+  }
+
+  private warnAboutOneDrive(): void {
+    if (!this.fromOneDrive) return;
+    this.fromOneDrive = false;
+    showNotice("onedrive-import", ONEDRIVE_IMPORT_WARNING);
   }
 
   /** True while an import is being followed to its end. */

@@ -253,6 +253,11 @@
           </div>
           <button id="location-change" type="button" class="button secondary small">Change…</button>
         </div>
+        <p id="location-onedrive" class="onedrive-warning" hidden>
+          This folder is inside OneDrive. Sync conflicts can damage a vault there, and OneDrive
+          keeps its own copies of the vault’s files in its version history. Choose a folder OneDrive
+          does not sync.
+        </p>
         <p id="location-error" class="error" role="alert" hidden></p>
         <div class="sheet-actions">
           <button id="location-back" type="button" class="button secondary">Back</button>
@@ -528,6 +533,44 @@
           <p id="export-detail" class="import-detail"></p>
           <ul id="export-failures" class="import-failures" hidden></ul>
         </aside>
+
+        <aside id="check-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="check-title" class="import-title"></p>
+            <button
+              id="check-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="check-current" class="import-current"></p>
+          <div class="meter"><div id="check-meter" class="meter-fill"></div></div>
+          <p id="check-detail" class="import-detail"></p>
+          <ul id="check-failures" class="import-failures" hidden></ul>
+        </aside>
+
+        <aside id="backup-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="backup-title" class="import-title"></p>
+            <button
+              id="backup-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="backup-current" class="import-current"></p>
+          <div class="meter"><div id="backup-meter" class="meter-fill"></div></div>
+          <p id="backup-detail" class="import-detail"></p>
+          <ul id="backup-failures" class="import-failures" hidden></ul>
+        </aside>
       </div>
     </div>
 
@@ -601,6 +644,23 @@
             Create Recovery Key…
           </button>
         </div>
+      </fieldset>
+      <fieldset class="settings-group">
+        <legend class="section-title">Vault</legend>
+        <div class="settings-buttons">
+          <button id="check-vault-button" type="button" class="button secondary small">
+            Check Vault…
+          </button>
+          <button id="backup-vault-button" type="button" class="button secondary small">
+            Back Up Vault…
+          </button>
+        </div>
+        <p class="toggle-detail vault-care-detail">
+          Check Vault decrypts every file to find damage; it changes nothing. Back Up Vault keeps an
+          encrypted copy in a folder you pick, such as an external drive. Later backups copy only
+          what changed and remove what you deleted for good. The copy opens with your password and
+          recovery key.
+        </p>
       </fieldset>
       <div class="dialog-actions">
         <span class="spacer"></span>

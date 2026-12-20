@@ -12,6 +12,8 @@ export interface Status {
   readonly hasRecoveryKey: boolean;
   /** Only known while unlocked: a `vault.json.bak` that still opens with old secrets. */
   readonly staleBackup: string | null;
+  /** Where OneDrive syncs on this PC. */
+  readonly oneDriveFolders: readonly string[];
 }
 
 /** A new recovery key, and the `vault.json.bak` that still opens with the previous one. */
@@ -131,6 +133,7 @@ export function parseStatus(value: unknown): Status {
     minPasswordLength: read("minPasswordLength", isNumber),
     hasRecoveryKey: read("hasRecoveryKey", isBoolean),
     staleBackup: read("staleBackup", isNullableString),
+    oneDriveFolders: parseStringList(isObject(value) ? value["oneDriveFolders"] : undefined),
   };
 }
 

@@ -5,7 +5,8 @@ const TOAST_MILLISECONDS = 4200;
 export type ToastTone = "info" | "error";
 
 /** Topics of notices: toasts that stay until the user dismisses them or the cause goes away. */
-export type NoticeTopic = "unconfirmed-recovery-key" | "stale-backup";
+export type NoticeTopic =
+  "unconfirmed-recovery-key" | "stale-backup" | "onedrive-vault" | "onedrive-import";
 
 export interface ToastAction {
   readonly label: string;
@@ -13,7 +14,7 @@ export interface ToastAction {
 }
 
 /** Notices the status reports again after unlock, so leaving the app drops them. */
-const REPORTED_AFTER_UNLOCK: readonly NoticeTopic[] = ["stale-backup"];
+const REPORTED_AFTER_UNLOCK: readonly NoticeTopic[] = ["stale-backup", "onedrive-vault"];
 
 /** Notices change sides as screens do. */
 export interface NoticeChange<T> {

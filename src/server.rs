@@ -61,6 +61,7 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "menu.js",
     "model.js",
     "onboarding.js",
+    "onedrive.js",
     "preferences.js",
     "recovery.js",
     "schema.js",
@@ -70,6 +71,7 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "theme.js",
     "thumbs.js",
     "toast.js",
+    "vaultcare.js",
     "viewer.js",
 );
 

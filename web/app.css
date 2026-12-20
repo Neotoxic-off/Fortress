@@ -2780,3 +2780,20 @@ a {
   text-align: center;
   user-select: none;
 }
+
+/* Data safety: Vault settings group and OneDrive warning */
+
+.vault-care-detail {
+  margin: 10px 0 0;
+}
+
+.onedrive-warning {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  background: var(--danger-wash);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-secondary);
+}
