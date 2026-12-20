@@ -3,12 +3,15 @@ import {
   parseErrorMessage,
   parseImportProgress,
   parseNode,
+  parseNewRecoveryKey,
   parseNodes,
+  parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
   parseStatus,
   parseStringList,
   type ImportProgress,
+  type NewRecoveryKey,
   type Preferences,
   type Status,
 } from "./schema.js";
@@ -90,13 +93,14 @@ export async function createVault(location: string, password: string): Promise<s
   return parseRecoveryKey(await readJson(await post("/api/setup", { location, password })));
 }
 
-export async function changePassword(current: string, password: string): Promise<void> {
-  await post("/api/password", { current, password });
+/** Returns the `vault.json.bak` that still opens with the previous password, if any. */
+export async function changePassword(current: string, password: string): Promise<string | null> {
+  return parsePasswordChange(await readJson(await post("/api/password", { current, password })));
 }
 
-/** Returns a new recovery key; the previous one stops working. */
-export async function replaceRecoveryKey(password: string): Promise<string> {
-  return parseRecoveryKey(await readJson(await post("/api/recovery-key", { password })));
+/** Returns a new recovery key; the previous one stops working, except in a stale backup it names. */
+export async function replaceRecoveryKey(password: string): Promise<NewRecoveryKey> {
+  return parseNewRecoveryKey(await readJson(await post("/api/recovery-key", { password })));
 }
 
 /** Sets a new password with the recovery key; the vault stays locked. */

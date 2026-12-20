@@ -442,6 +442,17 @@ struct Status {
     unlocked: bool,
     min_password_length: usize,
     has_recovery_key: bool,
+    /// Only known while unlocked.
+    stale_backup: Option<String>,
+}
+
+/// `vault.json.bak` while it still opens with secrets the vault no longer uses.
+fn stale_backup_of(vault: &Vault) -> Result<Option<String>, VaultError> {
+    Ok(vault.stale_header_copy()?.as_deref().map(as_text))
+}
+
+fn as_text(path: &std::path::Path) -> String {
+    path.display().to_string()
 }
 
 async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError> {
@@ -451,9 +462,9 @@ async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError>
         None => false,
     };
     // Read only once unlocked: the lock screen must show even with a damaged header.
-    let has_recovery_key = match &vault {
-        Some(vault) if unlocked => vault.has_recovery_key()?,
-        _ => false,
+    let (has_recovery_key, stale_backup) = match &vault {
+        Some(vault) if unlocked => (vault.has_recovery_key()?, stale_backup_of(vault)?),
+        _ => (false, None),
     };
     Ok(Json(Status {
         vault_path: vault
@@ -464,6 +475,7 @@ async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError>
         unlocked,
         min_password_length: MIN_PASSWORD_CHARS,
         has_recovery_key,
+        stale_backup,
     }))
 }
 
@@ -546,11 +558,18 @@ struct RecoveryKeyReply<'a> {
     recovery_key: &'a str,
 }
 
+/// `stale_backup` names a `vault.json.bak` that still opens with the previous recovery key.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplacedKeyReply<'a> {
+    recovery_key: &'a str,
+    stale_backup: Option<String>,
+}
+
 /// Serialized from the borrowed key, so no unwiped copy is made before the body itself.
 /// The guard marks it `no-store` like every response.
-fn recovery_key_response(recovery_key: &Zeroizing<String>) -> Result<Response, ApiError> {
-    let body = serde_json::to_vec(&RecoveryKeyReply { recovery_key })
-        .map_err(|error| ApiError(error.into()))?;
+fn recovery_key_response(reply: &impl Serialize) -> Result<Response, ApiError> {
+    let body = serde_json::to_vec(reply).map_err(|error| ApiError(error.into()))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -572,7 +591,9 @@ async fn setup(
         .config
         .update(|config| config.vault_path = Some(root))?;
     state.replace_vault(vault)?;
-    recovery_key_response(&recovery_key)
+    recovery_key_response(&RecoveryKeyReply {
+        recovery_key: &recovery_key,
+    })
 }
 
 #[derive(Deserialize)]
@@ -626,15 +647,24 @@ struct ChangePasswordRequest {
     password: String,
 }
 
+/// `stale_backup` names a `vault.json.bak` that still opens with the previous password.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PasswordReply {
+    stale_backup: Option<String>,
+}
+
 async fn change_password(
     State(state): State<AppState>,
     Json(request): Json<ChangePasswordRequest>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Json<PasswordReply>, ApiError> {
     let current = Zeroizing::new(request.current);
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
-    blocking(move || vault.change_password(&current, &password)).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let stale_copy = blocking(move || vault.change_password(&current, &password)).await?;
+    Ok(Json(PasswordReply {
+        stale_backup: stale_copy.as_deref().map(as_text),
+    }))
 }
 
 async fn replace_recovery_key(
@@ -643,8 +673,12 @@ async fn replace_recovery_key(
 ) -> Result<Response, ApiError> {
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
-    let recovery_key = blocking(move || vault.replace_recovery_key(&password)).await?;
-    recovery_key_response(&recovery_key)
+    let (recovery_key, stale_copy) =
+        blocking(move || vault.replace_recovery_key(&password)).await?;
+    recovery_key_response(&ReplacedKeyReply {
+        recovery_key: &recovery_key,
+        stale_backup: stale_copy.as_deref().map(as_text),
+    })
 }
 
 #[derive(Deserialize)]

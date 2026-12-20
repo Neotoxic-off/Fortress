@@ -1905,6 +1905,19 @@ a {
   color: var(--color-danger);
 }
 
+/* A notice wraps over several lines and ends with its buttons. */
+.toast-notice {
+  border-radius: var(--radius-panel);
+}
+
+.toast-notice > span {
+  overflow-wrap: anywhere;
+}
+
+.toast-notice .round-button {
+  margin-right: -8px;
+}
+
 /* ==========================================================================
    Viewer
    ========================================================================== */

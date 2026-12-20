@@ -6,7 +6,7 @@ import { applyTheme, THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
 import { reportError } from "./toast.js";
 
 /** Wires the Settings button and dialog: every change applies and is saved at once. */
-export function installSettings(): void {
+export function installSettings(): SecuritySettings {
   const dialog = required("settings-dialog", HTMLDialogElement);
   const options = required("theme-options", HTMLElement);
   const capture = required("capture-protection", HTMLInputElement);
@@ -25,6 +25,7 @@ export function installSettings(): void {
   required("settings-done", HTMLButtonElement).addEventListener("click", () => {
     dialog.close();
   });
+  return security;
 }
 
 function save(change: Partial<Preferences>): void {

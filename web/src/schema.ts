@@ -10,6 +10,14 @@ export interface Status {
   readonly minPasswordLength: number;
   /** Only known, and only true, while the vault is unlocked. */
   readonly hasRecoveryKey: boolean;
+  /** Only known while unlocked: a `vault.json.bak` that still opens with old secrets. */
+  readonly staleBackup: string | null;
+}
+
+/** A new recovery key, and the `vault.json.bak` that still opens with the previous one. */
+export interface NewRecoveryKey {
+  readonly recoveryKey: string;
+  readonly staleBackup: string | null;
 }
 
 export interface ImportFailure {
@@ -122,11 +130,25 @@ export function parseStatus(value: unknown): Status {
     unlocked: read("unlocked", isBoolean),
     minPasswordLength: read("minPasswordLength", isNumber),
     hasRecoveryKey: read("hasRecoveryKey", isBoolean),
+    staleBackup: read("staleBackup", isNullableString),
   };
 }
 
 export function parseRecoveryKey(value: unknown): string {
   return fields(value, "The recovery key reply")("recoveryKey", isString);
+}
+
+export function parseNewRecoveryKey(value: unknown): NewRecoveryKey {
+  const read = fields(value, "The recovery key reply");
+  return {
+    recoveryKey: read("recoveryKey", isString),
+    staleBackup: read("staleBackup", isNullableString),
+  };
+}
+
+/** The `vault.json.bak` that still opens with the previous password, if any. */
+export function parsePasswordChange(value: unknown): string | null {
+  return fields(value, "The password change reply")("staleBackup", isNullableString);
 }
 
 function parseFailure(value: unknown): ImportFailure {

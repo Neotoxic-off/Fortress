@@ -8,9 +8,14 @@ import { installMenu } from "./menu.js";
 import { Onboarding } from "./onboarding.js";
 import { loadPreferences } from "./preferences.js";
 import { parseStringList } from "./schema.js";
-import { dismissRecoveryKey, takeUnconfirmedRecoveryKey } from "./security.js";
+import {
+  dismissRecoveryKey,
+  type SecuritySettings,
+  takeUnconfirmedRecoveryKey,
+  warnStaleBackup,
+} from "./security.js";
 import { installSettings } from "./settings.js";
-import { reportError, showToast } from "./toast.js";
+import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
 import { Viewer } from "./viewer.js";
 
 /** What the native window calls while files are dragged over it (src/window.rs). */
@@ -29,7 +34,7 @@ declare global {
 type Screen = "onboarding" | "lock" | "app";
 
 const UNCONFIRMED_KEY =
-  "The vault locked before you confirmed your new recovery key. Make another one in Settings with Replace Recovery Key.";
+  "The vault locked before you confirmed your new recovery key. Make another one now.";
 
 class Shell {
   private readonly screens: Readonly<Record<Screen, HTMLElement>> = {
@@ -43,8 +48,10 @@ class Shell {
   private readonly browser: Browser;
   private readonly onboarding: Onboarding;
   private readonly idle: IdleLock;
+  private readonly security: SecuritySettings;
 
-  public constructor() {
+  public constructor(security: SecuritySettings) {
+    this.security = security;
     this.imports = new ImportMonitor(() => this.browser.reload());
     const onLock = (): void => {
       void this.lock().catch(reportError);
@@ -88,12 +95,25 @@ class Shell {
     } else {
       this.show("app");
       await this.browser.reload();
-      if (takeUnconfirmedRecoveryKey()) showToast(UNCONFIRMED_KEY, "error");
+      this.showNotices(status.staleBackup);
     }
+  }
+
+  /** Warnings that stay on screen until dismissed or resolved. */
+  private showNotices(staleBackup: string | null): void {
+    warnStaleBackup(staleBackup);
+    if (!takeUnconfirmedRecoveryKey()) return;
+    showNotice("unconfirmed-recovery-key", UNCONFIRMED_KEY, {
+      label: "Replace Recovery Key…",
+      run: (): void => {
+        this.security.replaceRecoveryKey();
+      },
+    });
   }
 
   private show(screen: Screen): void {
     for (const [name, element] of Object.entries(this.screens)) element.hidden = name !== screen;
+    showNoticesOnApp(screen === "app");
     if (screen === "app") this.idle.start();
     else this.idle.stop();
   }
@@ -170,8 +190,7 @@ function boot(): void {
   fillSlots("[data-folder-art]", "tpl-folder-art");
   installMenu();
   installDialogs();
-  installSettings();
-  const shell = new Shell();
+  const shell = new Shell(installSettings());
   shell.install();
   void start(shell).catch(reportError);
 }

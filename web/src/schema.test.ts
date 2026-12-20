@@ -5,7 +5,9 @@ import {
   parseErrorMessage,
   parseImportProgress,
   parseNode,
+  parseNewRecoveryKey,
   parseNodes,
+  parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
   parseStatus,
@@ -31,6 +33,7 @@ const STATUS: Status = {
   unlocked: false,
   minPasswordLength: 10,
   hasRecoveryKey: true,
+  staleBackup: null,
 };
 const PROGRESS: ImportProgress = {
   running: true,
@@ -153,6 +156,7 @@ describe("parseStatus", () => {
   it.each<[string, Status]>([
     ["a status with a vault path", STATUS],
     ["a status without vault path", { ...STATUS, vaultPath: null }],
+    ["a status with a stale backup", { ...STATUS, staleBackup: "C:\\Vault\\vault.json.bak" }],
   ])("parses %s", (_: string, status: Status): void => {
     const parsed = parseStatus(status);
 
@@ -166,6 +170,8 @@ describe("parseStatus", () => {
     ["a missing unlocked flag", { ...STATUS, unlocked: undefined }, "unlocked"],
     ["a missing minimum length", { ...STATUS, minPasswordLength: undefined }, "minPasswordLength"],
     ["a missing recovery key flag", { ...STATUS, hasRecoveryKey: undefined }, "hasRecoveryKey"],
+    ["a missing stale backup", { ...STATUS, staleBackup: undefined }, "staleBackup"],
+    ["a numeric stale backup", { ...STATUS, staleBackup: 1 }, "staleBackup"],
   ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
     const act: () => unknown = (): unknown => parseStatus(value);
 
@@ -192,6 +198,47 @@ describe("parseRecoveryKey", () => {
     const act: () => unknown = (): unknown => parseRecoveryKey({});
 
     expect(act).toThrow(new SchemaError('The recovery key reply has no valid "recoveryKey".'));
+  });
+});
+
+describe("parseNewRecoveryKey", () => {
+  it.each<[string, string | null]>([
+    ["no stale backup", null],
+    ["a stale backup", "C:\\Vault\\vault.json.bak"],
+  ])("parses a reply with %s", (_: string, staleBackup: string | null): void => {
+    const parsed = parseNewRecoveryKey({ recoveryKey: "ABCD-EFGH", staleBackup });
+
+    expect(parsed).toEqual({ recoveryKey: "ABCD-EFGH", staleBackup });
+  });
+
+  it.each<[string, Readonly<Record<string, unknown>>, string]>([
+    ["a missing key", { staleBackup: null }, "recoveryKey"],
+    ["a missing stale backup", { recoveryKey: "ABCD-EFGH" }, "staleBackup"],
+    ["a numeric stale backup", { recoveryKey: "ABCD-EFGH", staleBackup: 1 }, "staleBackup"],
+  ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
+    const act: () => unknown = (): unknown => parseNewRecoveryKey(value);
+
+    expect(act).toThrow(new SchemaError(`The recovery key reply has no valid "${key}".`));
+  });
+});
+
+describe("parsePasswordChange", () => {
+  it.each<[string, string | null]>([
+    ["no stale backup", null],
+    ["a stale backup", "C:\\Vault\\vault.json.bak"],
+  ])("returns %s", (_: string, staleBackup: string | null): void => {
+    const parsed = parsePasswordChange({ staleBackup });
+
+    expect(parsed).toBe(staleBackup);
+  });
+
+  it.each<[string, unknown]>([
+    ["a missing stale backup", {}],
+    ["a numeric stale backup", { staleBackup: 1 }],
+  ])("rejects %s", (_: string, value: unknown): void => {
+    const act: () => unknown = (): unknown => parsePasswordChange(value);
+
+    expect(act).toThrow(new SchemaError('The password change reply has no valid "staleBackup".'));
   });
 });
 

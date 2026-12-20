@@ -19,6 +19,8 @@ use crate::grants::{GrantKind, Grants};
 use crate::index::Node;
 use crate::vault::Vault;
 use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
+#[cfg(windows)]
+use crate::vault::tests::{SHARE_READ, hold_open};
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -914,6 +916,11 @@ impl Server {
         let body = json!({ "recoveryKey": recovery_key, "password": NEW_PASSWORD });
         self.post("/api/recover", body).await
     }
+
+    /// `vault.json.bak`, as the replies name it.
+    fn header_copy(&self) -> PathBuf {
+        self.scratch.0.join("vault").join("vault.json.bak")
+    }
 }
 
 #[tokio::test]
@@ -926,7 +933,11 @@ async fn change_password_lets_only_the_new_password_unlock() -> TestResult {
         server.unlock_status(PASSWORD).await?,
         server.unlock_status(NEW_PASSWORD).await?,
     ];
-    assert_eq!(reply.status, 204);
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        reply.json::<Value>()?.get("staleBackup"),
+        Some(&Value::Null)
+    );
     assert_eq!(unlocks, [401, 204]);
     Ok(())
 }
@@ -997,6 +1008,10 @@ async fn new_recovery_key_is_never_cached_and_resets_the_password() -> TestResul
     server.lock().await?;
     let recovered = server.recover(&key.recovery_key).await?;
     assert_eq!(reply.header("cache-control"), Some("no-store"));
+    assert_eq!(
+        reply.json::<Value>()?.get("staleBackup"),
+        Some(&Value::Null)
+    );
     assert!(status.has_recovery_key);
     assert_eq!(recovered.status, 204);
     assert_eq!(server.unlock_status(NEW_PASSWORD).await?, 204);
@@ -1041,5 +1056,62 @@ async fn recover_with_a_garbled_key_is_a_bad_request() -> TestResult {
     let server = Server::start(VaultState::Locked).await?;
     let reply = server.recover("not-a-key").await?;
     assert_eq!(reply.status, 400);
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_names_a_stale_header_copy_only_while_unlocked() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = server.header_copy();
+    fs::write(&copy, b"{\"stale\": true}")?;
+    let unlocked: Value = server.get("/api/status").await?.json()?;
+    server.lock().await?;
+    let locked: Value = server.get("/api/status").await?.json()?;
+    assert_eq!(unlocked["staleBackup"], json!(copy.display().to_string()));
+    assert_eq!(locked.get("staleBackup"), Some(&Value::Null));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn change_password_names_a_header_copy_it_could_not_update() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = server.header_copy();
+    let _other_program = hold_open(&copy, SHARE_READ)?;
+    let body = json!({ "current": PASSWORD, "password": NEW_PASSWORD });
+    let reply = server.post("/api/password", body).await?;
+    assert_eq!(reply.status, 200);
+    let stale = reply.json::<Value>()?["staleBackup"].clone();
+    assert_eq!(stale, json!(copy.display().to_string()));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn new_recovery_key_names_a_header_copy_it_could_not_update() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let copy = server.header_copy();
+    let _other_program = hold_open(&copy, SHARE_READ)?;
+    let reply = server
+        .post("/api/recovery-key", json!({ "password": PASSWORD }))
+        .await?;
+    assert_eq!(reply.status, 200);
+    let stale = reply.json::<Value>()?["staleBackup"].clone();
+    assert_eq!(stale, json!(copy.display().to_string()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn recover_while_another_window_has_the_vault_open_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let other_window = Vault::new(server.scratch.0.join("vault"), FAST_KDF);
+    other_window.unlock(PASSWORD)?;
+    let reply = server.recover(&["0000"; 13].join("-")).await?;
+    let body: Value = reply.json()?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        body["error"],
+        json!("This vault is open in another Fortress window.")
+    );
     Ok(())
 }

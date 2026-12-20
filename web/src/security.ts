@@ -14,8 +14,9 @@ import {
   groupRecoveryKey,
   KeyDisplay,
   recoverySymbols,
+  staleBackupMessage,
 } from "./recovery.js";
-import { errorMessage, showToast } from "./toast.js";
+import { clearNotice, errorMessage, showNotice, showToast } from "./toast.js";
 
 const HTTP_UNAUTHORIZED = 401;
 const WRONG_PASSWORD = "Wrong password. Try again.";
@@ -123,6 +124,7 @@ export function showRecoveryKey(recoveryKey: string): Promise<void> {
       dialog.removeEventListener("close", finish);
       keyDisplay.closed();
       shown.textContent = "";
+      clearNotice("unconfirmed-recovery-key");
       resolve();
     };
     dialog.addEventListener("close", finish);
@@ -139,6 +141,12 @@ export function dismissRecoveryKey(): void {
 /** True once after locking hid a recovery key the user had not confirmed. */
 export function takeUnconfirmedRecoveryKey(): boolean {
   return keyDisplay.takeUnconfirmed();
+}
+
+/** Shows what to do about a `vault.json.bak` that still opens with old secrets, or clears it once gone. */
+export function warnStaleBackup(path: string | null): void {
+  if (path === null) clearNotice("stale-backup");
+  else showNotice("stale-backup", staleBackupMessage(path));
 }
 
 class ChangePasswordDialog {
@@ -182,9 +190,10 @@ class ChangePasswordDialog {
   }
 
   private async save(): Promise<void> {
-    await changePassword(this.current.value, this.password.value);
+    const staleBackup = await changePassword(this.current.value, this.password.value);
     this.dialog.close();
     showToast("Password changed.");
+    warnStaleBackup(staleBackup);
   }
 }
 
@@ -225,10 +234,11 @@ class RecoveryKeyDialog {
   }
 
   private async create(): Promise<void> {
-    const recoveryKey = await replaceRecoveryKey(this.password.value);
+    const created = await replaceRecoveryKey(this.password.value);
     this.dialog.close();
     this.onCreated();
-    await showRecoveryKey(recoveryKey);
+    warnStaleBackup(created.staleBackup);
+    await showRecoveryKey(created.recoveryKey);
   }
 }
 
@@ -258,6 +268,11 @@ export class SecuritySettings {
     this.keyButton.addEventListener("click", () => {
       this.keyDialog.open(this.hasKey);
     });
+  }
+
+  /** Opens Replace Recovery Key directly, as the notice about an unconfirmed key offers. */
+  public replaceRecoveryKey(): void {
+    this.keyDialog.open(true);
   }
 
   public async refresh(): Promise<void> {

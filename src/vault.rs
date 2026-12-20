@@ -244,6 +244,32 @@ fn write_keeping_backup(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&temp, path)
 }
 
+/// True when `copy` is a file that does not hold `bytes`, or that cannot be read to tell.
+fn is_stale_copy(copy: &Path, bytes: &[u8]) -> bool {
+    copy.is_file() && !fs::read(copy).is_ok_and(|held| held == bytes)
+}
+
+/// Replaces the header copy with `bytes`, or removes it when that fails: a stale copy would
+/// keep the previous secrets working.
+fn update_header_copy(copy: &Path, bytes: &[u8]) {
+    if let Err(error) = write_atomic(copy, bytes) {
+        journal::error(&format!("could not update {}: {error}", copy.display()));
+        remove_leftover(copy);
+    }
+}
+
+/// The header's bytes; `None` when it is missing, or unreadable, which is logged.
+fn read_header_bytes(path: &Path) -> Option<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            journal::error(&format!("could not read {}: {error}", path.display()));
+            None
+        }
+    }
+}
+
 /// One writer per vault: two windows would each save their own index over the other's.
 fn acquire_writer_lock(root: &Path) -> Result<File, VaultError> {
     let file = File::options()
@@ -432,18 +458,57 @@ impl Vault {
         Ok(write_keeping_backup(&self.root.join(INDEX_FILE), &blob)?)
     }
 
-    /// Writes the header and a copy of it as `vault.json.bak`.
-    fn write_header(&self, header: &Header) -> Result<(), VaultError> {
+    /// Writes the header and a copy of it as `vault.json.bak`. Returns the copy's path when it
+    /// could be neither updated nor removed: it then still opens with the previous secrets.
+    fn write_header(&self, header: &Header) -> Result<Option<PathBuf>, VaultError> {
         let bytes = serde_json::to_vec_pretty(header)?;
         let path = self.root.join(HEADER_FILE);
+        self.heal_header_copy();
         write_atomic(&path, &bytes)?;
         // The change is saved by now; a stale copy must not keep the previous secrets working.
-        let backup = backup_of(&path);
-        if let Err(error) = write_atomic(&backup, &bytes) {
-            journal::error(&format!("could not update {}: {error}", backup.display()));
-            remove_leftover(&backup);
+        let copy = backup_of(&path);
+        update_header_copy(&copy, &bytes);
+        Ok(is_stale_copy(&copy, &bytes).then_some(copy))
+    }
+
+    /// Self-heal of a header copy that an earlier write could not update: it gets the header's
+    /// bytes, or is removed. `vault.json` itself is never written here. Callers hold the header
+    /// lock and the writer lock, so no other window writes the header meanwhile.
+    // shortcut: unlock opens only the password slot, so a recovery slot damaged on disk in
+    // vault.json is copied over a good .bak; check both slots if such damage is ever reported.
+    fn heal_header_copy(&self) {
+        let path = self.root.join(HEADER_FILE);
+        let copy = backup_of(&path);
+        let Some(bytes) = read_header_bytes(&path) else {
+            return;
+        };
+        if !is_stale_copy(&copy, &bytes) {
+            return;
         }
-        Ok(())
+        // Read again right before replacing the copy: it must get the header as it is now.
+        let Some(current) = read_header_bytes(&path) else {
+            return;
+        };
+        if current == bytes && is_stale_copy(&copy, &current) {
+            update_header_copy(&copy, &current);
+        }
+    }
+
+    /// `vault.json.bak` while it differs from `vault.json`: it still opens with the secrets it
+    /// was written with.
+    pub fn stale_header_copy(&self) -> Result<Option<PathBuf>, VaultError> {
+        let _changing = self.header_change()?;
+        let path = self.root.join(HEADER_FILE);
+        let copy = backup_of(&path);
+        Ok(is_stale_copy(&copy, &fs::read(&path)?).then_some(copy))
+    }
+
+    /// The writer lock for a header change made while locked; an unlocked vault already holds it.
+    fn writer_lock_while_locked(&self) -> Result<Option<File>, VaultError> {
+        if self.is_unlocked()? {
+            return Ok(None);
+        }
+        acquire_writer_lock(&self.root).map(Some)
     }
 
     fn read_header(&self) -> Result<Header, VaultError> {
@@ -495,6 +560,7 @@ impl Vault {
         key: &MasterKey,
     ) -> Result<Zeroizing<String>, VaultError> {
         let (recovery, recovery_key) = self.new_recovery_slot(key)?;
+        // A stale copy left in the folder is reported by the status once unlocked.
         self.write_header(&Header {
             version: FORMAT_VERSION,
             password: KeySlot::seal(password, key, self.kdf)?,
@@ -526,7 +592,12 @@ impl Vault {
     }
 
     /// Wraps the same vault key with the new password, so no file is encrypted again.
-    pub fn change_password(&self, current: &str, password: &str) -> Result<(), VaultError> {
+    /// Returns the header copy that still opens with the previous password, if any.
+    pub fn change_password(
+        &self,
+        current: &str,
+        password: &str,
+    ) -> Result<Option<PathBuf>, VaultError> {
         self.require_unlocked()?;
         check_strength(password)?;
         let _changing = self.header_change()?;
@@ -536,23 +607,30 @@ impl Vault {
         self.write_header(&header)
     }
 
-    /// Returns a new recovery key; the previous one stops working.
-    pub fn replace_recovery_key(&self, password: &str) -> Result<Zeroizing<String>, VaultError> {
+    /// Returns a new recovery key; the previous one stops working, except in the header copy
+    /// returned with it, which could be neither updated nor removed.
+    pub fn replace_recovery_key(
+        &self,
+        password: &str,
+    ) -> Result<(Zeroizing<String>, Option<PathBuf>), VaultError> {
         self.require_unlocked()?;
         let _changing = self.header_change()?;
         let mut header = self.read_header()?;
         let key = header.password.open(password)?;
         let (slot, recovery_key) = self.new_recovery_slot(&key)?;
         header.recovery = Some(slot);
-        self.write_header(&header)?;
-        Ok(recovery_key)
+        let stale_copy = self.write_header(&header)?;
+        Ok((recovery_key, stale_copy))
     }
 
-    /// Sets a new password with the recovery key. A wrong key fails like a wrong password.
+    /// Sets a new password with the recovery key. A wrong key fails like a wrong password; a vault
+    /// open in another window is refused.
     pub fn recover_password(&self, recovery_key: &str, password: &str) -> Result<(), VaultError> {
         check_strength(password)?;
         let canonical = recovery::format(&*recovery::parse(recovery_key)?);
         let _changing = self.header_change()?;
+        // Another window must not unlock, and heal the copy, while the header changes.
+        let _writer_lock = self.writer_lock_while_locked()?;
         let mut header = self.read_header()?;
         let key = header
             .recovery
@@ -560,7 +638,9 @@ impl Vault {
             .ok_or(VaultError::WrongPassword)?
             .open(&canonical)?;
         header.password = KeySlot::seal(password, &key, self.kdf)?;
-        self.write_header(&header)
+        // The unlock that follows heals a stale copy or reports it in the status.
+        self.write_header(&header)?;
+        Ok(())
     }
 
     pub fn has_recovery_key(&self) -> Result<bool, VaultError> {
@@ -600,6 +680,9 @@ impl Vault {
             return Ok(());
         }
         let writer_lock = acquire_writer_lock(&self.root)?;
+        let changing = self.header_change()?;
+        self.heal_header_copy();
+        drop(changing);
         let loaded = self.read_index(&key)?;
         let index = self.repair(&key, loaded);
         let pending_exports = self.clean_interrupted_exports(&key);
@@ -1664,7 +1747,7 @@ pub mod tests {
     fn change_password_rewrites_the_header_backup_too() -> TestResult {
         let scratch = ScratchDir::new()?;
         let vault = new_vault(&scratch)?;
-        vault.change_password(PASSWORD, NEW_PASSWORD)?;
+        assert_eq!(vault.change_password(PASSWORD, NEW_PASSWORD)?, None);
         vault.lock()?;
         let header = scratch.0.join("vault").join(HEADER_FILE);
         fs::copy(backup_of(&header), &header)?;
@@ -1761,7 +1844,8 @@ pub mod tests {
         let scratch = ScratchDir::new()?;
         let vault = reopened(&scratch);
         let first = vault.create(PASSWORD)?;
-        let second = vault.replace_recovery_key(PASSWORD)?;
+        let (second, stale_copy) = vault.replace_recovery_key(PASSWORD)?;
+        assert_eq!(stale_copy, None);
         vault.lock()?;
         let reopened = reopened(&scratch);
         assert!(matches!(
@@ -1860,6 +1944,152 @@ pub mod tests {
         vault.change_password(PASSWORD, NEW_PASSWORD)?;
         vault.lock()?;
         assert!(backup_of(&header).is_dir());
+        reopened(&scratch).unlock(NEW_PASSWORD)?;
+        Ok(())
+    }
+
+    /// Others may read a file held with this, but nothing may replace or remove it.
+    #[cfg(windows)]
+    pub const SHARE_READ: u32 = 0x1;
+    /// Nothing may even read a file held with this.
+    #[cfg(windows)]
+    pub const SHARE_NOTHING: u32 = 0x0;
+
+    /// Holds `path` open the way another program can, until the handle closes.
+    #[cfg(windows)]
+    pub fn hold_open(path: &Path, share_mode: u32) -> io::Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        File::options().read(true).share_mode(share_mode).open(path)
+    }
+
+    /// A locked vault whose header copy differs from the header, as a failed update leaves it.
+    fn vault_with_a_stale_header_copy(
+        scratch: &ScratchDir,
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        new_vault(scratch)?.lock()?;
+        let copy = backup_of(&scratch.0.join("vault").join(HEADER_FILE));
+        fs::write(&copy, b"{\"stale\": true}")?;
+        Ok(copy)
+    }
+
+    #[test]
+    fn unlock_rewrites_a_header_copy_that_differs_from_the_header() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let copy = vault_with_a_stale_header_copy(&scratch)?;
+        let vault = reopened(&scratch);
+        vault.unlock(PASSWORD)?;
+        let header = fs::read(scratch.0.join("vault").join(HEADER_FILE))?;
+        assert_eq!(fs::read(&copy)?, header);
+        assert_eq!(vault.stale_header_copy()?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_leaves_a_header_copy_identical_to_the_header() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        new_vault(&scratch)?.lock()?;
+        let copy = backup_of(&scratch.0.join("vault").join(HEADER_FILE));
+        // A rewrite would fail on this folder and then remove the copy.
+        fs::create_dir(copy.with_extension("tmp"))?;
+        reopened(&scratch).unlock(PASSWORD)?;
+        assert!(copy.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_removes_a_differing_header_copy_it_cannot_rewrite() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let copy = vault_with_a_stale_header_copy(&scratch)?;
+        fs::create_dir(copy.with_extension("tmp"))?;
+        let vault = reopened(&scratch);
+        vault.unlock(PASSWORD)?;
+        assert!(!copy.exists());
+        assert_eq!(vault.stale_header_copy()?, None);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unlock_reports_a_differing_header_copy_it_can_neither_rewrite_nor_remove() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let copy = vault_with_a_stale_header_copy(&scratch)?;
+        let _other_program = hold_open(&copy, SHARE_READ)?;
+        let vault = reopened(&scratch);
+        vault.unlock(PASSWORD)?;
+        assert_eq!(fs::read(&copy)?, b"{\"stale\": true}");
+        assert_eq!(vault.stale_header_copy()?, Some(copy));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn change_password_reports_a_header_copy_it_can_neither_update_nor_remove() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let copy = backup_of(&scratch.0.join("vault").join(HEADER_FILE));
+        let _other_program = hold_open(&copy, SHARE_READ)?;
+        assert_eq!(vault.change_password(PASSWORD, NEW_PASSWORD)?, Some(copy));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unlock_reports_a_header_copy_it_cannot_read() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        new_vault(&scratch)?.lock()?;
+        let copy = backup_of(&scratch.0.join("vault").join(HEADER_FILE));
+        let _other_program = hold_open(&copy, SHARE_NOTHING)?;
+        let vault = reopened(&scratch);
+        vault.unlock(PASSWORD)?;
+        assert_eq!(vault.stale_header_copy()?, Some(copy));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stale_header_copy_counts_a_copy_it_cannot_read_as_stale() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let copy = backup_of(&scratch.0.join("vault").join(HEADER_FILE));
+        let _other_program = hold_open(&copy, SHARE_NOTHING)?;
+        assert_eq!(vault.stale_header_copy()?, Some(copy));
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_heals_a_differing_header_copy_before_writing_the_header() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let header = scratch.0.join("vault").join(HEADER_FILE);
+        fs::write(backup_of(&header), b"{\"stale\": true}")?;
+        // The header's own temp file is a folder, so writing the header fails after the heal.
+        fs::create_dir(header.with_extension("tmp"))?;
+        assert!(vault.change_password(PASSWORD, NEW_PASSWORD).is_err());
+        assert_eq!(fs::read(backup_of(&header))?, fs::read(&header)?);
+        Ok(())
+    }
+
+    #[test]
+    fn recover_while_another_window_has_the_vault_open_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let first = reopened(&scratch);
+        let recovery_key = first.create(PASSWORD)?;
+        let refused = reopened(&scratch).recover_password(&recovery_key, NEW_PASSWORD);
+        assert!(
+            matches!(refused, Err(VaultError::Rejected(ref reason)) if reason == OPEN_ELSEWHERE)
+        );
+        first.lock()?;
+        reopened(&scratch).unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn recover_while_this_window_has_the_vault_open_sets_the_new_password() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = reopened(&scratch);
+        let recovery_key = vault.create(PASSWORD)?;
+        vault.recover_password(&recovery_key, NEW_PASSWORD)?;
+        vault.lock()?;
         reopened(&scratch).unlock(NEW_PASSWORD)?;
         Ok(())
     }

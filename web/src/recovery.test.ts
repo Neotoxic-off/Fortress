@@ -6,6 +6,7 @@ import {
   groupRecoveryKey,
   KeyDisplay,
   recoverySymbols,
+  staleBackupMessage,
 } from "./recovery.js";
 
 const KEY = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-GHJ0";
@@ -124,5 +125,15 @@ describe("KeyDisplay", () => {
     display.closed();
 
     expect([display.dismiss(), display.takeUnconfirmed()]).toEqual([false, false]);
+  });
+});
+
+describe("staleBackupMessage", () => {
+  it("names the copy to delete by hand", () => {
+    const message = staleBackupMessage("C:\\Vault\\vault.json.bak");
+
+    expect(message).toBe(
+      "Fortress couldn't update vault.json.bak. It still opens with your old password or recovery key. Delete it by hand: C:\\Vault\\vault.json.bak.",
+    );
   });
 });

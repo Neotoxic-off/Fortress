@@ -55,7 +55,8 @@ video.</sub>
 - **Change password** in Settings, under Security. Your files are not encrypted again: the same
   vault key is sealed with the new password, in `vault.json` and its `vault.json.bak` copy. An
   old copy of `vault.json` kept elsewhere (a backup of the vault folder, for example) still opens
-  with the old password, and with the recovery key of that time.
+  with the old password, and with the recovery key of that time. If Fortress cannot update
+  `vault.json.bak`, it shows a notice that names the file to delete by hand.
 - **Auto-lock** after 5 minutes without activity. Playing media and a running import count as
   activity; waking the computer after the limit locks at once.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
@@ -107,7 +108,8 @@ video.</sub>
   (InPrivate) mode, so it keeps no history, cache or download list on disk.
 - **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
   the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
-  copy. If the index cannot be read at unlock, Fortress opens the backup; encrypted files the
+  copy. A copy that differs from `vault.json` is rewritten from it, or removed, at each
+  unlock and before each header change; one that can be neither stays, and a notice says so. If the index cannot be read at unlock, Fortress opens the backup; encrypted files the
   restored index no longer lists come back in a **Recovered** folder. Otherwise, leftovers of an
   interrupted import or deletion are overwritten with zeros and removed, so deleted files never
   return. Imported files keep their original modified date.

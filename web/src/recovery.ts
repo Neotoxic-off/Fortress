@@ -34,6 +34,11 @@ export class KeyDisplay {
   }
 }
 
+/** What to do about a `vault.json.bak` that Fortress could neither update nor remove. */
+export function staleBackupMessage(path: string): string {
+  return `Fortress couldn't update vault.json.bak. It still opens with your old password or recovery key. Delete it by hand: ${path}.`;
+}
+
 /** Crockford base32, as src/recovery.rs writes the key. */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SUBSTITUTES: Readonly<Record<string, string>> = { O: "0", I: "1", L: "1" };
