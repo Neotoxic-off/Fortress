@@ -926,16 +926,11 @@ impl Vault {
     }
 
     pub fn rename(&self, id: &NodeId, name: &str) -> Result<Node, VaultError> {
-        let time = now()?;
-        self.mutate(|index| index.rename(id, name, time))
+        self.mutate(|index| index.rename(id, name))
     }
 
     pub fn move_nodes(&self, ids: &[NodeId], parent: Option<&NodeId>) -> Result<(), VaultError> {
-        let time = now()?;
-        self.mutate(|index| {
-            ids.iter()
-                .try_for_each(|id| index.move_node(id, parent, time))
-        })
+        self.mutate(|index| ids.iter().try_for_each(|id| index.move_node(id, parent)))
     }
 
     pub fn trash(&self, ids: &[NodeId]) -> Result<(), VaultError> {

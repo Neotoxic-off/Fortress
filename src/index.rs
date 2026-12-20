@@ -381,7 +381,8 @@ impl Index {
         Ok(current)
     }
 
-    pub fn rename(&mut self, id: &NodeId, name: &str, now: u64) -> Result<Node, IndexError> {
+    /// Keeps `modified`, as Explorer does: it is the date of the content, which export restores.
+    pub fn rename(&mut self, id: &NodeId, name: &str) -> Result<Node, IndexError> {
         validate_name(name)?;
         let parent = self.live(id)?.parent.clone();
         if self.child_named(parent.as_ref(), name, Some(id)).is_some() {
@@ -390,7 +391,6 @@ impl Index {
         let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
         self.children.unlink(node);
         name.clone_into(&mut node.name);
-        node.modified = now;
         self.children.link(node);
         Ok(node.clone())
     }
@@ -406,12 +406,8 @@ impl Index {
         false
     }
 
-    pub fn move_node(
-        &mut self,
-        id: &NodeId,
-        parent: Option<&NodeId>,
-        now: u64,
-    ) -> Result<(), IndexError> {
+    /// Keeps `modified`, like `rename`.
+    pub fn move_node(&mut self, id: &NodeId, parent: Option<&NodeId>) -> Result<(), IndexError> {
         self.require_folder(parent)?;
         let node = self.live(id)?;
         if parent.is_some_and(|destination| self.is_inside(destination, id)) {
@@ -426,7 +422,6 @@ impl Index {
         let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
         self.children.unlink(node);
         node.parent = parent.cloned();
-        node.modified = now;
         self.children.link(node);
         Ok(())
     }
@@ -698,7 +693,7 @@ mod tests {
         index.add_file(id()?, None, "a.jpg", file(1), 1)?;
         let b = index.add_file(id()?, None, "b.jpg", file(1), 1)?;
         assert_eq!(
-            index.rename(&b.id, "A.jpg", 2),
+            index.rename(&b.id, "A.jpg"),
             Err(IndexError::NameTaken("A.jpg".to_owned()))
         );
         Ok(())
@@ -708,7 +703,7 @@ mod tests {
     fn rename_changing_only_case_succeeds() -> TestResult {
         let mut index = Index::default();
         let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        assert_eq!(index.rename(&photo.id, "Photo.jpg", 2)?.name, "Photo.jpg");
+        assert_eq!(index.rename(&photo.id, "Photo.jpg")?.name, "Photo.jpg");
         Ok(())
     }
 
@@ -718,7 +713,7 @@ mod tests {
         let outer = index.create_folder(id()?, None, "outer", 1)?;
         let inner = index.create_folder(id()?, Some(&outer.id), "inner", 1)?;
         assert_eq!(
-            index.move_node(&outer.id, Some(&inner.id), 2),
+            index.move_node(&outer.id, Some(&inner.id)),
             Err(IndexError::IntoItself)
         );
         Ok(())
@@ -729,8 +724,19 @@ mod tests {
         let mut index = Index::default();
         let folder = index.create_folder(id()?, None, "folder", 1)?;
         let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        index.move_node(&photo.id, Some(&folder.id), 2)?;
+        index.move_node(&photo.id, Some(&folder.id))?;
         assert_eq!(index.get(&photo.id)?.parent, Some(folder.id));
+        Ok(())
+    }
+
+    #[test]
+    fn rename_and_move_keep_the_modified_date() -> TestResult {
+        let mut index = Index::default();
+        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 7)?;
+        index.rename(&photo.id, "renamed.jpg")?;
+        index.move_node(&photo.id, Some(&folder.id))?;
+        assert_eq!(index.get(&photo.id)?.modified, 7);
         Ok(())
     }
 
@@ -741,7 +747,7 @@ mod tests {
         index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(
-            index.move_node(&photo.id, Some(&folder.id), 2),
+            index.move_node(&photo.id, Some(&folder.id)),
             Err(IndexError::NameTaken("photo.jpg".to_owned()))
         );
         Ok(())
@@ -795,7 +801,7 @@ mod tests {
     fn after_rename() -> Fixture {
         let mut index = after_insert()?;
         let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        index.rename(&photo.id, "renamed.jpg", 2)?;
+        index.rename(&photo.id, "renamed.jpg")?;
         Ok(index)
     }
 
@@ -803,7 +809,7 @@ mod tests {
         let mut index = after_insert()?;
         let target = index.create_folder(id()?, None, "target", 1)?;
         let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        index.move_node(&photo.id, Some(&target.id), 2)?;
+        index.move_node(&photo.id, Some(&target.id))?;
         Ok(index)
     }
 
@@ -871,7 +877,7 @@ mod tests {
     fn rename_frees_the_old_name() -> TestResult {
         let mut index = Index::default();
         let photo = index.add_file(id()?, None, "a.jpg", file(1), 1)?;
-        index.rename(&photo.id, "b.jpg", 2)?;
+        index.rename(&photo.id, "b.jpg")?;
         assert_eq!(
             index.add_file(id()?, None, "a.jpg", file(1), 3)?.name,
             "a.jpg"
@@ -888,7 +894,7 @@ mod tests {
         let mut index = Index::default();
         let folder = index.create_folder(id()?, None, "folder", 1)?;
         let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        index.move_node(&photo.id, Some(&folder.id), 2)?;
+        index.move_node(&photo.id, Some(&folder.id))?;
         let at_root = index.add_file(id()?, None, "photo.jpg", file(1), 3)?;
         let in_folder = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 3)?;
         assert_eq!(
@@ -985,9 +991,9 @@ mod tests {
         index.trash(std::slice::from_ref(&folder.id), 2)?;
         assert_eq!(
             (
-                index.move_node(&photo.id, Some(&folder.id), 3),
-                index.rename(&folder.id, "renamed", 3).map(|_| ()),
-                index.move_node(&folder.id, None, 3),
+                index.move_node(&photo.id, Some(&folder.id)),
+                index.rename(&folder.id, "renamed").map(|_| ()),
+                index.move_node(&folder.id, None),
             ),
             (
                 Err(IndexError::NotFound),
