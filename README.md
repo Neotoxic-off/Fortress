@@ -25,12 +25,16 @@
 
 ## Screenshots
 
-|                                                              |                                                          |
-| ------------------------------------------------------------ | -------------------------------------------------------- |
-| ![Setup wizard](docs/screenshots/welcome.png)                | ![Lock screen](docs/screenshots/lock.png)                |
-| **Setup.** Choose where the encrypted vault lives.           | **Locked.** One master password opens everything.        |
-| ![Photo preview](docs/screenshots/viewer.png)                | ![Selection and actions](docs/screenshots/selection.png) |
-| **Preview.** Photos, videos and audio play inside the vault. | **Organize.** Select, rename, move, delete, new folder.  |
+|                                                                |                                                    |
+| -------------------------------------------------------------- | -------------------------------------------------- |
+| ![Setup wizard](docs/screenshots/welcome.png)                  | ![Lock screen](docs/screenshots/lock.png)          |
+| **Setup.** Choose where the encrypted vault lives.             | **Locked.** One master password opens everything.  |
+| ![List view](docs/screenshots/list.png)                        | ![Context menu](docs/screenshots/context-menu.png) |
+| **List view.** Kind, size and date, next to the grid view.     | **Organize.** Select, open, move, rename, delete.  |
+| ![Photo preview](docs/screenshots/viewer.png)                  | ![Video playback](docs/screenshots/video.png)      |
+| **Photos.** Full-window preview with a filmstrip.              | **Videos and audio** play inside the vault.        |
+| ![Markdown preview](docs/screenshots/markdown.png)             | ![PDF preview](docs/screenshots/pdf.png)           |
+| **Text and Markdown** render in the vault, never as live HTML. | **PDFs** open in the built-in viewer.              |
 
 <sub>The screenshots show the real UI with demo content: rendered landscapes, generated audio and
 video.</sub>
@@ -38,13 +42,17 @@ video.</sub>
 ## Features
 
 - **One master password** unlocks the vault; nothing is readable without it.
+- **Auto-lock** after 5 minutes without activity. Playing media and a running import count as
+  activity; waking the computer after the limit locks at once.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
   structure is kept.
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
-  deleted. A file that fails, or changes during the import, keeps its original.
-- **Thumbnails and previews** for photos, videos and audio, generated and stored encrypted.
-  Other files (PDF, text, archives…) download on demand.
-- **Organize:** multi-select, context menu, rename, move, delete, new folders, search by name.
+  overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
+  original.
+- **Previews** for photos, videos, audio, PDF, plain text and Markdown. Thumbnails are generated
+  and stored encrypted. Other files download on demand.
+- **Grid and list views**, multi-select, context menu, rename, move, delete, new folders, search
+  by name.
 - **Setup wizard** to pick where the vault is saved, or open an existing one.
 
 ## How it works
@@ -60,11 +68,14 @@ video.</sub>
 - **App:** a Rust server on `127.0.0.1` with a per-launch session cookie, shown in a native
   WebView2 window. The UI is TypeScript and is embedded in the executable. Only paths you drop
   on the window or pick in a native dialog can be imported.
-- **Log:** errors the window cannot show go to `%APPDATA%\Fortress\fortress.log`.
+- **Log:** errors the window cannot show go to `%APPDATA%\Fortress\fortress.log`, rotated to
+  `fortress.log.1` past 1 MiB.
 
 > [!WARNING]
-> Deleting the original does not wipe it securely. On SSDs the old data may stay recoverable
-> with forensic tools until the drive reuses those blocks.
+> Originals are overwritten once with zeros before deletion. That is effective on hard drives,
+> but best effort on SSDs and flash: wear levelling can keep old copies of the data in blocks
+> the system cannot reach. File names may also remain in the file system journal. Encrypt your
+> drive (BitLocker) for full protection.
 
 ## Build
 
@@ -77,6 +88,10 @@ cargo run --release
 ```
 
 The cargo build stops with a message if `web/dist` is missing or older than `web/src`.
+
+## License
+
+[MIT](LICENSE)
 
 ## Checks
 

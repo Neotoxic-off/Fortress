@@ -55,6 +55,11 @@ export class ImportMonitor implements ImportControl {
     if (!this.polling) void this.follow().catch(reportError);
   }
 
+  /** True while an import is being followed to its end. */
+  public get running(): boolean {
+    return this.polling;
+  }
+
   public setDragging(active: boolean, targetName: string): void {
     this.overlay.hidden = !active;
     if (active) this.dropTitle.textContent = `Drop to encrypt into “${targetName}”`;

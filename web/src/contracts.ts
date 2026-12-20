@@ -1,6 +1,6 @@
 import type { FileNode, NodeId } from "./model.js";
 
-/** Full-window preview of photos, videos and audio (viewer.ts). */
+/** Full-window preview of photos, videos, audio, PDF and text (viewer.ts). */
 export interface ViewerControl {
   readonly isOpen: boolean;
   /** Opens on `id`; the user can step through every file in `files`. */

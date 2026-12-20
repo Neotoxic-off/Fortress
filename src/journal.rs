@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// shortcut: the log only grows, add rotation if it ever matters.
+const MAX_LOG_BYTES: u64 = 1024 * 1024;
+
 static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
 
 /// Sends later errors to `path`; its folder is created when missing.
@@ -33,11 +34,35 @@ pub fn error(message: &str) {
 }
 
 fn append(path: &Path, line: &str) -> io::Result<()> {
+    let full = fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_BYTES);
+    let rotation = if full { rotate(path) } else { Ok(()) };
     OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)?
-        .write_all(line.as_bytes())
+        .write_all(line.as_bytes())?;
+    // A failed rotation must not cost the line: write it first, then report.
+    if let Err(error) = rotation {
+        eprintln!(
+            "fortress: cannot rotate the log {}: {error}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+/// Two threads may rotate together: the second finds the log already moved aside.
+fn rotate(path: &Path) -> io::Result<()> {
+    match fs::rename(path, rotated(path)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn rotated(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".1");
+    PathBuf::from(name)
 }
 
 fn timestamp() -> String {
@@ -59,6 +84,30 @@ mod tests {
         append(&path, "first\n")?;
         append(&path, "second\n")?;
         assert_eq!(fs::read_to_string(&path)?, "first\nsecond\n");
+        Ok(())
+    }
+
+    #[test]
+    fn rotate_of_a_log_another_thread_already_moved_succeeds() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        rotate(&scratch.0.join("fortress.log"))?;
+        assert!(!scratch.0.join("fortress.log.1").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn append_to_a_log_over_the_limit_moves_it_aside_and_starts_a_fresh_one() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let path = scratch.0.join("fortress.log");
+        let old_size = MAX_LOG_BYTES + 1;
+        fs::write(&path, vec![b'x'; usize::try_from(old_size)?])?;
+        fs::write(scratch.0.join("fortress.log.1"), b"older")?;
+        append(&path, "new\n")?;
+        assert_eq!(fs::read_to_string(&path)?, "new\n");
+        assert_eq!(
+            fs::metadata(scratch.0.join("fortress.log.1"))?.len(),
+            old_size
+        );
         Ok(())
     }
 }

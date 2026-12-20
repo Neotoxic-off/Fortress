@@ -19,6 +19,7 @@ import {
   indexById,
   isFile,
   isFolder,
+  isPreviewable,
   joinPath,
   paletteIndex,
   retainSelection,
@@ -85,6 +86,8 @@ describe("fileKind", () => {
     ["video/mp4", "video"],
     ["audio/mpeg", "audio"],
     ["text/plain", "text"],
+    ["text/markdown", "text"],
+    ["application/json", "text"],
     ["application/pdf", "pdf"],
     ["image/svg+xml", "other"],
     ["application/zip", "other"],
@@ -93,6 +96,19 @@ describe("fileKind", () => {
     const kind = fileKind(mime);
 
     expect(kind).toBe(expected);
+  });
+});
+
+describe("isPreviewable", () => {
+  it.each<[FileKind, boolean]>([
+    ["image", true],
+    ["video", true],
+    ["audio", true],
+    ["pdf", true],
+    ["text", true],
+    ["other", false],
+  ])("says whether %s opens in the viewer: %s", (kind: FileKind, expected: boolean): void => {
+    expect(isPreviewable(kind)).toBe(expected);
   });
 });
 

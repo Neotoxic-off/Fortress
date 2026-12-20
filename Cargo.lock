@@ -780,6 +780,7 @@ dependencies = [
  "serde_json",
  "tao",
  "tokio",
+ "winapi-util",
  "winresource",
  "wry",
  "zeroize",

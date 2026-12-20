@@ -24,6 +24,9 @@ export type VaultNode = FolderNode | FileNode;
 
 export type FileKind = "image" | "video" | "audio" | "pdf" | "text" | "other";
 
+/** Kinds the viewer can show; anything else downloads. */
+export type PreviewKind = Exclude<FileKind, "other">;
+
 /** The folder on screen; null is the vault root. */
 export type Location = NodeId | null;
 
@@ -78,6 +81,7 @@ const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
 
 export function fileKind(mime: string): FileKind {
   if (mime === "application/pdf") return "pdf";
+  if (mime === "application/json") return "text";
   if (mime === "image/svg+xml") return "other";
   const [family] = mime.split("/");
   switch (family) {
@@ -92,6 +96,10 @@ export function fileKind(mime: string): FileKind {
     default:
       return "other";
   }
+}
+
+export function isPreviewable(kind: FileKind): kind is PreviewKind {
+  return kind !== "other";
 }
 
 export function isFolder(node: VaultNode): node is FolderNode {

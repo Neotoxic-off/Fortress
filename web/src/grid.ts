@@ -40,11 +40,75 @@ const FALLBACK_GLYPHS: Readonly<Record<FileKind, IconName>> = {
   other: "file",
 };
 
+/** The noun after the extension in the list view's Kind column: "JPEG image". */
+const KIND_NOUNS: Readonly<Record<FileKind, string>> = {
+  image: "image",
+  video: "video",
+  audio: "audio",
+  pdf: "document",
+  text: "document",
+  other: "file",
+};
+
+const LIST_COLUMNS = ["Name", "Kind", "Size", "Date Modified"] as const;
+const MILLISECONDS_PER_SECOND = 1000;
+
 /** Keys that end inline renaming: true commits, false cancels. */
 const RENAME_KEYS: Readonly<Record<string, boolean>> = { Enter: true, Escape: false };
 
 const loaders = new Map<Element, () => Promise<void>>();
 let observer: IntersectionObserver | null = null;
+
+export type ViewMode = "grid" | "list";
+
+export interface DateFormats {
+  readonly dateTime: Intl.DateTimeFormat;
+  readonly time: Intl.DateTimeFormat;
+}
+
+export function dateFormats(locale: string | undefined): DateFormats {
+  return {
+    dateTime: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
+    time: new Intl.DateTimeFormat(locale, { timeStyle: "short" }),
+  };
+}
+
+const LOCAL_DATES = dateFormats(undefined);
+
+/** A stored view mode; anything unknown falls back to the grid. */
+export function parseViewMode(stored: string | null): ViewMode {
+  return stored === "list" ? "list" : "grid";
+}
+
+/** "Folder", "JPEG image", or "Image" when the name has no extension. */
+export function kindLabel(node: VaultNode): string {
+  if (node.kind === "folder") return "Folder";
+  const noun = KIND_NOUNS[fileKind(node.mime)];
+  const extension = extensionLabel(node.name);
+  if (extension !== "") return `${extension} ${noun}`;
+  return `${noun.charAt(0).toUpperCase()}${noun.slice(1)}`;
+}
+
+/** "Today, 14:03" for today, otherwise the locale's medium date and short time. */
+export function formatModified(
+  seconds: number,
+  now: Date,
+  formats: DateFormats = LOCAL_DATES,
+): string {
+  const modified = new Date(seconds * MILLISECONDS_PER_SECOND);
+  if (modified.toDateString() === now.toDateString()) {
+    return `Today, ${formats.time.format(modified)}`;
+  }
+  return formats.dateTime.format(modified);
+}
+
+/** Column titles of the list view; hidden from assistive tech, each row reads on its own. */
+export function createListHeader(): HTMLElement {
+  const header = element("div", "list-header");
+  header.setAttribute("aria-hidden", "true");
+  header.append(...LIST_COLUMNS.map((title: string) => element("span", "list-column", title)));
+  return header;
+}
 
 /** "12 items" or "Empty" under a folder, the size under a file. */
 export function tileMeta(node: VaultNode, childCount: number): string {
@@ -57,7 +121,8 @@ export function nameStemLength(name: string, isFile: boolean): number {
   return isFile && extensionLabel(name) !== "" ? name.lastIndexOf(".") : name.length;
 }
 
-export function createTile(node: VaultNode, meta: string): HTMLElement {
+/** A grid tile, which is also a list row: the kind and date cells show only in list view. */
+export function createTile(node: VaultNode, meta: string, now: Date): HTMLElement {
   const tile = element("div", "tile");
   tile.setAttribute("role", "option");
   tile.setAttribute("aria-selected", "false");
@@ -66,7 +131,9 @@ export function createTile(node: VaultNode, meta: string): HTMLElement {
   tile.append(
     createArt(node),
     element("span", "tile-name", node.name),
+    element("span", "tile-kind", kindLabel(node)),
     element("span", "tile-meta", meta),
+    element("span", "tile-date", formatModified(node.modified, now)),
   );
   return tile;
 }

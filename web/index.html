@@ -348,6 +348,34 @@
               <h1 id="location-name" class="location-name"></h1>
               <p id="location-detail" class="location-detail"></p>
             </div>
+            <div class="segmented" role="group" aria-label="View">
+              <button
+                id="view-grid"
+                type="button"
+                class="segment"
+                aria-pressed="true"
+                aria-label="Icons"
+                title="View as Icons"
+              >
+                <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M4 4 H8.5 V8.5 H4 Z M11.5 4 H16 V8.5 H11.5 Z" />
+                  <path d="M4 11.5 H8.5 V16 H4 Z M11.5 11.5 H16 V16 H11.5 Z" />
+                </svg>
+              </button>
+              <button
+                id="view-list"
+                type="button"
+                class="segment"
+                aria-pressed="false"
+                aria-label="List"
+                title="View as List"
+              >
+                <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M7.5 5.5 H16 M7.5 10 H16 M7.5 14.5 H16" />
+                  <path d="M4 5.5 H4.5 M4 10 H4.5 M4 14.5 H4.5" />
+                </svg>
+              </button>
+            </div>
             <label class="search">
               <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
               <span class="visually-hidden">Search</span>

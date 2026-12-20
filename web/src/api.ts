@@ -13,7 +13,7 @@ import {
 export type PickMode = "files" | "folders" | "location";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
-const TEXT_PREVIEW_RANGE = "bytes=0-2047";
+const TEXT_PREVIEW_BYTES = 2048;
 
 export class ApiError extends Error {
   public override readonly name: string = "ApiError";
@@ -132,8 +132,14 @@ export async function storeThumbnail(id: NodeId, image: Blob): Promise<void> {
   await send(thumbnailPath(id), { method: "PUT", body: image });
 }
 
+/** The first `bytes` bytes of a non-empty file, decoded as UTF-8. */
+export async function fetchTextStart(id: NodeId, bytes: number): Promise<string> {
+  const range = `bytes=0-${String(bytes - 1)}`;
+  const response = await send(fileUrl(id), { headers: { Range: range } });
+  return new TextDecoder().decode(await response.arrayBuffer());
+}
+
 /** The first 2 KB of a text file, decoded as UTF-8. */
 export async function fetchTextPreview(id: NodeId): Promise<string> {
-  const response = await send(fileUrl(id), { headers: { Range: TEXT_PREVIEW_RANGE } });
-  return new TextDecoder().decode(await response.arrayBuffer());
+  return fetchTextStart(id, TEXT_PREVIEW_BYTES);
 }

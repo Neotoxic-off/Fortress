@@ -2,6 +2,7 @@ import { fetchStatus, lockVault } from "./api.js";
 import { Browser } from "./browser.js";
 import { installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
+import { documentMediaPlaying, IdleLock, repeatInWindow } from "./idle.js";
 import { ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
 import { Onboarding } from "./onboarding.js";
@@ -34,15 +35,21 @@ class Shell {
   private readonly imports: ImportMonitor;
   private readonly browser: Browser;
   private readonly onboarding: Onboarding;
+  private readonly idle: IdleLock;
 
   public constructor() {
     this.imports = new ImportMonitor(() => this.browser.reload());
-    this.browser = new Browser({
-      viewer: this.viewer,
-      imports: this.imports,
-      onLock: (): void => {
-        void this.lock().catch(reportError);
-      },
+    const onLock = (): void => {
+      void this.lock().catch(reportError);
+    };
+    this.browser = new Browser({ viewer: this.viewer, imports: this.imports, onLock });
+    this.idle = new IdleLock({
+      onIdle: (): Promise<void> => this.lock(),
+      onError: reportError,
+      importRunning: (): boolean => this.imports.running,
+      mediaPlaying: documentMediaPlaying,
+      now: (): number => Date.now(),
+      repeat: repeatInWindow,
     });
     this.onboarding = new Onboarding(() => {
       void this.refresh().catch(reportError);
@@ -54,6 +61,7 @@ class Shell {
       this.handleKey(event);
     });
     window.fortressNative = this.nativeBridge();
+    this.idle.install();
   }
 
   /** Shows the screen the vault state calls for: setup, lock or the browser. */
@@ -73,6 +81,8 @@ class Shell {
 
   private show(screen: Screen): void {
     for (const [name, element] of Object.entries(this.screens)) element.hidden = name !== screen;
+    if (screen === "app") this.idle.start();
+    else this.idle.stop();
   }
 
   private onApp(): boolean {
@@ -82,8 +92,12 @@ class Shell {
   private async lock(): Promise<void> {
     this.viewer.close();
     this.browser.reset();
-    await lockVault();
-    await this.refresh();
+    try {
+      await lockVault();
+    } finally {
+      // A refused lock (an import is running) keeps the app open: reload it and restart the idle timer.
+      await this.refresh();
+    }
   }
 
   private handleKey(event: KeyboardEvent): void {

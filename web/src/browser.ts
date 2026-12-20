@@ -10,7 +10,17 @@ import {
 import type { BrowserControl, BrowserServices } from "./contracts.js";
 import { chooseDestination, confirmDelete } from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
-import { createTile, editTileName, forgetTiles, setSelected, tileIdAt, tileMeta } from "./grid.js";
+import {
+  createListHeader,
+  createTile,
+  editTileName,
+  forgetTiles,
+  parseViewMode,
+  setSelected,
+  tileIdAt,
+  tileMeta,
+  type ViewMode,
+} from "./grid.js";
 import { closeMenu, itemButton, openMenu, type MenuItem } from "./menu.js";
 import {
   ancestry,
@@ -23,12 +33,12 @@ import {
   formatCount,
   indexById,
   isFile,
+  isPreviewable,
   retainSelection,
   searchNodes,
   selectAll,
   selectOnly,
   shortcutName,
-  type FileKind,
   type FileNode,
   type FolderNode,
   type Location,
@@ -73,6 +83,8 @@ interface BrowserElements {
   readonly locationName: HTMLElement;
   readonly locationDetail: HTMLElement;
   readonly search: HTMLInputElement;
+  readonly viewGrid: HTMLButtonElement;
+  readonly viewList: HTMLButtonElement;
   readonly newFolder: HTMLButtonElement;
   readonly importButton: HTMLButtonElement;
   readonly lock: HTMLButtonElement;
@@ -85,8 +97,8 @@ interface BrowserElements {
 type ImportMode = "files" | "folders";
 
 const NEW_FOLDER_NAME = "untitled folder";
+const VIEW_MODE_KEY = "fortress.view-mode";
 const MENU_GAP = 6;
-const VIEWABLE_KINDS: ReadonlySet<FileKind> = new Set<FileKind>(["image", "video", "audio"]);
 
 const FOLDER_EMPTY: EmptyCopy = {
   title: "This folder is empty",
@@ -166,6 +178,8 @@ function findElements(): BrowserElements {
     locationName: required("location-name", HTMLElement),
     locationDetail: required("location-detail", HTMLElement),
     search: required("search", HTMLInputElement),
+    viewGrid: required("view-grid", HTMLButtonElement),
+    viewList: required("view-list", HTMLButtonElement),
     newFolder: required("new-folder", HTMLButtonElement),
     importButton: required("import-button", HTMLButtonElement),
     lock: required("lock-button", HTMLButtonElement),
@@ -180,6 +194,7 @@ export class Browser implements BrowserControl {
   private readonly services: BrowserServices;
   private readonly elements: BrowserElements;
   private readonly tiles: Map<NodeId, HTMLElement> = new Map<NodeId, HTMLElement>();
+  private readonly listHeader: HTMLElement = createListHeader();
   private readonly backStack: Location[] = [];
   private readonly forwardStack: Location[] = [];
   private nodes: readonly VaultNode[] = [];
@@ -233,6 +248,7 @@ export class Browser implements BrowserControl {
       .querySelector("[data-folder-art]")
       ?.replaceChildren(cloneTemplate("tpl-folder-art"));
     this.wireToolbar();
+    this.wireViewToggle();
     this.wireGrid();
     this.elements.selectionClear.addEventListener("click", () => {
       this.select(EMPTY_SELECTION);
@@ -302,6 +318,30 @@ export class Browser implements BrowserControl {
     lock.addEventListener("click", () => {
       this.services.onLock();
     });
+  }
+
+  private wireViewToggle(): void {
+    const { viewGrid, viewList } = this.elements;
+    viewGrid.addEventListener("click", () => {
+      this.setViewMode("grid");
+    });
+    viewList.addEventListener("click", () => {
+      this.setViewMode("list");
+    });
+    this.showViewMode(parseViewMode(localStorage.getItem(VIEW_MODE_KEY)));
+  }
+
+  private setViewMode(mode: ViewMode): void {
+    localStorage.setItem(VIEW_MODE_KEY, mode);
+    this.showViewMode(mode);
+  }
+
+  /** Both views share the same tiles: CSS lays them out as rows under `.is-list`. */
+  private showViewMode(mode: ViewMode): void {
+    const { grid, viewGrid, viewList } = this.elements;
+    grid.classList.toggle("is-list", mode === "list");
+    viewGrid.setAttribute("aria-pressed", String(mode === "grid"));
+    viewList.setAttribute("aria-pressed", String(mode === "list"));
   }
 
   private wireGrid(): void {
@@ -388,13 +428,14 @@ export class Browser implements BrowserControl {
     forgetTiles();
     this.tiles.clear();
     const fragment = document.createDocumentFragment();
+    const now = new Date();
     for (const node of this.items) {
-      const tile = createTile(node, tileMeta(node, this.childCount.get(node.id) ?? 0));
+      const tile = createTile(node, tileMeta(node, this.childCount.get(node.id) ?? 0), now);
       setSelected(tile, this.selection.ids.has(node.id));
       this.tiles.set(node.id, tile);
       fragment.append(tile);
     }
-    this.elements.grid.replaceChildren(fragment);
+    this.elements.grid.replaceChildren(this.listHeader, fragment);
     const { emptyState, emptyTitle, emptyDetail } = this.elements;
     const copy = emptyCopy(this.query);
     emptyState.hidden = this.items.length > 0;
@@ -621,7 +662,7 @@ export class Browser implements BrowserControl {
       return;
     }
     const kind = fileKind(node.mime);
-    if (!VIEWABLE_KINDS.has(kind)) {
+    if (!isPreviewable(kind)) {
       download(node);
       return;
     }

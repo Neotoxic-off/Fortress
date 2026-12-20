@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { FileNode } from "./model.js";
-import { audioMeta, counterText, wrapIndex } from "./viewer.js";
+import { audioMeta, counterText, isMarkdown, truncationNote, wrapIndex } from "./viewer.js";
 
 function audioFile(name: string, size: number): FileNode {
   return { id: "a1", parent: null, name, modified: 0, kind: "file", size, mime: "audio/mpeg" };
+}
+
+function textFile(name: string, mime: string): FileNode {
+  return { id: "t1", parent: null, name, modified: 0, kind: "file", size: 10, mime };
 }
 
 describe("wrapIndex", () => {
@@ -45,5 +49,30 @@ describe("audioMeta", () => {
     [".hidden", 1000, "1.0 KB"],
   ])("describes %j of %i bytes as %j", (name: string, size: number, expected: string) => {
     expect(audioMeta(audioFile(name, size))).toBe(expected);
+  });
+});
+
+describe("truncationNote", () => {
+  it.each([
+    [0, null],
+    [524_287, null],
+    [524_288, null],
+    [524_289, "Showing the first 512 KB."],
+    [9_000_000, "Showing the first 512 KB."],
+  ])("for a file of %i bytes is %j", (size: number, expected: string | null) => {
+    expect(truncationNote(size)).toBe(expected);
+  });
+});
+
+describe("isMarkdown", () => {
+  it.each([
+    ["README.md", "text/plain", true],
+    ["notes.MARKDOWN", "text/plain", true],
+    ["notes", "text/markdown", true],
+    ["notes.txt", "text/plain", false],
+    ["md", "text/plain", false],
+    ["data.json", "application/json", false],
+  ])("says %j (%s) is Markdown: %s", (name: string, mime: string, expected: boolean) => {
+    expect(isMarkdown(textFile(name, mime))).toBe(expected);
   });
 });

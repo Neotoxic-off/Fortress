@@ -1741,7 +1741,7 @@ a {
   align-items: center;
   justify-content: center;
   min-height: 0;
-  padding: 0 96px;
+  padding: 0 96px 24px;
 }
 
 .viewer-photo,
@@ -1914,6 +1914,202 @@ a {
   font-weight: 600;
 }
 
+.strip-art {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.strip-art .pdf-sheet {
+  inset: 6px 16px 0;
+  gap: 2px;
+  padding: 5px 4px;
+}
+
+.strip-art .pdf-line {
+  height: 2px;
+}
+
+.strip-art .pdf-heading {
+  height: 3px;
+}
+
+.strip-art .pdf-block {
+  height: 6px;
+  margin-top: 1px;
+}
+
+.strip-art .badge {
+  left: 3px;
+  bottom: 3px;
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-size: 7px;
+  line-height: 9px;
+}
+
+.strip-art .snippet {
+  inset: 6px 8px 0;
+  padding: 3px;
+  font-size: 3px;
+  line-height: 4px;
+}
+
+.viewer-pdf {
+  width: min(1100px, 100%);
+  height: 100%;
+  border: 0;
+  border-radius: var(--radius-art);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-media);
+}
+
+.viewer-text {
+  position: relative;
+  width: min(760px, 100%);
+  max-height: 100%;
+  padding: 40px 48px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-window);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+  box-shadow: var(--highlight-raised), var(--shadow-media);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.viewer-text.is-loading {
+  height: 100%;
+  overflow: hidden;
+}
+
+.viewer-text:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.text-note {
+  margin-bottom: 20px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-tertiary);
+}
+
+.plain-text {
+  margin: 0;
+  font: 13px/20px var(--font-mono);
+  color: var(--color-snippet);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.markdown {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown :is(p, ul, ol, pre, blockquote, hr) {
+  margin: 0 0 16px;
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 28px 0 12px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.markdown h1 {
+  font-size: 28px;
+}
+
+.markdown h2 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 22px;
+}
+
+.markdown h3 {
+  font-size: 18px;
+}
+
+.markdown :is(h4, h5, h6) {
+  font-size: 15px;
+  color: var(--color-secondary);
+}
+
+.markdown :is(ul, ol) {
+  padding-left: 24px;
+}
+
+.markdown li + li {
+  margin-top: 4px;
+}
+
+.markdown li.task {
+  margin-left: -20px;
+  list-style: none;
+}
+
+.markdown li.task input {
+  margin: 0 8px 0 0;
+  accent-color: var(--color-accent);
+  vertical-align: -2px;
+}
+
+.markdown code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--fill-control);
+  font: 0.9em var(--font-mono);
+}
+
+.markdown pre {
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-row);
+  background: var(--fill-well);
+  overflow-x: auto;
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.markdown blockquote {
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid var(--tint-border);
+  color: var(--color-secondary);
+}
+
+.markdown hr {
+  height: 1px;
+  border: 0;
+  background: var(--hairline-strong);
+}
+
+.markdown strong {
+  font-weight: 700;
+}
+
+.md-link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--tint-border);
+  text-underline-offset: 2px;
+  cursor: help;
+}
+
 /* ==========================================================================
    Motion
    ========================================================================== */
@@ -1997,4 +2193,149 @@ a {
   .search {
     width: 160px;
   }
+}
+
+/* ==========================================================================
+   List view: the grid's tiles laid out as rows
+   ========================================================================== */
+
+.segment[aria-pressed="true"] {
+  background: var(--tint-strong);
+  color: var(--color-accent);
+}
+
+.list-header,
+.tile-kind,
+.tile-date {
+  display: none;
+}
+
+.grid.is-list {
+  --list-columns: 36px minmax(0, 1fr) minmax(0, 150px) minmax(0, 90px) minmax(0, 170px);
+
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 0;
+}
+
+.is-list .list-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: var(--list-columns);
+  gap: 12px;
+  margin-bottom: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-frost);
+  color: var(--color-tertiary);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+}
+
+/* "Name" heads both the icon and the name columns. */
+.list-column:first-child {
+  grid-column: span 2;
+}
+
+.is-list .tile {
+  display: grid;
+  grid-template-columns: var(--list-columns);
+  align-items: center;
+  gap: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-row);
+}
+
+.is-list .tile-name {
+  justify-self: start;
+  padding: 0;
+  font-size: 13px;
+}
+
+.is-list .is-selected .tile-name {
+  background: transparent;
+  color: inherit;
+}
+
+.is-list .tile-kind,
+.is-list .tile-meta,
+.is-list .tile-date {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.is-list .rename-field {
+  height: 22px;
+  text-align: left;
+}
+
+.is-list .art {
+  width: 36px;
+  height: 36px;
+  aspect-ratio: auto;
+  border-radius: 8px;
+}
+
+.is-list .folder-art {
+  width: 34px;
+  height: 27px;
+}
+
+.is-list .wave-art {
+  height: 16px;
+}
+
+.is-list .pdf-sheet {
+  inset: 5px 7px 0;
+  gap: 2px;
+  padding: 4px 3px;
+}
+
+.is-list .pdf-line {
+  height: 2px;
+}
+
+.is-list .pdf-block {
+  height: 5px;
+  margin-top: 1px;
+}
+
+.is-list .snippet {
+  inset: 5px 4px 0;
+  padding: 2px 3px;
+  font-size: 2px;
+  line-height: 3px;
+}
+
+.is-list .art-glyph {
+  width: 20px;
+  height: 20px;
+}
+
+.is-list .play-badge {
+  width: 18px;
+  height: 18px;
+}
+
+.is-list .play-badge .icon {
+  width: 8px;
+  height: 8px;
+  margin-left: 1px;
+}
+
+/* The row tint shows selection; the extension badge would cover the small icon. */
+.is-list .tile-check,
+.is-list .badge {
+  display: none;
 }

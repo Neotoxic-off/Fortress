@@ -28,11 +28,15 @@ const SESSION_COOKIE: &str = "fortress_session";
 const LAUNCH_PATH: &str = "/launch";
 const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_THUMBNAIL_UPLOAD: usize = 4 * 1024 * 1024;
-const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_CSS: &str = include_str!("../web/app.css");
 const FAVICON: &str = include_str!("../assets/logo.svg");
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const PDF: &str = "application/pdf";
+const FILE_POLICY: &str = "sandbox; default-src 'none'";
+// Chromium's PDF viewer refuses sandboxed documents, so a PDF may only be framed by the page.
+const PDF_POLICY: &str = "frame-ancestors 'self'";
 
 /// The compiled UI modules (`npm run build` writes them to web/dist).
 macro_rules! scripts {
@@ -47,8 +51,10 @@ const SCRIPTS: &[(&str, &str)] = scripts!(
     "dialogs.js",
     "dom.js",
     "grid.js",
+    "idle.js",
     "imports.js",
     "main.js",
+    "markdown.js",
     "menu.js",
     "model.js",
     "onboarding.js",
@@ -493,6 +499,7 @@ async fn unlock(
 }
 
 async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    state.ensure_no_import()?;
     state.vault()?.lock()?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -599,7 +606,7 @@ fn safe_content_type(mime: &str) -> String {
     let media = (mime.starts_with("image/") && mime != "image/svg+xml")
         || mime.starts_with("video/")
         || mime.starts_with("audio/")
-        || mime == "application/pdf";
+        || mime == PDF;
     if media {
         mime.to_owned()
     } else if mime.starts_with("text/") {
@@ -663,14 +670,20 @@ fn add_file_headers(
     download: bool,
 ) -> Result<(), ApiError> {
     let invalid = |_| internal("invalid response header");
+    let content_type = safe_content_type(&info.mime);
+    let policy = if content_type == PDF {
+        PDF_POLICY
+    } else {
+        FILE_POLICY
+    };
     headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&safe_content_type(&info.mime)).map_err(invalid)?,
+        HeaderValue::from_str(&content_type).map_err(invalid)?,
     );
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("sandbox; default-src 'none'"),
+        HeaderValue::from_static(policy),
     );
     if download {
         headers.insert(

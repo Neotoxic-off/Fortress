@@ -1,11 +1,11 @@
 //! Moves files and folders from disk into the vault on a background thread:
-//! each file is encrypted, verified and listed in the index, then its original is deleted.
+//! each file is encrypted, verified and listed in the index, then its original is wiped and deleted.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::fs::{self, DirEntry, Metadata};
-use std::io;
+use std::fs::{self, DirEntry, File, Metadata, OpenOptions};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -21,6 +21,7 @@ use crate::vault::{NewFile, Vault};
 // Originals are deleted only once their batch is saved in the index.
 const BATCH_FILES: usize = 1000;
 const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
+const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -81,8 +82,8 @@ impl PlannedFile {
     }
 
     /// The original may be deleted only if it is still exactly what was encrypted.
-    fn is_unchanged(&self, encrypted_size: u64) -> io::Result<bool> {
-        let metadata = fs::symlink_metadata(&self.source)?;
+    fn is_unchanged(&self, original: &File, encrypted_size: u64) -> io::Result<bool> {
+        let metadata = original.metadata()?;
         Ok(metadata.len() == self.size
             && encrypted_size == self.size
             && metadata.modified().ok() == self.modified)
@@ -230,6 +231,13 @@ impl Importer {
 
     pub fn is_running(&self) -> Result<bool> {
         Ok(self.queue()?.progress.running)
+    }
+
+    /// Holds the importer busy, as a long import would, without a worker.
+    #[cfg(test)]
+    pub fn mark_running(&self) -> Result<()> {
+        self.queue()?.progress.running = true;
+        Ok(())
     }
 
     pub fn enqueue(
@@ -466,10 +474,63 @@ impl Importer {
 fn remove_original(file: &PlannedFile, encrypted_size: u64) -> Result<(), String> {
     let not_deleted =
         |error: io::Error| format!("Encrypted, but the original could not be deleted: {error}");
-    if !file.is_unchanged(encrypted_size).map_err(not_deleted)? {
+    // One handle for the check, the wipe and the delete: the path could point elsewhere between them.
+    let original = open_original(&file.source).map_err(not_deleted)?;
+    if !file
+        .is_unchanged(&original, encrypted_size)
+        .map_err(not_deleted)?
+    {
         return Err(CHANGED_DURING_IMPORT.to_owned());
     }
+    // Other hard links share these bytes outside the vault: removing this name leaves them intact.
+    if link_count(&original).map_err(not_deleted)? <= 1 {
+        overwrite_with_zeros(&original, file.size).map_err(|error| {
+            format!(
+                "It is safe in the vault, but the original could not be wiped or deleted: {error}"
+            )
+        })?;
+    }
     fs::remove_file(&file.source).map_err(not_deleted)
+}
+
+/// Others may still read the original and we may delete it while holding it,
+/// but no other program can write it until the handle closes.
+#[cfg(windows)]
+fn open_original(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .open(path)
+}
+
+#[cfg(not(windows))]
+fn open_original(path: &Path) -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).open(path)
+}
+
+#[cfg(windows)]
+fn link_count(file: &File) -> io::Result<u64> {
+    Ok(winapi_util::file::information(file)?.number_of_links())
+}
+
+#[cfg(unix)]
+fn link_count(file: &File) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(file.metadata()?.nlink())
+}
+
+/// SSD wear-levelling may keep the old blocks elsewhere: this wipe is thorough
+/// on hard drives and only best-effort on SSDs.
+fn overwrite_with_zeros(mut file: &File, length: u64) -> io::Result<()> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut writer = BufWriter::with_capacity(WIPE_BUFFER_BYTES, file);
+    io::copy(&mut io::repeat(0).take(length), &mut writer)?;
+    writer.flush()?;
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -668,6 +729,60 @@ mod tests {
         );
         assert_eq!(remove_original(&planned, 4), Ok(()));
         assert!(!source.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn overwrite_with_zeros_keeps_the_length_and_zeroes_every_byte() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("diary.txt");
+        fs::write(&source, b"my secret diary")?;
+        let original = open_original(&source)?;
+        overwrite_with_zeros(&original, 15)?;
+        assert_eq!(fs::read(&source)?, vec![0_u8; 15]);
+        Ok(())
+    }
+
+    #[test]
+    fn open_original_of_a_missing_file_fails() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        assert!(open_original(&scratch.0.join("missing")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn remove_original_with_another_hard_link_removes_only_its_name_and_keeps_the_bytes()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("index.js");
+        fs::write(&source, b"shared bytes")?;
+        let other_link = scratch.0.join("store-index.js");
+        fs::hard_link(&source, &other_link)?;
+        let planned = PlannedFile::new(
+            source.clone(),
+            vec!["index.js".to_owned()],
+            &fs::metadata(&source)?,
+        );
+        assert_eq!(remove_original(&planned, 12), Ok(()));
+        assert!(!source.exists());
+        assert_eq!(fs::read(&other_link)?, b"shared bytes");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn remove_original_keeps_a_file_another_program_holds_open_for_writing() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("draft.docx");
+        fs::write(&source, b"draft")?;
+        let planned = PlannedFile::new(
+            source.clone(),
+            vec!["draft.docx".to_owned()],
+            &fs::metadata(&source)?,
+        );
+        let _other_program = OpenOptions::new().write(true).open(&source)?;
+        assert!(remove_original(&planned, 5).is_err());
+        assert_eq!(fs::read(&source)?, b"draft");
         Ok(())
     }
 

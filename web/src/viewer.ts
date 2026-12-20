@@ -1,20 +1,20 @@
-import { downloadUrl, fileUrl } from "./api.js";
+import { downloadUrl, fetchTextPreview, fetchTextStart, fileUrl } from "./api.js";
 import type { ViewerControl } from "./contracts.js";
 import { button, cloneTemplate, element, icon, required } from "./dom.js";
 import {
   extensionLabel,
   fileKind,
   formatBytes,
+  isPreviewable,
   paletteIndex,
   stripWindow,
-  type FileKind,
   type FileNode,
   type NodeId,
+  type PreviewKind,
 } from "./model.js";
+import { parseMarkdown, renderMarkdown } from "./markdown.js";
 import { thumbnailUrl } from "./thumbs.js";
 import { reportError } from "./toast.js";
-
-type MediaKind = Extract<FileKind, "image" | "video" | "audio">;
 
 interface StageHooks {
   /** The media of the stage failed to load. */
@@ -27,6 +27,10 @@ type StageBuilder = (file: FileNode, hooks: StageHooks) => HTMLElement;
 
 const STRIP_RADIUS = 12;
 const AUDIO_HUES = 6;
+/** Text past this size is cut, so a huge log cannot freeze the page. */
+const TEXT_VIEW_BYTES = 512 * 1024;
+const TRUNCATED_NOTE = "Showing the first 512 KB.";
+const MARKDOWN_NAME = /\.(md|markdown)$/i;
 const ARROW_STEPS: ReadonlyMap<string, number> = new Map([
   ["ArrowLeft", -1],
   ["ArrowRight", 1],
@@ -50,8 +54,13 @@ export function audioMeta(file: FileNode): string {
     .join(" · ");
 }
 
-function isMediaKind(kind: FileKind): kind is MediaKind {
-  return kind === "image" || kind === "video" || kind === "audio";
+/** The note shown above a text file cut at the preview limit, or null when it is whole. */
+export function truncationNote(size: number): string | null {
+  return size > TEXT_VIEW_BYTES ? TRUNCATED_NOTE : null;
+}
+
+export function isMarkdown(file: FileNode): boolean {
+  return file.mime === "text/markdown" || MARKDOWN_NAME.test(file.name);
 }
 
 function playFrom(media: HTMLMediaElement, file: FileNode, hooks: StageHooks): void {
@@ -92,10 +101,51 @@ function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
   return card;
 }
 
-const STAGE_BUILDERS: Readonly<Record<MediaKind, StageBuilder>> = {
+function pdfStage(file: FileNode): HTMLElement {
+  const frame = element("iframe", "viewer-pdf");
+  frame.title = `PDF preview of ${file.name}`;
+  frame.src = fileUrl(file.id);
+  return frame;
+}
+
+function textStage(file: FileNode): HTMLElement {
+  const sheet = element("div", "viewer-text is-loading");
+  // Focusable so the keyboard can scroll it.
+  sheet.tabIndex = 0;
+  sheet.setAttribute("aria-label", file.name);
+  const loading = file.size === 0 ? Promise.resolve("") : fetchTextStart(file.id, TEXT_VIEW_BYTES);
+  loading.then(
+    (text: string) => {
+      fillText(sheet, file, text);
+    },
+    (error: unknown) => {
+      // A sheet already replaced by another file has no parent, so this does nothing then.
+      sheet.replaceWith(unavailable());
+      console.warn("Fortress: a text preview could not be loaded.", error);
+    },
+  );
+  return sheet;
+}
+
+function fillText(sheet: HTMLElement, file: FileNode, text: string): void {
+  sheet.classList.remove("is-loading");
+  const note = truncationNote(file.size);
+  if (note !== null) sheet.append(element("p", "text-note", note));
+  if (!isMarkdown(file)) {
+    sheet.append(element("pre", "plain-text", text));
+    return;
+  }
+  const article = element("article", "markdown");
+  article.append(renderMarkdown(parseMarkdown(text)));
+  sheet.append(article);
+}
+
+const STAGE_BUILDERS: Readonly<Record<PreviewKind, StageBuilder>> = {
   image: photoStage,
   video: videoStage,
   audio: audioStage,
+  pdf: pdfStage,
+  text: textStage,
 };
 
 function unavailable(): HTMLElement {
@@ -110,6 +160,12 @@ function unavailable(): HTMLElement {
 
 function stripLabel(file: FileNode): HTMLElement {
   return element("span", "strip-label", file.name);
+}
+
+function stripPdf(): HTMLElement {
+  const art = element("span", "strip-art");
+  art.append(cloneTemplate("tpl-pdf-art"));
+  return art;
 }
 
 function stripThumbnail(file: FileNode): HTMLElement {
@@ -138,6 +194,8 @@ export class Viewer implements ViewerControl {
   private files: readonly FileNode[] = [];
   private index: number = 0;
   private returnFocus: HTMLElement | null = null;
+  /** First lines of the text files in the filmstrip, kept while the viewer is open. */
+  private readonly snippets: Map<NodeId, Promise<string>> = new Map<NodeId, Promise<string>>();
   private readonly hooks: StageHooks = {
     fail: (event: Event): void => {
       if (this.isOnStage(event)) this.stage.replaceChildren(unavailable());
@@ -182,6 +240,7 @@ export class Viewer implements ViewerControl {
     this.stage.replaceChildren();
     this.strip.replaceChildren();
     this.files = [];
+    this.snippets.clear();
     this.returnFocus?.focus();
     this.returnFocus = null;
   }
@@ -226,7 +285,7 @@ export class Viewer implements ViewerControl {
     const kind = fileKind(file.mime);
     this.root.dataset["kind"] = kind;
     this.stage.replaceChildren(
-      isMediaKind(kind) ? STAGE_BUILDERS[kind](file, this.hooks) : unavailable(),
+      isPreviewable(kind) ? STAGE_BUILDERS[kind](file, this.hooks) : unavailable(),
     );
   }
 
@@ -259,8 +318,43 @@ export class Viewer implements ViewerControl {
     });
     item.setAttribute("aria-label", file.name);
     if (index === this.index) item.setAttribute("aria-current", "true");
-    const kind = fileKind(file.mime);
-    item.append(kind === "image" || kind === "video" ? stripThumbnail(file) : stripLabel(file));
+    item.append(this.stripArt(file));
     return item;
+  }
+
+  private stripArt(file: FileNode): HTMLElement {
+    switch (fileKind(file.mime)) {
+      case "image":
+      case "video":
+        return stripThumbnail(file);
+      case "pdf":
+        return stripPdf();
+      case "text":
+        return this.stripSnippet(file);
+      case "audio":
+      case "other":
+        return stripLabel(file);
+    }
+  }
+
+  private stripSnippet(file: FileNode): HTMLElement {
+    const art = element("span", "strip-art");
+    const snippet = element("pre", "snippet");
+    art.append(snippet);
+    let loading = this.snippets.get(file.id);
+    if (loading === undefined) {
+      loading = fetchTextPreview(file.id);
+      this.snippets.set(file.id, loading);
+    }
+    loading.then(
+      (text: string) => {
+        snippet.textContent = text;
+      },
+      (error: unknown) => {
+        art.replaceWith(stripLabel(file));
+        console.warn("Fortress: a filmstrip preview could not be loaded.", error);
+      },
+    );
+    return art;
   }
 }

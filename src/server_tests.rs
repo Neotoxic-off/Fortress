@@ -94,6 +94,7 @@ struct Server {
     grants: Grants,
     default_location: PathBuf,
     scratch: ScratchDir,
+    state: AppState,
 }
 
 impl Server {
@@ -121,12 +122,13 @@ impl Server {
             vault_path,
             grants: grants.clone(),
         });
-        tokio::spawn(axum::serve(listener, router(state)).into_future());
+        tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server = Self {
             addr,
             grants,
             default_location,
             scratch,
+            state,
         };
         if matches!(vault, VaultState::Unlocked) {
             let reply = server
@@ -427,6 +429,20 @@ async fn import_while_locked_is_refused_with_locked() -> TestResult {
 }
 
 #[tokio::test]
+async fn lock_during_an_import_is_refused_and_keeps_the_vault_unlocked() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.importer.mark_running()?;
+    let reply = server.send(server.call("POST", "/api/lock")).await?;
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the import to finish first."
+    );
+    assert_eq!(server.get("/api/nodes").await?.status, 200);
+    Ok(())
+}
+
+#[tokio::test]
 async fn file_with_a_range_returns_exactly_those_bytes() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     let node = server.store("notes.txt", b"hello world").await?;
@@ -458,6 +474,34 @@ async fn stored_html_is_served_as_sandboxed_plain_text() -> TestResult {
         Some("text/plain; charset=utf-8")
     );
     assert!(policy.contains("sandbox"), "{policy}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_pdf_is_served_as_pdf_that_only_the_page_may_frame() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("report.pdf", b"%PDF-1.7").await?;
+    let reply = server
+        .get(&format!("/api/files/{}", node.id.as_str()))
+        .await?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header("content-type"), Some("application/pdf"));
+    assert_eq!(
+        reply.header("content-security-policy"),
+        Some("frame-ancestors 'self'")
+    );
+    assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(reply.header("content-disposition"), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn index_page_may_frame_its_own_files_but_cannot_be_framed() -> TestResult {
+    let server = Server::start(VaultState::Missing).await?;
+    let reply = server.get("/").await?;
+    let policy = reply.header("content-security-policy").unwrap_or_default();
+    assert!(policy.contains("frame-src 'self'"), "{policy}");
+    assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
     Ok(())
 }
 
