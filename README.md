@@ -25,20 +25,22 @@
 
 ## Screenshots
 
-|                                                                                            |                                                    |
-| ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| ![Setup wizard](docs/screenshots/welcome.png)                                              | ![Lock screen](docs/screenshots/lock.png)          |
-| **Setup.** Choose where the encrypted vault lives.                                         | **Locked.** One master password opens everything.  |
-| ![List view](docs/screenshots/list.png)                                                    | ![Context menu](docs/screenshots/context-menu.png) |
-| **List view.** Kind, size and date, next to the grid view.                                 | **Organize.** Select, open, move, export, trash.   |
-| ![Photo preview](docs/screenshots/viewer.png)                                              | ![Video playback](docs/screenshots/video.png)      |
-| **Photos.** Full-window preview with a filmstrip.                                          | **Videos and audio** play inside the vault.        |
-| ![Markdown preview](docs/screenshots/markdown.png)                                         | ![PDF preview](docs/screenshots/pdf.png)           |
-| **Text and Markdown** render in the vault, never as live HTML.                             | **PDFs** open in the built-in viewer.              |
-| ![Export](docs/screenshots/export.png)                                                     | ![Trash](docs/screenshots/trash.png)               |
-| **Export** files and folders as unencrypted copies, after a warning.                       | **Trash.** Put Back, or delete for good.           |
-| ![Settings](docs/screenshots/settings.png)                                                 |                                                    |
-| **Settings.** Graphite by default, or Rose, Midnight and Sage; hidden from screen capture. |                                                    |
+|                                                                         |                                                            |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------- |
+| ![Setup wizard](docs/screenshots/welcome.png)                           | ![Lock screen](docs/screenshots/lock.png)                  |
+| **Setup.** Choose where the encrypted vault lives.                      | **Locked.** One master password opens everything.          |
+| ![List view](docs/screenshots/list.png)                                 | ![Context menu](docs/screenshots/context-menu.png)         |
+| **List view.** Kind, size and date, next to the grid view.              | **Organize.** Select, open, move, export, trash.           |
+| ![Photo preview](docs/screenshots/viewer.png)                           | ![Video playback](docs/screenshots/video.png)              |
+| **Photos.** Full-window preview with a filmstrip.                       | **Videos and audio** play inside the vault.                |
+| ![Markdown preview](docs/screenshots/markdown.png)                      | ![PDF preview](docs/screenshots/pdf.png)                   |
+| **Text and Markdown** render in the vault, never as live HTML.          | **PDFs** open in the built-in viewer.                      |
+| ![Export](docs/screenshots/export.png)                                  | ![Trash](docs/screenshots/trash.png)                       |
+| **Export** files and folders as unencrypted copies, after a warning.    | **Trash.** Put Back, or delete for good.                   |
+| ![Recovery key](docs/screenshots/recovery-key.png)                      | ![Reset password](docs/screenshots/forgot.png)             |
+| **Recovery key.** Shown once at setup, to write down.                   | **Forgot your password?** The recovery key sets a new one. |
+| ![Settings](docs/screenshots/settings.png)                              |                                                            |
+| **Settings.** Themes, screen-capture hiding, password and recovery key. |                                                            |
 
 <sub>The screenshots show the real UI with demo content: rendered landscapes, generated audio and
 video.</sub>
