@@ -73,16 +73,16 @@
 .nav-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .nav-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  min-height: 34px;
-  padding: 0 10px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
@@ -122,7 +122,7 @@
 }
 
 .folder-row {
-  padding-left: calc(10px + var(--depth, 0) * 18px);
+  padding-left: calc(8px + var(--depth, 0) * 16px);
 }
 
 .sidebar-footer {
