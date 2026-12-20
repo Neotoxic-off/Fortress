@@ -266,7 +266,7 @@ impl FileExport {
     }
 }
 /// The destination must be a folder outside the vault, links resolved.
-fn check_destination(destination: &Path, vault_root: &Path) -> Result<(), VaultError> {
+pub fn check_destination(destination: &Path, vault_root: &Path) -> Result<(), VaultError> {
     let root = vault_root.canonicalize()?;
     let inside = is_inside_vault(destination, &root).map_err(|error| {
         VaultError::Rejected(format!("The export folder can't be used: {error}"))
