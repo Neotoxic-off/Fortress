@@ -46,7 +46,7 @@ const summer = folder("summer", null, "Été à Nice");
 const nodes: readonly VaultNode[] = [travel, iceland, geyser, summer];
 
 function view(overrides: Partial<PaletteView> = {}): PaletteView {
-  return { nodes, canExport: false, viewMode: "grid", ...overrides };
+  return { nodes, canExport: false, viewMode: "grid", hasPhotos: false, ...overrides };
 }
 
 function labels(actions: readonly PaletteAction[]): string[] {
@@ -124,6 +124,11 @@ describe("paletteActions", () => {
   it("offers Export only when something is selected", () => {
     expect(labels(paletteActions(view()))).not.toContain("Export Selection…");
     expect(labels(paletteActions(view({ canExport: true })))).toContain("Export Selection…");
+  });
+
+  it("offers Photos only when the vault holds a photo or a video", () => {
+    expect(labels(paletteActions(view()))).not.toContain("Photos");
+    expect(labels(paletteActions(view({ hasPhotos: true })))[0]).toBe("Photos");
   });
 
   it("offers the view that is not on screen", () => {

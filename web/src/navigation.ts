@@ -56,6 +56,35 @@ export function columnCount(tops: readonly number[]): number {
   return Math.max(1, firstOutside < 0 ? tops.length : firstOutside);
 }
 
+/** Where an item sits, relative to the others. */
+export interface TilePosition {
+  readonly top: number;
+  readonly left: number;
+}
+
+/**
+ * The item in the nearest row above or below `index` whose left edge is closest to its own;
+ * `index` itself in the first or last row. Rows of uneven length, as under the Photos
+ * headers, stay aligned on screen where index arithmetic would drift.
+ */
+export function verticalNeighbor(
+  positions: readonly TilePosition[],
+  index: number,
+  down: boolean,
+): number {
+  const from = positions[index];
+  if (from === undefined) return index;
+  let best = index;
+  let bestRank: readonly [number, number] = [Infinity, Infinity];
+  positions.forEach((position: TilePosition, candidate: number) => {
+    const rowGap = down ? position.top - from.top : from.top - position.top;
+    const rank = [rowGap, Math.abs(position.left - from.left)] as const;
+    if (rowGap <= 0 || rank[0] > bestRank[0]) return;
+    if (rank[0] < bestRank[0] || rank[1] < bestRank[1]) [best, bestRank] = [candidate, rank];
+  });
+  return best;
+}
+
 /** Index a navigation key moves the active item to; null when the key does not navigate. */
 export function targetIndex(request: NavigationRequest): number | null {
   const step = STEPS[request.key];

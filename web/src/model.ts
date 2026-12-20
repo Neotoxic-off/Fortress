@@ -79,6 +79,8 @@ export interface KeyPress {
 export const VAULT_FOLDER_NAME = "Fortress Vault";
 /** The Trash as a location; ids are 32 hex digits, so no folder has this one. */
 export const TRASH: Location = "trash";
+/** The Photos timeline as a location, which no folder id can be either. */
+export const PHOTOS: Location = "photos";
 export const EMPTY_SELECTION: Selection = { ids: new Set(), anchor: null };
 
 const BYTE_UNITS = ["KB", "MB", "GB", "TB"] as const;

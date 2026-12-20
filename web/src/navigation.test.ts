@@ -6,8 +6,10 @@ import {
   keyMove,
   selectionAfterKey,
   targetIndex,
+  verticalNeighbor,
   type KeyMove,
   type NavigationRequest,
+  type TilePosition,
 } from "./navigation.js";
 
 /** 10 items in rows of 4: 0-3, 4-7, 8-9. */
@@ -55,6 +57,32 @@ describe("targetIndex", () => {
     ["an index past the end counts from the last", grid("ArrowLeft", 40), 8],
   ])("%s", (_case: string, request: NavigationRequest, expected: number | null) => {
     expect(targetIndex(request)).toBe(expected);
+  });
+});
+
+/**
+ * Two sections in rows of 3: 0-1 alone in the first (December), then 2-4 and 5 (November).
+ * Columns sit at left 0, 100 and 200.
+ */
+const SECTIONS: readonly TilePosition[] = [
+  { top: 40, left: 0 },
+  { top: 40, left: 100 },
+  { top: 240, left: 0 },
+  { top: 240, left: 100 },
+  { top: 240, left: 200 },
+  { top: 400, left: 0 },
+];
+
+describe("verticalNeighbor", () => {
+  it.each<[string, number, boolean, number]>([
+    ["down into the next section, same column", 1, true, 3],
+    ["down into a shorter row, to the closest column", 4, true, 5],
+    ["up into a shorter row, to the closest column", 4, false, 1],
+    ["up from the first row, nowhere", 0, false, 0],
+    ["down from the last row, nowhere", 5, true, 5],
+    ["from an index out of range, nowhere", 9, true, 9],
+  ])("moves %s", (_case: string, index: number, down: boolean, expected: number) => {
+    expect(verticalNeighbor(SECTIONS, index, down)).toBe(expected);
   });
 });
 

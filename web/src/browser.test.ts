@@ -20,6 +20,7 @@ import {
 } from "./browser.js";
 import {
   indexById,
+  PHOTOS,
   TRASH,
   type FileNode,
   type FolderNode,
@@ -60,6 +61,9 @@ describe("visibleItems", () => {
     ],
     ["the trashed items in the Trash", { nodes, location: TRASH, query: "" }, ["old", "bin"]],
     ["search from the Trash, outside it", { nodes, location: TRASH, query: "bonus" }, []],
+    ["the photos outside the Trash in Photos", { nodes, location: PHOTOS, query: "" }, ["beach"]],
+    ["the photos named by a query in Photos", { nodes, location: PHOTOS, query: "BEA" }, ["beach"]],
+    ["no folder or note in Photos", { nodes, location: PHOTOS, query: "o" }, []],
   ])("lists %s", (_case: string, view: ItemsView, expected: readonly NodeId[]) => {
     expect(visibleItems(view).map((node: VaultNode) => node.id)).toEqual(expected);
   });
@@ -92,6 +96,16 @@ describe("locationHeading", () => {
       { location: TRASH, query: "", items: [old, bin], byId },
       { name: "Trash", detail: "2 items · 1.0 KB" },
     ],
+    [
+      "Photos",
+      { location: PHOTOS, query: "", items: [beach], byId },
+      { name: "Photos", detail: "1 photo" },
+    ],
+    [
+      "a query in Photos",
+      { location: PHOTOS, query: " be ", items: [beach], byId },
+      { name: "Photos", detail: "1 result for “be”" },
+    ],
   ])("names %s", (_case: string, view: HeadingView, expected: Heading) => {
     expect(locationHeading(view)).toEqual(expected);
   });
@@ -122,6 +136,21 @@ describe("emptyCopy", () => {
       " cat ",
       TRASH,
       { title: "No results", detail: "Nothing in your vault matches “cat”." },
+    ],
+    [
+      "Photos",
+      "",
+      PHOTOS,
+      {
+        title: "No photos or videos",
+        detail: "Photos and videos you import show up here, newest first.",
+      },
+    ],
+    [
+      "a query in Photos",
+      "cat",
+      PHOTOS,
+      { title: "No results", detail: "No photo or video name matches “cat”." },
     ],
   ])("explains %s", (_case: string, query: string, location: Location, expected: EmptyCopy) => {
     expect(emptyCopy(query, location)).toEqual(expected);
