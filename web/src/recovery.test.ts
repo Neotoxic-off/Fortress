@@ -4,6 +4,7 @@ import {
   checkPasswordChange,
   checkRecovery,
   groupRecoveryKey,
+  KeyDisplay,
   recoverySymbols,
 } from "./recovery.js";
 
@@ -82,5 +83,46 @@ describe("checkPasswordChange", () => {
     const check = checkPasswordChange("old", "short", "short", MINIMUM);
 
     expect(check).toMatchObject({ ready: false, hint: "10 more characters needed." });
+  });
+});
+
+describe("KeyDisplay", () => {
+  it("keeps a shown key until it is confirmed", () => {
+    const display = new KeyDisplay();
+    display.show();
+
+    expect([display.mustStay(false), display.mustStay(true)]).toEqual([true, false]);
+  });
+
+  it("lets nothing stay once the key is closed", () => {
+    const display = new KeyDisplay();
+    display.show();
+    display.closed();
+
+    expect(display.mustStay(false)).toBe(false);
+  });
+
+  it("dismisses a shown key and reports it unconfirmed once", () => {
+    const display = new KeyDisplay();
+    display.show();
+
+    const dismissed = display.dismiss();
+
+    expect([dismissed, display.mustStay(false)]).toEqual([true, false]);
+    expect([display.takeUnconfirmed(), display.takeUnconfirmed()]).toEqual([true, false]);
+  });
+
+  it("dismisses nothing when no key is shown", () => {
+    const display = new KeyDisplay();
+
+    expect([display.dismiss(), display.takeUnconfirmed()]).toEqual([false, false]);
+  });
+
+  it("reports a confirmed key as confirmed", () => {
+    const display = new KeyDisplay();
+    display.show();
+    display.closed();
+
+    expect([display.dismiss(), display.takeUnconfirmed()]).toEqual([false, false]);
   });
 });

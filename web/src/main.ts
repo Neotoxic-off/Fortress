@@ -8,8 +8,9 @@ import { installMenu } from "./menu.js";
 import { Onboarding } from "./onboarding.js";
 import { loadPreferences } from "./preferences.js";
 import { parseStringList } from "./schema.js";
+import { dismissRecoveryKey, takeUnconfirmedRecoveryKey } from "./security.js";
 import { installSettings } from "./settings.js";
-import { reportError } from "./toast.js";
+import { reportError, showToast } from "./toast.js";
 import { Viewer } from "./viewer.js";
 
 /** What the native window calls while files are dragged over it (src/window.rs). */
@@ -26,6 +27,9 @@ declare global {
 }
 
 type Screen = "onboarding" | "lock" | "app";
+
+const UNCONFIRMED_KEY =
+  "The vault locked before you confirmed your new recovery key. Make another one in Settings with Replace Recovery Key.";
 
 class Shell {
   private readonly screens: Readonly<Record<Screen, HTMLElement>> = {
@@ -84,6 +88,7 @@ class Shell {
     } else {
       this.show("app");
       await this.browser.reload();
+      if (takeUnconfirmedRecoveryKey()) showToast(UNCONFIRMED_KEY, "error");
     }
   }
 
@@ -98,6 +103,7 @@ class Shell {
   }
 
   private async lock(): Promise<void> {
+    dismissRecoveryKey();
     this.viewer.close();
     this.browser.reset();
     try {

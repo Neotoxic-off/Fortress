@@ -1,5 +1,39 @@
 import { checkPassword, type PasswordCheck } from "./model.js";
 
+/** Whether a shown recovery key may close, and whether locking hid one before it was confirmed. */
+export class KeyDisplay {
+  private shown: boolean = false;
+  private unconfirmed: boolean = false;
+
+  public show(): void {
+    this.shown = true;
+  }
+
+  /** True while a shown key is not confirmed yet: closing it must not lose it. */
+  public mustStay(confirmed: boolean): boolean {
+    return this.shown && !confirmed;
+  }
+
+  public closed(): void {
+    this.shown = false;
+  }
+
+  /** Hides a shown key for good, as locking does; false when none is shown. */
+  public dismiss(): boolean {
+    if (!this.shown) return false;
+    this.shown = false;
+    this.unconfirmed = true;
+    return true;
+  }
+
+  /** True once after a key was dismissed before the user confirmed writing it down. */
+  public takeUnconfirmed(): boolean {
+    const unconfirmed = this.unconfirmed;
+    this.unconfirmed = false;
+    return unconfirmed;
+  }
+}
+
 /** Crockford base32, as src/recovery.rs writes the key. */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SUBSTITUTES: Readonly<Record<string, string>> = { O: "0", I: "1", L: "1" };

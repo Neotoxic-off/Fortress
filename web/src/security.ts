@@ -12,6 +12,7 @@ import {
   checkPasswordChange,
   checkRecovery,
   groupRecoveryKey,
+  KeyDisplay,
   recoverySymbols,
 } from "./recovery.js";
 import { errorMessage, showToast } from "./toast.js";
@@ -83,6 +84,7 @@ class GuardedForm {
 }
 
 let keyDialogInstalled = false;
+const keyDisplay = new KeyDisplay();
 
 /** The dialog stays open until the user confirms writing the key down, even through Escape. */
 function installKeyDialog(dialog: HTMLDialogElement, written: HTMLInputElement): void {
@@ -99,7 +101,7 @@ function installKeyDialog(dialog: HTMLDialogElement, written: HTMLInputElement):
     event.preventDefault();
   });
   dialog.addEventListener("close", () => {
-    if (!written.checked) dialog.showModal();
+    if (keyDisplay.mustStay(written.checked)) dialog.showModal();
   });
 }
 
@@ -111,18 +113,32 @@ export function showRecoveryKey(recoveryKey: string): Promise<void> {
   installKeyDialog(dialog, written);
   shown.textContent = recoveryKey;
   written.checked = false;
+  keyDisplay.show();
   required("recovery-continue", HTMLButtonElement).disabled = true;
   dialog.showModal();
   written.focus();
   return new Promise((resolve: () => void) => {
     const finish = (): void => {
-      if (!written.checked) return;
+      if (keyDisplay.mustStay(written.checked)) return;
       dialog.removeEventListener("close", finish);
+      keyDisplay.closed();
       shown.textContent = "";
       resolve();
     };
     dialog.addEventListener("close", finish);
   });
+}
+
+/** Locking takes a key that is still shown off the screen, confirmed or not. */
+export function dismissRecoveryKey(): void {
+  if (!keyDisplay.dismiss()) return;
+  required("recovery-key", HTMLElement).textContent = "";
+  required("recovery-dialog", HTMLDialogElement).close();
+}
+
+/** True once after locking hid a recovery key the user had not confirmed. */
+export function takeUnconfirmedRecoveryKey(): boolean {
+  return keyDisplay.takeUnconfirmed();
 }
 
 class ChangePasswordDialog {

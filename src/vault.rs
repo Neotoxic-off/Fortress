@@ -437,7 +437,13 @@ impl Vault {
         let bytes = serde_json::to_vec_pretty(header)?;
         let path = self.root.join(HEADER_FILE);
         write_atomic(&path, &bytes)?;
-        Ok(write_atomic(&backup_of(&path), &bytes)?)
+        // The change is saved by now; a stale copy must not keep the previous secrets working.
+        let backup = backup_of(&path);
+        if let Err(error) = write_atomic(&backup, &bytes) {
+            journal::error(&format!("could not update {}: {error}", backup.display()));
+            remove_leftover(&backup);
+        }
+        Ok(())
     }
 
     fn read_header(&self) -> Result<Header, VaultError> {
@@ -1793,6 +1799,68 @@ pub mod tests {
         let vault = reopened(&scratch);
         vault.unlock(PASSWORD)?;
         assert!(!vault.has_recovery_key()?);
+        Ok(())
+    }
+
+    #[test]
+    fn recover_password_without_a_recovery_slot_fails_as_a_wrong_password() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        new_vault(&scratch)?.lock()?;
+        let path = scratch.0.join("vault").join(HEADER_FILE);
+        let mut header: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        header
+            .as_object_mut()
+            .ok_or("the header is not an object")?
+            .remove("recovery");
+        fs::write(&path, serde_json::to_vec(&header)?)?;
+        let any_key = ["0000"; 13].join("-");
+        assert!(matches!(
+            reopened(&scratch).recover_password(&any_key, NEW_PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn recover_password_with_a_short_password_fails() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = reopened(&scratch);
+        let recovery_key = vault.create(PASSWORD)?;
+        vault.lock()?;
+        assert!(matches!(
+            reopened(&scratch).recover_password(&recovery_key, "too short"),
+            Err(VaultError::WeakPassword)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_when_the_header_copy_cannot_be_written_succeeds_and_removes_the_copy()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let header = scratch.0.join("vault").join(HEADER_FILE);
+        // The copy's own temp file is a folder, so writing the copy fails.
+        fs::create_dir(backup_of(&header).with_extension("tmp"))?;
+        vault.change_password(PASSWORD, NEW_PASSWORD)?;
+        vault.lock()?;
+        assert!(!backup_of(&header).exists());
+        reopened(&scratch).unlock(NEW_PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn change_password_when_the_stale_header_copy_cannot_be_removed_still_succeeds() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let header = scratch.0.join("vault").join(HEADER_FILE);
+        fs::remove_file(backup_of(&header))?;
+        // A folder in the copy's place can be neither replaced nor removed as a file.
+        fs::create_dir(backup_of(&header))?;
+        vault.change_password(PASSWORD, NEW_PASSWORD)?;
+        vault.lock()?;
+        assert!(backup_of(&header).is_dir());
+        reopened(&scratch).unlock(NEW_PASSWORD)?;
         Ok(())
     }
 }

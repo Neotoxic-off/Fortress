@@ -1004,6 +1004,16 @@ async fn new_recovery_key_is_never_cached_and_resets_the_password() -> TestResul
 }
 
 #[tokio::test]
+async fn new_recovery_key_while_locked_is_refused_with_locked() -> TestResult {
+    let server = Server::start(VaultState::Locked).await?;
+    let reply = server
+        .post("/api/recovery-key", json!({ "password": PASSWORD }))
+        .await?;
+    assert_eq!(reply.status, 423);
+    Ok(())
+}
+
+#[tokio::test]
 async fn new_recovery_key_with_a_wrong_password_is_unauthorized() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     let reply = server
