@@ -141,8 +141,8 @@ a {
   white-space: nowrap;
   text-decoration: none;
   transition:
-    background var(--motion-fast) ease,
-    opacity var(--motion-fast) ease;
+    background var(--motion-fast) var(--ease),
+    opacity var(--motion-fast) var(--ease);
 }
 
 .button.secondary {
@@ -217,7 +217,7 @@ a {
   background: var(--fill-control);
   color: var(--color-text);
   box-shadow: var(--highlight);
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .round-button:hover:not(:disabled) {
@@ -282,8 +282,8 @@ a {
   font-size: 14px;
   outline: none;
   transition:
-    border-color var(--motion-fast) ease,
-    box-shadow var(--motion-fast) ease;
+    border-color var(--motion-fast) var(--ease),
+    box-shadow var(--motion-fast) var(--ease);
 }
 
 .field input:focus-visible,

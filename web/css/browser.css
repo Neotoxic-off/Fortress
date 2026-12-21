@@ -29,7 +29,11 @@
   border-radius: 16px;
   cursor: default;
   user-select: none;
-  transition: background var(--motion-fast) ease;
+}
+
+/* Only the tile under the pointer fades: Select All would start a transition on every tile. */
+.tile:hover {
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .tile.is-selected {
@@ -64,6 +68,7 @@
 
 .thumb {
   position: absolute;
+  animation: fade var(--motion) var(--ease);
   inset: 0;
   width: 100%;
   height: 100%;
@@ -190,12 +195,13 @@
   color: var(--color-accent);
 }
 
+/* Moved with transform, so the compositor animates it without restyling the page each frame. */
 .is-loading::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 0 auto 0 0;
+  width: 200%;
   background: var(--gradient-shimmer);
-  background-size: 200% 100%;
   animation: shimmer var(--motion-shimmer) ease-in-out infinite;
 }
 
@@ -363,7 +369,7 @@
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .action-button:hover {

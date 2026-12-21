@@ -16,7 +16,7 @@
   background: var(--glass-drop);
   backdrop-filter: var(--blur-drop);
   pointer-events: none;
-  animation: fade var(--motion-fast) ease;
+  animation: fade var(--motion-fast) var(--ease);
 }
 
 .drop-card {
@@ -177,6 +177,11 @@ body:has(#action-bar:not([hidden])) .job-panels {
   font-weight: 500;
   pointer-events: auto;
   animation: drop-in var(--motion) var(--ease);
+}
+
+.toast.is-leaving {
+  animation: leave var(--motion-fast) var(--ease) forwards;
+  pointer-events: none;
 }
 
 .toast .icon {

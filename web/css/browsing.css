@@ -113,7 +113,7 @@ body:has(#app:not([hidden])) .toasts {
 
 .viewer-photo {
   touch-action: none;
-  transition: transform var(--motion-fast) ease;
+  transition: transform var(--motion-fast) var(--ease);
 }
 
 .viewer-photo.is-zoomed {

@@ -105,6 +105,10 @@ function playFrom(media: HTMLMediaElement, file: FileNode, hooks: StageHooks): v
 function photoStage(file: FileNode, hooks: StageHooks): HTMLElement {
   const photo = element("img", "viewer-photo");
   photo.alt = file.name;
+  photo.decoding = "async";
+  photo.addEventListener("load", () => {
+    photo.classList.add("is-loaded");
+  });
   photo.addEventListener("error", hooks.fail);
   photo.src = fileUrl(file.id);
   return photo;

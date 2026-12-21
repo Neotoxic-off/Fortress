@@ -10,7 +10,7 @@
   flex-direction: column;
   background: var(--viewer-backdrop);
   backdrop-filter: var(--blur-raised);
-  animation: fade var(--motion) ease;
+  animation: fade var(--motion) var(--ease);
 }
 
 .viewer-bar {
@@ -69,6 +69,15 @@
   object-fit: contain;
 }
 
+/* A large photo shows once it has loaded, fading in, rather than painting in strips. */
+.viewer-photo:not(.is-loaded) {
+  opacity: 0;
+}
+
+.viewer-photo.is-loaded {
+  animation: fade var(--motion) var(--ease);
+}
+
 .viewer-nav {
   position: absolute;
   top: 50%;
@@ -83,7 +92,7 @@
   backdrop-filter: var(--blur-capsule);
   color: var(--color-text);
   translate: 0 -50%;
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .viewer-nav:hover:not(:disabled) {
@@ -201,7 +210,7 @@
   background: var(--gradient-soft);
   opacity: 0.6;
   overflow: hidden;
-  transition: opacity var(--motion-fast) ease;
+  transition: opacity var(--motion-fast) var(--ease);
 }
 
 .strip-item:hover,

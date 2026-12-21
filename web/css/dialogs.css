@@ -29,6 +29,29 @@
   backdrop-filter: var(--blur-backdrop);
 }
 
+/* Closing fades out: the dialog stays in the top layer, untouchable, until it has faded. */
+.alert,
+.panel-dialog,
+.palette,
+.alert::backdrop,
+.panel-dialog::backdrop,
+.palette::backdrop {
+  transition:
+    opacity var(--motion-fast) var(--ease),
+    display var(--motion-fast) allow-discrete,
+    overlay var(--motion-fast) allow-discrete;
+}
+
+.alert:not([open]),
+.panel-dialog:not([open]),
+.palette:not([open]),
+.alert:not([open])::backdrop,
+.panel-dialog:not([open])::backdrop,
+.palette:not([open])::backdrop {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .alert {
   align-items: center;
   gap: 12px;
@@ -159,7 +182,7 @@
   font-size: 13px;
   line-height: 16px;
   text-align: left;
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .tree-row:hover:not(:disabled) {

@@ -15,7 +15,7 @@ import { thumbnailUrl } from "./thumbs.js";
 
 /** Draws a file's art at once, and optionally loads more when the tile nears the viewport. */
 interface ArtKind {
-  readonly draw: (art: HTMLElement, file: FileNode) => void;
+  readonly draw?: (art: HTMLElement, file: FileNode) => void;
   readonly load?: (art: HTMLElement, file: FileNode) => Promise<void>;
 }
 
@@ -23,11 +23,11 @@ const LAZY_MARGIN = "200px";
 const AUDIO_HUES = 6;
 
 const ART_KINDS: Readonly<Record<FileKind, ArtKind>> = {
-  image: { draw: markLoading, load: showThumbnail },
+  image: { load: showThumbnail },
   video: { draw: drawVideo, load: showThumbnail },
   audio: { draw: drawAudio },
   pdf: { draw: drawPdf },
-  text: { draw: markLoading, load: showSnippet },
+  text: { load: showSnippet },
   other: { draw: drawOther },
 };
 
@@ -206,10 +206,14 @@ function createArt(node: VaultNode): HTMLElement {
   const kind = fileKind(node.mime);
   const art = element("div", `art art-${kind}`);
   const { draw, load } = ART_KINDS[kind];
-  draw(art, node);
+  draw?.(art, node);
   art.append(checkMark());
   if (load !== undefined) {
-    watch(art, () => load(art, node));
+    // The shimmer starts with the load: a tile far below the screen would animate for nothing.
+    watch(art, () => {
+      art.classList.add("is-loading");
+      return load(art, node);
+    });
   }
   return art;
 }
@@ -247,12 +251,7 @@ function showPreviewFailure(art: Element, error: unknown): void {
   console.warn("Fortress: a preview could not be loaded.", error);
 }
 
-function markLoading(art: HTMLElement): void {
-  art.classList.add("is-loading");
-}
-
 function drawVideo(art: HTMLElement): void {
-  markLoading(art);
   const badge = element("span", "play-badge");
   badge.append(icon("play"));
   art.append(badge);
@@ -278,19 +277,23 @@ function glyph(kind: FileKind): SVGSVGElement {
 }
 
 async function showThumbnail(art: HTMLElement, file: FileNode): Promise<void> {
-  const url = await thumbnailUrl(file).finally(() => {
+  try {
+    const url = await thumbnailUrl(file);
+    if (url === null) {
+      art.classList.add("no-thumb");
+      art.prepend(glyph(fileKind(file.mime)));
+      return;
+    }
+    const image = element("img", "thumb");
+    image.alt = "";
+    image.src = url;
+    // Decoded first, so it fades in whole instead of after an empty frame. One that does not
+    // decode still takes its place, as the browser shows a broken picture.
+    await image.decode().catch(() => undefined);
+    art.prepend(image);
+  } finally {
     art.classList.remove("is-loading");
-  });
-  if (url === null) {
-    art.classList.add("no-thumb");
-    art.prepend(glyph(fileKind(file.mime)));
-    return;
   }
-  const image = element("img", "thumb");
-  image.alt = "";
-  image.decoding = "async";
-  image.src = url;
-  art.prepend(image);
 }
 
 async function showSnippet(art: HTMLElement, file: FileNode): Promise<void> {

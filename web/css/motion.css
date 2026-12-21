@@ -16,6 +16,13 @@
   }
 }
 
+@keyframes leave {
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
 @keyframes pop {
   from {
     opacity: 0;
@@ -37,11 +44,11 @@
 
 @keyframes shimmer {
   from {
-    background-position: 100% 0;
+    transform: translateX(-50%);
   }
 
   to {
-    background-position: -100% 0;
+    transform: translateX(50%);
   }
 }
 

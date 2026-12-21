@@ -73,6 +73,15 @@ export class NoticeBoard<T> {
 
 const notices = new NoticeBoard<HTMLElement>();
 
+/** Fades the toast out, then takes it off the page; at once when it is hidden or motion is off. */
+function leave(toast: HTMLElement): void {
+  toast.classList.add("is-leaving");
+  const fading = toast.getAnimations().map((animation: Animation) => animation.finished);
+  void Promise.allSettled(fading).then(() => {
+    toast.remove();
+  });
+}
+
 function toastElement(message: string, tone: ToastTone): HTMLDivElement {
   const toast = element("div", `toast toast-${tone}`);
   toast.setAttribute("role", tone === "error" ? "alert" : "status");
@@ -88,7 +97,7 @@ export function showToast(
 ): () => void {
   const toast = toastElement(message, tone);
   const dismiss = (): void => {
-    toast.remove();
+    leave(toast);
   };
   if (action !== undefined) {
     toast.classList.add("toast-action");
@@ -112,7 +121,7 @@ export function showNotice(topic: NoticeTopic, message: string, action?: ToastAc
   if (action !== undefined)
     toast.append(button("button secondary small", action.label, action.run));
   const dismiss = button("round-button small", "", () => {
-    toast.remove();
+    leave(toast);
   });
   dismiss.setAttribute("aria-label", "Dismiss");
   dismiss.append(icon("close"));

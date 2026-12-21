@@ -8,7 +8,6 @@ import { errorMessage, reportError } from "./toast.js";
 
 type WizardStep = "welcome" | "missing" | "location" | "password";
 
-const SHAKE_MILLISECONDS = 400;
 const HTTP_UNAUTHORIZED = 401;
 
 function onClick(id: string, action: () => void): void {
@@ -216,10 +215,14 @@ export class Onboarding {
       wrongPassword ? "Wrong password. Try again." : errorMessage(error),
     );
     if (!wrongPassword) return;
+    // Ends with the animation, whatever its length, and at once when motion is off.
     this.lockPanel.classList.add("is-shaking");
-    window.setTimeout(() => {
+    const shaking = this.lockPanel
+      .getAnimations()
+      .map((animation: Animation) => animation.finished);
+    void Promise.allSettled(shaking).then(() => {
       this.lockPanel.classList.remove("is-shaking");
-    }, SHAKE_MILLISECONDS);
+    });
     this.unlockField.select();
   }
 }
