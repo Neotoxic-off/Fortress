@@ -401,8 +401,12 @@ fn check_entries(entries: &[Entry], room: u64) -> Result<(), VaultError> {
         let named = !entry.path.is_empty()
             && entry.path.len() <= MAX_DEPTH
             && entry.path.iter().all(|name| validate_name(name).is_ok());
+        // A date the system cannot hold would stop the job halfway.
+        let dated = UNIX_EPOCH
+            .checked_add(Duration::from_secs(entry.modified))
+            .is_some();
         let size = entry.file.as_ref().map_or(0, |file| file.size);
-        if !named || size > room {
+        if !named || !dated || size > room {
             return Err(rejected(DAMAGED));
         }
         if entry.file.is_some() {
@@ -789,6 +793,7 @@ mod tests {
             (entry(&deep, None)?, 0),
             (entry(&["x.txt"], Some(5))?, room + 1),
             (entry(&["x.txt"], Some(u64::MAX))?, room),
+            (dated(u64::MAX)?, room),
         ];
         let refused = cases
             .iter()
@@ -797,6 +802,13 @@ mod tests {
         assert_eq!(refused, cases.len());
         assert!(check_entries(&[entry(&["a", "x.txt"], Some(5))?], room).is_ok());
         Ok(())
+    }
+
+    fn dated(modified: u64) -> Fallible<Entry> {
+        Ok(Entry {
+            modified,
+            ..entry(&["x.txt"], Some(5))?
+        })
     }
 
     fn slice_of(entry: &Entry) -> &[Entry] {

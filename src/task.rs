@@ -1,6 +1,7 @@
 //! One background job at a time with a progress the page polls, for Check Vault and Back Up
 //! Vault. The progress has the shape of an import's, so the page shows every job the same way.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
@@ -83,7 +84,9 @@ impl Task {
         let spawned = thread::Builder::new()
             .name(format!("fortress-{}", self.name))
             .spawn(move || {
-                let outcome = work(&task);
+                // A job that panics must still end: while it runs, the vault cannot lock.
+                let outcome = catch_unwind(AssertUnwindSafe(|| work(&task)))
+                    .unwrap_or_else(|_| Err(anyhow!("It stopped unexpectedly.")));
                 task.finish(outcome.err());
             });
         if let Err(error) = spawned {
@@ -155,6 +158,20 @@ pub mod tests {
         let progress = wait(&task)?;
         assert_eq!(progress.failures.len(), 1);
         assert!(!progress.running);
+        Ok(())
+    }
+
+    #[test]
+    fn start_of_work_that_panics_ends_the_run_with_a_failure() -> TestResult {
+        let task = Task::new("share package");
+        task.start(|_| panic!("a date out of range"))?;
+        let progress = wait(&task)?;
+        let reasons: Vec<&str> = progress
+            .failures
+            .iter()
+            .map(|failure| failure.reason.as_str())
+            .collect();
+        assert_eq!(reasons, ["It stopped unexpectedly."]);
         Ok(())
     }
 
