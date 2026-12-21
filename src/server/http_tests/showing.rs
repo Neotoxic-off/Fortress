@@ -85,6 +85,15 @@ async fn show_only_serves_the_chosen_file_and_refuses_the_rest() -> TestResult {
 }
 
 #[tokio::test]
+async fn show_only_refuses_a_job_whose_request_came_just_before() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let shown = server.store("Lisbon.jpg", b"one").await?;
+    server.show_only(&[&shown]).await?;
+    assert!(server.state.start_job(|| Ok(())).is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn show_only_ends_with_a_lock_and_the_password() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     let shown = server.store("Lisbon.jpg", b"one").await?;

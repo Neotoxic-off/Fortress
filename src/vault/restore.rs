@@ -7,7 +7,9 @@ use std::path::Path;
 use anyhow::{Result, anyhow, bail};
 
 use super::backup::{BackupTarget, copy_checked, sidecar_opens};
-use super::check::{BlobProblem, ListedFile, announce, blob_problem, count_done, file_nodes};
+use super::check::{
+    BlobProblem, ListedFile, announce, blob_problem, count_done, ensure_blobs_present, file_nodes,
+};
 use super::{BLOBS_DIR, META_EXTENSION, Vault, VaultError};
 use crate::crypto::{BlobReader, MasterKey};
 use crate::journal;
@@ -41,7 +43,11 @@ impl Vault {
             if let Some(problem) = blob_problem(&key, &self.blob_path(&file.node.id), file) {
                 match self.restore_blob(&key, source, file, &problem) {
                     Ok(()) => task.update(|progress| progress.repaired += 1)?,
-                    Err(reason) => task.fail(&file.node.name, &format!("{problem} {reason}"))?,
+                    Err(reason) => {
+                        ensure_blobs_present(&self.root)?;
+                        ensure_blobs_present(source.root())?;
+                        task.fail(&file.node.name, &format!("{problem} {reason}"))?;
+                    }
                 }
             }
             count_done(task, file.size)?;
@@ -239,6 +245,29 @@ mod tests {
         assert_eq!(found, [("a.txt", true, false), ("b.txt", false, true)]);
         assert_eq!(fs::read(&blob)?, damaged);
         assert!(!blob.with_extension("tmp").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn repair_stops_when_the_backup_or_the_vault_goes_away() -> TestResult {
+        let saved = Saved::new()?;
+        fs::remove_file(saved.vault.blob_path(&saved.first.id))?;
+        let held = saved.drive.join(VAULT_FOLDER_NAME).join(BLOBS_DIR);
+        let away = saved.scratch.0.join("Unplugged");
+        fs::rename(&held, &away)?;
+        let without_backup = saved.repaired()?;
+        fs::rename(&away, &held)?;
+        fs::rename(saved.vault.root().join(BLOBS_DIR), &away)?;
+        let without_vault = saved.repaired()?;
+        for progress in [without_backup, without_vault] {
+            let reasons: Vec<&str> = progress
+                .failures
+                .iter()
+                .map(|failure| failure.reason.as_str())
+                .collect();
+            assert_eq!(reasons.len(), 1);
+            assert!(reasons[0].contains("can no longer be found"));
+        }
         Ok(())
     }
 

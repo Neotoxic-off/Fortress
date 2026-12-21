@@ -72,6 +72,7 @@ Fortress Vault/
   index.bin.bak         previous save of index.bin
   exports.bin           encrypted list of exports in progress (optional)
   exports.bin.bad       a damaged exports.bin set aside (optional)
+  backup.mark           only in a backup: BLAKE3 (hex) of the index.bin the backup wrote
   vault.lock            empty file, locked while a window has the vault open
   blobs/
     <id>                one encrypted file (FTB1)
@@ -87,6 +88,7 @@ Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 | ----------------- | ----------------------------------------------- |
 | `vault.json`      | `src/vault.rs` (`HEADER_FILE`)                  |
 | `index.bin`       | `src/vault.rs` (`INDEX_FILE`)                   |
+| `backup.mark`     | `src/vault/backup.rs` (`MARK_FILE`)             |
 | `vault.lock`      | `src/vault.rs` (`LOCK_FILE`)                    |
 | `blobs/`          | `src/vault.rs` (`BLOBS_DIR`)                    |
 | `.part`           | `src/vault.rs` (`STAGING_EXTENSION`)            |

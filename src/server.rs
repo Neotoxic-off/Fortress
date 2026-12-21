@@ -373,12 +373,23 @@ impl AppState {
             .map_err(|_| internal("job start lock poisoned"))
     }
 
-    /// Starts a job, or deletes for good, unless a re-key runs; under the lock `while_idle` takes,
+    /// Starts a job, or deletes for good, unless a re-key runs or only chosen files are shown (a
+    /// request may have passed its guard just before, and a job would keep the vault from
+    /// locking); under the lock `while_idle` takes,
     /// so a re-key can never begin between this check and the start. Call it on a blocking thread
     /// when `start` takes long.
     fn start_job<T>(&self, start: impl FnOnce() -> Result<T, VaultError>) -> Result<T, VaultError> {
         let _starting = self.job_start()?;
         self.ensure_not_rekeying()?;
+        let shown = self.0.shown.read();
+        if !shown
+            .map_err(|_| internal("shown files lock poisoned"))?
+            .is_empty()
+        {
+            return Err(VaultError::Rejected(
+                "Lock the vault first: it shows only the chosen files.".to_owned(),
+            ));
+        }
         start()
     }
 

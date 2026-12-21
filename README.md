@@ -279,7 +279,8 @@ theme, the other preferences and the vault location are only remembered on each 
   again. Old files are removed from the backup only after its new list of files is saved, so a
   backup that stops halfway still opens. Settings says when the last backup finished and where it
   went (kept in `config.json` per vault, in plain text); **Back Up Now** then backs up there again
-  in one click, as long as that folder still holds this vault's backup. Once a vault with files was
+  in one click, as long as that folder still holds this vault's backup. If you opened the backup as
+  a vault and added files to it, backing up over it is refused, since that would erase them. Once a vault with files was
   never backed up, or not for 14 days, the sidebar offers a backup.
 - **Repair from Backup** (Settings, under Vault) checks the vault, then replaces each damaged or
   missing file with the copy from a backup folder you pick. A file is replaced only once its copy

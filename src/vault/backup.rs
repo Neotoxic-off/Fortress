@@ -26,6 +26,10 @@ const INSIDE_VAULT: &str = "Choose a folder outside the Fortress vault.";
 const AROUND_VAULT: &str = "Choose a folder that does not hold the Fortress vault.";
 /// A backup made before a re-key no longer opens with the vault's key, so it is refused the same.
 pub(super) const OTHER_VAULT: &str = "That folder holds another Fortress vault, or a backup made before this vault was re-keyed, and backing up there would erase it. Back up into a new, empty folder and check that backup. Then delete the old backup folder yourself: it still opens with the old password and recovery key.";
+const HOLDS_MORE: &str = "The backup in that folder was opened as a vault and files were added to it since, and backing up there would erase them. Open that vault and export what you want to keep, or back up into another folder.";
+/// BLAKE3 of the `index.bin` the last backup wrote: another index there means that the backup was
+/// used as a vault since.
+const MARK_FILE: &str = "backup.mark";
 const INCOMPLETE: &str =
     "Some files could not be copied, so the backup was left as it was. Try again.";
 const COPY_FAILED: &str = "Its encrypted file could not be copied";
@@ -147,6 +151,22 @@ fn any_index_opens(key: &MasterKey, paths: &[PathBuf]) -> Result<bool, VaultErro
     Ok(false)
 }
 
+fn index_mark(root: &Path) -> io::Result<String> {
+    let index = fs::read(root.join(INDEX_FILE))?;
+    Ok(blake3::hash(&index).to_hex().to_string())
+}
+
+/// True when the index in `root` is the one the last backup wrote there. A backup made before
+/// marks existed has none, and nothing tells what happened to it.
+fn index_is_marked(root: &Path) -> io::Result<bool> {
+    let mark = root.join(MARK_FILE);
+    if !mark.try_exists()? {
+        return Ok(true);
+    }
+    let marked = fs::read_to_string(mark)?;
+    Ok(root.join(INDEX_FILE).try_exists()? && marked == index_mark(root)?)
+}
+
 /// Mirror: what the vault no longer lists leaves the backup too, overwritten with zeros first.
 fn remove_unlisted(root: &Path, index: &Index) -> io::Result<()> {
     let blobs = root.join(BLOBS_DIR);
@@ -208,7 +228,30 @@ impl Vault {
         for folder in [BLOBS_DIR, THUMBS_DIR] {
             fs::create_dir_all(root.join(folder)).map_err(|error| unusable(&error))?;
         }
-        BackupTarget::lock(root)
+        let target = BackupTarget::lock(root)?;
+        if self.holds_more(&target.root)? {
+            return Err(VaultError::Rejected(HOLDS_MORE.to_owned()));
+        }
+        Ok(target)
+    }
+
+    /// True when the backup in `root` was used as a vault since it was written, and lists a file
+    /// this vault does not: mirroring would erase the only copy.
+    fn holds_more(&self, root: &Path) -> Result<bool, VaultError> {
+        if index_is_marked(root)? {
+            return Ok(false);
+        }
+        let (key, ours) = self.snapshot()?;
+        let index = root.join(INDEX_FILE);
+        let held = match load_index(&key, &index)? {
+            None => load_index(&key, &backup_of(&index))?,
+            opened => opened,
+        };
+        Ok(held.is_some_and(|(theirs, _)| {
+            file_nodes(&theirs)
+                .iter()
+                .any(|file| ours.get(&file.node.id).is_err() && !ours.is_purged(&file.node.id))
+        }))
     }
 
     pub(super) fn refuse_overlap(&self, target: &Path) -> Result<(), VaultError> {
@@ -261,6 +304,8 @@ impl Vault {
             bail!(INCOMPLETE);
         }
         save_index(&target.root, &key, &index)?;
+        let mark = index_mark(&target.root)?;
+        write_atomic(&target.root.join(MARK_FILE), mark.as_bytes())?;
         let header_path = target.root.join(HEADER_FILE);
         write_atomic(&header_path, &header)?;
         write_atomic(&backup_of(&header_path), &header)?;
@@ -386,6 +431,42 @@ mod tests {
         assert!(away.is_some_and(|reason| reason.starts_with("Your last backup is not at")));
         assert_eq!(created, 0);
         assert_eq!(vault.known_backup_target(&folder)?.root(), folder);
+        Ok(())
+    }
+
+    #[test]
+    fn back_up_over_a_backup_that_got_files_of_its_own_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = Arc::new(new_vault(&scratch)?);
+        import(&vault, &scratch, "both.txt", b"both")?;
+        let drive = drive(&scratch)?;
+        backed_up(&vault, &drive)?;
+        let folder = drive.join(VAULT_FOLDER_NAME);
+        let copy = Vault::new(folder.clone(), FAST_KDF);
+        copy.unlock(PASSWORD)?;
+        let only_there = import(&copy, &scratch, "only there.txt", b"added while away")?;
+        copy.lock()?;
+        drop(copy);
+        let one_click = refusal(vault.known_backup_target(&folder));
+        let picked = refusal(vault.backup_target(&drive));
+        assert_eq!(one_click.as_deref(), Some(HOLDS_MORE));
+        assert_eq!(picked.as_deref(), Some(HOLDS_MORE));
+        assert!(folder.join(BLOBS_DIR).join(only_there.id.as_str()).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn back_up_over_a_backup_that_was_only_reorganized_updates_it() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = Arc::new(new_vault(&scratch)?);
+        let node = import(&vault, &scratch, "both.txt", b"both")?;
+        let drive = drive(&scratch)?;
+        backed_up(&vault, &drive)?;
+        let copy = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
+        copy.unlock(PASSWORD)?;
+        copy.trash(std::slice::from_ref(&node.id))?;
+        drop(copy);
+        assert_eq!(backed_up(&vault, &drive)?.failures.len(), 0);
         Ok(())
     }
 

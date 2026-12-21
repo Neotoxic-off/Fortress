@@ -7,9 +7,9 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
-use super::Vault;
+use super::{BLOBS_DIR, Vault};
 use crate::crypto::{BlobReader, MasterKey, OtherContent};
 use crate::index::{Index, Node, NodeKind};
 use crate::journal;
@@ -81,6 +81,18 @@ pub(super) fn blob_problem(
     })
 }
 
+/// With the whole folder gone, as when its drive is unplugged, a blob that is not found tells
+/// nothing about that file.
+pub(super) fn ensure_blobs_present(root: &Path) -> Result<()> {
+    if root.join(BLOBS_DIR).is_dir() {
+        return Ok(());
+    }
+    bail!(
+        "The folder {} can no longer be found. Check that its drive is connected, then try again.",
+        root.display()
+    );
+}
+
 /// Every file the index lists, trashed ones included.
 pub(super) fn file_nodes(index: &Index) -> Vec<ListedFile<'_>> {
     index
@@ -121,6 +133,7 @@ impl Vault {
         for file in files {
             task.update(|progress| progress.current = Some(file.node.name.clone()))?;
             if let Some(problem) = blob_problem(&key, &self.blob_path(&file.node.id), &file) {
+                ensure_blobs_present(&self.root)?;
                 task.fail(&file.node.name, &problem.to_string())?;
             }
             count_done(task, file.size)?;

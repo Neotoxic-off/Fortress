@@ -7,7 +7,7 @@
 //! swapped between files or truncated without failing authentication.
 
 use std::fmt;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use anyhow::{Result, anyhow, bail};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -321,8 +321,12 @@ impl<R: Read + Seek> BlobReader<R> {
         };
         // During a re-key, a blob whose first chunk the new key does not open is not re-encrypted yet.
         if let Some(previous) = &key.previous
-            && reader.read_chunk(0).is_err()
+            && let Err(error) = reader.read_chunk(0)
         {
+            // A failed read tells nothing about the key.
+            if error.is::<io::Error>() {
+                return Err(error);
+            }
             reader.cipher = cipher_for(previous);
         }
         Ok(reader)
@@ -559,6 +563,34 @@ mod tests {
         ];
         assert_eq!(decrypt_bytes(&both, &blobs[0])?, b"before");
         assert_eq!(decrypt_bytes(&both, &blobs[1])?, b"after");
+        Ok(())
+    }
+
+    /// A blob on a drive that fails once its header is read.
+    struct FailingDrive(Cursor<Vec<u8>>);
+
+    impl Read for FailingDrive {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.0.position() >= BLOB_HEADER_SIZE {
+                return Err(io::Error::other("bad sector"));
+            }
+            self.0.read(buffer)
+        }
+    }
+
+    impl Seek for FailingDrive {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    #[test]
+    fn open_during_a_rekey_reports_a_failed_read_as_such() -> TestResult {
+        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
+        let blob = encrypt_bytes(&new, b"after")?;
+        let drive = FailingDrive(Cursor::new(blob));
+        let opened = BlobReader::open(drive, &new.with_previous(&old), 5);
+        assert!(opened.err().is_some_and(|error| error.is::<io::Error>()));
         Ok(())
     }
 
