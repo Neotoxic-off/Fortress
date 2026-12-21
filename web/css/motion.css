@@ -76,9 +76,3 @@
     --sidebar-width: 200px;
   }
 }
-
-@media (max-width: 720px) {
-  .search {
-    width: 160px;
-  }
-}

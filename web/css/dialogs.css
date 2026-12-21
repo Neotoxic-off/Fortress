@@ -49,6 +49,17 @@
   color: var(--color-danger);
 }
 
+.alert-icon.is-neutral {
+  border-color: var(--hairline-strong);
+  background: var(--fill-control);
+  color: var(--color-accent);
+}
+
+.alert .toggle-row {
+  align-self: stretch;
+  text-align: left;
+}
+
 .alert-icon .icon {
   width: 30px;
   height: 30px;

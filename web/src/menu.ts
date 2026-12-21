@@ -61,9 +61,9 @@ export function openMenu(items: readonly MenuItem[], x: number, y: number): void
   restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   menu.replaceChildren(...menuChildren(items));
   menu.hidden = false;
-  const box = menu.getBoundingClientRect();
-  menu.style.left = `${String(clampToViewport(x, box.width, window.innerWidth))}px`;
-  menu.style.top = `${String(clampToViewport(y, box.height, window.innerHeight))}px`;
+  // The offset sizes ignore the opening animation, which starts scaled down.
+  menu.style.left = `${String(clampToViewport(x, menu.offsetWidth, window.innerWidth))}px`;
+  menu.style.top = `${String(clampToViewport(y, menu.offsetHeight, window.innerHeight))}px`;
   menu.querySelector("button")?.focus();
 }
 

@@ -66,6 +66,11 @@
   pointer-events: none;
 }
 
+/* Clear of the selection bar, whose buttons stay in reach while a job runs. */
+body:has(#action-bar:not([hidden])) .job-panels {
+  bottom: 108px;
+}
+
 .import-panel {
   display: flex;
   flex-direction: column;

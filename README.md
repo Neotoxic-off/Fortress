@@ -25,28 +25,34 @@
 
 ## Screenshots
 
-|                                                                                                     |                                                                 |
-| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| ![Setup wizard](docs/screenshots/welcome.png)                                                       | ![Lock screen](docs/screenshots/lock.png)                       |
-| **Setup.** Choose where the encrypted vault lives.                                                  | **Locked.** One master password opens everything.               |
-| ![List view](docs/screenshots/list.png)                                                             | ![Context menu](docs/screenshots/context-menu.png)              |
-| **List view.** Kind, size and date, next to the grid view.                                          | **Organize.** Select, open, move, export, trash.                |
-| ![Photo preview](docs/screenshots/viewer.png)                                                       | ![Video playback](docs/screenshots/video.png)                   |
-| **Photos.** Full-window preview with a filmstrip.                                                   | **Videos and audio** play inside the vault.                     |
-| ![Markdown preview](docs/screenshots/markdown.png)                                                  | ![PDF preview](docs/screenshots/pdf.png)                        |
-| **Text and Markdown** render in the vault, never as live HTML.                                      | **PDFs** open in the built-in viewer.                           |
-| ![Export](docs/screenshots/export.png)                                                              | ![Trash](docs/screenshots/trash.png)                            |
-| **Export** files and folders as unencrypted copies, after a warning.                                | **Trash.** Put Back, or delete for good.                        |
-| ![Recovery key](docs/screenshots/recovery-key.png)                                                  | ![Reset password](docs/screenshots/forgot.png)                  |
-| **Recovery key.** Shown once at setup, to write down.                                               | **Forgot your password?** The recovery key sets a new one.      |
-| ![Photo zoom](docs/screenshots/zoom.png)                                                            | ![Sort menu](docs/screenshots/sort-menu.png)                    |
-| **Zoom.** Double-click or scroll to zoom into a photo.                                              | **Sort** by name, kind, date or size; the choice is kept.       |
-| ![Import in progress](docs/screenshots/import.png)                                                  | ![Check Vault](docs/screenshots/check.png)                      |
-| **Import.** Cancel stops at once; originals not yet in the vault stay where they are.               | **Check Vault** decrypts every file to find damage.             |
-| ![Back Up Vault](docs/screenshots/backup.png)                                                       | ![OneDrive warning](docs/screenshots/onedrive.png)              |
-| **Back Up Vault** keeps a verified encrypted mirror in a folder you pick.                           | **OneDrive.** A warning when the vault sits in a synced folder. |
-| ![Settings](docs/screenshots/settings.png)                                                          |                                                                 |
-| **Settings.** Themes, privacy, auto-lock delay, password, recovery key, vault care and the version. |                                                                 |
+|                                                                                                    |                                                                                           |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| ![Setup wizard](docs/screenshots/welcome.png)                                                      | ![Lock screen](docs/screenshots/lock.png)                                                 |
+| **Setup.** Choose where the encrypted vault lives.                                                 | **Locked.** One master password opens everything.                                         |
+| ![List view](docs/screenshots/list.png)                                                            | ![Context menu](docs/screenshots/context-menu.png)                                        |
+| **List view.** Kind, size and date, next to the grid view.                                         | **Organize.** Select, open, move, export, trash.                                          |
+| ![Photo preview](docs/screenshots/viewer.png)                                                      | ![Video playback](docs/screenshots/video.png)                                             |
+| **Preview.** A photo fills the window, with a filmstrip below.                                     | **Videos and audio** play inside the vault.                                               |
+| ![Markdown preview](docs/screenshots/markdown.png)                                                 | ![PDF preview](docs/screenshots/pdf.png)                                                  |
+| **Text and Markdown** render in the vault, never as live HTML.                                     | **PDFs** open in the built-in viewer.                                                     |
+| ![Export](docs/screenshots/export.png)                                                             | ![Trash](docs/screenshots/trash.png)                                                      |
+| **Export** unencrypted copies, photos without location and camera details.                         | **Trash.** Put Back, or delete for good.                                                  |
+| ![Recovery key](docs/screenshots/recovery-key.png)                                                 | ![Reset password](docs/screenshots/forgot.png)                                            |
+| **Recovery key.** Shown once at setup, to write down (a demo value here).                          | **Forgot your password?** The recovery key sets a new one.                                |
+| ![Photo zoom](docs/screenshots/zoom.png)                                                           | ![Sort menu](docs/screenshots/sort-menu.png)                                              |
+| **Zoom.** Double-click or scroll to zoom into a photo.                                             | **Sort** by name, kind, date or size; the choice is kept.                                 |
+| ![Import in progress](docs/screenshots/import.png)                                                 | ![Check Vault](docs/screenshots/check.png)                                                |
+| **Import.** Cancel stops at once; originals not yet in the vault stay where they are.              | **Check Vault** decrypts every file to find damage.                                       |
+| ![Back Up Vault](docs/screenshots/backup.png)                                                      | ![OneDrive warning](docs/screenshots/onedrive.png)                                        |
+| **Back Up Vault** keeps a verified encrypted mirror in a folder you pick.                          | **OneDrive.** A warning when the vault sits in a synced folder.                           |
+| ![Photos by month](docs/screenshots/photos.png)                                                    | ![Photos by year](docs/screenshots/photos-years.png)                                      |
+| **Photos.** Every photo and video of the vault, by the month it was taken.                         | **Years.** The same timeline by year, or as one long grid.                                |
+| ![Command palette](docs/screenshots/palette.png)                                                   | ![Duplicates question](docs/screenshots/duplicates.png)                                   |
+| **Ctrl+K** finds actions, folders and files.                                                       | **Duplicates.** Fortress asks before importing files it already holds.                    |
+| ![Share passphrase](docs/screenshots/share.png)                                                    | ![Re-key Vault](docs/screenshots/rekey.png)                                               |
+| **Share as Package.** One encrypted file, opened with a passphrase shown once (a demo value here). | **Re-key Vault** encrypts every file again, so old passwords and old copies stop working. |
+| ![Items sent from Explorer](docs/screenshots/explorer.png)                                         | ![Settings](docs/screenshots/settings.png)                                                |
+| **Add to Fortress** in the Explorer menu sends files to Unsorted, after a question.                | **Settings.** Themes, privacy, Explorer menu, password, recovery key and vault care.      |
 
 <sub>The screenshots show the real UI with demo content: rendered landscapes, generated audio and
 video.</sub>

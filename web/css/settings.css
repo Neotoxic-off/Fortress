@@ -18,6 +18,22 @@
   gap: 8px;
 }
 
+/* The groups scroll under the footer, which covers the dialog's own bottom padding. */
+#settings-dialog {
+  scroll-padding-bottom: 88px;
+}
+
+.settings-footer {
+  position: sticky;
+  bottom: -22px;
+  z-index: 1;
+  margin: 0 -24px -22px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--hairline);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+}
+
 .settings-group {
   margin: 0;
   padding: 0;
