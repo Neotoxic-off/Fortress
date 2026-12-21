@@ -30,6 +30,8 @@ interface MoveElements {
 }
 
 const CONFIRM = "confirm";
+/** The return value of a question closed by the app, not by the user. */
+const DISMISSED = "dismissed";
 const CANCEL = "cancel";
 /** Alert dialogs in index.html, each with `<name>-dialog`, `-title`, `-cancel` and `-confirm`. */
 const ALERTS = ["delete", "export-warning", "duplicates"] as const;
@@ -75,9 +77,21 @@ export function confirmExport(title: string): Promise<boolean> {
   return ask("export-warning", title);
 }
 
-/** Asks whether to import files the vault already holds; resolves true for Import Anyway. */
-export function confirmImportDuplicates(title: string): Promise<boolean> {
-  return ask("duplicates", title);
+/**
+ * Asks whether to import files the vault already holds: true for Import Anyway, false for Skip,
+ * null when `dismissImportDuplicates` closed it without an answer.
+ */
+export async function confirmImportDuplicates(title: string): Promise<boolean | null> {
+  const confirmed = await ask("duplicates", title);
+  return required("duplicates-dialog", HTMLDialogElement).returnValue === DISMISSED
+    ? null
+    : confirmed;
+}
+
+/** Closes the duplicates question, if open, without answering it. */
+export function dismissImportDuplicates(): void {
+  const dialog = required("duplicates-dialog", HTMLDialogElement);
+  if (dialog.open) dialog.close(DISMISSED);
 }
 
 /** Whether the export just confirmed removes location and camera details from photos. */

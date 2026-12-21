@@ -54,6 +54,7 @@ const PROGRESS: ImportProgress = {
   failures: [{ path: "C:\\locked.txt", reason: "Access denied" }],
   cancelled: false,
   duplicates: 2,
+  skipped: 0,
 };
 
 describe("parseNode", () => {
@@ -348,6 +349,12 @@ describe("parseImportProgress", () => {
     const act: () => unknown = (): unknown => parseImportProgress({ ...PROGRESS, duplicates: "2" });
 
     expect(act).toThrow(new SchemaError('The import progress has no valid "duplicates".'));
+  });
+
+  it("rejects a text skipped count", () => {
+    const act: () => unknown = (): unknown => parseImportProgress({ ...PROGRESS, skipped: "1" });
+
+    expect(act).toThrow(new SchemaError('The import progress has no valid "skipped".'));
   });
 
   it("rejects a value that is not an object", () => {

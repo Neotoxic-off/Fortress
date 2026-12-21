@@ -81,6 +81,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "onedrive.js",
     "palette.js",
     "password.js",
+    "photos.js",
     "preferences.js",
     "recent.js",
     "recovery.js",
@@ -209,7 +210,8 @@ impl AppState {
     }
 
     /// Locks the vault once the window has been silent past the auto-lock delay, so a hung or
-    /// crashed page cannot keep it open. Never during an import, export, check or backup.
+    /// crashed page cannot keep it open. Never during an import, export, check or backup; an
+    /// import waiting for "Skip them?" skips them first.
     fn lock_if_abandoned(&self, now: Instant) -> Result<bool, ApiError> {
         let last = *self
             .0
@@ -220,6 +222,7 @@ impl AppState {
         if now.saturating_duration_since(last) < limit {
             return Ok(false);
         }
+        self.0.importer.skip_question()?;
         match self.ensure_idle() {
             Err(ApiError(VaultError::Rejected(_))) => return Ok(false),
             other => other?,

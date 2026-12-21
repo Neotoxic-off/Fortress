@@ -25,7 +25,13 @@ const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -
 
 /** Browser actions the palette runs through the browser's own handlers. */
 export type BrowserCommand =
-  "new-folder" | "import-files" | "import-folders" | "export" | "view-grid" | "view-list";
+  | "new-folder"
+  | "import-files"
+  | "import-folders"
+  | "export"
+  | "view-grid"
+  | "view-list"
+  | "photos";
 
 export type PaletteCommand =
   | { readonly kind: "browser"; readonly name: BrowserCommand }
@@ -46,6 +52,8 @@ export interface PaletteView {
   /** Items outside the Trash are selected. */
   readonly canExport: boolean;
   readonly viewMode: ViewMode;
+  /** The vault holds a photo or a video outside the Trash, so Photos has something to show. */
+  readonly hasPhotos: boolean;
 }
 
 export interface NodeMatch {
@@ -170,6 +178,7 @@ export function paletteActions(view: Omit<PaletteView, "nodes">): PaletteAction[
   const other: ViewMode = view.viewMode === "grid" ? "list" : "grid";
   const exportAction = browserAction("Export Selection…", "download", "export");
   return [
+    ...(view.hasPhotos ? [browserAction("Photos", "photos", "photos")] : []),
     browserAction("New Folder", "folder-plus", "new-folder"),
     browserAction("Import Files…", "plus", "import-files"),
     browserAction("Import Folders…", "folder", "import-folders"),
@@ -263,7 +272,7 @@ export class CommandPalette {
   private readonly input: HTMLInputElement = required("palette-input", HTMLInputElement);
   private readonly results: HTMLElement = required("palette-results", HTMLElement);
   private readonly empty: HTMLElement = required("palette-empty", HTMLElement);
-  private view: PaletteView = { nodes: [], canExport: false, viewMode: "grid" };
+  private view: PaletteView = { nodes: [], canExport: false, viewMode: "grid", hasPhotos: false };
   private entries: readonly Entry[] = [];
   private active: number = -1;
 
@@ -295,7 +304,7 @@ export class CommandPalette {
 
   /** Names stay out of the page once the palette closes. */
   private forget(): void {
-    this.view = { nodes: [], canExport: false, viewMode: "grid" };
+    this.view = { nodes: [], canExport: false, viewMode: "grid", hasPhotos: false };
     this.entries = [];
     this.results.replaceChildren();
     this.input.value = "";

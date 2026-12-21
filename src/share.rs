@@ -1,7 +1,8 @@
 //! Sealed share packages: a selection of the vault in one `.fortress-share` file that opens with
 //! the passphrase Fortress shows once when it seals it. The layout is in docs/FORMAT.md.
 
-use std::fs::File;
+use std::collections::HashSet;
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,6 +30,10 @@ const MAX_HEADER_BYTES: u32 = 4096;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 100_000;
 const MAX_DEPTH: usize = 64;
+/// Names across every path, so a manifest of deep folders cannot flood the index.
+const MAX_SEGMENTS: usize = 200_000;
+/// Distinct folders one package may create.
+const MAX_FOLDERS: usize = 100_000;
 /// The file name when the selection holds more than one item.
 const SEVERAL_ITEMS: &str = "Fortress Share";
 const NOT_A_PACKAGE: &str = "This file is not a Fortress share package.";
@@ -64,6 +69,21 @@ struct SealedFile {
     size: u64,
     /// This file's own key, wrapped with the passphrase key, so blobs cannot be swapped.
     key: WrappedKey,
+}
+
+fn part_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// Sealing always uses the recommended cost and the passphrase holds 256 random bits, so a
+/// package asking for more only makes the reader spend memory and time.
+fn affordable(kdf: KdfParams) -> bool {
+    let most = KdfParams::RECOMMENDED;
+    kdf.memory_kib <= most.memory_kib
+        && kdf.iterations <= most.iterations
+        && kdf.parallelism <= most.parallelism
 }
 
 fn rejected(reason: &str) -> VaultError {
@@ -113,15 +133,20 @@ impl SealJob {
         self.announce(task)?;
         let name = safe_name(&format!("{}.{EXTENSION}", self.package_name()));
         let path = reserve(&self.folder, &name, |path| File::create_new(path).map(drop))?;
-        let written = self.write_file(&path, task);
+        let part = part_path(&path);
+        let written = self
+            .write_file(&part, task)
+            .and_then(|()| Ok(fs::rename(&part, &path)?));
         if written.is_err() {
+            remove_leftover(&part);
             remove_leftover(&path);
         }
         written
     }
 
+    /// Writes the package under its `.part` name, which is renamed once complete.
     fn write_file(&self, path: &Path, task: &Task) -> Result<()> {
-        let mut output = BufWriter::new(File::options().write(true).open(path)?);
+        let mut output = BufWriter::new(File::create_new(path)?);
         self.write(&mut output, task)?;
         output
             .into_inner()
@@ -349,7 +374,10 @@ fn read_header(file: &mut File) -> Result<Header, VaultError> {
     let mut bytes = vec![0_u8; usize::try_from(length).map_err(anyhow::Error::from)?];
     file.read_exact(&mut bytes).map_err(read_error)?;
     let header: Header = serde_json::from_slice(&bytes).map_err(|_| rejected(DAMAGED))?;
-    if header.salt.len() != SALT_SIZE || header.manifest_size > MAX_MANIFEST_BYTES {
+    let usable = header.salt.len() == SALT_SIZE
+        && header.manifest_size <= MAX_MANIFEST_BYTES
+        && affordable(header.kdf);
+    if !usable {
         return Err(rejected(DAMAGED));
     }
     Ok(header)
@@ -365,7 +393,7 @@ fn read_manifest(file: &mut File, size: u64, key: &MasterKey) -> Result<Vec<Entr
 /// Every entry is checked before any blob is read: a bounded count and depth, names the vault
 /// accepts (no separators, no `.` or `..`), and blobs that fill the rest of the file exactly.
 fn check_entries(entries: &[Entry], room: u64) -> Result<(), VaultError> {
-    if entries.len() > MAX_ENTRIES {
+    if !within_limits(entries) {
         return Err(rejected(DAMAGED));
     }
     let mut needed: u64 = 0;
@@ -386,6 +414,24 @@ fn check_entries(entries: &[Entry], room: u64) -> Result<(), VaultError> {
     } else {
         Err(rejected(DAMAGED))
     }
+}
+
+/// At most `MAX_ENTRIES` entries, `MAX_SEGMENTS` names in all and `MAX_FOLDERS` folders.
+fn within_limits(entries: &[Entry]) -> bool {
+    if entries.len() > MAX_ENTRIES
+        || entries.iter().map(|entry| entry.path.len()).sum::<usize>() > MAX_SEGMENTS
+    {
+        return false;
+    }
+    let mut folders: HashSet<&[String]> = HashSet::new();
+    for entry in entries {
+        let depth = entry
+            .path
+            .len()
+            .saturating_sub(usize::from(entry.file.is_some()));
+        folders.extend((1..=depth).filter_map(|end| entry.path.get(..end)));
+    }
+    folders.len() <= MAX_FOLDERS
 }
 
 /// A file's blob and where it starts in the package.
@@ -780,6 +826,95 @@ mod tests {
             shared.job(&[first.id, second.id])?.package_name(),
             SEVERAL_ITEMS
         );
+        Ok(())
+    }
+
+    fn folders(paths: impl Iterator<Item = Vec<String>>) -> Vec<Entry> {
+        paths
+            .map(|path| Entry {
+                path,
+                modified: 0,
+                file: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn check_entries_refuses_too_many_entries_names_or_folders() {
+        let too_many = folders((0..=MAX_ENTRIES).map(|_| vec!["a".to_owned()]));
+        let deep = vec!["a".to_owned(); MAX_DEPTH];
+        let too_many_names = folders((0..=MAX_SEGMENTS / MAX_DEPTH).map(|_| deep.clone()));
+        let too_many_folders = folders((0..=MAX_FOLDERS / MAX_DEPTH).map(|index| {
+            let mut path = deep.clone();
+            path[0] = format!("a{index}");
+            path
+        }));
+        let refused = [too_many, too_many_names, too_many_folders]
+            .iter()
+            .filter(|entries| check_entries(entries, 0).is_err())
+            .count();
+        assert_eq!(refused, 3);
+        assert!(check_entries(&folders((0..MAX_DEPTH).map(|_| deep.clone())), 0).is_ok());
+    }
+
+    /// The first bytes of a package whose header is `header`, padded with spaces to `length`.
+    fn header_only(header: &Header, length: usize) -> Fallible<Vec<u8>> {
+        let mut json = serde_json::to_vec(header)?;
+        json.resize(length.max(json.len()), b' ');
+        let size = u32::try_from(json.len())?;
+        Ok([
+            MAGIC.as_slice(),
+            &VERSION.to_le_bytes(),
+            &size.to_le_bytes(),
+            &json,
+        ]
+        .concat())
+    }
+
+    fn header(kdf: KdfParams, manifest_size: u64) -> Fallible<Header> {
+        Ok(Header {
+            kdf,
+            salt: vec![1; SALT_SIZE],
+            key: wrap_key(&MasterKey::generate()?, &[7; 32])?,
+            manifest_size,
+        })
+    }
+
+    #[test]
+    fn open_refuses_a_header_past_its_limits_before_trying_the_passphrase() -> TestResult {
+        let shared = Shared::new()?;
+        let passphrase = new_passphrase()?;
+        let costly = KdfParams {
+            memory_kib: KdfParams::RECOMMENDED.memory_kib + 1,
+            ..KdfParams::RECOMMENDED
+        };
+        let packages = [
+            header_only(&header(FAST_KDF, 10)?, MAX_HEADER_BYTES as usize + 1)?,
+            header_only(&header(FAST_KDF, MAX_MANIFEST_BYTES + 1)?, 0)?,
+            header_only(&header(costly, 10)?, 0)?,
+            header_only(&header(FAST_KDF, 10)?, 0)?,
+        ];
+        let mut reasons = Vec::new();
+        for package in &packages {
+            reasons.push(reason(shared.open(package, &passphrase)?));
+        }
+        assert_eq!(reasons, [DAMAGED, DAMAGED, DAMAGED, WRONG_PASSPHRASE]);
+        Ok(())
+    }
+
+    #[test]
+    fn run_that_fails_leaves_neither_the_package_nor_its_part() -> TestResult {
+        let shared = Shared::new()?;
+        let notes = shared.file("notes.txt", b"words")?;
+        let folder = shared.scratch.0.join("Desktop");
+        fs::create_dir(&folder)?;
+        let job = SealJob {
+            folder: folder.clone(),
+            ..shared.job(std::slice::from_ref(&notes.id))?
+        };
+        fs::remove_file(shared.vault.root().join("blobs").join(notes.id.as_str()))?;
+        assert!(job.run(&Task::new("share package")).is_err());
+        assert_eq!(fs::read_dir(&folder)?.count(), 0);
         Ok(())
     }
 }

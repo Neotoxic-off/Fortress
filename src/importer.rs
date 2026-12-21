@@ -25,9 +25,13 @@ const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
 const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
 const CANCELLED: &str = "The run was cancelled.";
-const NO_QUESTION: &str = "No import is waiting for an answer about files already in the vault.";
+// The page asks only while the run waits, so a late answer means the question timed out.
+const NO_QUESTION: &str =
+    "The question timed out, so those files were skipped and their originals kept.";
 /// An unanswered question about duplicates skips them, so a closed page never holds the run.
 const ANSWER_TIMEOUT: Duration = Duration::from_mins(15);
+/// How long a lock waits for a cancelled run to stop before it is refused.
+const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const QUEUE_POISONED: &str = "import queue lock poisoned";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -45,6 +49,8 @@ pub struct ImportProgress {
     /// Files whose content the vault already holds; while non-zero, the run waits for the
     /// answer to "Skip them?".
     pub duplicates: u64,
+    /// Files skipped because the vault already held them: done, but not imported.
+    pub skipped: u64,
     /// Test hook: the run is cancelled once this many bytes are done.
     #[cfg(test)]
     #[serde(skip)]
@@ -98,6 +104,8 @@ struct Queue {
 struct Shared {
     queue: Mutex<Queue>,
     answered: Condvar,
+    /// Signalled when a run ends.
+    stopped: Condvar,
 }
 
 /// One job's staged files whose content the vault already holds.
@@ -106,6 +114,19 @@ struct Held {
     files: Vec<(PlannedFile, NewFile)>,
     /// The job's source folders, deepest first, removed once an import empties them.
     directories: Vec<PathBuf>,
+}
+
+fn held_files(held: &[Held]) -> u64 {
+    held.iter().map(|group| group.files.len() as u64).sum()
+}
+
+/// Drops staged copies that will not be listed; their originals stay where they are.
+fn discard_held(held: Vec<Held>) {
+    for group in held {
+        for (_, new_file) in group.files {
+            group.vault.discard(&new_file.staged);
+        }
+    }
 }
 
 /// A staged file with the planned file it came from.
@@ -295,6 +316,22 @@ impl Importer {
         Ok(())
     }
 
+    /// Test hook: imports `source` and leaves the files the vault already holds waiting for
+    /// "Skip them?" on a worker, as a run does once its queue is empty.
+    #[cfg(test)]
+    pub fn hold_for_answer(&self, vault: &Arc<Vault>, source: PathBuf) -> Result<()> {
+        self.process(&Job {
+            vault: Arc::clone(vault),
+            parent: None,
+            source,
+        })?;
+        let mut queue = self.queue()?;
+        queue.progress.running = true;
+        queue.progress.duplicates = held_files(&queue.held);
+        drop(queue);
+        self.spawn_worker()
+    }
+
     /// Refused while a cancelled run is still stopping, which would drop the new sources too.
     pub fn enqueue(
         &self,
@@ -350,6 +387,26 @@ impl Importer {
         Ok(queue.progress.clone())
     }
 
+    /// Before a lock: a run waiting for "Skip them?" is cancelled, which skips the held files and
+    /// keeps their originals, and a cancelled run is awaited, so the vault never locks mid-commit.
+    /// A run still busy after `STOP_TIMEOUT` is left running: the lock is then refused.
+    pub fn skip_question(&self) -> Result<()> {
+        let mut queue = self.queue()?;
+        if queue.progress.duplicates == 0 && !queue.progress.cancelled {
+            return Ok(());
+        }
+        queue.jobs.clear();
+        queue.progress.cancelled = true;
+        self.0.answered.notify_all();
+        drop(
+            self.0
+                .stopped
+                .wait_timeout_while(queue, STOP_TIMEOUT, |queue| queue.progress.running)
+                .map_err(|_| anyhow!(QUEUE_POISONED))?,
+        );
+        Ok(())
+    }
+
     fn is_cancelled(&self) -> Result<bool> {
         Ok(self.queue()?.progress.cancelled)
     }
@@ -383,6 +440,8 @@ impl Importer {
                 queue.progress.failures.extend(failures);
                 queue.progress.running = false;
                 queue.progress.current = None;
+                discard_held(std::mem::take(&mut queue.held));
+                self.0.stopped.notify_all();
             }
             Err(lock_error) => journal::error(&format!("import state lost: {lock_error:#}")),
         }
@@ -405,6 +464,7 @@ impl Importer {
             if queue.held.is_empty() {
                 queue.progress.running = false;
                 queue.progress.current = None;
+                self.0.stopped.notify_all();
                 return Ok(None);
             }
             drop(queue);
@@ -416,17 +476,15 @@ impl Importer {
     /// originals stay where they are.
     fn settle_held(&self) -> Result<()> {
         let (held, import) = self.await_answer()?;
+        if !import {
+            discard_held(held);
+            return Ok(());
+        }
         for group in held {
-            if import {
-                let (planned, new_files): (Vec<PlannedFile>, Vec<NewFile>) =
-                    group.files.into_iter().unzip();
-                self.commit(&group.vault, planned.iter().zip(new_files).collect())?;
-                self.remove_emptied(&group.directories)?;
-            } else {
-                for (_, new_file) in group.files {
-                    group.vault.discard(&new_file.staged);
-                }
-            }
+            let (planned, new_files): (Vec<PlannedFile>, Vec<NewFile>) =
+                group.files.into_iter().unzip();
+            self.commit(&group.vault, planned.iter().zip(new_files).collect())?;
+            self.remove_emptied(&group.directories)?;
         }
         Ok(())
     }
@@ -434,7 +492,7 @@ impl Importer {
     /// Asks the page and waits; a cancel, or no answer in time, skips the held files.
     fn await_answer(&self) -> Result<(Vec<Held>, bool)> {
         let mut queue = self.queue()?;
-        queue.progress.duplicates = queue.held.iter().map(|held| held.files.len() as u64).sum();
+        queue.progress.duplicates = held_files(&queue.held);
         queue.progress.current = None;
         let timeout = queue.answer_timeout.unwrap_or(ANSWER_TIMEOUT);
         let (mut queue, _) = self
@@ -446,6 +504,9 @@ impl Importer {
             .map_err(|_| anyhow!(QUEUE_POISONED))?;
         queue.progress.duplicates = 0;
         let import = queue.import_duplicates.take() == Some(true) && !queue.progress.cancelled;
+        if !import {
+            queue.progress.skipped += held_files(&queue.held);
+        }
         Ok((std::mem::take(&mut queue.held), import))
     }
 
@@ -643,7 +704,13 @@ impl Importer {
     fn remove_emptied(&self, directories: &[PathBuf]) -> Result<()> {
         for directory in directories {
             match fs::remove_dir(directory) {
-                Err(error) if error.kind() != io::ErrorKind::DirectoryNotEmpty => {
+                // Gone already: a folder emptied by the first pass is removed then.
+                Err(error)
+                    if !matches!(
+                        error.kind(),
+                        io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotFound
+                    ) =>
+                {
                     self.fail(
                         directory,
                         &format!("The emptied folder could not be removed: {error}"),
@@ -1148,6 +1215,10 @@ mod tests {
         Ok(importer.progress()?)
     }
 
+    fn staged_parts(vault: &Vault) -> Fallible<usize> {
+        Ok(crate::repair::ids_named(&vault.root().join("blobs"), "part")?.len())
+    }
+
     /// A vault holding "first.txt", and a second original with the same content.
     fn vault_and_copy(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, PathBuf)> {
         let vault = unlocked_vault(scratch.0.join("vault"))?;
@@ -1193,6 +1264,82 @@ mod tests {
         run_import(&vault, copy.clone(), Some(true))?;
         assert_eq!(names(&vault)?, ["copy.txt", "first.txt"]);
         assert!(!copy.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn skipped_duplicate_is_counted_as_skipped() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        let progress = run_import(&vault, copy, Some(false))?;
+        assert_eq!((progress.done_files, progress.skipped), (1, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn folder_with_an_emptied_subfolder_and_a_duplicate_imported_anyway_reports_no_failure()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        let trip = scratch.0.join("Trip");
+        fs::create_dir_all(trip.join("Day1"))?;
+        fs::write(trip.join("Day1").join("new.txt"), b"new bytes")?;
+        fs::rename(copy, trip.join("copy.txt"))?;
+        let progress = run_import(&vault, trip.clone(), Some(true))?;
+        assert_eq!(progress.failures, []);
+        assert!(!trip.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_during_the_question_skips_the_duplicate_and_keeps_its_original() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        let importer = Importer::default();
+        importer.mark_running()?;
+        process_source(&importer, &vault, copy.clone())?;
+        importer.cancel()?;
+        importer.queue()?.import_duplicates = Some(true);
+        importer.run()?;
+        assert_eq!(names(&vault)?, ["first.txt"]);
+        assert!(copy.exists());
+        assert_eq!(staged_parts(&vault)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn skip_question_ends_the_waiting_run_keeping_the_original_and_no_staged_blob() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        let importer = Importer::default();
+        importer.hold_for_answer(&vault, copy.clone())?;
+        importer.skip_question()?;
+        let progress = importer.progress()?;
+        assert_eq!((progress.running, progress.skipped), (false, 1));
+        assert!(copy.exists());
+        assert_eq!(staged_parts(&vault)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn skip_question_without_a_question_leaves_the_run_going() -> TestResult {
+        let importer = Importer::default();
+        importer.mark_running()?;
+        importer.skip_question()?;
+        let progress = importer.progress()?;
+        assert!(progress.running && !progress.cancelled);
+        Ok(())
+    }
+
+    #[test]
+    fn stop_discards_the_held_duplicates() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, copy) = vault_and_copy(&scratch)?;
+        let importer = Importer::default();
+        process_source(&importer, &vault, copy)?;
+        importer.stop(&anyhow!("disk unplugged"));
+        assert_eq!(importer.queue()?.held.len(), 0);
+        assert_eq!(staged_parts(&vault)?, 0);
         Ok(())
     }
 

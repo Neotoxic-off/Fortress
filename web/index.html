@@ -375,6 +375,10 @@
             <div class="logo-slot logo-small" data-logo></div>
             <span class="brand-name">Fortress</span>
           </div>
+          <div id="library-section" class="sidebar-section" hidden>
+            <p class="section-title">Library</p>
+            <div id="library-nav" class="nav-list"></div>
+          </div>
           <div class="sidebar-section sidebar-folders">
             <p class="section-title">Folders</p>
             <div id="folder-tree" class="nav-list"></div>
@@ -457,6 +461,17 @@
                   <path d="M7.5 5.5 H16 M7.5 10 H16 M7.5 14.5 H16" />
                   <path d="M4 5.5 H4.5 M4 10 H4.5 M4 14.5 H4.5" />
                 </svg>
+              </button>
+            </div>
+            <div id="photo-grouping" class="segmented" role="group" aria-label="Group" hidden>
+              <button type="button" class="segment text-segment" data-grouping="years">
+                Years
+              </button>
+              <button type="button" class="segment text-segment" data-grouping="months">
+                Months
+              </button>
+              <button type="button" class="segment text-segment" data-grouping="all">
+                All Photos
               </button>
             </div>
             <button

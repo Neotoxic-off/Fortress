@@ -49,6 +49,8 @@ export interface ImportProgress {
   readonly cancelled: boolean;
   /** Files the vault already holds; while not zero, the import waits for "Skip them?". */
   readonly duplicates: number;
+  /** Files skipped because the vault already held them: done, but not imported. */
+  readonly skipped: number;
 }
 
 /** A share package being sealed, and the passphrase shown once. */
@@ -211,6 +213,7 @@ export function parseImportProgress(value: unknown): ImportProgress {
     failures: parseList(failures, "The import failures", parseFailure),
     cancelled: read("cancelled", isBoolean),
     duplicates: read("duplicates", isNumber),
+    skipped: read("skipped", isNumber),
   };
 }
 

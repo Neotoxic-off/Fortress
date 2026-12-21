@@ -1,11 +1,13 @@
 //! Locking the vault once the window stops calling.
 
+use std::fs;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::{Fallible, Server, VaultState};
-use crate::vault::tests::{PASSWORD, TestResult};
+use crate::vault::tests::{PASSWORD, ScratchDir, TestResult, import};
 
 /// Past the default 5-minute delay plus the 1-minute grace.
 const ABANDONED: Duration = Duration::from_secs(6 * 60 + 1);
@@ -18,6 +20,20 @@ impl Server {
             .ok_or("the clock cannot go back that far")?;
         self.state.record_request(past);
         Ok(())
+    }
+
+    /// An import of a copy of a vault file, waiting for "Skip them?"; returns the copy.
+    fn ask_about_a_copy(&self) -> Fallible<(ScratchDir, PathBuf)> {
+        let vault = self.state.vault().map_err(|error| error.0)?;
+        let scratch = ScratchDir::new()?;
+        import(&vault, &scratch, "first.txt", b"same bytes")?;
+        let copy = scratch.0.join("copy.txt");
+        fs::write(&copy, b"same bytes")?;
+        self.state
+            .0
+            .importer
+            .hold_for_answer(&vault, copy.clone())?;
+        Ok((scratch, copy))
     }
 
     async fn unlocked(&self) -> Fallible<bool> {
@@ -110,6 +126,28 @@ async fn request_without_the_session_does_not_count_as_the_window_calling() -> T
     server.send(server.anonymous_post("/api/lock")).await?;
     let locked = server.state.lock_if_abandoned(Instant::now());
     assert!(matches!(locked, Ok(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn silent_window_during_the_duplicates_question_skips_them_and_locks_the_vault() -> TestResult
+{
+    let server = Server::start(VaultState::Unlocked).await?;
+    let (_scratch, copy) = server.ask_about_a_copy()?;
+    server.last_request_was(ABANDONED)?;
+    let locked = server.state.lock_if_abandoned(Instant::now());
+    assert!(matches!(locked, Ok(true)));
+    assert!(copy.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_during_the_duplicates_question_skips_them_and_locks_the_vault() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let (_scratch, copy) = server.ask_about_a_copy()?;
+    let reply = server.post("/api/lock", json!({})).await?;
+    assert_eq!(reply.status, 204);
+    assert!(copy.exists());
     Ok(())
 }
 

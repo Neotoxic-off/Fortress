@@ -38,6 +38,7 @@ import {
   outermost,
   isPreviewable,
   liveNodes,
+  PHOTOS,
   retainSelection,
   searchNodes,
   selectAll,
@@ -52,8 +53,26 @@ import {
   type Selection,
   type VaultNode,
 } from "./model.js";
-import { columnCount, keyMove, selectionAfterKey, targetIndex } from "./navigation.js";
+import {
+  columnCount,
+  keyMove,
+  selectionAfterKey,
+  targetIndex,
+  verticalNeighbor,
+  type TilePosition,
+} from "./navigation.js";
 import type { BrowserCommand, PaletteHost, PaletteView } from "./palette.js";
+import {
+  DEFAULT_GROUPING,
+  isPhoto,
+  photoCount,
+  photoSections,
+  photoTimeline,
+  PHOTO_GROUPINGS,
+  PHOTOS_NAME,
+  type PhotoGrouping,
+  type PhotoSection,
+} from "./photos.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import { renderSidebar, ROOT_NAME, rowLocation, TRASH_NAME } from "./sidebar.js";
 import {
@@ -119,6 +138,7 @@ interface BrowserElements {
   readonly selectionClear: HTMLButtonElement;
   readonly listHeader: HTMLElement;
   readonly sortButton: HTMLButtonElement;
+  readonly photoGrouping: HTMLElement;
 }
 
 type ImportMode = "files" | "folders";
@@ -150,10 +170,22 @@ const TRASH_EMPTY: EmptyCopy = {
   detail: "Deleted items wait here until you delete them permanently.",
 };
 
+const PHOTOS_EMPTY: EmptyCopy = {
+  title: "No photos or videos",
+  detail: "Photos and videos you import show up here, newest first.",
+};
+
+/** Vertical arrows in Photos: rows there are cut short by the section headers. */
+const VERTICAL_KEYS: Readonly<Record<string, boolean>> = { ArrowUp: false, ArrowDown: true };
+
 export const TRASH_LABEL = "Move to Trash";
 
-/** Search and folders show only what is outside the Trash; the Trash shows what was moved there. */
+/**
+ * Search and folders show only what is outside the Trash; the Trash shows what was moved there.
+ * Photos shows its timeline, which a query filters by name instead of searching the vault.
+ */
 export function visibleItems(view: ItemsView): VaultNode[] {
+  if (view.location === PHOTOS) return photoTimeline(view.nodes, view.query);
   if (view.query.trim() !== "") return searchNodes(liveNodes(view.nodes), view.query);
   if (view.location === TRASH) return trashItems(view.nodes);
   return childrenOf(liveNodes(view.nodes), view.location);
@@ -162,9 +194,14 @@ export function visibleItems(view: ItemsView): VaultNode[] {
 /** Toolbar title and subtitle for what is on screen. */
 export function locationHeading(view: HeadingView): Heading {
   const query = view.query.trim();
-  if (query !== "") {
-    return { name: "Search", detail: `${formatCount(view.items.length, "result")} for “${query}”` };
+  const results = `${formatCount(view.items.length, "result")} for “${query}”`;
+  if (view.location === PHOTOS) {
+    return {
+      name: PHOTOS_NAME,
+      detail: query === "" ? photoCount(view.items.filter(isFile)) : results,
+    };
   }
+  if (query !== "") return { name: "Search", detail: results };
   const summary = describeItems(view.items);
   if (view.location === TRASH) return { name: TRASH_NAME, detail: summary };
   const chain = ancestry(view.byId, view.location);
@@ -176,10 +213,29 @@ export function locationHeading(view: HeadingView): Heading {
 
 export function emptyCopy(query: string, location: Location): EmptyCopy {
   const needle = query.trim();
+  if (location === PHOTOS && needle !== "") {
+    return { title: "No results", detail: `No photo or video name matches “${needle}”.` };
+  }
   if (needle !== "") {
     return { title: "No results", detail: `Nothing in your vault matches “${needle}”.` };
   }
+  if (location === PHOTOS) return PHOTOS_EMPTY;
   return location === TRASH ? TRASH_EMPTY : FOLDER_EMPTY;
+}
+
+/** A section of the Photos timeline: its header, sticky while it scrolls, then its tiles. */
+function sectionGroup(section: PhotoSection, tiles: readonly HTMLElement[]): HTMLElement {
+  const group = element("div", "photo-section");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", section.label);
+  const header = element("div", "photo-header");
+  header.setAttribute("aria-hidden", "true");
+  header.append(
+    element("span", "photo-title", section.label),
+    element("span", "photo-count", photoCount(section.files)),
+  );
+  group.append(header, ...tiles);
+  return group;
 }
 
 /** "“beach.jpg”" for one item, "3 items" for more. */
@@ -269,6 +325,7 @@ function findElements(): BrowserElements {
     selectionClear: required("selection-clear", HTMLButtonElement),
     listHeader: required("list-header", HTMLElement),
     sortButton: required("sort-button", HTMLButtonElement),
+    photoGrouping: required("photo-grouping", HTMLElement),
   };
 }
 
@@ -292,6 +349,9 @@ export class Browser implements BrowserControl, PaletteHost {
   /** The item arrow keys move from, marked with a focus ring. */
   private active: NodeId | null = null;
   private sort: SortOrder = DEFAULT_SORT;
+  private grouping: PhotoGrouping = DEFAULT_GROUPING;
+  /** The Photos timeline cut under its headers; empty everywhere else. */
+  private sections: readonly PhotoSection[] = [];
   private readonly shortcuts: Readonly<Record<string, () => void>> = {
     "mod+a": (): void => {
       this.select(selectAll(this.order()));
@@ -353,6 +413,9 @@ export class Browser implements BrowserControl, PaletteHost {
     "view-list": (): void => {
       this.setViewMode("list");
     },
+    photos: (): void => {
+      this.navigate(PHOTOS);
+    },
   };
 
   public constructor(services: BrowserServices) {
@@ -365,6 +428,7 @@ export class Browser implements BrowserControl, PaletteHost {
     this.wireViewToggle();
     this.wireGrid();
     this.wireSort();
+    this.wireGrouping();
     this.wireDrag();
     this.elements.selectionClear.addEventListener("click", () => {
       this.select(EMPTY_SELECTION);
@@ -418,6 +482,7 @@ export class Browser implements BrowserControl, PaletteHost {
     return {
       nodes: this.live,
       canExport: !this.inTrash() && this.selection.ids.size > 0,
+      hasPhotos: this.live.some(isPhoto),
       viewMode: this.elements.grid.classList.contains("is-list") ? "list" : "grid",
     };
   }
@@ -552,12 +617,41 @@ export class Browser implements BrowserControl, PaletteHost {
     attempt(updatePreferences({ sort: order }));
   }
 
+  /** Photos keeps its own order, the date, so its columns do not sort. */
   private renderSortHeader(): void {
+    const photos = this.location === PHOTOS;
+    this.elements.sortButton.hidden = photos;
     for (const column of this.elements.listHeader.querySelectorAll<HTMLElement>(
       "[data-sort-key]",
     )) {
       const key = sortKeyNamed(column.dataset["sortKey"]);
-      if (key !== undefined) column.setAttribute("aria-sort", ariaSort(this.sort, key));
+      const sorted = key === undefined || photos ? "none" : ariaSort(this.sort, key);
+      column.setAttribute("aria-sort", sorted);
+      const button = column.querySelector("button");
+      if (button !== null) button.disabled = photos;
+    }
+  }
+
+  private wireGrouping(): void {
+    for (const button of this.elements.photoGrouping.querySelectorAll<HTMLButtonElement>(
+      "[data-grouping]",
+    )) {
+      const grouping = PHOTO_GROUPINGS.find((name: PhotoGrouping) => {
+        return name === button.dataset["grouping"];
+      });
+      button.addEventListener("click", () => {
+        if (grouping === undefined) return;
+        this.grouping = grouping;
+        this.render();
+      });
+    }
+  }
+
+  private renderGrouping(): void {
+    const { photoGrouping } = this.elements;
+    photoGrouping.hidden = this.location !== PHOTOS;
+    for (const button of photoGrouping.querySelectorAll<HTMLElement>("[data-grouping]")) {
+      button.setAttribute("aria-pressed", String(button.dataset["grouping"] === this.grouping));
     }
   }
 
@@ -614,8 +708,9 @@ export class Browser implements BrowserControl, PaletteHost {
     this.childCount = childCounts(nodes);
   }
 
+  /** A query searches the whole vault, except in Photos, where it filters the timeline. */
   private searching(): boolean {
-    return this.query.trim() !== "";
+    return this.query.trim() !== "" && this.location !== PHOTOS;
   }
 
   /** True while the Trash is on screen, not a search. */
@@ -625,7 +720,8 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** The folder new items go into: the one on screen, or the root elsewhere. */
   private targetFolder(): NodeId | null {
-    return this.searching() || this.location === TRASH ? null : this.location;
+    const elsewhere = this.searching() || this.location === TRASH || this.location === PHOTOS;
+    return elsewhere ? null : this.location;
   }
 
   private folderName(id: NodeId | null): string {
@@ -633,7 +729,8 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private exists(location: Location): boolean {
-    return location === null || location === TRASH || this.byId.get(location)?.kind === "folder";
+    if (location === null || location === TRASH || location === PHOTOS) return true;
+    return this.byId.get(location)?.kind === "folder";
   }
 
   private order(): NodeId[] {
@@ -655,10 +752,13 @@ export class Browser implements BrowserControl, PaletteHost {
       location: this.location,
       query: this.query,
     });
-    this.items = sortNodes(visible, this.sort);
+    const photos = this.location === PHOTOS;
+    this.items = photos ? visible : sortNodes(visible, this.sort);
+    this.sections = photos ? photoSections(visible.filter(isFile), this.grouping) : [];
     this.selection = retainSelection(this.selection, this.order());
     this.renderSidebar();
     this.renderSortHeader();
+    this.renderGrouping();
     this.renderToolbar();
     this.renderGrid();
     this.renderActionBar();
@@ -701,11 +801,12 @@ export class Browser implements BrowserControl, PaletteHost {
     this.tiles.clear();
     const fragment = document.createDocumentFragment();
     const now = new Date();
-    for (const node of this.items) {
-      const tile = createTile(node, tileMeta(node, this.childCount.get(node.id) ?? 0), now);
-      setSelected(tile, this.selection.ids.has(node.id));
-      this.tiles.set(node.id, tile);
-      fragment.append(tile);
+    if (this.sections.length === 0) {
+      for (const node of this.items) fragment.append(this.renderTile(node, now));
+    }
+    for (const section of this.sections) {
+      const tiles = section.files.map((file: FileNode) => this.renderTile(file, now));
+      fragment.append(sectionGroup(section, tiles));
     }
     this.elements.grid.replaceChildren(fragment);
     if (this.active !== null && !this.tiles.has(this.active)) this.active = null;
@@ -715,6 +816,13 @@ export class Browser implements BrowserControl, PaletteHost {
     emptyState.hidden = this.items.length > 0;
     emptyTitle.textContent = copy.title;
     emptyDetail.textContent = copy.detail;
+  }
+
+  private renderTile(node: VaultNode, now: Date): HTMLElement {
+    const tile = createTile(node, tileMeta(node, this.childCount.get(node.id) ?? 0), now);
+    setSelected(tile, this.selection.ids.has(node.id));
+    this.tiles.set(node.id, tile);
+    return tile;
   }
 
   private renderActionBar(): void {
@@ -744,13 +852,7 @@ export class Browser implements BrowserControl, PaletteHost {
   private moveActive(event: KeyboardEvent): boolean {
     const { grid } = this.elements;
     if (event.altKey || (event.target !== grid && event.target !== document.body)) return false;
-    const index = targetIndex({
-      key: event.key,
-      index: this.items.findIndex((node: VaultNode) => node.id === this.active),
-      length: this.items.length,
-      columns: this.columns(),
-      list: grid.classList.contains("is-list"),
-    });
+    const index = this.keyTarget(event.key);
     const target = index === null ? undefined : this.items[index];
     if (target === undefined) return false;
     event.preventDefault();
@@ -759,6 +861,24 @@ export class Browser implements BrowserControl, PaletteHost {
     this.select(selectionAfterKey({ selection: this.selection, order, target: target.id, move }));
     this.setActive(target.id);
     return true;
+  }
+
+  /** The index `key` moves the active item to; null when it does not navigate. */
+  private keyTarget(key: string): number | null {
+    const index = this.items.findIndex((node: VaultNode) => node.id === this.active);
+    const list = this.elements.grid.classList.contains("is-list");
+    const down = VERTICAL_KEYS[key];
+    if (this.sections.length > 0 && !list && down !== undefined && index >= 0) {
+      return verticalNeighbor(this.tilePositions(), index, down);
+    }
+    return targetIndex({ key, index, length: this.items.length, columns: this.columns(), list });
+  }
+
+  private tilePositions(): TilePosition[] {
+    return this.items.map((node: VaultNode): TilePosition => {
+      const tile = this.tiles.get(node.id);
+      return { top: tile?.offsetTop ?? 0, left: tile?.offsetLeft ?? 0 };
+    });
   }
 
   /** Tiles in the first row: the grid reflows with the window width. */

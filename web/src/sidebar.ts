@@ -7,6 +7,7 @@ import {
   isFile,
   isTrashed,
   liveNodes,
+  PHOTOS,
   totalSize,
   TRASH,
   type FolderNode,
@@ -15,6 +16,7 @@ import {
   type TreeRow,
   type VaultNode,
 } from "./model.js";
+import { isPhoto, PHOTOS_NAME } from "./photos.js";
 
 export interface NavEntry {
   readonly label: string;
@@ -66,10 +68,18 @@ export function navEntries(view: SidebarView): NavEntry[] {
   return [root, ...folders, { label: TRASH_NAME, icon: "trash", target: TRASH, depth: 0, count }];
 }
 
+/** Photos, above the folders, once the vault holds a photo or a video outside the Trash. */
+export function libraryEntries(nodes: readonly VaultNode[]): NavEntry[] {
+  if (!liveNodes(nodes).some(isPhoto)) return [];
+  return [{ label: PHOTOS_NAME, icon: "photos", target: PHOTOS, depth: 0 }];
+}
+
 export function renderSidebar(view: SidebarView, go: Go): void {
-  required("folder-tree", HTMLElement).replaceChildren(
-    ...navEntries(view).map((entry: NavEntry) => navRow(entry, isActive(entry, view), go)),
-  );
+  const row = (entry: NavEntry): HTMLButtonElement => navRow(entry, isActive(entry, view), go);
+  const library = libraryEntries(view.nodes).map(row);
+  required("library-nav", HTMLElement).replaceChildren(...library);
+  required("library-section", HTMLElement).hidden = library.length === 0;
+  required("folder-tree", HTMLElement).replaceChildren(...navEntries(view).map(row));
   required("storage-summary", HTMLElement).textContent = storageSummary(
     totalSize(view.nodes),
     view.nodes.filter(isFile).length,

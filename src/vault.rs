@@ -928,6 +928,29 @@ pub mod tests {
     }
 
     #[test]
+    fn unlock_with_a_damaged_index_and_a_newer_unfinished_save_is_refused_without_the_backup()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        // A second save leaves an older copy that unlock must not fall back to.
+        import(&vault, &scratch, "notes.txt", b"notes")?;
+        let key = vault.key()?;
+        vault.lock()?;
+        let index = vault.root.join(INDEX_FILE);
+        assert!(backup_of(&index).exists());
+        fs::write(&index, b"damaged")?;
+        let newer = encrypt_bytes(&key, br#"{"version":99,"nodes":[],"albums":[]}"#)?;
+        fs::write(index.with_extension("tmp"), &newer)?;
+        let unlocked = vault.unlock(PASSWORD);
+        assert!(matches!(
+            unlocked,
+            Err(VaultError::Index(IndexError::NewerFormat))
+        ));
+        assert_eq!(fs::read(&index)?, b"damaged");
+        Ok(())
+    }
+
+    #[test]
     fn import_records_when_a_photo_was_taken_and_its_content_hash() -> TestResult {
         let scratch = ScratchDir::new()?;
         let vault = new_vault(&scratch)?;

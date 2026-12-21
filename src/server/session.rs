@@ -369,7 +369,10 @@ pub(super) async fn recover(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// An import waiting for "Skip them?" skips them, so an idle page can lock.
 pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    let importer = state.0.importer.clone();
+    blocking(move || Ok(importer.skip_question()?)).await?;
     state.ensure_idle()?;
     state.vault()?.lock()?;
     state.forget_session()?;

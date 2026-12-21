@@ -131,3 +131,55 @@ body:has(#app:not([hidden])) .toasts {
 .viewer.is-playing .viewer-strip {
   visibility: hidden;
 }
+
+/* ==========================================================================
+   Photos: the timeline's sections, their sticky headers and the grouping control
+   ========================================================================== */
+
+.text-segment {
+  width: auto;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* A section only labels its tiles: they stay items of the grid around it. */
+.photo-section {
+  display: contents;
+}
+
+.photo-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-row);
+  background: var(--glass-raised);
+  backdrop-filter: var(--blur-raised);
+  box-shadow: var(--highlight);
+}
+
+.photo-section:not(:first-child) .photo-header {
+  margin-top: 10px;
+}
+
+.photo-title {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+}
+
+.photo-count {
+  font-size: 12px;
+  color: var(--color-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keyboard moves scroll a tile clear of the header pinned above it. */
+.photo-section .tile {
+  scroll-margin-top: 48px;
+}

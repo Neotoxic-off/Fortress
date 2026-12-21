@@ -38,7 +38,7 @@ Format version described: **vault format 1** (`src/vault.rs:45`).
 | AEAD           | XChaCha20-Poly1305: 32-byte key, 24-byte nonce, 16-byte tag                | `src/crypto.rs:14`, `src/crypto.rs:20`, `src/crypto.rs:93-95` |
 | Master key     | 32 random bytes from the system generator                                  | `src/crypto.rs:53-85`, `src/crypto.rs:32-34`                  |
 | Byte order     | Big-endian for every binary integer (chunk index in nonces and AAD)        | `src/crypto.rs:204`, `src/crypto.rs:210`                      |
-| Text encoding  | All JSON is UTF-8, written by `serde_json`                                 | `src/vault/header.rs:161`, `src/vault.rs:232`                 |
+| Text encoding  | All JSON is UTF-8, written by `serde_json`                                 | `src/vault/header.rs:149`, `src/vault.rs:232`                 |
 | Times          | Whole seconds since the Unix epoch, as JSON integers                       | `src/vault.rs:177-184`, `src/index.rs:67-68`                  |
 
 The AEAD tag placement (ciphertext followed by its 16-byte tag, in one byte string) comes from
@@ -96,8 +96,8 @@ A folder holds a vault when `vault.json` is a file (`src/vault.rs:332-334`).
 ## 3. The header: `vault.json`
 
 `vault.json` is **not encrypted**. It is pretty-printed JSON (`serde_json::to_vec_pretty`,
-`src/vault/header.rs:161`). Its shape comes from the `Header` and `KeySlot` structs
-(`src/vault/header.rs:24-96`), the `KdfParams` struct (`src/crypto.rs:97-103`) and the
+`src/vault/header.rs:149`). Its shape comes from the `Header` and `KeySlot` structs
+(`src/vault/header.rs:24-84`), the `KdfParams` struct (`src/crypto.rs:97-103`) and the
 `WrappedKey` struct (`src/crypto.rs:135-139`).
 
 The password slot is **flattened** into the top level (`src/vault/header.rs:28-29`). The
@@ -123,31 +123,31 @@ recovery slot is a nested object, absent in vaults made before recovery keys exi
 
 | Field                   | Type                 | Meaning                                                       | Source                                                                     |
 | ----------------------- | -------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `version`               | integer              | Format version; only `1` is accepted                          | `src/vault/header.rs:27`, `src/vault/header.rs:219-224`, `src/vault.rs:45` |
+| `version`               | integer              | Format version; only `1` is accepted                          | `src/vault/header.rs:27`, `src/vault/header.rs:207-212`, `src/vault.rs:45` |
 | `kdf.memoryKib`         | integer              | Argon2 memory cost in KiB                                     | `src/crypto.rs:98-100`                                                     |
 | `kdf.iterations`        | integer              | Argon2 time cost (passes)                                     | `src/crypto.rs:101`                                                        |
 | `kdf.parallelism`       | integer              | Argon2 lanes                                                  | `src/crypto.rs:102`                                                        |
-| `salt`                  | array of byte values | 16 random bytes, new for every slot written                   | `src/vault/header.rs:100-105`                                              |
+| `salt`                  | array of byte values | 16 random bytes, new for every slot written                   | `src/vault/header.rs:88-93`                                                |
 | `wrappedKey.nonce`      | array of byte values | 24 random bytes                                               | `src/crypto.rs:142`, `src/crypto.rs:152-155`                               |
 | `wrappedKey.ciphertext` | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes | `src/crypto.rs:143-151`                                                    |
 | `recovery`              | object or absent     | the same three fields for the recovery key                    | `src/vault/header.rs:30-32`                                                |
 
 **Byte arrays are JSON arrays of integers**, one per byte. That is `serde_json`'s default
 encoding of `Vec<u8>`; the structs carry no `serde(with = ...)` attribute that would change it
-(`src/crypto.rs:135-139`, `src/vault/header.rs:90-96`).
+(`src/crypto.rs:135-139`, `src/vault/header.rs:78-84`).
 
 **KDF parameters.** New slots use `memoryKib` 65536 (64 MiB), `iterations` 3, `parallelism` 1
 (`src/crypto.rs:107-111`, `src/main.rs:83`). Each slot stores its own parameters and is opened
-with them (`src/vault/header.rs:110-113`). Fortress refuses parameters above `memoryKib`
+with them (`src/vault/header.rs:98-101`). Fortress refuses parameters above `memoryKib`
 1048576, `iterations` 32 or `parallelism` 16 (`src/crypto.rs:28-30`, `src/crypto.rs:115-120`).
 
 **Unknown fields.** No `deny_unknown_fields` attribute is set on `Header` or `KeySlot`
-(`src/vault/header.rs:24-96`), so `serde` ignores extra fields when reading.
+(`src/vault/header.rs:24-84`), so `serde` ignores extra fields when reading.
 
 **When it is written.** Creating a vault, changing the password, replacing the recovery key
-and recovering the password each rewrite the whole header (`src/vault/header.rs:235-309`).
+and recovering the password each rewrite the whole header (`src/vault/header.rs:223-300`).
 Changing the password re-wraps the **same** master key; no blob is re-encrypted
-(`src/vault/header.rs:259-273`). Re-key Vault replaces the master key (next section).
+(`src/vault/header.rs:248-262`). Re-key Vault replaces the master key (next section).
 
 ### During a re-key: `rekey`
 
@@ -205,10 +205,10 @@ backup target, because its index no longer opens with the vault key (section 14)
 
 Every header write first writes `vault.json`, then writes the same bytes to `vault.json.bak`.
 If the copy cannot be updated it is removed, so it never keeps an old secret working
-(`src/vault/header.rs:136-143`, `src/vault/header.rs:160-169`). At unlock, a copy that differs
-from `vault.json` is overwritten with `vault.json`'s bytes (`src/vault/header.rs:176-192`,
+(`src/vault/header.rs:124-131`, `src/vault/header.rs:148-157`). At unlock, a copy that differs
+from `vault.json` is overwritten with `vault.json`'s bytes (`src/vault/header.rs:164-180`,
 `src/vault.rs:436-438`). Fortress never reads `vault.json.bak` to unlock: it is a copy for
-manual repair (a test restores the header from it by hand, `src/vault/header.rs:466-467`). It
+manual repair (a test restores the header from it by hand, `src/vault/header.rs:476-477`). It
 has the same format as `vault.json`.
 
 ## 4. Unwrapping the master key
@@ -218,7 +218,7 @@ The master key is the one key that encrypts every FTB1 container in the vault
 
 ### From the password
 
-1. Read `vault.json`. Check `version == 1` (`src/vault/header.rs:211-226`).
+1. Read `vault.json`. Check `version == 1` (`src/vault/header.rs:199-214`).
 2. Derive the wrapping key: Argon2id v0x13 with the slot's `memoryKib`, `iterations` and
    `parallelism`, output length 32, salt = the slot's 16 `salt` bytes, password = **the UTF-8
    bytes of the password exactly as typed** (`src/crypto.rs:114-133`). No Unicode
@@ -228,15 +228,15 @@ The master key is the one key that encrypts every FTB1 container in the vault
    24 `wrappedKey.nonce` bytes, associated data = the 22 ASCII bytes
    `fortress/master-key/v1` (`src/crypto.rs:24`, `src/crypto.rs:159-175`).
 4. The result must be exactly 32 bytes; that is the master key (`src/crypto.rs:176-181`).
-   A tag failure means a wrong password or an altered slot (`src/vault/header.rs:112`).
+   A tag failure means a wrong password or an altered slot (`src/vault/header.rs:100`).
 
-The password slot is the top-level `kdf`, `salt` and `wrappedKey` (`src/vault/header.rs:229-232`).
+The password slot is the top-level `kdf`, `salt` and `wrappedKey` (`src/vault/header.rs:217-220`).
 
 ### From the recovery key
 
-The recovery slot is `recovery` (`src/vault/header.rs:299-304`). The steps are the same as for
+The recovery slot is `recovery` (`src/vault/header.rs:290-295`). The steps are the same as for
 the password, with one difference: **the Argon2 input is the canonical text of the recovery
-key**, not its raw bytes (`src/vault/header.rs:255-256`, `src/vault/header.rs:295`,
+key**, not its raw bytes (`src/vault/header.rs:244-245`, `src/vault/header.rs:286`,
 `src/recovery.rs:36-37`).
 
 The recovery key is 32 random bytes (`src/recovery.rs:11`, `src/recovery.rs:19-21`) written in
@@ -252,7 +252,7 @@ Example of the shape: `0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CD
 (`src/recovery.rs:114`).
 
 To turn what a user typed into the canonical text, as Fortress does
-(`src/recovery.rs:89-105`, `src/vault/header.rs:295`):
+(`src/recovery.rs:89-105`, `src/vault/header.rs:286`):
 
 1. Drop whitespace and `-` (`src/recovery.rs:50-52`). Exactly 52 characters must remain
    (`src/recovery.rs:91-99`).
@@ -419,7 +419,7 @@ It is `null` for any other file, and missing (read as `null`) in version 1 index
 computed while the file is encrypted at import (`src/vault.rs:321-358`); files imported
 before version 2, or recovered from a blob, have none. An import compares it with the hashes
 of the files outside the Trash to find content the vault already holds, and asks whether to
-skip those files (`src/importer.rs:495-525`).
+skip those files (`src/importer.rs:556-586`).
 
 A file node's `id` is also the name of its blob (`src/vault.rs:352-354`, `src/vault.rs:738-742`).
 A folder has no blob. For a file, `modified` is the original file's last change, or the import
@@ -569,7 +569,7 @@ mid-rename.
 | `<stem>.rekey`    | a re-key (section 3)                                                                    | a re-encrypted copy not yet checked and renamed; unlock removes it                                                                                                                                                                                                                                                   |
 | `blobs/<id>.part` | `stage_file` (`src/vault.rs:610-640`)                                                   | a blob not yet committed, or committed but not yet renamed (section 7)                                                                                                                                                                                                                                               |
 | `index.bin.bak`   | every index save (`src/vault.rs:206-214`)                                               | the previous index                                                                                                                                                                                                                                                                                                   |
-| `vault.json.bak`  | every header write (`src/vault/header.rs:160-169`)                                      | a byte copy of the header                                                                                                                                                                                                                                                                                            |
+| `vault.json.bak`  | every header write (`src/vault/header.rs:148-157`)                                      | a byte copy of the header                                                                                                                                                                                                                                                                                            |
 | `exports.bin.bad` | unlock (`src/vault/pending_exports.rs:58-75`)                                           | a damaged export list set aside                                                                                                                                                                                                                                                                                      |
 
 An `index.tmp` left by a crash may be complete or cut short. Unlock still tries it before
@@ -621,7 +621,7 @@ written as byte copies of the vault's header, and files the index does not list 
 
 | Item              | Version marker                                                | Source                                           |
 | ----------------- | ------------------------------------------------------------- | ------------------------------------------------ |
-| Vault             | `vault.json` `version`, must equal 1                          | `src/vault.rs:45`, `src/vault/header.rs:219-224` |
+| Vault             | `vault.json` `version`, must equal 1                          | `src/vault.rs:45`, `src/vault/header.rs:207-212` |
 | FTB1 container    | the magic `FTB1`                                              | `src/crypto.rs:22`                               |
 | Key wrap          | the AAD string `fortress/master-key/v1`                       | `src/crypto.rs:24`                               |
 | Sidecar           | `kind` + `version` 1                                          | `src/blob_meta.rs:11-12`                         |
@@ -779,8 +779,8 @@ def export_all(vault_dir, password, out_dir):
 - **Header backup selection.** No code chooses between `vault.json` and `vault.json.bak`
   automatically. If `vault.json` is damaged, the `.bak` is the only other copy. It normally
   holds the same bytes. It differs only when the last header write could neither update nor
-  remove it, and it then opens with the earlier secrets (`src/vault/header.rs:136-143`,
-  `src/vault/header.rs:194-201`).
+  remove it, and it then opens with the earlier secrets (`src/vault/header.rs:124-131`,
+  `src/vault/header.rs:182-189`).
 - **Sidecar freshness.** The sidecar keeps the name at import; whether it should follow
   renames is not handled (section 8).
 
@@ -819,8 +819,9 @@ FTB1 size of section 5. A package one byte shorter or longer is refused (`check_
 ```
 
 Unknown fields are refused. `salt` must be 16 bytes. The passphrase key is Argon2id over the
-canonical passphrase text with `kdf` and `salt`, as for the password (section 4, same bounds on
-`kdf`). `key` is the **manifest key**, wrapped with the passphrase key exactly like the master
+canonical passphrase text with `kdf` and `salt`, as for the password (section 4). Each `kdf`
+value may not exceed the cost Fortress seals with (64 MiB, 3 passes, 1 lane): a package asking
+for more is refused before Argon2 runs (`affordable` in `src/share.rs`). `key` is the **manifest key**, wrapped with the passphrase key exactly like the master
 key (same AAD `fortress/master-key/v1`). A tag failure there means a wrong passphrase.
 
 ### Manifest
@@ -844,7 +845,8 @@ entries, parents before their children.
 - `file`: `null` for a folder. For a file, its plain `size` and its own random **file key**,
   wrapped with the passphrase key like the manifest key. Each file has its own key, so the
   containers cannot be swapped between entries without failing authentication.
-- At most 100,000 entries.
+- At most 100,000 entries, 200,000 names across all paths and 100,000 distinct folders
+  (`within_limits` in `src/share.rs`).
 
 ### Opening a package
 
@@ -855,3 +857,7 @@ every file decrypted does it create a new folder at the top of the vault, named 
 `Shared – <date>`, and list the content there in one index save (`Package::add_to`). If one
 file fails, every staged file is removed and nothing is listed. The package file is only read,
 never changed or deleted.
+
+While Fortress seals a package it writes `<name>.fortress-share.part` next to an empty
+`<name>.fortress-share` that holds the name, and renames the first over the second once
+complete. A failed seal removes both (`SealJob::run`).

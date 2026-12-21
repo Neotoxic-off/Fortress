@@ -101,7 +101,8 @@ video.</sub>
   **Remove location and camera details from photos** is on by default in the export warning:
   JPEG, PNG and WebP photos lose their Exif (GPS, camera, dates), XMP, IPTC, comments and text
   blocks without being re-encoded; a JPEG keeps only its orientation. A photo Fortress cannot
-  read to its end is exported unchanged and listed as not cleaned. Other files are untouched.
+  read to its end, one over 256 MB, and every other image or video (HEIC, TIFF, MP4…) are
+  exported unchanged and listed as not cleaned. Other files are untouched.
 - **Share as Package…** seals the selection into one encrypted `<name>.fortress-share` file in a
   folder you pick, protected by a passphrase Fortress makes and shows once, to write down or
   read out (it cannot be copied). **Open Share Package…**, in the Import menu, asks for that
@@ -123,9 +124,15 @@ video.</sub>
 - **Keyboard:** arrows, Home and End move between items (Shift extends the selection, Ctrl moves
   without selecting, Ctrl+Space toggles the item), Enter opens, Space previews and closes the
   preview, Backspace or Alt+Left goes back, Delete moves to Trash, F2 renames, Ctrl+Z undoes.
+- **Photos:** once the vault holds a photo or a video, Photos appears under Library in the
+  sidebar. It shows every photo and video outside the Trash, from any folder, newest first by the
+  date the camera recorded (or the date modified when the file has none), under sticky headers
+  with their counts. Years, Months or All Photos switch between a section per year, one per month
+  and a single grid. Search there filters the timeline by name; selection, the context menu, the
+  keyboard and drag work as in a folder, and the viewer's arrows and slideshow follow the timeline.
 - **Command palette:** Ctrl+K opens a search over every folder and file (fuzzy, accents and case
-  ignored) and the app's actions: New Folder, Import, Export, Back Up, Check, Settings, the view,
-  Lock and each theme. Arrows move, Enter opens the folder or the file in the viewer, Esc closes.
+  ignored) and the app's actions: Photos, New Folder, Import, Export, Back Up, Check, Settings,
+  the view, Lock and each theme. Arrows move, Enter opens the folder or the file in the viewer, Esc closes.
 - **Photo viewer:** double-click switches between fit and 100%, Ctrl+wheel or + and - zoom
   around the pointer, drag to pan, 0 fits again, F toggles full screen, S or the play button
   starts a slideshow (4 seconds a photo; any key or click stops it).

@@ -7,6 +7,7 @@ import {
   duplicatesQuestion,
   exportedMessage,
   finishedMessage,
+  importedMessage,
   type PanelCopy,
   showsCancelReply,
 } from "./imports.js";
@@ -23,6 +24,7 @@ const FINISHED: ImportProgress = {
   failures: [],
   cancelled: false,
   duplicates: 0,
+  skipped: 0,
 };
 
 const EXPORT_COPY: PanelCopy = {
@@ -100,5 +102,19 @@ describe("duplicatesQuestion", () => {
     ["several files in the plural", 3, "3 of these files are already in the vault."],
   ])("asks %s", (_: string, duplicates: number, question: string | null): void => {
     expect(duplicatesQuestion({ ...FINISHED, running: true, duplicates })).toBe(question);
+  });
+});
+
+describe("importedMessage", () => {
+  it.each<[string, number, string]>([
+    ["every file as encrypted", 0, "Encrypted 3 items into your vault."],
+    [
+      "skipped duplicates apart",
+      1,
+      "Encrypted 2 items into your vault. 1 file already in the vault, skipped.",
+    ],
+    ["an import of only duplicates", 3, "3 files already in the vault, skipped."],
+  ])("tells %s", (_: string, skipped: number, expected: string): void => {
+    expect(importedMessage({ ...FINISHED, skipped })).toBe(expected);
   });
 });

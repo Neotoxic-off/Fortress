@@ -38,8 +38,10 @@ const DEVICE_NAMES: [&str; 24] = [
 const FOLDER_MISSING: &str = "Its folder could not be created.";
 const STILL_CANCELLING: &str = "Wait for the cancelled export to stop first.";
 const NOT_CLEANED: &str = "Exported, but its location and camera details could not be removed: Fortress could not read the photo to its end.";
+const TOO_LARGE_TO_CLEAN: &str = "Exported, but its location and camera details were not removed: Fortress cleans photos up to 256 MB.";
+const CANNOT_CLEAN: &str = "Exported with its location and camera details: Fortress cannot remove them from this file type.";
 /// Photos are cleaned in memory, so a larger one is exported as it is and reported.
-const MAX_CLEAN_CHUNKS: u64 = 256;
+const MAX_CLEAN_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Where an export goes, and whether photos lose their location and camera details on the way.
 pub struct ExportTarget {
@@ -58,15 +60,15 @@ struct Job {
 enum Written {
     Folder(PathBuf),
     File,
-    /// A photo that was to be cleaned, exported as it is.
-    Uncleaned,
+    /// A photo or video that was to be cleaned, exported as it is, and why.
+    Uncleaned(&'static str),
 }
 
 impl Written {
     fn into_folder(self) -> Option<PathBuf> {
         match self {
             Self::Folder(path) => Some(path),
-            Self::File | Self::Uncleaned => None,
+            Self::File | Self::Uncleaned(_) => None,
         }
     }
 }
@@ -194,18 +196,39 @@ fn decrypt_into(
     Ok(())
 }
 
+/// What an export that removes details does with one file.
+#[derive(Debug, PartialEq, Eq)]
+enum Cleaning {
+    Clean,
+    /// Written as it is, and listed with this reason so nobody takes it for cleaned.
+    Keep(&'static str),
+    /// Not a photo or a video: nothing to remove.
+    NotNeeded,
+}
+
+fn cleaning(info: &FileInfo) -> Cleaning {
+    let mime = info.mime.as_str();
+    if PHOTO_TYPES.contains(&mime) {
+        if info.size > MAX_CLEAN_BYTES {
+            Cleaning::Keep(TOO_LARGE_TO_CLEAN)
+        } else {
+            Cleaning::Clean
+        }
+    } else if mime.starts_with("image/") || mime.starts_with("video/") {
+        Cleaning::Keep(CANNOT_CLEAN)
+    } else {
+        Cleaning::NotNeeded
+    }
+}
+
 /// Decrypts the photo into memory and writes it without its metadata; one that cannot be read
-/// to its end, or is too large, is written as it is.
+/// to its end is written as it is.
 fn clean_into(
     reader: &mut BlobReader<File>,
     mut file: &File,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Written> {
     let chunks = reader.chunk_count();
-    if chunks > MAX_CLEAN_CHUNKS {
-        decrypt_into(reader, file, progress)?;
-        return Ok(Written::Uncleaned);
-    }
     let mut photo = Zeroizing::new(Vec::with_capacity(usize::try_from(chunks)? * CHUNK_SIZE));
     for index in 0..chunks {
         let chunk = Zeroizing::new(reader.read_chunk(index)?);
@@ -217,7 +240,7 @@ fn clean_into(
         Ok(Written::File)
     } else {
         file.write_all(&photo)?;
-        Ok(Written::Uncleaned)
+        Ok(Written::Uncleaned(NOT_CLEANED))
     }
 }
 
@@ -243,7 +266,7 @@ impl FileExport {
     }
 }
 /// The destination must be a folder outside the vault, links resolved.
-fn check_destination(destination: &Path, vault_root: &Path) -> Result<(), VaultError> {
+pub fn check_destination(destination: &Path, vault_root: &Path) -> Result<(), VaultError> {
     let root = vault_root.canonicalize()?;
     let inside = is_inside_vault(destination, &root).map_err(|error| {
         VaultError::Rejected(format!("The export folder can't be used: {error}"))
@@ -283,10 +306,6 @@ impl Job {
         }
     }
 
-    fn cleans(&self, info: &FileInfo) -> bool {
-        self.clean_photos && PHOTO_TYPES.contains(&info.mime.as_str())
-    }
-
     /// Lists the files in the vault first, so a crash's leftovers are wiped at the next unlock;
     /// then reserves the final name with an empty file, decrypts next to it and renames over it.
     fn write_file(
@@ -318,11 +337,16 @@ impl Job {
         let part = export.pending.part.clone();
         let file = File::create_new(&part)?;
         export.part_created = true;
-        let written = if self.cleans(&info) {
-            clean_into(&mut reader, &file, progress)?
-        } else {
-            decrypt_into(&mut reader, &file, progress)?;
-            Written::File
+        let written = match self.clean_photos.then(|| cleaning(&info)) {
+            Some(Cleaning::Clean) => clean_into(&mut reader, &file, progress)?,
+            Some(Cleaning::Keep(reason)) => {
+                decrypt_into(&mut reader, &file, progress)?;
+                Written::Uncleaned(reason)
+            }
+            Some(Cleaning::NotNeeded) | None => {
+                decrypt_into(&mut reader, &file, progress)?;
+                Written::File
+            }
         };
         file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
         file.sync_all()?;
@@ -535,8 +559,8 @@ impl Exporter {
             })?;
         }
         match written {
-            Ok(Written::Uncleaned) => {
-                self.fail(&item.path, &NOT_CLEANED)?;
+            Ok(Written::Uncleaned(reason)) => {
+                self.fail(&item.path, &reason)?;
                 Ok(None)
             }
             Ok(written) => Ok(written.into_folder()),
@@ -1159,6 +1183,51 @@ mod tests {
         let (written, progress) = export_cleaned("notes.txt", COMMENTED_JPEG)?;
         assert_eq!(written, COMMENTED_JPEG);
         assert_eq!(progress.failures.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn cleaning_cleans_photos_up_to_the_limit_and_reports_every_other_image_or_video() {
+        let decisions: Vec<Cleaning> = [
+            ("image/jpeg", MAX_CLEAN_BYTES),
+            ("image/webp", MAX_CLEAN_BYTES + 1),
+            ("image/heic", 10),
+            ("image/tiff", 10),
+            ("video/mp4", 10),
+            ("text/plain", 10),
+        ]
+        .iter()
+        .map(|(mime, size)| {
+            cleaning(&FileInfo {
+                name: String::new(),
+                size: *size,
+                mime: (*mime).to_owned(),
+            })
+        })
+        .collect();
+        assert_eq!(
+            decisions,
+            [
+                Cleaning::Clean,
+                Cleaning::Keep(TOO_LARGE_TO_CLEAN),
+                Cleaning::Keep(CANNOT_CLEAN),
+                Cleaning::Keep(CANNOT_CLEAN),
+                Cleaning::Keep(CANNOT_CLEAN),
+                Cleaning::NotNeeded,
+            ]
+        );
+    }
+
+    #[test]
+    fn export_with_cleaning_of_a_video_writes_it_unchanged_and_lists_it() -> TestResult {
+        let (written, progress) = export_cleaned("clip.mp4", b"video with gps")?;
+        let reasons: Vec<&str> = progress
+            .failures
+            .iter()
+            .map(|failure| failure.reason.as_str())
+            .collect();
+        assert_eq!(written, b"video with gps");
+        assert_eq!(reasons, [CANNOT_CLEAN]);
         Ok(())
     }
 }
