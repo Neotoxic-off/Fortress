@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use zeroize::Zeroizing;
 
-use super::pending_exports::EXPORTS_FILE;
+use super::pending_exports::{EXPORTS_FILE, set_aside};
 use super::{
-    BLOBS_DIR, META_EXTENSION, STAGING_EXTENSION, THUMBS_DIR, Vault, VaultError, remove_leftover,
-    save_index,
+    BLOBS_DIR, INDEX_FILE, META_EXTENSION, STAGING_EXTENSION, THUMBS_DIR, Vault, VaultError,
+    backup_of, load_index, remove_leftover, save_index, write_atomic,
 };
+use crate::blob_meta::{self, BlobMeta};
 use crate::crypto::{BlobReader, BlobWriter, MasterKey};
-use crate::index::{Index, NodeId};
+use crate::index::{Index, Node, NodeId, NodeKind};
 use crate::repair;
 use crate::task::Task;
 
@@ -25,36 +26,77 @@ use crate::task::Task;
 pub const REKEY_EXTENSION: &str = "rekey";
 const NOT_PENDING: &str = "No re-key is under way.";
 const INCOMPLETE: &str = "Some files could not be re-encrypted, so the vault still opens with its previous key as well. Keep your current recovery key and try Re-key Vault again.";
+const DAMAGED: &str = "It was damaged before the re-key: no key opens it. Its encrypted file was left as it is. If an older backup holds it, open that backup with the password it had, export the file, then import it here.";
+const PARTLY_DAMAGED: &str = "Part of it is damaged, and only the previous key opens the rest. If an older backup holds it, export it from there and import it here. Then delete the damaged one for good and run Re-key Vault again.";
+const UNLISTED: &str = "The vault does not list this encrypted file and no key opens it. It was left as it is in the vault's blobs folder.";
+
+/// What an encrypted file holds, which decides what becomes of one no key opens.
+#[derive(Clone, Copy)]
+enum Role {
+    ExportList,
+    Blob,
+    Sidecar,
+    Thumbnail,
+}
 
 /// An encrypted file of the vault with its size on disk.
 struct EncryptedFile {
+    role: Role,
     path: PathBuf,
     size: u64,
 }
 
-/// The plain size of the encrypted file at `path`; `None` once it is gone.
-fn plain_size_of(path: &Path) -> Result<Option<u64>> {
-    let length = match fs::metadata(path) {
-        Ok(metadata) => metadata.len(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    Ok(Some(repair::plain_size(length).context("too short")?))
+impl EncryptedFile {
+    /// The item the file is named after; none for the export list.
+    fn id(&self) -> Option<NodeId> {
+        let stem = self.path.file_stem()?.to_str()?;
+        NodeId::try_from(stem.to_owned()).ok()
+    }
+}
+
+/// `None` when the content was read and is damaged. A read that failed, for an antivirus lock or
+/// a missing drive say, tells nothing about the content, so it stays an error.
+fn unless_damaged<T>(outcome: Result<T>) -> Result<Option<T>> {
+    match outcome {
+        Err(error) if !is_io(&error) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
+fn is_io(error: &anyhow::Error) -> bool {
+    error.chain().any(<dyn std::error::Error>::is::<io::Error>)
+}
+
+fn open_reader(key: &MasterKey, path: &Path, size: u64) -> Result<BlobReader<File>> {
+    BlobReader::open(File::open(path)?, key, size)
 }
 
 /// True when `key` alone opens the first chunk: the file was written with it.
-fn opens_with(key: &MasterKey, path: &Path, size: u64) -> bool {
-    File::open(path)
-        .map_err(anyhow::Error::from)
-        .and_then(|file| BlobReader::open(file, key, size)?.read_chunk(0))
-        .is_ok()
+fn opens_with(key: &MasterKey, path: &Path, size: u64) -> Result<bool> {
+    let first = open_reader(key, path, size).and_then(|mut reader| reader.read_chunk(0));
+    Ok(unless_damaged(first)?.is_some())
 }
 
+/// True when `key` alone opens any chunk, so dropping it would lose something.
+fn opens_a_part(key: &MasterKey, path: &Path, size: u64) -> Result<bool> {
+    let Some(mut reader) = unless_damaged(open_reader(key, path, size))? else {
+        return Ok(false);
+    };
+    for index in 0..reader.chunk_count() {
+        if unless_damaged(reader.read_chunk(index))?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Copies `reader` into `target` under `key`, flushed to disk.
 fn reencrypt(mut reader: BlobReader<File>, key: &MasterKey, target: &Path) -> Result<()> {
     let mut writer = BlobWriter::new(BufWriter::new(File::create(target)?), key)?;
     let last = reader.chunk_count() - 1;
     for index in 0..=last {
-        writer.write_chunk(&Zeroizing::new(reader.read_chunk(index)?), index == last)?;
+        let plain = unless_damaged(reader.read_chunk(index))?.context(PARTLY_DAMAGED)?;
+        writer.write_chunk(&Zeroizing::new(plain), index == last)?;
     }
     let (buffered, _) = writer.finish()?;
     buffered
@@ -66,36 +108,79 @@ fn reencrypt(mut reader: BlobReader<File>, key: &MasterKey, target: &Path) -> Re
 
 /// Rewrites the file at `path` with the current key of `key` unless that key opens it already.
 /// The file is only ever replaced, by a rename, with a copy flushed to disk that decrypts whole.
-fn rekey_file(key: &MasterKey, path: &Path) -> Result<()> {
+/// False, with the file untouched, when neither key opens any of it.
+fn rekey_file(key: &MasterKey, path: &Path) -> Result<bool> {
     let current = key.current();
-    let Some(size) = plain_size_of(path)? else {
-        return Ok(());
-    };
-    if opens_with(&current, path, size) {
-        return Ok(());
-    }
     let previous = key.previous().context(NOT_PENDING)?;
+    let length = match fs::metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        other => other?.len(),
+    };
+    let Some(size) = repair::plain_size(length) else {
+        return Ok(false);
+    };
+    if opens_with(&current, path, size)? {
+        return Ok(true);
+    }
+    if !opens_a_part(&previous, path, size)? {
+        return Ok(false);
+    }
     let temp = path.with_extension(REKEY_EXTENSION);
-    let rewritten = BlobReader::open(File::open(path)?, &previous, size)
+    let rewritten = open_reader(&previous, path, size)
         .and_then(|reader| reencrypt(reader, &current, &temp))
-        .and_then(|()| BlobReader::open(File::open(&temp)?, &current, size)?.verify_all())
+        .and_then(|()| open_reader(&current, &temp, size)?.verify_all())
         .and_then(|()| Ok(fs::rename(&temp, path)?));
     if rewritten.is_err() {
         remove_leftover(&temp);
     }
-    rewritten
+    rewritten.map(|()| true)
 }
 
 /// The name of the item a file belongs to, else the file's own name.
-fn label(index: &Index, path: &Path) -> String {
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let stem = name.split('.').next().unwrap_or_default().to_owned();
-    NodeId::try_from(stem)
-        .ok()
+fn label(index: &Index, file: &EncryptedFile) -> String {
+    file.id()
         .and_then(|id| index.get(&id).ok().map(|node| node.name.clone()))
-        .unwrap_or(name)
+        .unwrap_or_else(|| {
+            let name = file.path.file_name().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        })
+}
+
+/// Re-encrypts `file`. When no key opens it, what can be made again is, and the reason to
+/// report anything else is returned: its bytes stay, as only the user may delete them.
+fn rekey_or_settle(
+    key: &MasterKey,
+    index: &Index,
+    file: &EncryptedFile,
+) -> Result<Option<&'static str>> {
+    if rekey_file(key, &file.path)? {
+        return Ok(None);
+    }
+    let node = file.id().and_then(|id| index.get(&id).ok());
+    match (file.role, node) {
+        // The next view of the item makes a new one.
+        (Role::Thumbnail, _) => fs::remove_file(&file.path)?,
+        (Role::ExportList, _) if set_aside(&file.path) => {}
+        (Role::ExportList, _) => bail!(INCOMPLETE),
+        (Role::Sidecar, Some(node)) => write_atomic(&file.path, &sidecar_of(key, node)?)?,
+        (_, Some(_)) => return Ok(Some(DAMAGED)),
+        (_, None) => return Ok(Some(UNLISTED)),
+    }
+    Ok(None)
+}
+
+/// The sidecar an import would write for a listed file.
+fn sidecar_of(key: &MasterKey, node: &Node) -> Result<Vec<u8>> {
+    let NodeKind::File { size, mime, .. } = &node.kind else {
+        bail!("a folder has no sidecar");
+    };
+    let meta = BlobMeta {
+        name: node.name.clone(),
+        mime: mime.clone(),
+        modified: node.modified,
+        size: *size,
+    };
+    blob_meta::encode(key, &meta)
 }
 
 impl Vault {
@@ -108,8 +193,8 @@ impl Vault {
     }
 
     /// Re-encrypts every file the vault folder holds with the new key, then drops the old one
-    /// from the header and returns the new recovery key; a file that fails is listed in `task`
-    /// and the old key stays.
+    /// from the header and returns the new recovery key. A file that fails is listed in `task`;
+    /// the old key stays if it could still open any of it.
     pub fn rekey(&self, task: &Task) -> Result<Zeroizing<String>> {
         let key = self.key()?;
         if key.previous().is_none() {
@@ -122,18 +207,35 @@ impl Vault {
         self.finish_rekey(&key)
     }
 
-    /// Drops the old key only once every encrypted file the folder holds now opens with the new
-    /// one: a file written with the old key while the run went on is re-encrypted first, and one
-    /// that still does not open keeps the old key in the header.
+    /// Drops the old key only once it opens nothing the new one does not: a file written with the
+    /// old key while the run went on is re-encrypted first, and both copies of the index are read
+    /// back. Anything else keeps the old key in the header.
     fn finish_rekey(&self, key: &MasterKey) -> Result<Zeroizing<String>> {
+        let (_, index) = self.snapshot()?;
         for file in self.encrypted_files()? {
-            rekey_file(key, &file.path).context(INCOMPLETE)?;
+            // What no key opens was reported by the first pass.
+            rekey_or_settle(key, &index, &file).context(INCOMPLETE)?;
         }
+        self.require_index_opens(&key.current())?;
         let recovery_key = self.finish_rekey_header(key)?;
         self.set_key(key.current())?;
         Ok(recovery_key)
     }
 
+    /// Under the session lock, so no save is halfway through writing a copy.
+    fn require_index_opens(&self, key: &MasterKey) -> Result<()> {
+        let _saving = self.session()?;
+        let index = self.root.join(INDEX_FILE);
+        for path in [backup_of(&index), index] {
+            if load_index(key, &path)?.is_none() {
+                bail!(INCOMPLETE);
+            }
+        }
+        Ok(())
+    }
+
+    /// False when a file still needs the old key; each is listed in `task`, as is each damaged
+    /// file, which no key can help and which therefore does not stop the re-key.
     fn rekey_files(&self, key: &MasterKey, task: &Task) -> Result<bool> {
         let files = self.encrypted_files()?;
         let (_, index) = self.snapshot()?;
@@ -143,11 +245,15 @@ impl Vault {
         })?;
         let mut complete = true;
         for file in &files {
-            let name = label(&index, &file.path);
+            let name = label(&index, file);
             task.update(|progress| progress.current = Some(name.clone()))?;
-            if let Err(error) = rekey_file(key, &file.path) {
-                task.fail(&name, &format!("{error:#}"))?;
-                complete = false;
+            match rekey_or_settle(key, &index, file) {
+                Ok(None) => {}
+                Ok(Some(reason)) => task.fail(&name, reason)?,
+                Err(error) => {
+                    task.fail(&name, &format!("{error:#}"))?;
+                    complete = false;
+                }
             }
             task.update(|progress| {
                 progress.done_files += 1;
@@ -161,23 +267,23 @@ impl Vault {
     fn encrypted_files(&self) -> io::Result<Vec<EncryptedFile>> {
         let blobs = self.root.join(BLOBS_DIR);
         let thumbs = self.root.join(THUMBS_DIR);
-        let mut paths = vec![self.root.join(EXPORTS_FILE)];
-        for (directory, extension) in [
-            (&blobs, ""),
-            (&blobs, STAGING_EXTENSION),
-            (&blobs, META_EXTENSION),
-            (&thumbs, ""),
+        let mut paths = vec![(Role::ExportList, self.root.join(EXPORTS_FILE))];
+        for (role, directory, extension) in [
+            (Role::Blob, &blobs, ""),
+            (Role::Blob, &blobs, STAGING_EXTENSION),
+            (Role::Sidecar, &blobs, META_EXTENSION),
+            (Role::Thumbnail, &thumbs, ""),
         ] {
-            let ids = repair::ids_named(directory, extension)?;
-            paths.extend(
-                ids.iter()
-                    .map(|id| directory.join(id.as_str()).with_extension(extension)),
-            );
+            paths.extend(repair::ids_named(directory, extension)?.iter().map(|id| {
+                let path = directory.join(id.as_str()).with_extension(extension);
+                (role, path)
+            }));
         }
         let mut files = Vec::new();
-        for path in paths {
+        for (role, path) in paths {
             match fs::metadata(&path) {
                 Ok(metadata) => files.push(EncryptedFile {
+                    role,
                     size: metadata.len(),
                     path,
                 }),
@@ -204,14 +310,15 @@ impl Vault {
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
     use super::*;
-    use crate::crypto::{decrypt_bytes, encrypt_bytes};
-    use crate::index::Node;
+    use crate::crypto::{CHUNK_SIZE, decrypt_bytes, encrypt_bytes};
+    use crate::vault::HEADER_FILE;
     use crate::vault::backup::OTHER_VAULT;
     use crate::vault::tests::{
         FAST_KDF, PASSWORD, ScratchDir, TestResult, import, read_back, reopened,
     };
-    use crate::vault::{HEADER_FILE, INDEX_FILE, backup_of, load_index};
 
     const NEW_PASSWORD: &str = "a different long passphrase";
 
@@ -260,7 +367,7 @@ mod tests {
             files
                 .iter()
                 .take(done)
-                .try_for_each(|file| rekey_file(&key, &file.path))?;
+                .try_for_each(|file| rekey_file(&key, &file.path).map(|_| ()))?;
             self.vault.lock()?;
             Ok(())
         }
@@ -415,8 +522,9 @@ mod tests {
         fixture.vault.begin_rekey(PASSWORD)?;
         let key = fixture.vault.key()?;
         fixture.vault.rekey_files(&key, &Task::new("rekey"))?;
-        fs::write(fixture.vault.blob_path(&fixture.nodes[1].id), [0_u8; 64])?;
+        let holder = hold(&fixture.vault.blob_path(&fixture.nodes[1].id))?;
         let finished = fixture.vault.finish_rekey(&key);
+        drop(holder);
         assert!(finished.is_err());
         assert!(fixture.vault.rekey_pending()?);
         assert!(fixture.vault.key()?.previous().is_some());
@@ -481,23 +589,157 @@ mod tests {
         Ok(())
     }
 
+    /// Flips the last byte, so the last chunk no longer authenticates.
+    fn damage(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut bytes = fs::read(path)?;
+        *bytes.last_mut().ok_or("empty file")? ^= 1;
+        fs::write(path, &bytes)?;
+        Ok(bytes)
+    }
+
+    fn failed(task: &Task) -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
+        let failures = task.progress()?.failures.into_iter();
+        Ok(failures
+            .map(|failure| (failure.path, failure.reason))
+            .collect())
+    }
+
+    /// Another program holds the file without sharing it, as an antivirus scan may.
+    fn hold(path: &Path) -> io::Result<File> {
+        File::options().read(true).share_mode(0).open(path)
+    }
+
     #[test]
-    fn rekey_with_a_damaged_file_keeps_the_old_key_and_lists_the_file() -> TestResult {
+    fn rekey_drops_a_thumbnail_no_key_opens() -> TestResult {
+        let fixture = Fixture::new()?;
+        let thumbnail = fixture.vault.thumbnail_path(&fixture.nodes[0].id);
+        damage(&thumbnail)?;
+        let task = Task::new("rekey");
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture.vault.rekey(&task)?;
+        assert_eq!(failed(&task)?, []);
+        assert!(!thumbnail.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_rebuilds_a_sidecar_no_key_opens_from_the_index() -> TestResult {
+        let fixture = Fixture::new()?;
+        let node = &fixture.nodes[0];
+        let sidecar = fixture.vault.meta_path(&node.id);
+        let before = blob_meta::decode(&fixture.vault.key()?, &fs::read(&sidecar)?)?;
+        damage(&sidecar)?;
+        let task = Task::new("rekey");
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture.vault.rekey(&task)?;
+        let after = blob_meta::decode(&fixture.vault.key()?, &fs::read(&sidecar)?)?;
+        assert_eq!(failed(&task)?, []);
+        assert_eq!(after, before);
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_leaves_an_unlisted_blob_no_key_opens_and_reports_it() -> TestResult {
+        let fixture = Fixture::new()?;
+        let id = NodeId::generate()?;
+        let blob = fixture.vault.blob_path(&id);
+        let bytes = encrypt_bytes(&MasterKey::generate()?, b"another vault's")?;
+        fs::write(&blob, &bytes)?;
+        let task = Task::new("rekey");
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture.vault.rekey(&task)?;
+        assert_eq!(
+            failed(&task)?,
+            [(id.as_str().to_owned(), UNLISTED.to_owned())]
+        );
+        assert_eq!(fs::read(&blob)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_finishes_past_a_file_no_key_opens_and_names_it() -> TestResult {
+        let fixture = Fixture::new()?;
+        let blob = fixture.vault.blob_path(&fixture.nodes[1].id);
+        let bytes = damage(&blob)?;
+        let task = Task::new("rekey");
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture.vault.rekey(&task)?;
+        assert_eq!(
+            failed(&task)?,
+            [("beta.txt".to_owned(), DAMAGED.to_owned())]
+        );
+        assert_eq!(fs::read(&blob)?, bytes);
+        assert!(!fixture.vault.rekey_pending()?);
+        assert_eq!(read_back(&fixture.vault, &fixture.nodes[0])?, b"alpha");
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_sets_aside_an_export_list_no_key_opens() -> TestResult {
+        let fixture = Fixture::new()?;
+        let list = fixture.vault.root().join(EXPORTS_FILE);
+        fs::write(&list, b"damaged")?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture.vault.rekey(&Task::new("rekey"))?;
+        assert_eq!(fs::read(list.with_extension("bin.bad"))?, b"damaged");
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_keeps_the_old_key_while_it_still_opens_part_of_a_damaged_file() -> TestResult {
+        let fixture = Fixture::new()?;
+        let large = vec![7; CHUNK_SIZE + 5];
+        let node = import(&fixture.vault, &fixture.scratch, "film.mp4", &large)?;
+        damage(&fixture.vault.blob_path(&node.id))?;
+        let task = Task::new("rekey");
+        fixture.vault.begin_rekey(PASSWORD)?;
+        let outcome = fixture.vault.rekey(&task);
+        let failures = failed(&task)?;
+        assert!(outcome.is_err());
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].0, "film.mp4");
+        assert!(failures[0].1.starts_with(PARTLY_DAMAGED));
+        assert!(fixture.vault.rekey_pending()?);
+        Ok(())
+    }
+
+    macro_rules! held_file_tests {
+        ($($name:ident: $path:ident,)*) => {$(
+            #[test]
+            fn $name() -> TestResult {
+                let fixture = Fixture::new()?;
+                let path = fixture.vault.$path(&fixture.nodes[0].id);
+                fixture.vault.begin_rekey(PASSWORD)?;
+                let holder = hold(&path)?;
+                let outcome = fixture.vault.rekey(&Task::new("rekey"));
+                drop(holder);
+                assert!(outcome.is_err());
+                assert!(path.exists());
+                assert!(fixture.vault.rekey_pending()?);
+                fixture.vault.rekey(&Task::new("rekey"))?;
+                fixture.vault.lock()?;
+                assert_eq!(fixture.contents(PASSWORD)?, expected());
+                Ok(())
+            }
+        )*};
+    }
+
+    held_file_tests! {
+        blob_another_program_holds_keeps_both_keys_until_the_next_run: blob_path,
+        sidecar_another_program_holds_keeps_both_keys_until_the_next_run: meta_path,
+        thumbnail_another_program_holds_keeps_both_keys_until_the_next_run: thumbnail_path,
+    }
+
+    #[test]
+    fn index_copy_that_does_not_open_with_the_new_key_keeps_the_old_key() -> TestResult {
         let fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        fs::write(fixture.vault.blob_path(&fixture.nodes[1].id), [0_u8; 64])?;
-        let task = Task::new("rekey");
-        let outcome = fixture.vault.rekey(&task);
-        let failed: Vec<String> = task
-            .progress()?
-            .failures
-            .into_iter()
-            .map(|failure| failure.path)
-            .collect();
-        assert!(outcome.is_err());
-        assert_eq!(failed, ["beta.txt"]);
+        let key = fixture.vault.key()?;
+        fixture.vault.save_index_with_session_key()?;
+        fixture.vault.rekey_files(&key, &Task::new("rekey"))?;
+        damage(&backup_of(&fixture.vault.root().join(INDEX_FILE)))?;
+        assert!(fixture.vault.finish_rekey(&key).is_err());
         assert!(fixture.vault.rekey_pending()?);
-        assert_eq!(read_back(&fixture.vault, &fixture.nodes[0])?, b"alpha");
         Ok(())
     }
 
@@ -532,9 +774,13 @@ mod tests {
     fn label_of_a_sidecar_is_the_name_of_its_item() -> TestResult {
         let fixture = Fixture::new()?;
         let (_, index) = fixture.vault.snapshot()?;
+        let named = |path: PathBuf| {
+            let (role, size) = (Role::Sidecar, 0);
+            label(&index, &EncryptedFile { role, path, size })
+        };
         let sidecar = fixture.vault.meta_path(&fixture.nodes[0].id);
-        assert_eq!(label(&index, &sidecar), "alpha.txt");
-        assert_eq!(label(&index, Path::new("exports.bin")), "exports.bin");
+        assert_eq!(named(sidecar), "alpha.txt");
+        assert_eq!(named(PathBuf::from("exports.bin")), "exports.bin");
         Ok(())
     }
 }

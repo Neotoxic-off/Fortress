@@ -9,6 +9,8 @@ import {
   describeCheck,
   describeRekey,
   lastBackupLabel,
+  REKEYED_ADVICE,
+  rekeyedAdvice,
   rekeyedMessage,
 } from "./vaultcare.js";
 
@@ -109,6 +111,16 @@ describe("describeRekey", () => {
 
   it("says the re-key finished once it stopped", () => {
     expect(describeRekey({ ...RUNNING, running: false }).title).toBe("Re-key finished");
+  });
+});
+
+describe("rekeyedAdvice", () => {
+  it("says to delete the old backup once every file was re-encrypted", () => {
+    expect(rekeyedAdvice(0)).toBe(REKEYED_ADVICE);
+  });
+
+  it("says to keep the old backup while it may hold damaged files", () => {
+    expect(rekeyedAdvice(1)).toContain("Keep your older backups until you got those files back");
   });
 });
 

@@ -26,7 +26,7 @@ import { clearNotice, errorMessage, reportError, showNotice, showToast } from ".
 import {
   describeRekey,
   PASSWORD_CHANGED_ADVICE,
-  REKEYED_ADVICE,
+  rekeyedAdvice,
   rekeyedMessage,
 } from "./vaultcare.js";
 
@@ -277,24 +277,31 @@ class RekeyDialog {
     return {
       describe: describeRekey,
       done: (progress: ImportProgress): string => rekeyedMessage(progress.totalFiles),
-      failedTitle: "The re-key did not finish",
+      failedTitle: "Some files could not be re-encrypted",
       finished: (progress: ImportProgress): void => {
-        if (progress.failures.length > 0) return;
-        showNotice("backup-advice", REKEYED_ADVICE);
-        void this.showNewKey().catch(reportError);
+        void this.showNewKey(progress.failures.length).catch(reportError);
       },
     };
   }
 
-  /** The old recovery key no longer works: a new one that cannot be shown must be replaced. */
-  private async showNewKey(): Promise<void> {
-    let recoveryKey: string | null = null;
+  /**
+   * A re-key that finished always has a new key, even past damaged files; one that did not has none.
+   * The old recovery key no longer works then: a new one that cannot be shown must be replaced.
+   */
+  private async showNewKey(problems: number): Promise<void> {
+    let recoveryKey: string | null;
     try {
       recoveryKey = await takeRekeyedKey();
-    } finally {
-      if (recoveryKey === null) this.onKeyNotShown();
+    } catch (error: unknown) {
+      this.onKeyNotShown();
+      throw error;
     }
-    if (recoveryKey !== null) await showReplacedKey(recoveryKey);
+    if (recoveryKey === null) {
+      if (problems === 0) this.onKeyNotShown();
+      return;
+    }
+    showNotice("backup-advice", rekeyedAdvice(problems));
+    await showReplacedKey(recoveryKey);
   }
 }
 

@@ -21,6 +21,13 @@ export const BACKUP_REMINDER_DAYS = 14;
 export const REKEYED_ADVICE =
   "The vault has a new key. Back it up into a new, empty folder and check that backup. Then delete the old backup folder yourself: it still opens with your old password and recovery key.";
 
+/** Shown once a re-key finished; `problems` counts what it could not re-encrypt. */
+export function rekeyedAdvice(problems: number): string {
+  return problems === 0
+    ? REKEYED_ADVICE
+    : "The vault has a new key, but some files were damaged before: the Re-key panel lists them. Keep your older backups until you got those files back: they still open with your old password and recovery key.";
+}
+
 /** Shown once the password changed: backups made before still hold the old one. */
 export const PASSWORD_CHANGED_ADVICE =
   "Back up the vault again: backups made before still open with your old password. Re-key Vault in Settings makes them stop opening this vault's files.";

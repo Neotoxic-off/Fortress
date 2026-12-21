@@ -71,7 +71,9 @@ video.</sub>
   key until then: the new one is shown once every file is done. If you do not confirm that you
   wrote it down, say because Fortress closed, a notice offers to make another one. If Fortress
   stops halfway, nothing is lost: the vault opens as before, with the same recovery key, and
-  Re-key Vault finishes the work when run again. Afterwards, back up into a new, empty folder,
+  Re-key Vault finishes the work when run again. A file that was already damaged, so that no key
+  opens it, does not stop the re-key: it is left as it is and listed by name. If an older backup
+  holds it, open that backup, export the file and import it here. Afterwards, back up into a new, empty folder,
   check that backup, then delete the old backup folder yourself: it still opens with the old
   password and recovery key, and Fortress refuses to back up over it.
 - **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under

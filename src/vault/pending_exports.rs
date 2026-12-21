@@ -17,7 +17,7 @@ pub(super) const EXPORTS_FILE: &str = "exports.bin";
 const EXPORTS_PAUSED: &str = "Fortress could not read its list of unfinished exports, so exporting is paused. Lock the vault and unlock it again to retry.";
 
 /// Moves a damaged file to `<name>.bad`; false, logged, when that fails.
-fn set_aside(path: &Path) -> bool {
+pub(super) fn set_aside(path: &Path) -> bool {
     let mut aside = OsString::from(path.as_os_str());
     aside.push(".bad");
     match fs::rename(path, PathBuf::from(aside)) {

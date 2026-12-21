@@ -179,9 +179,17 @@ The steps, each safe to interrupt (functions `begin_rekey`, `rekey` in `src/vaul
    `exports.bin` is handled one at a time: a file whose first chunk opens with the new key is
    done; any other is decrypted with the old key into `<stem>.rekey`, which is flushed to disk,
    decrypted whole with the new key, then renamed over the file. A file that fails is listed
-   and the run stops before step 3.
+   and the run stops before step 3: one that could not be read or written (another program holds
+   it, a drive went away), or one of which the old key still opens some chunk but not all.
+   A file whose content was read and of which neither key opens any chunk gains nothing from the
+   old key, so it does not stop the run (`rekey_or_settle`):
+   - `thumbs/<id>` is deleted: it is a cache, made again when the item is next shown.
+   - `blobs/<id>.meta` of a listed file is written again from the index.
+   - `exports.bin` is renamed to `exports.bin.bad`, as at unlock.
+   - Any other file is left byte for byte where it is and listed in the panel: a listed file by
+     its name, as damaged; one the index does not list by its file name.
 3. **Finish.** The files are listed again and any not under the new key is handled as in step 2.
-   Then one header write puts `rekey.password` in the password slot, seals the new key under a
+   `index.bin` and `index.bin.bak` are read back with the new key. Then one header write puts `rekey.password` in the password slot, seals the new key under a
    new recovery key in `recovery`, sets `recoveryKeyUnconfirmed` and removes `rekey`; the old key
    is no longer anywhere in the header. Only then is the new recovery key shown.
 
