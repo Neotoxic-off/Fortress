@@ -756,6 +756,24 @@
       </div>
     </dialog>
 
+    <dialog
+      id="handoff-dialog"
+      class="alert"
+      aria-labelledby="handoff-title"
+      aria-describedby="handoff-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
+      </div>
+      <h2 id="handoff-title" class="alert-title"></h2>
+      <p id="handoff-detail" class="alert-detail"></p>
+      <ul id="handoff-items" class="handoff-items" tabindex="0" aria-label="Items to add"></ul>
+      <div class="alert-actions">
+        <button id="handoff-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="handoff-confirm" type="button" class="button primary">Add</button>
+      </div>
+    </dialog>
+
     <dialog id="settings-dialog" class="panel-dialog" aria-labelledby="settings-title">
       <h2 id="settings-title" class="dialog-title">Settings</h2>
       <fieldset class="settings-group">
@@ -786,6 +804,19 @@
             <option value="15">15 minutes</option>
             <option value="30">30 minutes</option>
           </select>
+        </label>
+      </fieldset>
+      <fieldset class="settings-group">
+        <legend class="section-title">Explorer</legend>
+        <label class="toggle-row">
+          <input id="explorer-menu" type="checkbox" aria-describedby="explorer-detail" />
+          <span>
+            Show Add to Fortress in Explorer
+            <span id="explorer-detail" class="toggle-detail">
+              Right-click files or folders to add them to Unsorted. On Windows 11 it is under Show
+              more options. Turn it off before you remove Fortress from this PC.
+            </span>
+          </span>
         </label>
       </fieldset>
       <fieldset class="settings-group">

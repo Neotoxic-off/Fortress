@@ -1,0 +1,287 @@
+//! The "Add to Fortress" entry of Explorer's right-click menu: two per-user registry keys, one for
+//! files and one for folders, written with the system's own `reg.exe`.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, anyhow, bail};
+
+use crate::config::ConfigStore;
+use crate::handoff::ADD_ARGUMENT;
+
+const LABEL: &str = "Add to Fortress";
+const KEYS: [&str; 2] = [
+    r"HKCU\Software\Classes\*\shell\AddToFortress",
+    r"HKCU\Software\Classes\Directory\shell\AddToFortress",
+];
+
+/// Runs `reg.exe` with these arguments; true when it reports success.
+pub type RunReg = Box<dyn Fn(&[String]) -> Result<bool> + Send + Sync>;
+
+pub struct ExplorerMenu {
+    exe: PathBuf,
+    run_reg: RunReg,
+}
+
+fn owned(arguments: &[&str]) -> Vec<String> {
+    arguments
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .collect()
+}
+
+/// The `reg.exe` runs that add one menu entry.
+fn entry_commands(key: &str, exe: &str) -> [Vec<String>; 4] {
+    let named = |name: &str, value: &str| {
+        owned(&["add", key, "/v", name, "/t", "REG_SZ", "/d", value, "/f"])
+    };
+    let default =
+        |key: &str, value: &str| owned(&["add", key, "/ve", "/t", "REG_SZ", "/d", value, "/f"]);
+    [
+        default(key, LABEL),
+        named("Icon", &format!("{exe},0")),
+        // Without it Explorer hides the entry when more than 15 items are selected.
+        named("MultiSelectModel", "Player"),
+        // A Windows path never holds a quote, so quoting the program and `%1` is enough.
+        default(
+            &format!(r"{key}\command"),
+            &format!("\"{exe}\" {ADD_ARGUMENT} \"%1\""),
+        ),
+    ]
+}
+
+impl ExplorerMenu {
+    pub fn new(exe: PathBuf, run_reg: RunReg) -> Self {
+        Self { exe, run_reg }
+    }
+
+    pub fn is_shown(config: &ConfigStore) -> Result<bool> {
+        Ok(config
+            .load()?
+            .is_some_and(|saved| saved.explorer_menu.is_some()))
+    }
+
+    /// Saved first, so an entry in the registry always has a setting that removes it.
+    pub fn show(&self, config: &ConfigStore) -> Result<()> {
+        config.update(|saved| saved.explorer_menu = Some(self.exe.clone()))?;
+        self.add_entries().or_else(|error| {
+            self.hide(config)
+                .with_context(|| format!("after a failure ({error:#})"))?;
+            Err(error)
+        })
+    }
+
+    fn add_entries(&self) -> Result<()> {
+        let exe = self
+            .exe
+            .to_str()
+            .ok_or_else(|| anyhow!("the path of Fortress is not valid Unicode"))?;
+        for key in KEYS {
+            for arguments in entry_commands(key, exe) {
+                if !(self.run_reg)(&arguments)? {
+                    bail!("reg.exe could not write {key}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn hide(&self, config: &ConfigStore) -> Result<()> {
+        for key in KEYS {
+            // Deleting a key that is not there fails too: only one that stays is a failure.
+            let deleted = (self.run_reg)(&owned(&["delete", key, "/f"]))?;
+            if !deleted && (self.run_reg)(&owned(&["query", key]))? {
+                bail!("reg.exe could not delete {key}");
+            }
+        }
+        config.update(|saved| saved.explorer_menu = None)?;
+        Ok(())
+    }
+
+    /// Points the entry at this executable when Fortress was moved since the entry was made.
+    pub fn refresh(&self, config: &ConfigStore) -> Result<()> {
+        let recorded = config.load()?.and_then(|saved| saved.explorer_menu);
+        match recorded {
+            Some(exe) if exe != self.exe => self.show(config),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Runs the system's `reg.exe` itself, without a shell or a console window.
+#[cfg(windows)]
+pub fn run_reg(arguments: &[String]) -> Result<bool> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let windows = std::env::var_os("SystemRoot").context("SystemRoot is not set")?;
+    let program = PathBuf::from(windows).join("System32").join("reg.exe");
+    let output = std::process::Command::new(program)
+        .args(arguments)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .context("cannot run reg.exe")?;
+    Ok(output.status.success())
+}
+
+#[cfg(not(windows))]
+pub fn run_reg(_arguments: &[String]) -> Result<bool> {
+    bail!("Explorer's menu exists only on Windows")
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::vault::tests::{ScratchDir, TestResult};
+
+    pub const EXE: &str = r"C:\Program Files\O'Brien & Co\fortress.exe";
+
+    #[derive(Default)]
+    struct Recorded {
+        runs: Vec<Vec<String>>,
+        /// The menu keys the runs leave behind.
+        keys: BTreeSet<String>,
+    }
+
+    /// Stands in for `reg.exe`, so no test touches the real registry.
+    #[derive(Clone, Default)]
+    pub struct FakeRegistry {
+        recorded: Arc<Mutex<Recorded>>,
+        /// The subcommand that fails.
+        failing: Option<&'static str>,
+    }
+
+    impl FakeRegistry {
+        fn failing(subcommand: &'static str) -> Self {
+            Self {
+                failing: Some(subcommand),
+                ..Self::default()
+            }
+        }
+
+        fn run(&self, arguments: &[String]) -> Result<bool> {
+            let [subcommand, key, ..] = arguments else {
+                bail!("too few arguments");
+            };
+            let mut recorded = self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
+            recorded.runs.push(arguments.to_vec());
+            if self.failing == Some(subcommand.as_str()) {
+                return Ok(false);
+            }
+            Ok(match subcommand.as_str() {
+                "add" => {
+                    let menu_key = key.trim_end_matches(r"\command");
+                    recorded.keys.insert(menu_key.to_owned());
+                    true
+                }
+                "delete" => recorded.keys.remove(key),
+                _ => recorded.keys.contains(key),
+            })
+        }
+
+        pub fn menu(&self, exe: &str) -> ExplorerMenu {
+            let registry = self.clone();
+            let run_reg = move |arguments: &[String]| registry.run(arguments);
+            ExplorerMenu::new(PathBuf::from(exe), Box::new(run_reg))
+        }
+
+        pub fn keys(&self) -> Result<Vec<String>> {
+            let recorded = self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
+            Ok(recorded.keys.iter().cloned().collect())
+        }
+
+        fn runs(&self) -> Result<Vec<Vec<String>>> {
+            let recorded = self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
+            Ok(recorded.runs.clone())
+        }
+    }
+
+    fn config(scratch: &ScratchDir) -> ConfigStore {
+        ConfigStore::new(scratch.0.join("config.json"))
+    }
+
+    #[test]
+    fn entry_commands_quote_the_program_and_the_item() {
+        let key = KEYS[1];
+        assert_eq!(
+            entry_commands(key, EXE).map(|arguments| arguments.join("|")),
+            [
+                format!("add|{key}|/ve|/t|REG_SZ|/d|Add to Fortress|/f"),
+                format!("add|{key}|/v|Icon|/t|REG_SZ|/d|{EXE},0|/f"),
+                format!("add|{key}|/v|MultiSelectModel|/t|REG_SZ|/d|Player|/f"),
+                format!("add|{key}\\command|/ve|/t|REG_SZ|/d|\"{EXE}\" --add \"%1\"|/f"),
+            ]
+        );
+    }
+
+    #[test]
+    fn show_then_hide_adds_and_removes_exactly_the_two_keys() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (registry, config) = (FakeRegistry::default(), config(&scratch));
+        let menu = registry.menu(EXE);
+        let shown_by_default = ExplorerMenu::is_shown(&config)?;
+        menu.show(&config)?;
+        let (shown, keys) = (ExplorerMenu::is_shown(&config)?, registry.keys()?);
+        menu.hide(&config)?;
+        assert_eq!((shown_by_default, shown), (false, true));
+        assert_eq!(keys, KEYS);
+        assert!(!ExplorerMenu::is_shown(&config)?);
+        assert_eq!(registry.keys()?, Vec::<String>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn hide_of_an_entry_already_gone_turns_the_setting_off() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let config = config(&scratch);
+        config.update(|saved| saved.explorer_menu = Some(PathBuf::from(EXE)))?;
+        FakeRegistry::default().menu(EXE).hide(&config)?;
+        assert!(!ExplorerMenu::is_shown(&config)?);
+        Ok(())
+    }
+
+    #[test]
+    fn hide_that_leaves_the_key_fails_and_keeps_the_setting_on() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let config = config(&scratch);
+        let menu = FakeRegistry::failing("delete").menu(EXE);
+        menu.show(&config)?;
+        assert!(menu.hide(&config).is_err());
+        assert!(ExplorerMenu::is_shown(&config)?);
+        Ok(())
+    }
+
+    #[test]
+    fn show_that_cannot_write_fails_and_leaves_the_setting_off() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let config = config(&scratch);
+        let menu = FakeRegistry::failing("add").menu(EXE);
+        assert!(menu.show(&config).is_err());
+        assert!(!ExplorerMenu::is_shown(&config)?);
+        Ok(())
+    }
+
+    #[test]
+    fn refresh_rewrites_the_entry_only_when_fortress_moved() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (registry, config) = (FakeRegistry::default(), config(&scratch));
+        let moved = r"D:\Apps\fortress.exe";
+        registry.menu(EXE).refresh(&config)?;
+        let runs_while_off = registry.runs()?.len();
+        registry.menu(EXE).show(&config)?;
+        let runs_once_shown = registry.runs()?.len();
+        registry.menu(EXE).refresh(&config)?;
+        let runs_unmoved = registry.runs()?.len();
+        registry.menu(moved).refresh(&config)?;
+        let command = format!("\"{moved}\" --add \"%1\"");
+        assert_eq!((runs_while_off, runs_unmoved), (0, runs_once_shown));
+        assert!(registry.runs()?.concat().contains(&command));
+        assert_eq!(
+            config.load()?.and_then(|saved| saved.explorer_menu),
+            Some(PathBuf::from(moved))
+        );
+        Ok(())
+    }
+}

@@ -1,4 +1,5 @@
 import { element, required } from "./dom.js";
+import { installExplorerSetting } from "./explorer.js";
 import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import type { Preferences } from "./schema.js";
@@ -13,6 +14,7 @@ export function installSettings(): SecuritySettings {
   const capture = required("capture-protection", HTMLInputElement);
   const autoLock = required("auto-lock", HTMLSelectElement);
   const security = new SecuritySettings();
+  const refreshExplorer = installExplorerSetting();
   options.replaceChildren(...THEMES.map(themeOption));
   capture.addEventListener("change", () => {
     save({ contentProtection: capture.checked });
@@ -29,6 +31,7 @@ export function installSettings(): SecuritySettings {
     capture.checked = current.contentProtection;
     autoLock.value = String(current.autoLockMinutes);
     void security.refresh().catch(reportError);
+    void refreshExplorer().catch(reportError);
     dialog.showModal();
   });
   required("settings-done", HTMLButtonElement).addEventListener("click", () => {

@@ -1,6 +1,8 @@
 import type { NodeId, VaultNode } from "./model.js";
 import {
   parseErrorMessage,
+  parseExplorerMenu,
+  parseHandoffOffer,
   parseImportProgress,
   parseNode,
   parseNewRecoveryKey,
@@ -11,6 +13,7 @@ import {
   parseSealStarted,
   parseStatus,
   parseStringList,
+  type HandoffOffer,
   type ImportProgress,
   type NewRecoveryKey,
   type Preferences,
@@ -236,6 +239,31 @@ export async function openPackage(
 
 export async function fetchShareProgress(): Promise<ImportProgress> {
   return parseImportProgress(await getJson("/api/share"));
+}
+
+/** Whether Explorer's right-click menu shows Add to Fortress. */
+export async function fetchExplorerMenu(): Promise<boolean> {
+  return parseExplorerMenu(await getJson("/api/explorer-menu"));
+}
+
+export async function saveExplorerMenu(enabled: boolean): Promise<boolean> {
+  const init = { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ enabled }) };
+  return parseExplorerMenu(await readJson(await send("/api/explorer-menu", init)));
+}
+
+/** The next items sent from Explorer to ask about, or null; refused while the vault is locked. */
+export async function fetchHandoff(): Promise<HandoffOffer | null> {
+  return parseHandoffOffer(await getJson("/api/handoff"));
+}
+
+/** Imports the offered items into Unsorted. */
+export async function confirmHandoff(id: string): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/handoff/confirm", { id })));
+}
+
+/** Forgets the offered items; the files stay as they are. */
+export async function declineHandoff(id: string): Promise<void> {
+  await post("/api/handoff/decline", { id });
 }
 
 /** The stored JPEG thumbnail, or null when the item has none yet. */

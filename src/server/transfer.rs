@@ -16,8 +16,8 @@ use crate::vault::{Vault, VaultError};
 
 #[derive(Deserialize)]
 pub(super) struct ImportRequest {
-    parent: Option<NodeId>,
-    paths: Vec<String>,
+    pub(super) parent: Option<NodeId>,
+    pub(super) paths: Vec<String>,
 }
 
 pub(super) async fn start_import(

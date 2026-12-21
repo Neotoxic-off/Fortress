@@ -2,6 +2,7 @@
 //! answers only requests that carry the session cookie handed to the window.
 
 mod error;
+mod explorer;
 mod files;
 mod nodes;
 mod preferences;
@@ -23,8 +24,10 @@ use axum::routing::{get, post};
 
 use crate::config::{ConfigStore, Preferences};
 use crate::crypto::KdfParams;
+use crate::explorer::ExplorerMenu;
 use crate::exporter::Exporter;
 use crate::grants::Grants;
+use crate::handoff::Handoffs;
 use crate::importer::Importer;
 use crate::journal;
 use crate::task::Task;
@@ -67,6 +70,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "dialogs.js",
     "dom.js",
     "drag.js",
+    "explorer.js",
     "grid.js",
     "idle.js",
     "imports.js",
@@ -130,6 +134,8 @@ pub struct Settings {
     pub vault_path: Option<PathBuf>,
     pub preferences: Preferences,
     pub grants: Grants,
+    pub handoffs: Handoffs,
+    pub explorer_menu: ExplorerMenu,
     pub protect_window: ProtectWindow,
     /// Where `OneDrive` syncs on this PC, so the page can warn about a vault or import there.
     pub one_drive_folders: Vec<String>,
@@ -144,6 +150,8 @@ struct Shared {
     vault: RwLock<Option<Arc<Vault>>>,
     preferences: RwLock<Preferences>,
     grants: Grants,
+    handoffs: Handoffs,
+    explorer_menu: ExplorerMenu,
     importer: Importer,
     exporter: Exporter,
     checker: Task,
@@ -173,6 +181,8 @@ impl AppState {
             vault: RwLock::new(vault),
             preferences: RwLock::new(settings.preferences),
             grants: settings.grants,
+            handoffs: settings.handoffs,
+            explorer_menu: settings.explorer_menu,
             importer: Importer::default(),
             exporter: Exporter::default(),
             checker: Task::new("check"),
@@ -218,6 +228,13 @@ impl AppState {
         }
         vault.lock()?;
         Ok(true)
+    }
+
+    /// Follows a moved executable; the app starts even if the menu entry cannot.
+    pub fn refresh_explorer_menu(&self) {
+        if let Err(error) = self.0.explorer_menu.refresh(&self.0.config) {
+            journal::error(&format!("Explorer menu entry not updated: {error:#}"));
+        }
     }
 
     fn preferences(&self) -> Result<Preferences, ApiError> {
@@ -399,6 +416,13 @@ pub fn router(state: AppState) -> Router {
             get(sharing::share_progress).post(sharing::start_seal),
         )
         .route("/api/share/open", post(sharing::start_open))
+        .route(
+            "/api/explorer-menu",
+            get(explorer::read_menu).put(explorer::store_menu),
+        )
+        .route("/api/handoff", get(explorer::next_handoff))
+        .route("/api/handoff/confirm", post(explorer::confirm_handoff))
+        .route("/api/handoff/decline", post(explorer::decline_handoff))
         .route("/api/files/{id}", get(files::read_file))
         .route(
             "/api/thumbs/{id}",

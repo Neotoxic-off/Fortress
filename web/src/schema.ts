@@ -45,6 +45,14 @@ export interface ImportProgress {
   readonly skipped: number;
 }
 
+/** Items sent from Explorer that wait for the user's answer. */
+export interface HandoffOffer {
+  readonly id: string;
+  readonly paths: readonly string[];
+  /** Left out of the import, each with the reason. */
+  readonly refused: readonly ImportFailure[];
+}
+
 /** A share package being sealed, and the passphrase shown once. */
 export interface SealStarted {
   readonly passphrase: string;
@@ -190,6 +198,21 @@ export function parseImportProgress(value: unknown): ImportProgress {
     cancelled: read("cancelled", isBoolean),
     duplicates: read("duplicates", isNumber),
     skipped: read("skipped", isNumber),
+  };
+}
+
+export function parseExplorerMenu(value: unknown): boolean {
+  return fields(value, "The Explorer menu setting")("enabled", isBoolean);
+}
+
+export function parseHandoffOffer(value: unknown): HandoffOffer | null {
+  if (value === null) return null;
+  const id = fields(value, "The items from Explorer")("id", isString);
+  const lists = isObject(value) ? value : {};
+  return {
+    id,
+    paths: parseStringList(lists["paths"]),
+    refused: parseList(lists["refused"], "The refused items", parseFailure),
   };
 }
 

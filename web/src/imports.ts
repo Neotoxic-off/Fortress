@@ -290,7 +290,11 @@ export class ImportMonitor implements ImportControl {
 
   public async start(parent: NodeId | null, paths: readonly string[]): Promise<void> {
     if (paths.length === 0) return;
-    const started = await startImport(parent, paths);
+    this.follow(await startImport(parent, paths), paths);
+  }
+
+  /** Shows the import of `paths` the server just started. */
+  public follow(started: ImportProgress, paths: readonly string[]): void {
     if (paths.some((path: string) => isInOneDrive(path, this.oneDriveFolders)))
       this.fromOneDrive = true;
     this.panel.follow(started, fetchImportProgress);

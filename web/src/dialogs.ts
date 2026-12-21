@@ -34,7 +34,7 @@ const CONFIRM = "confirm";
 const DISMISSED = "dismissed";
 const CANCEL = "cancel";
 /** Alert dialogs in index.html, each with `<name>-dialog`, `-title`, `-cancel` and `-confirm`. */
-const ALERTS = ["delete", "export-warning", "duplicates"] as const;
+const ALERTS = ["delete", "export-warning", "duplicates", "handoff"] as const;
 
 type AlertName = (typeof ALERTS)[number];
 const TREE_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
@@ -81,16 +81,28 @@ export function confirmExport(title: string): Promise<boolean> {
  * Asks whether to import files the vault already holds: true for Import Anyway, false for Skip,
  * null when `dismissImportDuplicates` closed it without an answer.
  */
-export async function confirmImportDuplicates(title: string): Promise<boolean | null> {
-  const confirmed = await ask("duplicates", title);
-  return required("duplicates-dialog", HTMLDialogElement).returnValue === DISMISSED
-    ? null
-    : confirmed;
+export function confirmImportDuplicates(title: string): Promise<boolean | null> {
+  return askUnlessDismissed("duplicates", title);
 }
 
 /** Closes the duplicates question, if open, without answering it. */
 export function dismissImportDuplicates(): void {
-  const dialog = required("duplicates-dialog", HTMLDialogElement);
+  dismiss("duplicates");
+}
+
+/** Closes the question about items from Explorer, if open, without answering it. */
+export function dismissHandoff(): void {
+  dismiss("handoff");
+}
+
+/** The user's answer, or null when the app closed the question without one. */
+export async function askUnlessDismissed(name: AlertName, title: string): Promise<boolean | null> {
+  const confirmed = await ask(name, title);
+  return required(`${name}-dialog`, HTMLDialogElement).returnValue === DISMISSED ? null : confirmed;
+}
+
+function dismiss(name: AlertName): void {
+  const dialog = required(`${name}-dialog`, HTMLDialogElement);
   if (dialog.open) dialog.close(DISMISSED);
 }
 

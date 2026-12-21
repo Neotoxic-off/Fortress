@@ -77,6 +77,32 @@
   margin-top: 8px;
 }
 
+.handoff-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: stretch;
+  max-height: 180px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+  background: var(--fill-well);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+
+.handoff-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.handoff-path {
+  color: var(--color-tertiary);
+}
+
 .panel-dialog {
   gap: 12px;
   width: 480px;

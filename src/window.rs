@@ -28,6 +28,8 @@ enum PageEvent {
     DragEnter,
     DragLeave,
     Drop(Vec<String>),
+    /// Items from Explorer wait for an answer; the page asks the server which.
+    Handoff,
 }
 
 impl PageEvent {
@@ -39,6 +41,7 @@ impl PageEvent {
                 "window.fortressNative?.drop({})",
                 serde_json::to_string(paths)?
             ),
+            Self::Handoff => "window.fortressNative?.handoff()".to_owned(),
         })
     }
 }
@@ -185,6 +188,12 @@ impl NativeWindow {
         CaptureSwitch(Mutex::new(self.event_loop.create_proxy()))
     }
 
+    /// Called when items from Explorer wait: brings the window to the front and tells the page.
+    pub fn handoff_signal(&self) -> impl Fn() + Send + use<> {
+        let proxy = self.event_loop.create_proxy();
+        move || send(&proxy, NativeEvent::Page(PageEvent::Handoff))
+    }
+
     pub fn run(self, launch: Launch) -> Result<()> {
         let event_loop = self.event_loop;
         let window = WindowBuilder::new()
@@ -204,7 +213,13 @@ impl NativeWindow {
         event_loop.run(move |event, _, control_flow| {
             *control_flow = ControlFlow::Wait;
             match event {
-                Event::UserEvent(NativeEvent::Page(page)) => update_page(&webview, &page),
+                Event::UserEvent(NativeEvent::Page(page)) => {
+                    if matches!(page, PageEvent::Handoff) {
+                        window.set_minimized(false);
+                        window.set_focus();
+                    }
+                    update_page(&webview, &page);
+                }
                 Event::UserEvent(NativeEvent::ContentProtection(protected)) => {
                     window.set_content_protection(protected);
                 }
@@ -321,6 +336,15 @@ mod tests {
         assert_eq!(
             event.script()?,
             r#"window.fortressNative?.drop(["C:\\a \"b\".txt"])"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn page_event_handoff_names_no_path() -> Result<()> {
+        assert_eq!(
+            PageEvent::Handoff.script()?,
+            "window.fortressNative?.handoff()"
         );
         Ok(())
     }

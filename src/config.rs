@@ -18,6 +18,8 @@ pub const VAULT_FOLDER_NAME: &str = "Fortress Vault";
 const APP_FOLDER_NAME: &str = "Fortress";
 const CONFIG_FILE_NAME: &str = "config.json";
 const WEBVIEW_FOLDER_NAME: &str = "WebView2";
+const HANDOFF_FOLDER_NAME: &str = "handoff";
+const WINDOW_LOCK_NAME: &str = "window.lock";
 /// The delays Settings offers (web/src/idle.ts holds the same list).
 const AUTO_LOCK_CHOICES: [u8; 4] = [1, 5, 15, 30];
 const DEFAULT_AUTO_LOCK_MINUTES: u8 = 5;
@@ -141,6 +143,9 @@ impl Default for Preferences {
 pub struct Config {
     #[serde(default)]
     pub vault_path: Option<PathBuf>,
+    /// The executable the Explorer menu entry starts; none while the entry is off.
+    #[serde(default)]
+    pub explorer_menu: Option<PathBuf>,
     #[serde(default, deserialize_with = "lenient_preferences")]
     pub preferences: Preferences,
 }
@@ -246,9 +251,23 @@ pub fn config_file() -> Result<PathBuf> {
     Ok(app_folder("APPDATA", "XDG_CONFIG_HOME", ".config")?.join(CONFIG_FILE_NAME))
 }
 
+fn local_folder() -> Result<PathBuf> {
+    app_folder("LOCALAPPDATA", "XDG_CACHE_HOME", ".cache")
+}
+
+/// Where each process Explorer starts leaves the item it was given.
+pub fn handoff_folder() -> Result<PathBuf> {
+    Ok(local_folder()?.join(HANDOFF_FOLDER_NAME))
+}
+
+/// Locked by the process whose window takes items from Explorer.
+pub fn window_lock_file() -> Result<PathBuf> {
+    Ok(local_folder()?.join(WINDOW_LOCK_NAME))
+}
+
 /// The `WebView2` user data folder: Fortress's own, so its crash reports can be found and removed.
 pub fn webview_folder() -> Result<PathBuf> {
-    Ok(app_folder("LOCALAPPDATA", "XDG_CACHE_HOME", ".cache")?.join(WEBVIEW_FOLDER_NAME))
+    Ok(local_folder()?.join(WEBVIEW_FOLDER_NAME))
 }
 
 /// The folder the wizard suggests: Documents when it exists, else the home folder.
@@ -283,6 +302,7 @@ mod tests {
         let store = ConfigStore::new(scratch.0.join("nested").join("config.json"));
         let config = Config {
             vault_path: Some(PathBuf::from("D:/Vaults/Fortress Vault")),
+            explorer_menu: Some(PathBuf::from("D:/Apps/fortress.exe")),
             preferences: Preferences {
                 theme: Theme::Midnight,
                 view_mode: ViewMode::List,

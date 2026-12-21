@@ -15,13 +15,16 @@ use serde_json::{Value, json};
 
 use super::{AppState, SESSION_COOKIE, Settings, router};
 use crate::config::{ConfigStore, Preferences};
+use crate::explorer::tests::{EXE, FakeRegistry};
 use crate::grants::{GrantKind, Grants};
+use crate::handoff::Handoffs;
 use crate::index::Node;
 use crate::vault::Vault;
 use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir};
 
 mod auto_lock;
 mod boundary;
+mod explorer;
 mod files;
 mod nodes;
 mod preferences;
@@ -104,6 +107,8 @@ struct Server {
     addr: SocketAddr,
     protections: Arc<Mutex<Vec<bool>>>,
     grants: Grants,
+    handoffs: Handoffs,
+    registry: FakeRegistry,
     default_location: PathBuf,
     scratch: ScratchDir,
     state: AppState,
@@ -125,6 +130,7 @@ impl Server {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         let grants = Grants::default();
+        let (handoffs, registry) = (Handoffs::default(), FakeRegistry::default());
         let protections = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&protections);
         let state = AppState::new(Settings {
@@ -136,6 +142,8 @@ impl Server {
             vault_path,
             preferences: Preferences::default(),
             grants: grants.clone(),
+            handoffs: handoffs.clone(),
+            explorer_menu: registry.menu(EXE),
             // Records even through a poisoned lock; `protections()` then fails the test.
             protect_window: Box::new(move |protected| {
                 recorded
@@ -150,6 +158,8 @@ impl Server {
             addr,
             protections,
             grants,
+            handoffs,
+            registry,
             default_location,
             scratch,
             state,

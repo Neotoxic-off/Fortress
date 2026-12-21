@@ -1,7 +1,8 @@
-import { fetchStatus, lockVault } from "./api.js";
+import { confirmHandoff, declineHandoff, fetchHandoff, fetchStatus, lockVault } from "./api.js";
 import { Browser } from "./browser.js";
-import { dismissImportDuplicates, installDialogs } from "./dialogs.js";
+import { dismissHandoff, dismissImportDuplicates, installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
+import { askHandoff, HandoffPrompt } from "./explorer.js";
 import {
   documentMediaPlaying,
   IdleLock,
@@ -16,7 +17,7 @@ import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
 import { loadPreferences, preferences } from "./preferences.js";
-import { parseStringList, type Status } from "./schema.js";
+import { type HandoffOffer, parseStringList, type Status } from "./schema.js";
 import {
   dismissRecoveryKey,
   type SecuritySettings,
@@ -26,16 +27,17 @@ import {
 import { installSettings } from "./settings.js";
 import { lockThenHide, ShareMonitor } from "./share.js";
 import { shellShortcut } from "./shortcuts.js";
-import { reportError, showNotice, showNoticesOnApp } from "./toast.js";
+import { reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { showVersion } from "./version.js";
 import { Viewer } from "./viewer.js";
 
-/** What the native window calls while files are dragged over it (src/window.rs). */
+/** What the native window calls (src/window.rs): file drags, and items sent from Explorer. */
 interface NativeBridge {
   dragEnter(): void;
   dragLeave(): void;
   drop(paths: unknown): void;
+  handoff(): void;
 }
 
 declare global {
@@ -57,6 +59,17 @@ class Shell {
   };
   private readonly viewer: Viewer = new Viewer();
   private readonly imports: ImportMonitor;
+  private readonly handoffs: HandoffPrompt = new HandoffPrompt({
+    fetchNext: fetchHandoff,
+    ask: askHandoff,
+    accept: async (offer: HandoffOffer): Promise<void> => {
+      this.imports.follow(await confirmHandoff(offer.id), offer.paths);
+    },
+    decline: declineHandoff,
+    refuse: (message: string): void => {
+      showToast(message, "error");
+    },
+  });
   private readonly exports: ExportMonitor = new ExportMonitor();
   private readonly care: VaultCare = new VaultCare();
   private readonly shares: ShareMonitor;
@@ -127,6 +140,7 @@ class Shell {
       this.show("app");
       await this.browser.reload();
       this.showNotices(status);
+      void this.handoffs.open().catch(reportError);
     }
   }
 
@@ -168,6 +182,8 @@ class Shell {
   /** An import waiting for "Skip them?" skips them: the server cancels the question first. */
   private async lock(): Promise<void> {
     dismissImportDuplicates();
+    this.handoffs.close();
+    dismissHandoff();
     dismissRecoveryKey();
     this.viewer.close();
     this.browser.reset();
@@ -190,11 +206,12 @@ class Shell {
       return;
     }
     if (!this.onApp()) return;
+    // First: a question can open over the viewer, whose keys must not act behind it.
+    if (document.querySelector("dialog[open]") !== null) return;
     if (this.viewer.isOpen) {
       this.viewer.handleKey(event);
       return;
     }
-    if (document.querySelector("dialog[open]") !== null) return;
     if (shortcutName(event) === PALETTE_SHORTCUT) {
       event.preventDefault();
       this.palette.open();
@@ -214,6 +231,9 @@ class Shell {
       drop: (paths: unknown): void => {
         this.imports.setDragging(false, "");
         if (this.onApp()) this.importDropped(paths);
+      },
+      handoff: (): void => {
+        void this.handoffs.ask().catch(reportError);
       },
     };
   }

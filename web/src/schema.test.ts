@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { FileNode, FolderNode } from "./model.js";
 import {
   parseErrorMessage,
+  parseExplorerMenu,
+  parseHandoffOffer,
   parseImportProgress,
   parseNode,
   parseNewRecoveryKey,
@@ -274,6 +276,40 @@ describe("parseSealStarted", () => {
       expect(() => parseSealStarted(value)).toThrow(SchemaError);
     },
   );
+});
+
+describe("parseExplorerMenu", () => {
+  it("reads whether the menu entry is on", () => {
+    expect(parseExplorerMenu({ enabled: true })).toBe(true);
+  });
+
+  it("rejects a setting that is not a flag", () => {
+    expect(() => parseExplorerMenu({ enabled: "yes" })).toThrow(SchemaError);
+  });
+});
+
+describe("parseHandoffOffer", () => {
+  const offer = {
+    id: "h1",
+    paths: ["C:\\it's a.txt"],
+    refused: [{ path: "C:\\Vault", reason: "It is the vault." }],
+  };
+
+  it.each<[string, unknown]>([
+    ["an offer", offer],
+    ["nothing waiting", null],
+  ])("reads %s", (_: string, value: unknown) => {
+    expect(parseHandoffOffer(value)).toEqual(value);
+  });
+
+  it.each<[string, unknown]>([
+    ["no id", { ...offer, id: undefined }],
+    ["no paths", { ...offer, paths: undefined }],
+    ["a path that is not text", { ...offer, paths: [1] }],
+    ["no refused list", { ...offer, refused: undefined }],
+  ])("rejects an offer with %s", (_: string, value: unknown) => {
+    expect(() => parseHandoffOffer(value)).toThrow(SchemaError);
+  });
 });
 
 describe("parseImportProgress", () => {
