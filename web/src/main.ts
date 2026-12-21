@@ -46,10 +46,8 @@ declare global {
 
 type Screen = "onboarding" | "lock" | "app";
 
-const UNCONFIRMED_KEY =
-  "The vault locked before you confirmed your new recovery key. Make another one now.";
 const REKEY_UNFINISHED =
-  "A re-key did not finish. Your files are safe and open as before; run Re-key Vault again to finish it.";
+  "A re-key did not finish. Your files are safe and open as before. Keep your current recovery key: any new one shown by that run does not work. Run Re-key Vault again to finish it.";
 
 class Shell {
   private readonly screens: Readonly<Record<Screen, HTMLElement>> = {
@@ -129,29 +127,24 @@ class Shell {
     } else {
       this.show("app");
       await this.browser.reload();
-      this.showNotices(status);
+      await this.showNotices(status);
     }
   }
 
   /** Warnings that stay on screen until dismissed or resolved. */
-  private showNotices(status: Status): void {
+  private async showNotices(status: Status): Promise<void> {
     warnStaleBackup(status.staleBackup);
     warnOneDriveVault(status.vaultPath, status.oneDriveFolders);
     this.imports.setOneDriveFolders(status.oneDriveFolders);
     this.care.showBackupAge(status);
-    this.warnUnfinishedRekey(status.rekeyPending);
-    if (!takeUnconfirmedRecoveryKey()) return;
-    showNotice("unconfirmed-recovery-key", UNCONFIRMED_KEY, {
-      label: "Replace Recovery Key…",
-      run: (): void => {
-        this.security.replaceRecoveryKey();
-      },
-    });
+    const hiddenByLock = takeUnconfirmedRecoveryKey();
+    if (hiddenByLock || status.recoveryKeyUnconfirmed) this.security.warnUnconfirmedKey();
+    await this.warnUnfinishedRekey(status.rekeyPending);
   }
 
   /** Not while this window follows the re-key: it is unfinished because it is running. */
-  private warnUnfinishedRekey(pending: boolean): void {
-    if (!pending || this.security.running) {
+  private async warnUnfinishedRekey(pending: boolean): Promise<void> {
+    if (!pending || (await this.security.resumeRekey())) {
       clearNotice("rekey-pending");
       return;
     }

@@ -12,6 +12,8 @@ export interface Status {
   readonly minPasswordLength: number;
   /** Only known, and only true, while the vault is unlocked. */
   readonly hasRecoveryKey: boolean;
+  /** The newest recovery key was never confirmed as written down. */
+  readonly recoveryKeyUnconfirmed: boolean;
   /** Only known while unlocked: a `vault.json.bak` that still opens with old secrets. */
   readonly staleBackup: string | null;
   /** Only known while unlocked: a re-key started and did not finish. */
@@ -155,6 +157,7 @@ export function parseStatus(value: unknown): Status {
     unlocked: read("unlocked", isBoolean),
     minPasswordLength: read("minPasswordLength", isNumber),
     hasRecoveryKey: read("hasRecoveryKey", isBoolean),
+    recoveryKeyUnconfirmed: read("recoveryKeyUnconfirmed", isBoolean),
     staleBackup: read("staleBackup", isNullableString),
     rekeyPending: read("rekeyPending", isBoolean),
     lastBackup: read("lastBackup", isNullableNumber),
@@ -165,6 +168,11 @@ export function parseStatus(value: unknown): Status {
 
 export function parseRecoveryKey(value: unknown): string {
   return fields(value, "The recovery key reply")("recoveryKey", isString);
+}
+
+/** The key a finished re-key made; null once it was taken or forgotten. */
+export function parseRekeyedKey(value: unknown): string | null {
+  return fields(value, "The re-key recovery key reply")("recoveryKey", isNullableString);
 }
 
 export function parseNewRecoveryKey(value: unknown): NewRecoveryKey {

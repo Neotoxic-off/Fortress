@@ -24,7 +24,7 @@ use crate::task::Task;
 /// A re-encrypted copy waits under this extension until it decrypts whole.
 pub const REKEY_EXTENSION: &str = "rekey";
 const NOT_PENDING: &str = "No re-key is under way.";
-const INCOMPLETE: &str = "Some files could not be re-encrypted, so the vault still opens with its previous key as well. Try Re-key Vault again.";
+const INCOMPLETE: &str = "Some files could not be re-encrypted, so the vault still opens with its previous key as well. Keep your current recovery key and try Re-key Vault again.";
 
 /// An encrypted file of the vault with its size on disk.
 struct EncryptedFile {
@@ -100,17 +100,17 @@ fn label(index: &Index, path: &Path) -> String {
 
 impl Vault {
     /// Starts a re-key, or takes up an unfinished one: from now on files are written with the
-    /// new key. Returns the recovery key that works once `rekey` finishes.
-    pub fn begin_rekey(&self, password: &str) -> Result<Zeroizing<String>, VaultError> {
+    /// new key. The current recovery key keeps working until `rekey` finishes.
+    pub fn begin_rekey(&self, password: &str) -> Result<(), VaultError> {
         self.require_unlocked()?;
-        let (key, recovery_key) = self.start_rekey_header(password)?;
-        self.set_key(key)?;
-        Ok(recovery_key)
+        let key = self.start_rekey_header(password)?;
+        self.set_key(key)
     }
 
     /// Re-encrypts every file the vault folder holds with the new key, then drops the old one
-    /// from the header; a file that fails is listed in `task` and the old key stays.
-    pub fn rekey(&self, task: &Task) -> Result<()> {
+    /// from the header and returns the new recovery key; a file that fails is listed in `task`
+    /// and the old key stays.
+    pub fn rekey(&self, task: &Task) -> Result<Zeroizing<String>> {
         let key = self.key()?;
         if key.previous().is_none() {
             bail!(NOT_PENDING);
@@ -119,9 +119,19 @@ impl Vault {
         if !self.rekey_files(&key, task)? {
             bail!(INCOMPLETE);
         }
-        self.finish_rekey_header()?;
+        self.finish_rekey(&key)
+    }
+
+    /// Drops the old key only once every encrypted file the folder holds now opens with the new
+    /// one: a file written with the old key while the run went on is re-encrypted first, and one
+    /// that still does not open keeps the old key in the header.
+    fn finish_rekey(&self, key: &MasterKey) -> Result<Zeroizing<String>> {
+        for file in self.encrypted_files()? {
+            rekey_file(key, &file.path).context(INCOMPLETE)?;
+        }
+        let recovery_key = self.finish_rekey_header(key)?;
         self.set_key(key.current())?;
-        Ok(())
+        Ok(recovery_key)
     }
 
     fn rekey_files(&self, key: &MasterKey, task: &Task) -> Result<bool> {
@@ -197,6 +207,7 @@ mod tests {
     use super::*;
     use crate::crypto::{decrypt_bytes, encrypt_bytes};
     use crate::index::Node;
+    use crate::vault::backup::OTHER_VAULT;
     use crate::vault::tests::{
         FAST_KDF, PASSWORD, ScratchDir, TestResult, import, read_back, reopened,
     };
@@ -242,11 +253,8 @@ mod tests {
         }
 
         /// Starts a re-key and rewrites only the first `done` files, as a crash would leave it.
-        fn crash_after(
-            &self,
-            done: usize,
-        ) -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
-            let recovery_key = self.vault.begin_rekey(PASSWORD)?;
+        fn crash_after(&self, done: usize) -> TestResult {
+            self.vault.begin_rekey(PASSWORD)?;
             let key = self.vault.key()?;
             let files = self.vault.encrypted_files()?;
             files
@@ -254,15 +262,15 @@ mod tests {
                 .take(done)
                 .try_for_each(|file| rekey_file(&key, &file.path))?;
             self.vault.lock()?;
-            Ok(recovery_key)
+            Ok(())
         }
 
         /// A full run in a fresh window, as Re-key Vault after a restart does.
         fn resume(&self) -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
             let window = reopened(&self.scratch);
             window.unlock(PASSWORD)?;
-            let recovery_key = window.begin_rekey(PASSWORD)?;
-            window.rekey(&Task::new("rekey"))?;
+            window.begin_rekey(PASSWORD)?;
+            let recovery_key = window.rekey(&Task::new("rekey"))?;
             window.lock()?;
             Ok(recovery_key)
         }
@@ -332,8 +340,8 @@ mod tests {
     #[test]
     fn recovery_key_given_by_the_rekey_opens_the_vault_once_it_finished() -> TestResult {
         let fixture = Fixture::new()?;
-        let recovery_key = fixture.vault.begin_rekey(PASSWORD)?;
-        fixture.vault.rekey(&Task::new("rekey"))?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        let recovery_key = fixture.vault.rekey(&Task::new("rekey"))?;
         fixture.vault.lock()?;
         let old_key_refused = reopened(&fixture.scratch)
             .recover_password(&fixture.recovery_key, NEW_PASSWORD)
@@ -348,8 +356,100 @@ mod tests {
     fn recovery_key_held_before_an_unfinished_rekey_still_opens_the_vault() -> TestResult {
         let fixture = Fixture::new()?;
         fixture.crash_after(1)?;
+        let window = reopened(&fixture.scratch);
+        window.unlock(PASSWORD)?;
+        let unconfirmed = window.recovery_key_unconfirmed()?;
+        window.lock()?;
         reopened(&fixture.scratch).recover_password(&fixture.recovery_key, NEW_PASSWORD)?;
+        assert!(!unconfirmed);
         assert_eq!(fixture.contents(NEW_PASSWORD)?, expected());
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_that_ends_before_its_key_is_confirmed_leaves_it_unconfirmed() -> TestResult {
+        let fixture = Fixture::new()?;
+        let before = fixture.vault.recovery_key_unconfirmed()?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        let during = fixture.vault.recovery_key_unconfirmed()?;
+        fixture.vault.rekey(&Task::new("rekey"))?;
+        // The window closes, or crashes, before the page showed the key.
+        fixture.vault.lock()?;
+        let window = reopened(&fixture.scratch);
+        window.unlock(PASSWORD)?;
+        let after_restart = window.recovery_key_unconfirmed()?;
+        let (fresh_key, _) = window.replace_recovery_key(PASSWORD)?;
+        let after_replace = window.recovery_key_unconfirmed()?;
+        window.confirm_recovery_key()?;
+        let after_confirm = window.recovery_key_unconfirmed()?;
+        window.lock()?;
+        reopened(&fixture.scratch).recover_password(&fresh_key, NEW_PASSWORD)?;
+        assert_eq!(
+            [before, during, after_restart, after_replace, after_confirm],
+            [false, false, true, true, false]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn file_written_with_the_old_key_after_the_pass_is_rewritten_before_the_old_key_goes()
+    -> TestResult {
+        let fixture = Fixture::new()?;
+        let blob = fixture.vault.blob_path(&fixture.nodes[0].id);
+        let under_old_key = fs::read(&blob)?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        let key = fixture.vault.key()?;
+        fixture.vault.save_index_with_session_key()?;
+        fixture.vault.rekey_files(&key, &Task::new("rekey"))?;
+        // A job that staged it with the old key promotes it now.
+        fs::write(&blob, under_old_key)?;
+        fixture.vault.finish_rekey(&key)?;
+        fixture.vault.lock()?;
+        assert_eq!(fixture.contents(PASSWORD)?, expected());
+        Ok(())
+    }
+
+    #[test]
+    fn file_that_does_not_open_after_the_pass_keeps_the_old_key() -> TestResult {
+        let fixture = Fixture::new()?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        let key = fixture.vault.key()?;
+        fixture.vault.rekey_files(&key, &Task::new("rekey"))?;
+        fs::write(fixture.vault.blob_path(&fixture.nodes[1].id), [0_u8; 64])?;
+        let finished = fixture.vault.finish_rekey(&key);
+        assert!(finished.is_err());
+        assert!(fixture.vault.rekey_pending()?);
+        assert!(fixture.vault.key()?.previous().is_some());
+        assert_eq!(read_back(&fixture.vault, &fixture.nodes[0])?, b"alpha");
+        Ok(())
+    }
+
+    #[test]
+    fn backup_folder_from_before_a_rekey_is_refused_with_what_to_do_instead() -> TestResult {
+        let fixture = Fixture::new()?;
+        let drive = fixture.scratch.0.join("Drive");
+        fs::create_dir_all(&drive)?;
+        let target = fixture.vault.backup_target(&drive)?;
+        fixture.vault.back_up(&target, &Task::new("backup"))?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture.vault.rekey(&Task::new("rekey"))?;
+        let refused = fixture.vault.backup_target(&drive);
+        assert!(matches!(refused, Err(VaultError::Rejected(message)) if message == OTHER_VAULT));
+        assert!(OTHER_VAULT.contains("new, empty folder"));
+        assert!(OTHER_VAULT.contains("delete the old backup folder yourself"));
+        Ok(())
+    }
+
+    #[test]
+    fn thumbnail_written_during_a_rekey_opens_once_it_finished() -> TestResult {
+        let fixture = Fixture::new()?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture
+            .vault
+            .write_thumbnail(&fixture.nodes[1].id, b"thumbnail")?;
+        fixture.vault.rekey(&Task::new("rekey"))?;
+        let thumbnail = fixture.vault.thumbnail(&fixture.nodes[1].id)?;
+        assert_eq!(thumbnail.as_deref(), Some(&b"thumbnail"[..]));
         Ok(())
     }
 

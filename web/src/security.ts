@@ -1,11 +1,13 @@
 import {
   ApiError,
   changePassword,
+  confirmRecoveryKey,
   fetchRekeyProgress,
   fetchStatus,
   recoverVault,
   replaceRecoveryKey,
   startRekey,
+  takeRekeyedKey,
   unlockVault,
 } from "./api.js";
 import { onSubmit, required, showMessage } from "./dom.js";
@@ -20,7 +22,7 @@ import {
   staleBackupMessage,
 } from "./recovery.js";
 import type { ImportProgress } from "./schema.js";
-import { clearNotice, errorMessage, showNotice, showToast } from "./toast.js";
+import { clearNotice, errorMessage, reportError, showNotice, showToast } from "./toast.js";
 import {
   describeRekey,
   PASSWORD_CHANGED_ADVICE,
@@ -29,6 +31,8 @@ import {
 } from "./vaultcare.js";
 
 const HTTP_UNAUTHORIZED = 401;
+const UNCONFIRMED_KEY =
+  "You did not confirm writing down your newest recovery key, the only one that works. Make another one now.";
 const WRONG_PASSWORD = "Wrong password. Try again.";
 
 interface FormParts {
@@ -116,8 +120,8 @@ function installKeyDialog(dialog: HTMLDialogElement, written: HTMLInputElement):
   });
 }
 
-/** Shows a new recovery key once; resolves when the user has written it down. */
-export function showRecoveryKey(recoveryKey: string): Promise<void> {
+/** Shows a new recovery key once; resolves to true when the user wrote it down, false when a lock hid it. */
+export function showRecoveryKey(recoveryKey: string): Promise<boolean> {
   const dialog = required("recovery-dialog", HTMLDialogElement);
   const written = required("recovery-written", HTMLInputElement);
   const shown = required("recovery-key", HTMLElement);
@@ -128,17 +132,22 @@ export function showRecoveryKey(recoveryKey: string): Promise<void> {
   required("recovery-continue", HTMLButtonElement).disabled = true;
   dialog.showModal();
   written.focus();
-  return new Promise((resolve: () => void) => {
+  return new Promise((resolve: (confirmed: boolean) => void) => {
     const finish = (): void => {
       if (keyDisplay.mustStay(written.checked)) return;
       dialog.removeEventListener("close", finish);
-      keyDisplay.closed();
+      const confirmed = keyDisplay.closed();
       shown.textContent = "";
-      clearNotice("unconfirmed-recovery-key");
-      resolve();
+      if (confirmed) clearNotice("unconfirmed-recovery-key");
+      resolve(confirmed);
     };
     dialog.addEventListener("close", finish);
   });
+}
+
+/** Shows a key that replaced another; the vault counts it as unconfirmed until it is written down. */
+async function showReplacedKey(recoveryKey: string): Promise<void> {
+  if (await showRecoveryKey(recoveryKey)) await confirmRecoveryKey();
 }
 
 /** Locking takes a key that is still shown off the screen, confirmed or not. */
@@ -208,25 +217,17 @@ class ChangePasswordDialog {
   }
 }
 
-const REKEY_COPY: PanelCopy = {
-  describe: describeRekey,
-  done: (progress: ImportProgress): string => rekeyedMessage(progress.totalFiles),
-  failedTitle: "The re-key did not finish",
-  finished: (progress: ImportProgress): void => {
-    if (progress.failures.length === 0) showNotice("backup-advice", REKEYED_ADVICE);
-  },
-};
-
-/** Re-key Vault: confirmed with the password, then followed in its panel; shows the new recovery key. */
+/** Re-key Vault: confirmed with the password, then followed in its panel; shows the new recovery key once it ended. */
 class RekeyDialog {
   private readonly dialog: HTMLDialogElement = required("rekey-dialog", HTMLDialogElement);
   private readonly password: HTMLInputElement = required("rekey-password", HTMLInputElement);
-  private readonly panel: ProgressPanel = new ProgressPanel("rekey", REKEY_COPY, () =>
-    Promise.resolve(),
-  );
+  private readonly panel: ProgressPanel;
   private readonly form: GuardedForm;
+  private readonly onKeyNotShown: () => void;
 
-  public constructor() {
+  public constructor(onKeyNotShown: () => void) {
+    this.onKeyNotShown = onKeyNotShown;
+    this.panel = new ProgressPanel("rekey", this.copy(), () => Promise.resolve());
     this.form = new GuardedForm(
       {
         form: required("rekey-form", HTMLFormElement),
@@ -257,12 +258,43 @@ class RekeyDialog {
   }
 
   private async rekey(): Promise<void> {
-    const recoveryKey = await startRekey(this.password.value);
+    const started = await startRekey(this.password.value);
     this.dialog.close();
     required("settings-dialog", HTMLDialogElement).close();
     clearNotice("rekey-pending");
-    this.panel.follow(await fetchRekeyProgress(), fetchRekeyProgress);
-    await showRecoveryKey(recoveryKey);
+    this.panel.follow(started, fetchRekeyProgress);
+  }
+
+  /** Follows a re-key that runs already, as after a reload of the page; false when none does. */
+  public async resume(): Promise<boolean> {
+    if (this.running) return true;
+    const progress = await fetchRekeyProgress();
+    if (progress.running) this.panel.follow(progress, fetchRekeyProgress);
+    return progress.running;
+  }
+
+  private copy(): PanelCopy {
+    return {
+      describe: describeRekey,
+      done: (progress: ImportProgress): string => rekeyedMessage(progress.totalFiles),
+      failedTitle: "The re-key did not finish",
+      finished: (progress: ImportProgress): void => {
+        if (progress.failures.length > 0) return;
+        showNotice("backup-advice", REKEYED_ADVICE);
+        void this.showNewKey().catch(reportError);
+      },
+    };
+  }
+
+  /** The old recovery key no longer works: a new one that cannot be shown must be replaced. */
+  private async showNewKey(): Promise<void> {
+    let recoveryKey: string | null = null;
+    try {
+      recoveryKey = await takeRekeyedKey();
+    } finally {
+      if (recoveryKey === null) this.onKeyNotShown();
+    }
+    if (recoveryKey !== null) await showReplacedKey(recoveryKey);
   }
 }
 
@@ -307,7 +339,7 @@ class RecoveryKeyDialog {
     this.dialog.close();
     this.onCreated();
     warnStaleBackup(created.staleBackup);
-    await showRecoveryKey(created.recoveryKey);
+    await showReplacedKey(created.recoveryKey);
   }
 }
 
@@ -327,7 +359,9 @@ export class SecuritySettings {
   private readonly keyDialog: RecoveryKeyDialog = new RecoveryKeyDialog(() => {
     this.showHasKey(true);
   });
-  private readonly rekeyDialog: RekeyDialog = new RekeyDialog();
+  private readonly rekeyDialog: RekeyDialog = new RekeyDialog(() => {
+    this.warnUnconfirmedKey();
+  });
   private minimumLength: number = 0;
   private hasKey: boolean = false;
 
@@ -353,9 +387,19 @@ export class SecuritySettings {
     this.rekeyDialog.open();
   }
 
-  /** Opens Replace Recovery Key directly, as the notice about an unconfirmed key offers. */
-  public replaceRecoveryKey(): void {
-    this.keyDialog.open(true);
+  /** Follows a running re-key again; false when none runs. */
+  public resumeRekey(): Promise<boolean> {
+    return this.rekeyDialog.resume();
+  }
+
+  /** Stays until a fresh key was shown and confirmed. */
+  public warnUnconfirmedKey(): void {
+    showNotice("unconfirmed-recovery-key", UNCONFIRMED_KEY, {
+      label: "Replace Recovery Key…",
+      run: (): void => {
+        this.keyDialog.open(true);
+      },
+    });
   }
 
   public async refresh(): Promise<void> {

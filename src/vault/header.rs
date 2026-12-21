@@ -33,17 +33,20 @@ struct Header {
     /// Present while a re-key is unfinished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rekey: Option<Rekey>,
+    /// Set with a recovery key the user has not yet confirmed as saved, so a page that never
+    /// showed it (a reload, a crash) still leads them to make one they saw.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    recovery_key_unconfirmed: bool,
 }
 
 /// A re-key in progress: the new vault key wrapped by the old one, so every secret that opens
-/// the old key reaches it, and the slots that replace the current ones once every file is
-/// re-encrypted.
+/// the old key reaches it, and the password slot that replaces the current one once every file
+/// is re-encrypted. The recovery key for the new key is only made then.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Rekey {
     next_key: WrappedKey,
     password: KeySlot,
-    recovery: KeySlot,
 }
 
 impl Header {
@@ -66,21 +69,6 @@ impl Header {
         self.password = KeySlot::seal(password, key, kdf)?;
         if let Some(rekey) = &mut self.rekey {
             rekey.password = KeySlot::seal(password, &unwrap_key_with(&rekey.next_key, key)?, kdf)?;
-        }
-        Ok(())
-    }
-
-    /// Like `set_password`, for the recovery key.
-    fn set_recovery(
-        &mut self,
-        recovery_key: &str,
-        key: &MasterKey,
-        kdf: KdfParams,
-    ) -> Result<(), VaultError> {
-        self.recovery = Some(KeySlot::seal(recovery_key, key, kdf)?);
-        if let Some(rekey) = &mut self.rekey {
-            rekey.recovery =
-                KeySlot::seal(recovery_key, &unwrap_key_with(&rekey.next_key, key)?, kdf)?;
         }
         Ok(())
     }
@@ -244,6 +232,7 @@ impl Vault {
             password: KeySlot::seal(password, key, self.kdf)?,
             recovery: Some(recovery),
             rekey: None,
+            recovery_key_unconfirmed: false,
         })?;
         Ok(recovery_key)
     }
@@ -273,7 +262,8 @@ impl Vault {
     }
 
     /// Returns a new recovery key; the previous one stops working, except in the header copy
-    /// returned with it, which could be neither updated nor removed.
+    /// returned with it, which could be neither updated nor removed. It counts as unconfirmed
+    /// until `confirm_recovery_key`. During a re-key it works until the re-key finishes.
     pub fn replace_recovery_key(
         &self,
         password: &str,
@@ -283,7 +273,8 @@ impl Vault {
         let mut header = self.read_header()?;
         let key = header.password.open(password)?;
         let recovery_key = new_recovery_key()?;
-        header.set_recovery(&recovery_key, &key, self.kdf)?;
+        header.recovery = Some(KeySlot::seal(&recovery_key, &key, self.kdf)?);
+        header.recovery_key_unconfirmed = true;
         let stale_copy = self.write_header(&header)?;
         Ok((recovery_key, stale_copy))
     }
@@ -312,18 +303,32 @@ impl Vault {
         Ok(self.read_header()?.recovery.is_some())
     }
 
+    /// True from a new recovery key until the user confirms they saved it.
+    pub fn recovery_key_unconfirmed(&self) -> Result<bool, VaultError> {
+        Ok(self.read_header()?.recovery_key_unconfirmed)
+    }
+
+    /// The user saved the recovery key they were shown.
+    pub fn confirm_recovery_key(&self) -> Result<(), VaultError> {
+        self.require_unlocked()?;
+        let _changing = self.header_change()?;
+        let mut header = self.read_header()?;
+        if header.recovery_key_unconfirmed {
+            header.recovery_key_unconfirmed = false;
+            self.write_header(&header)?;
+        }
+        Ok(())
+    }
+
     /// True while a re-key started and has not finished.
     pub fn rekey_pending(&self) -> Result<bool, VaultError> {
         Ok(self.read_header()?.rekey.is_some())
     }
 
     /// Starts a re-key, or restarts an unfinished one with its new key: the header gets the new
-    /// key and the slots that will open it. Returns the key that opens the vault's files from now
-    /// on and the recovery key that works once the re-key finishes; the current one works until.
-    pub(super) fn start_rekey_header(
-        &self,
-        password: &str,
-    ) -> Result<(MasterKey, Zeroizing<String>), VaultError> {
+    /// key and the password slot that will open it. Returns the key that opens the vault's files
+    /// from now on. The current recovery key keeps working until the re-key finishes.
+    pub(super) fn start_rekey_header(&self, password: &str) -> Result<MasterKey, VaultError> {
         let _changing = self.header_change()?;
         let mut header = self.read_header()?;
         let old = header.password.open(password)?;
@@ -331,29 +336,34 @@ impl Vault {
             Some(rekey) => unwrap_key_with(&rekey.next_key, &old)?,
             None => MasterKey::generate()?,
         };
-        let recovery_key = new_recovery_key()?;
         header.rekey = Some(Rekey {
             next_key: wrap_key_with(&next, &old)?,
             password: KeySlot::seal(password, &next, self.kdf)?,
-            recovery: KeySlot::seal(&recovery_key, &next, self.kdf)?,
         });
         // A stale copy left in the folder is reported by the status.
         self.write_header(&header)?;
-        Ok((next.with_previous(&old), recovery_key))
+        Ok(next.with_previous(&old))
     }
 
-    /// Ends a re-key: the new slots replace the old ones, so the old key is no longer in the
-    /// header. Only once every file opens with the new key.
-    pub(super) fn finish_rekey_header(&self) -> Result<(), VaultError> {
+    /// Ends a re-key: the new password slot and a new recovery key for `next` replace the old
+    /// slots in one header write, so the old key is no longer in the header. Only once every file
+    /// opens with `next`. Returns the new recovery key, unconfirmed until the user saves it.
+    pub(super) fn finish_rekey_header(
+        &self,
+        next: &MasterKey,
+    ) -> Result<Zeroizing<String>, VaultError> {
         let _changing = self.header_change()?;
         let mut header = self.read_header()?;
-        let Some(rekey) = header.rekey.take() else {
-            return Ok(());
-        };
+        let rekey = header
+            .rekey
+            .take()
+            .ok_or_else(|| VaultError::Rejected("No re-key is under way.".to_owned()))?;
+        let recovery_key = new_recovery_key()?;
         header.password = rekey.password;
-        header.recovery = Some(rekey.recovery);
+        header.recovery = Some(KeySlot::seal(&recovery_key, &next.current(), self.kdf)?);
+        header.recovery_key_unconfirmed = true;
         self.write_header(&header)?;
-        Ok(())
+        Ok(recovery_key)
     }
 }
 

@@ -52,6 +52,27 @@ async fn silent_window_past_the_delay_and_grace_locks_the_vault() -> TestResult 
 }
 
 #[tokio::test]
+async fn auto_lock_forgets_what_imports_took() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let original = server.original("photo.jpg", b"pixels")?;
+    server
+        .state
+        .imported_sources()
+        .map_err(|error| error.0)?
+        .push(original);
+    server.last_request_was(ABANDONED)?;
+    let locked = server.state.lock_if_abandoned(Instant::now());
+    assert!(matches!(locked, Ok(true)));
+    let forgotten = server
+        .state
+        .imported_sources()
+        .map_err(|error| error.0)?
+        .is_empty();
+    assert!(forgotten);
+    Ok(())
+}
+
+#[tokio::test]
 async fn silent_window_within_the_delay_and_grace_keeps_the_vault_open() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     server.last_request_was(Duration::from_secs(5 * 60 + 50))?;

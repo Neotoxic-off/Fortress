@@ -387,6 +387,19 @@ async fn status_gives_the_time_of_the_last_backup_once_one_finished() -> TestRes
 }
 
 #[tokio::test]
+async fn backup_that_finished_is_not_reported_failed_when_its_time_cannot_be_saved() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.store("notes.txt", b"backed up").await?;
+    // The settings file is written through config.tmp: a folder there makes that fail.
+    fs::create_dir_all(server.scratch.0.join("config.tmp"))?;
+    let drive = server.backup_drive()?;
+    server.back_up(&drive).await?;
+    let failures = server.finished("/api/backup").await?;
+    assert_eq!(failures, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
 async fn backup_inside_the_vault_is_refused_and_the_grant_is_used_up() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     let inside = server.scratch.0.join("vault").join("blobs");

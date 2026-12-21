@@ -19,7 +19,7 @@ export const BACKUP_REMINDER_DAYS = 14;
 
 /** Shown once a re-key finished: backups made before still open with the old secrets. */
 export const REKEYED_ADVICE =
-  "The vault has a new key. Back it up again into an empty folder, then delete older backups: they still open with your old password and recovery key.";
+  "The vault has a new key. Back it up into a new, empty folder and check that backup. Then delete the old backup folder yourself: it still opens with your old password and recovery key.";
 
 /** Shown once the password changed: backups made before still hold the old one. */
 export const PASSWORD_CHANGED_ADVICE =
@@ -57,7 +57,7 @@ export function describeRekey(progress: ImportProgress): ImportSummary {
     : "Re-key finished";
   return {
     title,
-    detail: "Each encrypted file is written again with the new key.",
+    detail: "Keep your current recovery key until the re-key finishes.",
     ratio: progressRatio(progress),
   };
 }

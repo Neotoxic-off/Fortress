@@ -879,8 +879,9 @@
           Changing the password keeps the vault key, so an old password still opens an old copy of
           the vault, such as a backup or a synced version of vault.json. Re-keying encrypts every
           file again with a new key: old copies and old passwords stop opening anything here. You
-          also get a new recovery key.
+          get a new recovery key at the end.
         </p>
+        <p class="dialog-detail">Keep your current recovery key until the re-key finishes.</p>
         <p class="dialog-detail">
           A large vault takes a while. Until it ends the vault cannot lock, import, export or delete
           for good. If Fortress stops halfway, nothing is lost: run Re-key Vault again to finish.

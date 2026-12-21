@@ -66,11 +66,14 @@ video.</sub>
   Fortress reminds you to back up again.
 - **Re-key Vault** in Settings, under Security, encrypts every file again with a new vault key,
   so old copies of `vault.json` and the passwords and recovery keys of their time stop opening
-  anything in the vault. It asks for the password, shows a new recovery key and runs in the
-  background with a progress panel; the vault cannot lock, import, export or delete for good
-  until it ends. If Fortress stops halfway, nothing is lost: the vault opens as before and Re-key
-  Vault finishes the work when run again. Afterwards, back up into an empty folder and delete
-  older backups: they still open with the old secrets.
+  anything in the vault. It asks for the password and runs in the background with a progress panel; the
+  vault cannot lock, import, export or delete for good until it ends. Keep your current recovery
+  key until then: the new one is shown once every file is done. If you do not confirm that you
+  wrote it down, say because Fortress closed, a notice offers to make another one. If Fortress
+  stops halfway, nothing is lost: the vault opens as before, with the same recovery key, and
+  Re-key Vault finishes the work when run again. Afterwards, back up into a new, empty folder,
+  check that backup, then delete the old backup folder yourself: it still opens with the old
+  password and recovery key, and Fortress refuses to back up over it.
 - **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
   Privacy. Playing media and a running import count as activity. Waking the computer from sleep
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,

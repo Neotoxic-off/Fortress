@@ -159,8 +159,7 @@ file. While it is unfinished the header holds a `rekey` object (struct `Rekey` i
 ```json
   "rekey": {
     "nextKey": { "nonce": [...24], "ciphertext": [...48] },
-    "password": { "kdf": {...}, "salt": [...16], "wrappedKey": {...} },
-    "recovery": { "kdf": {...}, "salt": [...16], "wrappedKey": {...} }
+    "password": { "kdf": {...}, "salt": [...16], "wrappedKey": {...} }
   }
 ```
 
@@ -168,31 +167,35 @@ file. While it is unfinished the header holds a `rekey` object (struct `Rekey` i
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `nextKey`  | the new master key sealed like `wrappedKey` (same AAD `fortress/master-key/v1`), but with the **old master key** as the XChaCha20 key |
 | `password` | a key slot (section 4) holding the new master key under the current password                                                          |
-| `recovery` | a key slot holding the new master key under the new recovery key, shown once when the re-key starts                                   |
 
 The steps, each safe to interrupt (functions `begin_rekey`, `rekey` in `src/vault/rekey.rs`,
 `start_rekey_header`, `finish_rekey_header` in `src/vault/header.rs`):
 
 1. **Start.** The password opens the old key; the new key is generated, or unwrapped from
-   `nextKey` when an earlier run did not finish; a new recovery key is generated. The header is
-   written with `rekey`. From now on every write uses the new key.
+   `nextKey` when an earlier run did not finish. The header is written with `rekey`. From now on
+   every write uses the new key.
 2. **Re-encrypt.** The index is saved twice with the new key, so `index.bin.bak` opens with it
    too. Then every `blobs/<id>`, `blobs/<id>.part`, `blobs/<id>.meta`, `thumbs/<id>` and
    `exports.bin` is handled one at a time: a file whose first chunk opens with the new key is
    done; any other is decrypted with the old key into `<stem>.rekey`, which is flushed to disk,
    decrypted whole with the new key, then renamed over the file. A file that fails is listed
    and the run stops before step 3.
-3. **Finish.** `rekey.password` and `rekey.recovery` replace the password slot and `recovery`,
-   and `rekey` is removed; the old key is no longer anywhere in the header.
+3. **Finish.** The files are listed again and any not under the new key is handled as in step 2.
+   Then one header write puts `rekey.password` in the password slot, seals the new key under a
+   new recovery key in `recovery`, sets `recoveryKeyUnconfirmed` and removes `rekey`; the old key
+   is no longer anywhere in the header. Only then is the new recovery key shown.
+
+`recoveryKeyUnconfirmed` is `true` from a re-key or a recovery key replacement until the user
+confirms that they wrote the new key down, and absent otherwise. It opens nothing: a reader may
+ignore it. While it is set, Fortress offers to replace the recovery key.
 
 **Reading while a re-key is unfinished.** Unlock opens the old key with the password slot
 (or `recovery`), then the new key from `nextKey`. Every FTB1 container is then read with the
 new key, or with the old one when the new key does not open its first chunk (`BlobReader::open`
 in `src/crypto.rs`). So a crash at any step leaves every file readable with the password and
 with the recovery key held before the re-key; running Re-key Vault again takes up the work.
-Changing the password, replacing the recovery key or recovering the password during that time
-seal the new secret into both the current slot and the matching `rekey` slot
-(`Header::set_password`, `Header::set_recovery`).
+Changing or recovering the password during that time seals the new one into both the current slot
+and `rekey.password` (`Header::set_password`).
 
 **What it does not reach.** Backups and other copies made before keep the old key and open
 with the old secrets until deleted. A backup folder that holds such a copy is refused as a

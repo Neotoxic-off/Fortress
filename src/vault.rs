@@ -823,7 +823,7 @@ impl Vault {
         );
         match thumbnail::from_image_bytes(&source) {
             Ok(jpeg) => {
-                write_atomic(&path, &encrypt_bytes(&key, &jpeg)?)?;
+                self.write_thumbnail(id, &jpeg)?;
                 Ok(Some(jpeg))
             }
             Err(error) => {
@@ -834,14 +834,20 @@ impl Vault {
     }
 
     pub fn store_thumbnail(&self, id: &NodeId, image: &[u8]) -> Result<(), VaultError> {
-        let (key, _) = self.key_and_file(id)?;
+        self.key_and_file(id)?;
         let jpeg = Zeroizing::new(thumbnail::from_image_bytes(image).map_err(|error| {
             VaultError::Rejected(format!("The thumbnail is not a valid image: {error}"))
         })?);
-        Ok(write_atomic(
-            &self.thumbnail_path(id),
-            &encrypt_bytes(&key, &jpeg)?,
-        )?)
+        self.write_thumbnail(id, &jpeg)
+    }
+
+    /// Encrypts and writes under the session lock, so a re-key cannot switch keys in between and
+    /// leave a thumbnail under a key it is about to drop.
+    fn write_thumbnail(&self, id: &NodeId, jpeg: &[u8]) -> Result<(), VaultError> {
+        let guard = self.session()?;
+        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let sealed = encrypt_bytes(&session.key, jpeg)?;
+        Ok(write_atomic(&self.thumbnail_path(id), &sealed)?)
     }
 }
 

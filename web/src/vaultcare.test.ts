@@ -101,7 +101,7 @@ describe("describeRekey", () => {
   it("counts the files re-encrypted while running", () => {
     expect(describeRekey(RUNNING)).toEqual({
       title: "Re-encrypting 10 of 40 files…",
-      detail: "Each encrypted file is written again with the new key.",
+      detail: "Keep your current recovery key until the re-key finishes.",
       ratio: 0.25,
     });
   });

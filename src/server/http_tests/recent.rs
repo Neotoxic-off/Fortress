@@ -6,7 +6,28 @@ use serde_json::{Value, json};
 
 use super::{Server, VaultState};
 use crate::recent::tests::shortcut_bytes;
-use crate::vault::tests::TestResult;
+use crate::vault::Vault;
+use crate::vault::tests::{FAST_KDF, TestResult};
+
+#[tokio::test]
+async fn opening_another_vault_forgets_what_imports_took() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let original = server.original("photo.jpg", b"pixels")?;
+    server
+        .state
+        .imported_sources()
+        .map_err(|error| error.0)?
+        .push(original);
+    let other = Vault::new(server.scratch.0.join("Other"), FAST_KDF);
+    server.state.replace_vault(other).map_err(|error| error.0)?;
+    let forgotten = server
+        .state
+        .imported_sources()
+        .map_err(|error| error.0)?
+        .is_empty();
+    assert!(forgotten);
+    Ok(())
+}
 
 #[tokio::test]
 async fn shortcuts_to_imported_originals_are_counted_then_removed_once() -> TestResult {

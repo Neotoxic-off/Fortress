@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use axum::Json;
 use axum::extract::State;
@@ -37,10 +36,12 @@ pub(super) async fn start_import(
         )));
     }
     state.imported_sources()?.extend(paths.iter().cloned());
-    state
-        .0
-        .importer
-        .enqueue(&vault, request.parent.as_ref(), paths)?;
+    state.start_job(|| {
+        state
+            .0
+            .importer
+            .enqueue(&vault, request.parent.as_ref(), paths)
+    })?;
     Ok(Json(state.0.importer.progress()?))
 }
 
@@ -103,7 +104,8 @@ pub(super) async fn start_export(
         folder: destination,
         clean_photos: request.clean_photos,
     };
-    blocking(move || exporter.enqueue(&vault, &request.ids, target)).await?;
+    let starter = state.clone();
+    blocking(move || starter.start_job(|| exporter.enqueue(&vault, &request.ids, target))).await?;
     Ok(Json(state.0.exporter.progress()?))
 }
 
@@ -134,7 +136,7 @@ pub(super) async fn start_check(
     State(state): State<AppState>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     let vault = unlocked_vault(&state)?;
-    state.0.checker.start(move |task| vault.check(task))?;
+    state.start_job(|| state.0.checker.start(move |task| vault.check(task)))?;
     Ok(Json(state.0.checker.progress()?))
 }
 
@@ -169,12 +171,12 @@ pub(super) async fn start_backup(
     let checked = Arc::clone(&vault);
     let target = blocking(move || checked.backup_target(&destination)).await?;
     let config = state.clone();
-    state.0.backup.start(move |task| {
-        vault.back_up(&target, task)?;
-        config
-            .0
-            .config
-            .record_backup(vault.root(), SystemTime::now())
+    state.start_job(|| {
+        state.0.backup.start(move |task| {
+            vault.back_up(&target, task)?;
+            config.record_backup(vault.root());
+            Ok(())
+        })
     })?;
     Ok(Json(state.0.backup.progress()?))
 }

@@ -14,8 +14,11 @@ export class KeyDisplay {
     return this.shown && !confirmed;
   }
 
-  public closed(): void {
+  /** Closes the display; true when the user confirmed the key, false when `dismiss` hid it first. */
+  public closed(): boolean {
+    const confirmed = this.shown;
     this.shown = false;
+    return confirmed;
   }
 
   /** Hides a shown key for good, as locking does; false when none is shown. */

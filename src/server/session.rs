@@ -61,7 +61,8 @@ pub(super) struct Status {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenStatus {
-    has_recovery_key: bool,
+    #[serde(flatten)]
+    recovery: RecoveryStatus,
     stale_backup: Option<String>,
     /// A re-key started and did not finish.
     rekey_pending: bool,
@@ -70,10 +71,21 @@ struct OpenStatus {
     holds_files: bool,
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryStatus {
+    has_recovery_key: bool,
+    /// The newest recovery key was never confirmed as written down: the page offers a new one.
+    recovery_key_unconfirmed: bool,
+}
+
 /// Read only once unlocked: the lock screen must show even with a damaged header.
 fn open_status(state: &AppState, vault: &Vault) -> Result<OpenStatus, ApiError> {
     Ok(OpenStatus {
-        has_recovery_key: vault.has_recovery_key()?,
+        recovery: RecoveryStatus {
+            has_recovery_key: vault.has_recovery_key()?,
+            recovery_key_unconfirmed: vault.recovery_key_unconfirmed()?,
+        },
         stale_backup: stale_backup_of(vault)?,
         rekey_pending: vault.rekey_pending()?,
         last_backup: state.last_backup(vault.root())?,
@@ -205,6 +217,12 @@ struct RecoveryKeyReply<'a> {
     recovery_key: &'a str,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RekeyKeyReply<'a> {
+    recovery_key: Option<&'a str>,
+}
+
 /// `stale_backup` names a `vault.json.bak` that still opens with the previous recovery key.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -320,8 +338,12 @@ pub(super) async fn replace_recovery_key(
 ) -> Result<Response, ApiError> {
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
+    // A running re-key ends with its own new recovery key, which would replace this one unseen.
+    let starter = state.clone();
     let (recovery_key, stale_copy) =
-        blocking(move || vault.replace_recovery_key(&password)).await?;
+        blocking(move || starter.start_job(|| vault.replace_recovery_key(&password))).await?;
+    // A key a re-key made and the page never took no longer works.
+    state.rekey_recovery_key()?.take();
     recovery_key_response(&ReplacedKeyReply {
         recovery_key: &recovery_key,
         stale_backup: stale_copy.as_deref().map(as_text),
@@ -350,24 +372,54 @@ pub(super) async fn recover(
 pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
     state.ensure_idle()?;
     state.vault()?.lock()?;
-    state.imported_sources()?.clear();
+    state.forget_session()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Gives the vault a new key: every file is encrypted again on a worker thread. Answers with the
-/// recovery key that works once that ends; the current one works until then.
+/// The user wrote down the recovery key they were shown.
+pub(super) async fn confirm_recovery_key(
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiError> {
+    let vault = state.vault()?;
+    blocking(move || vault.confirm_recovery_key()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Gives the vault a new key: every file is encrypted again on a worker thread. The current
+/// password and recovery key keep working until that ends; the new recovery key is only made
+/// then, and handed out once by `take_rekey_recovery_key`.
 pub(super) async fn start_rekey(
     State(state): State<AppState>,
     Json(request): Json<PasswordRequest>,
-) -> Result<Response, ApiError> {
+) -> Result<Json<ImportProgress>, ApiError> {
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
-    state.ensure_idle()?;
+    // From here no other job may start, so none can write with the key the re-key drops.
+    state.reserve_rekey()?;
     let started = Arc::clone(&vault);
-    let recovery_key = blocking(move || started.begin_rekey(&password)).await?;
-    state.0.rekey.start(move |task| vault.rekey(task))?;
-    recovery_key_response(&RecoveryKeyReply {
-        recovery_key: &recovery_key,
+    if let Err(error) = blocking(move || started.begin_rekey(&password)).await {
+        state.0.rekey.release()?;
+        return Err(error);
+    }
+    let shared = state.clone();
+    state.0.rekey.spawn(move |task| {
+        let recovery_key = vault.rekey(task)?;
+        *shared
+            .rekey_recovery_key()
+            .map_err(|ApiError(error)| error)? = Some(recovery_key);
+        Ok(())
+    });
+    Ok(Json(state.0.rekey.progress()?))
+}
+
+/// The recovery key the last re-key made, once; null when it was taken already, or when no
+/// re-key finished since the vault was unlocked.
+pub(super) async fn take_rekey_recovery_key(
+    State(state): State<AppState>,
+) -> Result<Response, ApiError> {
+    let recovery_key = state.rekey_recovery_key()?.take();
+    recovery_key_response(&RekeyKeyReply {
+        recovery_key: recovery_key.as_deref().map(String::as_str),
     })
 }
 

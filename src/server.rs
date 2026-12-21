@@ -13,7 +13,7 @@ mod transfer;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -30,6 +30,7 @@ use crate::importer::Importer;
 use crate::journal;
 use crate::task::Task;
 use crate::vault::{Vault, VaultError};
+use zeroize::Zeroizing;
 
 use error::{ApiError, blocking, internal};
 
@@ -159,6 +160,10 @@ struct Shared {
     recent_folder: Option<PathBuf>,
     /// What imports took since the vault was unlocked: shortcuts to these may be removed.
     imported_sources: Mutex<Vec<PathBuf>>,
+    /// The recovery key a finished re-key made, until the page takes it.
+    rekey_recovery_key: Mutex<Option<Zeroizing<String>>>,
+    /// Held while a job checks that it may start and starts, so two never both pass.
+    job_start: Mutex<()>,
     /// When the window last made an authenticated request.
     last_request: Mutex<Instant>,
 }
@@ -190,6 +195,8 @@ impl AppState {
             one_drive_folders: settings.one_drive_folders,
             recent_folder: settings.recent_folder,
             imported_sources: Mutex::default(),
+            rekey_recovery_key: Mutex::default(),
+            job_start: Mutex::default(),
             last_request: Mutex::new(Instant::now()),
         }))
     }
@@ -225,7 +232,22 @@ impl AppState {
             return Ok(false);
         }
         vault.lock()?;
+        self.forget_session()?;
         Ok(true)
+    }
+
+    /// What only the unlocked session may keep: the imported paths and an untaken recovery key.
+    fn forget_session(&self) -> Result<(), ApiError> {
+        self.imported_sources()?.clear();
+        self.rekey_recovery_key()?.take();
+        Ok(())
+    }
+
+    fn rekey_recovery_key(&self) -> Result<MutexGuard<'_, Option<Zeroizing<String>>>, ApiError> {
+        self.0
+            .rekey_recovery_key
+            .lock()
+            .map_err(|_| internal("re-key recovery key lock poisoned"))
     }
 
     fn preferences(&self) -> Result<Preferences, ApiError> {
@@ -278,6 +300,13 @@ impl AppState {
         Ok(self.0.config.last_backup(vault)?)
     }
 
+    /// The backup itself succeeded: a reminder that cannot be saved must not report it failed.
+    fn record_backup(&self, vault: &std::path::Path) {
+        if let Err(error) = self.0.config.record_backup(vault, SystemTime::now()) {
+            journal::error(&format!("could not record the backup time: {error:#}"));
+        }
+    }
+
     /// A re-key rewrites every file: no job may start and nothing may be deleted meanwhile.
     fn ensure_not_rekeying(&self) -> Result<(), ApiError> {
         if self.0.rekey.is_running()? {
@@ -286,6 +315,30 @@ impl AppState {
             )));
         }
         Ok(())
+    }
+
+    /// Starts a job unless a re-key runs, under the lock `reserve_rekey` takes, so a re-key can
+    /// never begin between this check and the start.
+    fn start_job<T>(&self, start: impl FnOnce() -> Result<T, VaultError>) -> Result<T, VaultError> {
+        let _starting = self
+            .0
+            .job_start
+            .lock()
+            .map_err(|_| internal("job start lock poisoned").0)?;
+        self.ensure_not_rekeying()
+            .map_err(|ApiError(error)| error)?;
+        start()
+    }
+
+    /// Marks the re-key as running if no other job runs, under the same lock as `start_job`.
+    fn reserve_rekey(&self) -> Result<(), ApiError> {
+        let _starting = self
+            .0
+            .job_start
+            .lock()
+            .map_err(|_| internal("job start lock poisoned"))?;
+        self.ensure_idle()?;
+        Ok(self.0.rekey.reserve()?)
     }
 
     /// Locks the previous vault, so its key leaves memory, before showing the new one.
@@ -299,7 +352,8 @@ impl AppState {
             previous.lock()?;
         }
         *slot = Some(Arc::new(vault));
-        Ok(())
+        drop(slot);
+        self.forget_session()
     }
 }
 
@@ -397,10 +451,18 @@ pub fn router(state: AppState) -> Router {
         .route("/api/unlock", post(session::unlock))
         .route("/api/password", post(session::change_password))
         .route("/api/recovery-key", post(session::replace_recovery_key))
+        .route(
+            "/api/recovery-key/confirm",
+            post(session::confirm_recovery_key),
+        )
         .route("/api/recover", post(session::recover))
         .route(
             "/api/rekey",
             get(session::rekey_progress).post(session::start_rekey),
+        )
+        .route(
+            "/api/rekey/recovery-key",
+            post(session::take_rekey_recovery_key),
         )
         .route("/api/lock", post(session::lock))
         .route("/api/nodes", get(nodes::list_nodes))

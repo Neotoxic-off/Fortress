@@ -8,6 +8,7 @@ import {
   parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
+  parseRekeyedKey,
   parseShortcutCount,
   parseSealStarted,
   parseStatus,
@@ -115,8 +116,18 @@ export async function replaceRecoveryKey(password: string): Promise<NewRecoveryK
  * Starts encrypting every file again with a new vault key; returns the recovery key that works
  * once that ends. The current recovery key works until then.
  */
-export async function startRekey(password: string): Promise<string> {
-  return parseRecoveryKey(await readJson(await post("/api/rekey", { password })));
+export async function startRekey(password: string): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/rekey", { password })));
+}
+
+/** The recovery key a finished re-key made; the server hands it out once. */
+export async function takeRekeyedKey(): Promise<string | null> {
+  return parseRekeyedKey(await readJson(await post("/api/rekey/recovery-key", {})));
+}
+
+/** Records that the user wrote down the recovery key they were shown. */
+export async function confirmRecoveryKey(): Promise<void> {
+  await post("/api/recovery-key/confirm", {});
 }
 
 export async function fetchRekeyProgress(): Promise<ImportProgress> {
