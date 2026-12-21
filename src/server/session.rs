@@ -246,16 +246,15 @@ pub(super) async fn setup(
     let password = Zeroizing::new(request.password);
     let location = PathBuf::from(request.location);
     require_granted(&state, &location)?;
-    state.ensure_idle()?;
-    let vault = Vault::new(vault_root(&location), state.0.kdf);
-    let (vault, recovery_key) =
-        blocking(move || vault.create(&password).map(|key| (vault, key))).await?;
-    let root = vault.root().to_path_buf();
-    state
-        .0
-        .config
-        .update(|config| config.vault_path = Some(root))?;
-    state.replace_vault(vault)?;
+    let recovery_key = blocking(move || {
+        state.while_idle(|| {
+            let vault = Vault::new(vault_root(&location), state.0.kdf);
+            let recovery_key = vault.create(&password)?;
+            state.switch_vault(vault)?;
+            Ok(recovery_key)
+        })
+    })
+    .await?;
     recovery_key_response(&RecoveryKeyReply {
         recovery_key: &recovery_key,
     })
@@ -272,7 +271,6 @@ pub(super) async fn open_existing(
 ) -> Result<Json<Status>, ApiError> {
     let picked = PathBuf::from(request.path);
     require_granted(&state, &picked)?;
-    state.ensure_idle()?;
     // The user may pick the vault folder itself or the folder that holds it.
     let path = [picked.clone(), vault_root(&picked)]
         .into_iter()
@@ -282,12 +280,12 @@ pub(super) async fn open_existing(
                 "There is no Fortress vault in that folder.".to_owned(),
             ))
         })?;
-    let saved = path.clone();
-    state
-        .0
-        .config
-        .update(|config| config.vault_path = Some(saved))?;
-    state.replace_vault(Vault::new(path, state.0.kdf))?;
+    let switching = state.clone();
+    blocking(move || {
+        let vault = Vault::new(path, switching.0.kdf);
+        switching.while_idle(|| switching.switch_vault(vault))
+    })
+    .await?;
     status(State(state)).await
 }
 
@@ -373,9 +371,8 @@ pub(super) async fn recover(
 pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
     let importer = state.0.importer.clone();
     blocking(move || Ok(importer.skip_question()?)).await?;
-    state.ensure_idle()?;
-    state.vault()?.lock()?;
-    state.forget_session()?;
+    let vault = state.vault()?;
+    blocking(move || state.lock_vault(&vault)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -398,7 +395,8 @@ pub(super) async fn start_rekey(
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
     // From here no other job may start, so none can write with the key the re-key drops.
-    state.reserve_rekey()?;
+    let reserving = state.clone();
+    blocking(move || reserving.while_idle(|| reserving.0.rekey.reserve())).await?;
     let started = Arc::clone(&vault);
     if let Err(error) = blocking(move || started.begin_rekey(&password)).await {
         state.0.rekey.release()?;

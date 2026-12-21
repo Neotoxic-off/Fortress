@@ -223,10 +223,6 @@ impl AppState {
             return Ok(false);
         }
         self.0.importer.skip_question()?;
-        match self.ensure_idle() {
-            Err(ApiError(VaultError::Rejected(_))) => return Ok(false),
-            other => other?,
-        }
         let vault = match self.vault() {
             Err(ApiError(VaultError::NotInitialized)) => return Ok(false),
             other => other?,
@@ -234,9 +230,10 @@ impl AppState {
         if !vault.is_unlocked()? {
             return Ok(false);
         }
-        vault.lock()?;
-        self.forget_session()?;
-        Ok(true)
+        match self.lock_vault(&vault) {
+            Err(VaultError::Rejected(_)) => Ok(false),
+            other => Ok(other.map(|()| true)?),
+        }
     }
 
     /// What only the unlocked session may keep: the imported paths and an untaken recovery key.
@@ -320,28 +317,46 @@ impl AppState {
         Ok(())
     }
 
-    /// Starts a job unless a re-key runs, under the lock `reserve_rekey` takes, so a re-key can
-    /// never begin between this check and the start.
-    fn start_job<T>(&self, start: impl FnOnce() -> Result<T, VaultError>) -> Result<T, VaultError> {
-        let _starting = self
-            .0
+    fn job_start(&self) -> Result<MutexGuard<'_, ()>, ApiError> {
+        self.0
             .job_start
             .lock()
-            .map_err(|_| internal("job start lock poisoned").0)?;
-        self.ensure_not_rekeying()
-            .map_err(|ApiError(error)| error)?;
+            .map_err(|_| internal("job start lock poisoned"))
+    }
+
+    /// Starts a job, or deletes for good, unless a re-key runs; under the lock `while_idle` takes,
+    /// so a re-key can never begin between this check and the start. Call it on a blocking thread
+    /// when `start` takes long.
+    fn start_job<T>(&self, start: impl FnOnce() -> Result<T, VaultError>) -> Result<T, VaultError> {
+        let _starting = self.job_start()?;
+        self.ensure_not_rekeying()?;
         start()
     }
 
-    /// Marks the re-key as running if no other job runs, under the same lock as `start_job`.
-    fn reserve_rekey(&self) -> Result<(), ApiError> {
-        let _starting = self
-            .0
-            .job_start
-            .lock()
-            .map_err(|_| internal("job start lock poisoned"))?;
+    /// Runs `work` while no job runs and none can start: reserving a re-key, locking the vault or
+    /// switching to another. The lock is taken before any other, and `work` must not start a job.
+    /// It may wait for a long `start_job`, so call it on a blocking thread.
+    fn while_idle<T>(&self, work: impl FnOnce() -> Result<T, VaultError>) -> Result<T, VaultError> {
+        let _starting = self.job_start()?;
         self.ensure_idle()?;
-        Ok(self.0.rekey.reserve()?)
+        work()
+    }
+
+    /// Locks the vault, so its key leaves memory, with all that only an unlocked vault may keep.
+    fn lock_vault(&self, vault: &Vault) -> Result<(), VaultError> {
+        self.while_idle(|| {
+            vault.lock()?;
+            Ok(self.forget_session()?)
+        })
+    }
+
+    /// Remembers `vault` as the one to open from now on, then shows it.
+    fn switch_vault(&self, vault: Vault) -> Result<(), VaultError> {
+        let root = vault.root().to_path_buf();
+        self.0
+            .config
+            .update(|config| config.vault_path = Some(root))?;
+        Ok(self.replace_vault(vault)?)
     }
 
     /// Locks the previous vault, so its key leaves memory, before showing the new one.

@@ -95,6 +95,7 @@ pub(super) async fn purge_nodes(
     State(state): State<AppState>,
     Json(request): Json<ItemsRequest>,
 ) -> Result<StatusCode, ApiError> {
-    state.ensure_not_rekeying()?;
-    change_items(&state, request, Vault::purge).await
+    let vault = state.vault()?;
+    blocking(move || state.start_job(|| vault.purge(&request.ids))).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

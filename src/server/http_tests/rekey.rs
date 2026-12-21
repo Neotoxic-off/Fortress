@@ -1,10 +1,19 @@
 //! Re-key Vault and what it refuses while it runs.
 
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
-use super::{Fallible, Reply, Server, VaultState};
+use super::{Call, Fallible, Reply, Server, VaultState};
+use crate::grants::GrantKind;
+use crate::server::AppState;
+use crate::vault::Vault;
 use crate::vault::tests::{PASSWORD, TestResult};
 
+/// Long enough for a request that does not wait to have acted.
+const WHILE: Duration = Duration::from_millis(150);
 const BUSY: &str = "Wait for the re-key to finish first.";
 
 impl Server {
@@ -156,5 +165,98 @@ async fn jobs_and_deleting_for_good_during_a_rekey_are_refused() -> TestResult {
         .collect::<Result<_, _>>()?;
     assert_eq!(errors, [BUSY; 4]);
     assert!(original.exists());
+    Ok(())
+}
+
+/// Keeps the lock every job starts under until told to let go.
+struct HeldJobStart {
+    release: mpsc::Sender<()>,
+    holder: thread::JoinHandle<()>,
+}
+
+impl HeldJobStart {
+    fn new(state: &AppState) -> Fallible<Self> {
+        let state = state.clone();
+        let (ready, is_ready) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let holder = thread::spawn(move || {
+            let held = state.0.job_start.lock();
+            if ready.send(held.is_ok()).is_ok() {
+                released.recv().unwrap_or_default();
+            }
+        });
+        if !is_ready.recv()? {
+            return Err("the job start lock is poisoned".into());
+        }
+        Ok(Self { release, holder })
+    }
+
+    fn release(self) -> Fallible<()> {
+        self.release.send(())?;
+        self.holder.join().map_err(|_| "the holder panicked".into())
+    }
+}
+
+/// The status of `request` sent while a job starts, and whether `acted` held before it ended.
+async fn sent_while_a_job_starts(
+    server: &Server,
+    request: Call,
+    acted: impl FnOnce(&Vault) -> bool + Send + 'static,
+) -> Fallible<(u16, bool)> {
+    let vault = server.state.vault().map_err(|error| error.0)?;
+    let held = HeldJobStart::new(&server.state)?;
+    let watch = tokio::task::spawn_blocking(move || {
+        thread::sleep(WHILE);
+        let early = acted(&vault);
+        held.release().map_err(|error| error.to_string())?;
+        Ok::<bool, String>(early)
+    });
+    let (reply, early) = tokio::join!(server.send(request), watch);
+    Ok((reply?.status, early??))
+}
+
+#[tokio::test]
+async fn lock_waits_for_a_job_that_starts() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let outcome = sent_while_a_job_starts(&server, server.call("POST", "/api/lock"), |vault| {
+        !vault.is_unlocked().unwrap_or(true)
+    })
+    .await?;
+    assert_eq!(outcome, (204, false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_for_good_waits_for_a_rekey_that_starts() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"goes").await?;
+    let ids = json!({ "ids": [node.id.as_str()] });
+    server.post("/api/trash", ids.clone()).await?;
+    let request = Call {
+        json: Some(ids),
+        ..server.call("POST", "/api/purge")
+    };
+    let outcome = sent_while_a_job_starts(&server, request, |vault| {
+        vault.nodes().is_ok_and(|nodes| nodes.is_empty())
+    })
+    .await?;
+    assert_eq!(outcome, (204, false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn opening_another_vault_waits_for_a_job_that_starts() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let same = server.scratch.0.join("vault");
+    server.grants.allow(GrantKind::Location, [same.clone()])?;
+    let request = Call {
+        json: Some(json!({ "path": same.display().to_string() })),
+        ..server.call("POST", "/api/open")
+    };
+    let outcome = sent_while_a_job_starts(&server, request, |vault| {
+        !vault.is_unlocked().unwrap_or(true)
+    })
+    .await?;
+    assert_eq!(outcome, (200, false));
     Ok(())
 }
