@@ -858,6 +858,7 @@ impl Vault {
 pub mod tests {
     use super::*;
     use crate::crypto::{random_bytes, to_hex};
+    use crate::handoff::plain_path;
 
     pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -873,8 +874,10 @@ pub mod tests {
 
     impl ScratchDir {
         pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-            let path = std::env::temp_dir()
-                .join(format!("fortress-test-{}", to_hex(&random_bytes::<8>()?)));
+            // The temp folder may be spelled with a short name or a link, as on GitHub's runners.
+            let temp = plain_path(&std::env::temp_dir().canonicalize()?).ok_or("not Unicode")?;
+            let path =
+                Path::new(&temp).join(format!("fortress-test-{}", to_hex(&random_bytes::<8>()?)));
             fs::create_dir_all(&path)?;
             Ok(Self(path))
         }
