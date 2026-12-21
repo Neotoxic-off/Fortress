@@ -29,6 +29,7 @@ pub(super) const OTHER_VAULT: &str = "That folder holds another Fortress vault, 
 const INCOMPLETE: &str =
     "Some files could not be copied, so the backup was left as it was. Try again.";
 const COPY_FAILED: &str = "Its encrypted file could not be copied";
+const COPY_UNREADABLE: &str = "Its copy in the backup could not be read";
 
 /// A checked backup folder, locked like an open vault until the backup ends, so Fortress
 /// cannot open it meanwhile.
@@ -69,12 +70,25 @@ fn copy_checked(
     copied
 }
 
-/// A sidecar or thumbnail is copied once; a file without one has nothing to copy.
-fn copy_if_missing(source: &Path, target: &Path) -> Result<()> {
-    if target.exists() || !source.exists() {
+/// Copies a sidecar or thumbnail unless the backup's copy `opens`. One that does not, left from
+/// before a re-key say, is replaced, or removed when the vault has none. A copy that cannot be
+/// read tells nothing about its content, so it stays and fails the item.
+fn copy_unless_open(
+    source: &Path,
+    target: &Path,
+    opens: impl Fn(&Path) -> io::Result<bool>,
+) -> Result<()> {
+    let held = target.try_exists().context(COPY_UNREADABLE)?;
+    if held && opens(target).context(COPY_UNREADABLE)? {
         return Ok(());
     }
-    copy_checked(source, target, |_| Ok(()))
+    if source.try_exists().context(COPY_FAILED)? {
+        return copy_checked(source, target, |_| Ok(()));
+    }
+    if held {
+        fs::remove_file(target)?;
+    }
+    Ok(())
 }
 
 /// True when every chunk of the blob at `path` decrypts with `key` as `size` plain bytes;
@@ -92,23 +106,29 @@ fn blob_decrypts(key: &MasterKey, path: &Path, size: Option<u64>) -> bool {
     verified.is_ok()
 }
 
-fn sidecar_opens(key: &MasterKey, path: &Path) -> bool {
-    fs::read(path).is_ok_and(|bytes| blob_meta::decode(key, &bytes).is_ok())
+fn sidecar_opens(key: &MasterKey, path: &Path) -> io::Result<bool> {
+    Ok(blob_meta::decode(key, &fs::read(path)?).is_ok())
 }
 
-fn thumbnail_opens(key: &MasterKey, path: &Path) -> bool {
-    fs::read(path).is_ok_and(|bytes| decrypt_bytes(key, &bytes).is_ok())
+fn thumbnail_opens(key: &MasterKey, path: &Path) -> io::Result<bool> {
+    Ok(decrypt_bytes(key, &fs::read(path)?).is_ok())
 }
 
 /// True when every file named after an id with `extension` in `directory` passes `opens`.
-fn all_open(directory: &Path, extension: &str, opens: impl Fn(&Path) -> bool) -> io::Result<bool> {
+fn all_open(
+    directory: &Path,
+    extension: &str,
+    opens: impl Fn(&Path) -> io::Result<bool>,
+) -> io::Result<bool> {
     if !directory.is_dir() {
         return Ok(true);
     }
-    let ids = repair::ids_named(directory, extension)?;
-    Ok(ids
-        .iter()
-        .all(|id| opens(&directory.join(id.as_str()).with_extension(extension))))
+    for id in repair::ids_named(directory, extension)? {
+        if !opens(&directory.join(id.as_str()).with_extension(extension))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A folder without an index (a first backup that stopped halfway, or a lost one) is this
@@ -116,9 +136,11 @@ fn all_open(directory: &Path, extension: &str, opens: impl Fn(&Path) -> bool) ->
 fn files_open(key: &MasterKey, root: &Path) -> io::Result<bool> {
     let blobs = root.join(BLOBS_DIR);
     let thumbs = root.join(THUMBS_DIR);
-    Ok(all_open(&blobs, "", |path| blob_decrypts(key, path, None))?
-        && all_open(&blobs, META_EXTENSION, |path| sidecar_opens(key, path))?
-        && all_open(&thumbs, "", |path| thumbnail_opens(key, path))?)
+    Ok(
+        all_open(&blobs, "", |path| Ok(blob_decrypts(key, path, None)))?
+            && all_open(&blobs, META_EXTENSION, |path| sidecar_opens(key, path))?
+            && all_open(&thumbs, "", |path| thumbnail_opens(key, path))?,
+    )
 }
 
 fn any_index_opens(key: &MasterKey, paths: &[PathBuf]) -> Result<bool, VaultError> {
@@ -230,8 +252,7 @@ impl Vault {
         Ok(())
     }
 
-    /// Copies a file's blob unless the backup holds a copy that decrypts, then its sidecar and
-    /// thumbnail.
+    /// Copies a file's blob, sidecar and thumbnail, each unless the backup's copy decrypts.
     fn copy_item(&self, key: &MasterKey, target: &Path, file: &ListedFile<'_>) -> Result<()> {
         let id = &file.node.id;
         let blob = target.join(BLOBS_DIR).join(id.as_str());
@@ -242,10 +263,15 @@ impl Vault {
                     .context("The copy does not decrypt")
             })?;
         }
-        copy_if_missing(&self.meta_path(id), &blob.with_extension(META_EXTENSION))?;
-        copy_if_missing(
+        copy_unless_open(
+            &self.meta_path(id),
+            &blob.with_extension(META_EXTENSION),
+            |copy| sidecar_opens(key, copy),
+        )?;
+        copy_unless_open(
             &self.thumbnail_path(id),
             &target.join(THUMBS_DIR).join(id.as_str()),
+            |copy| thumbnail_opens(key, copy),
         )
     }
 }
@@ -257,7 +283,7 @@ mod tests {
     use super::*;
     use crate::config::VAULT_FOLDER_NAME;
     use crate::importer::ImportProgress;
-    use crate::index::Node;
+    use crate::index::{Node, NodeId};
     use crate::task::tests::wait;
     use crate::vault::OPEN_ELSEWHERE;
     use crate::vault::tests::{
@@ -381,6 +407,106 @@ mod tests {
         fs::write(&copy, bytes)?;
         backed_up(&vault, &drive)?;
         assert_eq!(fs::read(&copy)?, fs::read(vault.blob_path(&node.id))?);
+        Ok(())
+    }
+
+    /// Sidecar and thumbnail paths of `id` in the backup on `drive`.
+    fn copies_of(drive: &Path, id: &NodeId) -> (PathBuf, PathBuf) {
+        let root = drive.join(VAULT_FOLDER_NAME);
+        let blob = root.join(BLOBS_DIR).join(id.as_str());
+        (
+            blob.with_extension(META_EXTENSION),
+            root.join(THUMBS_DIR).join(id.as_str()),
+        )
+    }
+
+    /// A vault holding one file with a thumbnail, backed up while its re-key is unfinished, then
+    /// re-keyed. Those copies open with the old key only.
+    fn backed_up_during_a_rekey(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, Node, PathBuf)> {
+        let vault = Arc::new(new_vault(scratch)?);
+        let node = import(&vault, scratch, "photo.jpg", b"picture")?;
+        vault.write_thumbnail(&node.id, b"thumbnail")?;
+        let drive = drive(scratch)?;
+        vault.begin_rekey(PASSWORD)?;
+        backed_up(&vault, &drive)?;
+        vault.rekey(&Task::new("rekey"))?;
+        Ok((vault, node, drive))
+    }
+
+    #[test]
+    fn back_up_after_a_rekey_replaces_sidecars_and_thumbnails_only_the_old_key_opens() -> TestResult
+    {
+        let scratch = ScratchDir::new()?;
+        let (vault, node, drive) = backed_up_during_a_rekey(&scratch)?;
+        let progress = backed_up(&vault, &drive)?;
+        let (sidecar, thumbnail) = copies_of(&drive, &node.id);
+        assert_eq!(progress.failures.len(), 0);
+        assert_eq!(fs::read(sidecar)?, fs::read(vault.meta_path(&node.id))?);
+        assert_eq!(
+            fs::read(thumbnail)?,
+            fs::read(vault.thumbnail_path(&node.id))?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn back_up_after_a_rekey_removes_an_old_thumbnail_the_vault_no_longer_has() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let (vault, node, drive) = backed_up_during_a_rekey(&scratch)?;
+        fs::remove_file(vault.thumbnail_path(&node.id))?;
+        let progress = backed_up(&vault, &drive)?;
+        assert_eq!(progress.failures.len(), 0);
+        assert!(!copies_of(&drive, &node.id).1.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn back_up_again_leaves_a_sidecar_that_opens_as_it_is() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = Arc::new(new_vault(&scratch)?);
+        let node = import(&vault, &scratch, "notes.txt", b"notes")?;
+        let drive = drive(&scratch)?;
+        backed_up(&vault, &drive)?;
+        let (sidecar, _) = copies_of(&drive, &node.id);
+        let kept = fs::read(&sidecar)?;
+        fs::write(vault.meta_path(&node.id), b"damaged")?;
+        backed_up(&vault, &drive)?;
+        assert_eq!(fs::read(sidecar)?, kept);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn back_up_with_a_sidecar_copy_it_cannot_read_lists_the_file_and_keeps_the_copy() -> TestResult
+    {
+        use crate::vault::tests::{SHARE_NOTHING, hold_open};
+        let scratch = ScratchDir::new()?;
+        let (vault, node, drive) = backed_up_during_a_rekey(&scratch)?;
+        let (sidecar, _) = copies_of(&drive, &node.id);
+        let before = fs::read(&sidecar)?;
+        let held = hold_open(&sidecar, SHARE_NOTHING)?;
+        let progress = backed_up(&vault, &drive)?;
+        drop(held);
+        let failure = progress.failures.first().ok_or("no failure listed")?;
+        assert_eq!(failure.path, "photo.jpg");
+        assert!(failure.reason.starts_with(COPY_UNREADABLE));
+        assert_eq!(fs::read(sidecar)?, before);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn backup_target_with_a_sidecar_it_cannot_read_is_not_taken_for_another_vault() -> TestResult {
+        use crate::vault::tests::{SHARE_NOTHING, hold_open};
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let node = import(&vault, &scratch, "notes.txt", b"ours")?;
+        let sidecar = vault.meta_path(&node.id);
+        let drive = prepared_target(&scratch, |root| copy_into(&sidecar, &root.join(BLOBS_DIR)))?;
+        let held = hold_open(&copies_of(&drive, &node.id).0, SHARE_NOTHING)?;
+        let reason = refusal(vault.backup_target(&drive)).ok_or("not refused")?;
+        drop(held);
+        assert!(reason.starts_with("The backup folder can't be used"));
         Ok(())
     }
 
