@@ -383,8 +383,8 @@
   margin-left: 4px;
 }
 
-/* The labels of a single file's actions need about 1010px beside the sidebar. */
-@media (max-width: 1360px) {
+/* The labels of a single file's actions need about 1160px beside the sidebar. */
+@media (max-width: 1500px) {
   .action-button {
     justify-content: center;
     width: var(--control-height);
@@ -393,6 +393,13 @@
 
   .action-button span {
     display: none;
+  }
+}
+
+/* Eight actions and the count beside the sidebar, down to the smallest window. */
+@media (max-width: 860px) {
+  .action-button {
+    width: 36px;
   }
 }
 

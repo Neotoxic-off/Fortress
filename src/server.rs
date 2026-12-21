@@ -9,6 +9,7 @@ mod preferences;
 mod recent;
 mod session;
 mod sharing;
+mod showing;
 mod transfer;
 
 use std::path::PathBuf;
@@ -30,6 +31,7 @@ use crate::exporter::Exporter;
 use crate::grants::Grants;
 use crate::handoff::Handoffs;
 use crate::importer::Importer;
+use crate::index::NodeId;
 use crate::journal;
 use crate::task::Task;
 use crate::vault::{Vault, VaultError};
@@ -174,6 +176,8 @@ struct Shared {
     imported_sources: Mutex<Vec<PathBuf>>,
     /// The recovery key a finished re-key made, until the page takes it.
     rekey_recovery_key: Mutex<Option<Zeroizing<String>>>,
+    /// The only files the window may see until the vault locks; empty when it may see them all.
+    shown: RwLock<Vec<NodeId>>,
     /// Held while a job checks that it may start and starts, so two never both pass.
     job_start: Mutex<()>,
     /// When the window last made an authenticated request.
@@ -211,6 +215,7 @@ impl AppState {
             recent_folder: settings.recent_folder,
             imported_sources: Mutex::default(),
             rekey_recovery_key: Mutex::default(),
+            shown: RwLock::default(),
             job_start: Mutex::default(),
             last_request: Mutex::new(Instant::now()),
         }))
@@ -250,11 +255,26 @@ impl AppState {
         }
     }
 
-    /// What only the unlocked session may keep: the imported paths and an untaken recovery key.
+    /// What only the unlocked session may keep: the imported paths, an untaken recovery key and
+    /// the choice of Show Only These.
     fn forget_session(&self) -> Result<(), ApiError> {
         self.imported_sources()?.clear();
         self.rekey_recovery_key()?.take();
+        self.0
+            .shown
+            .write()
+            .map_err(|_| internal("shown files lock poisoned"))?
+            .clear();
         Ok(())
+    }
+
+    fn shown(&self) -> Result<Vec<NodeId>, ApiError> {
+        Ok(self
+            .0
+            .shown
+            .read()
+            .map_err(|_| internal("shown files lock poisoned"))?
+            .clone())
     }
 
     fn rekey_recovery_key(&self) -> Result<MutexGuard<'_, Option<Zeroizing<String>>>, ApiError> {
@@ -431,7 +451,8 @@ fn has_session(state: &AppState, headers: &HeaderMap) -> bool {
         .is_some_and(|cookie| constant_time_eq(cookie.as_bytes(), state.0.token.as_bytes()))
 }
 
-/// Rejects other hosts (DNS rebinding) and any request without the session cookie.
+/// Rejects other hosts (DNS rebinding), any request without the session cookie, and during Show
+/// Only These all that is not one of the shown files.
 async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let mut response = if let Some(rejected) = rejection(&state, &request) {
         rejected
@@ -466,7 +487,14 @@ fn rejection(state: &AppState, request: &Request) -> Option<Response> {
         let message = "Open Fortress from its own window.";
         return Some((StatusCode::UNAUTHORIZED, message).into_response());
     }
-    None
+    match state.shown() {
+        Ok(shown) if shown.is_empty() || showing::allows(&shown, request) => None,
+        Ok(_) => {
+            let message = "Lock the vault and unlock it to see everything again.";
+            Some((StatusCode::FORBIDDEN, message).into_response())
+        }
+        Err(error) => Some(error.into_response()),
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -504,6 +532,7 @@ pub fn router(state: AppState) -> Router {
             post(session::take_rekey_recovery_key),
         )
         .route("/api/lock", post(session::lock))
+        .route("/api/show", post(showing::show_only))
         .route("/api/nodes", get(nodes::list_nodes))
         .route("/api/folders", post(nodes::create_folder))
         .route("/api/nodes/{id}/rename", post(nodes::rename))

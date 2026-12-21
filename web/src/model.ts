@@ -412,14 +412,14 @@ export function describeExport(progress: ImportProgress): ImportSummary {
   };
 }
 
-export type StartScreen = "setup" | "missing" | "lock" | "app";
+export type StartScreen = "setup" | "missing" | "lock" | "only" | "app";
 
 /** The screen the vault state calls for; an open vault stays open even when its drive went away. */
 export function startScreen(
-  status: Pick<Status, "vaultPath" | "initialized" | "unlocked">,
+  status: Pick<Status, "vaultPath" | "initialized" | "unlocked" | "showing">,
 ): StartScreen {
   if (status.vaultPath === null) return "setup";
-  if (status.unlocked) return "app";
+  if (status.unlocked) return status.showing ? "only" : "app";
   return status.initialized ? "lock" : "missing";
 }
 

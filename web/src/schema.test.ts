@@ -38,6 +38,7 @@ const STATUS: Status = {
   defaultLocation: "C:\\Users\\neo",
   initialized: true,
   unlocked: false,
+  showing: false,
   minPasswordLength: 10,
   hasRecoveryKey: true,
   recoveryKeyUnconfirmed: false,

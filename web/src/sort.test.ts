@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { FileNode, FolderNode, NodeId, VaultNode } from "./model.js";
+import {
+  groupByParent,
+  type FileNode,
+  type FolderNode,
+  type NodeId,
+  type VaultNode,
+} from "./model.js";
 import {
   ariaSort,
   nextSort,
+  previewableFiles,
   sortKeyNamed,
   sortNodes,
   type SortKey,
@@ -119,6 +126,27 @@ describe("ariaSort", () => {
     ["name", "none"],
   ])("marks the %s column %s", (key: SortKey, expected: string) => {
     expect(ariaSort({ key: "modified", direction: "descending" }, key)).toBe(expected);
+  });
+});
+
+describe("previewableFiles", () => {
+  const inside: readonly VaultNode[] = [
+    { ...beach, id: "b", name: "b.jpg", parent: "Photos" },
+    { ...beach, id: "a", name: "a.jpg", parent: "Photos" },
+    { ...file("app.exe", 1, 1, "application/x-msdownload"), parent: "Photos" },
+    { ...folder("Rome", 1), parent: "Photos" },
+    { ...beach, id: "r", name: "r.jpg", parent: "Rome" },
+  ];
+  const order: SortOrder = { key: "name", direction: "ascending" };
+
+  it("opens folders in their order and leaves out what has no preview", () => {
+    const files = previewableFiles([notes, photos], groupByParent(inside), order);
+
+    expect(files.map((found: FileNode) => found.id)).toEqual(["notes.txt", "r", "a", "b"]);
+  });
+
+  it("gives nothing for an empty folder", () => {
+    expect(previewableFiles([archive], groupByParent(inside), order)).toEqual([]);
   });
 });
 

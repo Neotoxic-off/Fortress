@@ -1,4 +1,11 @@
-import { confirmHandoff, declineHandoff, fetchHandoff, fetchStatus, lockVault } from "./api.js";
+import {
+  confirmHandoff,
+  declineHandoff,
+  fetchHandoff,
+  fetchNodes,
+  fetchStatus,
+  lockVault,
+} from "./api.js";
 import { Browser } from "./browser.js";
 import { dismissHandoff, dismissImportDuplicates, installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
@@ -12,7 +19,7 @@ import {
 } from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
-import { shortcutName, startScreen } from "./model.js";
+import { isFile, shortcutName, startScreen } from "./model.js";
 import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
@@ -47,6 +54,8 @@ declare global {
 }
 
 type Screen = "onboarding" | "lock" | "app";
+/** Show Only These: the viewer, with every screen hidden behind it. */
+const ONLY = "only";
 
 const REKEY_UNFINISHED =
   "A re-key did not finish. Your files are safe and open as before. Keep your current recovery key: any new one shown by that run does not work. Run Re-key Vault again to finish it.";
@@ -108,7 +117,7 @@ class Shell {
         this.care.running ||
         this.security.running ||
         this.shares.running,
-      mediaPlaying: documentMediaPlaying,
+      mediaPlaying: (): boolean => documentMediaPlaying() || this.viewer.isPlaying,
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
       now: (): number => Date.now(),
@@ -150,6 +159,9 @@ class Shell {
         this.show("lock");
         this.onboarding.showLock(status);
         break;
+      case "only":
+        await this.showOnly();
+        break;
       case "app":
         await this.showApp(status);
         break;
@@ -161,6 +173,16 @@ class Shell {
     await this.browser.reload();
     await this.showNotices(status);
     if (this.onApp()) void this.handoffs.open().catch(reportError);
+  }
+
+  private async showOnly(): Promise<void> {
+    this.show(ONLY);
+    const files = (await fetchNodes()).filter(isFile);
+    const [first] = files;
+    if (first === undefined) throw new Error("Fortress has nothing to show.");
+    this.viewer.openOnly(files, first.id, () => {
+      this.requestLock();
+    });
   }
 
   /** Warnings that stay on screen until dismissed or resolved. */
@@ -188,10 +210,10 @@ class Shell {
     });
   }
 
-  private show(screen: Screen): void {
+  private show(screen: Screen | typeof ONLY): void {
     for (const [name, element] of Object.entries(this.screens)) element.hidden = name !== screen;
     showNoticesOnApp(screen === "app");
-    if (screen === "app") {
+    if (screen === "app" || screen === ONLY) {
       this.idle.start();
       return;
     }
@@ -210,6 +232,11 @@ class Shell {
     return !this.screens.app.hidden;
   }
 
+  /** The vault is open, in the app or in Show Only These. */
+  private isOpen(): boolean {
+    return this.onApp() || this.viewer.showsOnly;
+  }
+
   private requestLock(): void {
     void this.lock().catch(reportError);
   }
@@ -217,7 +244,7 @@ class Shell {
   /** The server locks a vault whose window went silent (src/server.rs); show that here too. */
   private async lockIfServerLocked(): Promise<void> {
     const status = await fetchStatus();
-    if (!status.unlocked && this.onApp()) await this.lock();
+    if (!status.unlocked && this.isOpen()) await this.lock();
   }
 
   /** An import waiting for "Skip them?" skips them: the server cancels the question first. */
@@ -242,10 +269,10 @@ class Shell {
     const shortcut = shellShortcut(event);
     if (shortcut !== null) {
       event.preventDefault();
-      if (shortcut === "lock" && this.onApp()) this.requestLock();
+      if (shortcut === "lock" && this.isOpen()) this.requestLock();
       return;
     }
-    if (!this.onApp()) return;
+    if (!this.isOpen()) return;
     // First: a question can open over the viewer, whose keys must not act behind it.
     if (document.querySelector("dialog[open]") !== null) return;
     if (this.viewer.isOpen) {

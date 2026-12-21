@@ -51,13 +51,15 @@ pub(super) struct Status {
     default_location: String,
     initialized: bool,
     unlocked: bool,
+    /// Show Only These is on: the window sees the chosen files and nothing else.
+    showing: bool,
     min_password_length: usize,
     #[serde(flatten)]
     open: OpenStatus,
     one_drive_folders: Vec<String>,
 }
 
-/// What is only known while unlocked; the defaults while locked.
+/// What is only known while unlocked; the defaults while locked and during Show Only These.
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenStatus {
@@ -108,8 +110,9 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         Some(vault) => vault.is_unlocked()?,
         None => false,
     };
+    let showing = !state.shown()?.is_empty();
     let open = match &vault {
-        Some(vault) if unlocked => open_status(&state, vault)?,
+        Some(vault) if unlocked && !showing => open_status(&state, vault)?,
         _ => OpenStatus::default(),
     };
     Ok(Json(Status {
@@ -119,6 +122,7 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         default_location: state.0.default_location.display().to_string(),
         initialized: vault.as_ref().is_some_and(|vault| vault.is_initialized()),
         unlocked,
+        showing,
         min_password_length: MIN_PASSWORD_CHARS,
         open,
         one_drive_folders: state.0.one_drive_folders.clone(),

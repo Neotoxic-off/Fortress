@@ -7,10 +7,17 @@ import {
   purgeNodes,
   renameNode,
   restoreNodes,
+  showOnly,
   trashNodes,
 } from "./api.js";
 import type { BrowserControl, BrowserServices } from "./contracts.js";
-import { chooseDestination, confirmDelete, confirmExport, exportCleansPhotos } from "./dialogs.js";
+import {
+  chooseDestination,
+  confirmDelete,
+  confirmExport,
+  confirmShowOnly,
+  exportCleansPhotos,
+} from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
 import { canDrop, PointerDrag, type DragItems, type DropSpot } from "./drag.js";
 import {
@@ -79,6 +86,7 @@ import {
   ariaSort,
   DEFAULT_SORT,
   nextSort,
+  previewableFiles,
   SORT_DIRECTIONS,
   SORT_KEYS,
   SORT_LABELS,
@@ -1032,6 +1040,14 @@ export class Browser implements BrowserControl, PaletteHost {
           this.openSelection();
         },
       },
+      {
+        label: "Show Only These…",
+        icon: "eye",
+        hint: "Let someone look at the selection and nothing else, until the vault locks",
+        run: (): void => {
+          attempt(this.showOnlySelection());
+        },
+      },
       ...this.singleItemActions(selected.length === 1 ? only : undefined),
       {
         label: "Move to…",
@@ -1187,6 +1203,20 @@ export class Browser implements BrowserControl, PaletteHost {
       .filter(isFile)
       .filter((file: FileNode) => fileKind(file.mime) === kind);
     this.services.viewer.open(siblings, node.id);
+  }
+
+  /** The page reloads, so nothing it knew of the rest of the vault stays in memory. */
+  private async showOnlySelection(): Promise<void> {
+    const files = previewableFiles(this.selectedNodes(), groupByParent(this.live), this.sort);
+    if (files.length === 0) {
+      showToast("Nothing in the selection has a preview to show.", "error");
+      return;
+    }
+    // A search can select a folder and a file inside it.
+    const ids = [...new Set(files.map((file: FileNode) => file.id))];
+    if (!(await confirmShowOnly(`Show only ${formatCount(ids.length, "file")}?`))) return;
+    await showOnly(ids);
+    window.location.reload();
   }
 
   private renameSelection(): void {

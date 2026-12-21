@@ -166,6 +166,11 @@ export async function lockVault(): Promise<void> {
   await post("/api/lock", {});
 }
 
+/** From here until the vault locks, the server answers for these files and nothing else. */
+export async function showOnly(ids: readonly NodeId[]): Promise<void> {
+  await post("/api/show", { ids });
+}
+
 export async function fetchNodes(): Promise<VaultNode[]> {
   return parseNodes(await getJson("/api/nodes"));
 }

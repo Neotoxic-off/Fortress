@@ -83,7 +83,7 @@ video.</sub>
   check that backup, then delete the old backup folder yourself: it still opens with the old
   password and recovery key, and Fortress refuses to back up over it.
 - **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
-  Privacy. Playing media and a running import count as activity. Waking the computer from sleep
+  Privacy. Playing media, a slideshow and a running import count as activity. Waking the computer from sleep
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
   the server locks the vault on its own a minute after the delay, unless an import or export
   runs.
@@ -152,6 +152,11 @@ video.</sub>
 - **Photo viewer:** double-click switches between fit and 100%, Ctrl+wheel or + and - zoom
   around the pointer, drag to pan, 0 fits again, F toggles full screen, S or the play button
   starts a slideshow (4 seconds a photo; any key or click stops it).
+- **Show Only These…**, in the context menu, lets someone look at the selection and nothing else.
+  The preview opens on those files alone, without their names, search, download or anything else
+  of the vault, and the server refuses every other request. Closing the preview locks the vault;
+  the password brings everything back. A selected folder stands for the files in it that have a
+  preview. It guards Fortress, not Windows: whoever uses the PC can still switch to other windows.
 - **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
   grid or list view, the sort order, the capture setting and the auto-lock delay are saved in
   `%APPDATA%\Fortress\config.json`, next to the vault location, so they hold across launches

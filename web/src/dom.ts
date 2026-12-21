@@ -11,6 +11,7 @@ export type IconName =
   | "documents"
   | "download"
   | "export"
+  | "eye"
   | "file"
   | "folder"
   | "folder-plus"

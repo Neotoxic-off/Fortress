@@ -32,6 +32,7 @@ mod recent;
 mod rekey;
 mod session;
 mod share;
+mod showing;
 mod transfer;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;

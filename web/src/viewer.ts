@@ -235,13 +235,15 @@ export class Viewer implements ViewerControl {
   private zoom: PhotoZoom | null = null;
   private slideTimer: number | null = null;
   private fullScreen: boolean = false;
+  /** What closing does during Show Only These, where there is nothing to go back to. */
+  private leaveOnly: (() => void) | null = null;
   /** Keys without Ctrl, Alt or Cmd, by `event.key` in lower case. */
   private readonly keys: Readonly<Record<string, () => void>> = {
     escape: (): void => {
-      this.close();
+      this.leave();
     },
     " ": (): void => {
-      this.close();
+      this.leave();
     },
     f: (): void => {
       this.setFullScreen(!this.fullScreen);
@@ -275,7 +277,7 @@ export class Viewer implements ViewerControl {
 
   public constructor() {
     this.closeButton.addEventListener("click", () => {
-      this.close();
+      this.leave();
     });
     this.previous.addEventListener("click", () => {
       this.step(-1);
@@ -303,6 +305,21 @@ export class Viewer implements ViewerControl {
     return !this.root.hidden;
   }
 
+  public get isPlaying(): boolean {
+    return this.slideTimer !== null;
+  }
+
+  /** Show Only These is on screen. */
+  public get showsOnly(): boolean {
+    return this.leaveOnly !== null;
+  }
+
+  /** Shows `files` alone, with no copy to save; closing calls `leave` and stays until `close`. */
+  public openOnly(files: readonly FileNode[], id: NodeId, leave: () => void): void {
+    this.setLeaveOnly(leave);
+    this.open(files, id);
+  }
+
   public open(files: readonly FileNode[], id: NodeId): void {
     const index = files.findIndex((file: FileNode) => file.id === id);
     if (index < 0) throw new Error(`The viewer was asked to open ${id}, which is not in its list.`);
@@ -318,6 +335,7 @@ export class Viewer implements ViewerControl {
 
   public close(): void {
     if (!this.isOpen) return;
+    this.setLeaveOnly(null);
     this.stopSlideshow();
     this.setFullScreen(false);
     this.root.hidden = true;
@@ -341,6 +359,17 @@ export class Viewer implements ViewerControl {
     if (action === undefined) return;
     event.preventDefault();
     action();
+  }
+
+  private leave(): void {
+    if (this.leaveOnly === null) this.close();
+    else this.leaveOnly();
+  }
+
+  private setLeaveOnly(leave: (() => void) | null): void {
+    this.leaveOnly = leave;
+    this.root.classList.toggle("is-only", leave !== null);
+    this.closeButton.setAttribute("aria-label", leave === null ? "Close" : "Lock Vault");
   }
 
   private keyAction(event: KeyboardEvent): (() => void) | undefined {
@@ -420,6 +449,10 @@ export class Viewer implements ViewerControl {
     const shown = isPreviewable(kind) ? STAGE_BUILDERS[kind](file, this.hooks) : unavailable();
     this.zoom = shown instanceof HTMLImageElement ? new PhotoZoom(shown, this.stage) : null;
     this.stage.replaceChildren(shown);
+    if (this.showsOnly) {
+      // The player's own menu offers Download otherwise.
+      this.stage.querySelector("video, audio")?.setAttribute("controlslist", "nodownload");
+    }
   }
 
   /** True when the event comes from what the stage shows now, not from a file left behind. */

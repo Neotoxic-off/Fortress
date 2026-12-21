@@ -5,12 +5,18 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 
+use super::showing::shown_nodes;
 use super::{ApiError, AppState, blocking};
 use crate::index::{Node, NodeId};
 use crate::vault::{Vault, VaultError};
 
 pub(super) async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<Node>>, ApiError> {
-    Ok(Json(state.vault()?.nodes()?))
+    let (vault, shown) = (state.vault()?, state.shown()?);
+    Ok(Json(if shown.is_empty() {
+        vault.nodes()?
+    } else {
+        shown_nodes(&vault, &shown)?
+    }))
 }
 
 #[derive(Deserialize)]

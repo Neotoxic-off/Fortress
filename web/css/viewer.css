@@ -20,6 +20,12 @@
   padding: 20px 24px;
 }
 
+/* Show Only These hands out no copy, and must not offer one. */
+.viewer.is-only #viewer-download,
+.viewer.is-only .viewer-fallback p {
+  display: none;
+}
+
 .viewer-titles {
   display: flex;
   flex: 1;

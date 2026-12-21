@@ -1,5 +1,5 @@
 import { kindLabel } from "./grid.js";
-import type { VaultNode } from "./model.js";
+import { fileKind, isPreviewable, type FileNode, type NodeId, type VaultNode } from "./model.js";
 
 export type SortKey = "name" | "kind" | "modified" | "size";
 export type SortDirection = "ascending" | "descending";
@@ -55,6 +55,20 @@ export function compareBy(order: SortOrder): Comparator {
 
 export function sortNodes(nodes: readonly VaultNode[], order: SortOrder): VaultNode[] {
   return [...nodes].sort(compareBy(order));
+}
+
+/** The files a preview can show among `nodes` and inside their folders, as the browser orders them. */
+export function previewableFiles(
+  nodes: readonly VaultNode[],
+  children: ReadonlyMap<NodeId | null, readonly VaultNode[]>,
+  order: SortOrder,
+): FileNode[] {
+  return nodes.flatMap((node: VaultNode): FileNode[] => {
+    if (node.kind === "folder") {
+      return previewableFiles(sortNodes(children.get(node.id) ?? [], order), children, order);
+    }
+    return isPreviewable(fileKind(node.mime)) ? [node] : [];
+  });
 }
 
 /** A column header click: the sorted column flips its direction, another starts ascending. */

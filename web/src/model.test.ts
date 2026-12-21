@@ -870,26 +870,27 @@ describe("shortcutName", () => {
 });
 
 describe("startScreen", () => {
-  const at = "E:\\Fortress Vault";
+  const locked = {
+    vaultPath: "E:\\Fortress Vault",
+    initialized: true,
+    unlocked: false,
+    showing: false,
+  };
 
-  it.each<[string, string | null, boolean, boolean, StartScreen]>([
-    ["setup when no vault was ever opened", null, false, false, "setup"],
-    ["missing when the vault opened last is gone", at, false, false, "missing"],
-    ["lock when the vault is there", at, true, false, "lock"],
-    ["app when it is open", at, true, true, "app"],
-    ["app when its drive went away while open", at, false, true, "app"],
-  ])(
-    "is %s",
-    (
-      _case: string,
-      vaultPath: string | null,
-      initialized: boolean,
-      unlocked: boolean,
-      expected: StartScreen,
-    ) => {
-      expect(startScreen({ vaultPath, initialized, unlocked })).toBe(expected);
-    },
-  );
+  it.each<[string, Parameters<typeof startScreen>[0], StartScreen]>([
+    ["setup when no vault was ever opened", { ...locked, vaultPath: null }, "setup"],
+    ["missing when the vault opened last is gone", { ...locked, initialized: false }, "missing"],
+    ["lock when the vault is there", locked, "lock"],
+    ["app when it is open", { ...locked, unlocked: true }, "app"],
+    [
+      "app when its drive went away while open",
+      { ...locked, unlocked: true, initialized: false },
+      "app",
+    ],
+    ["only during Show Only These", { ...locked, unlocked: true, showing: true }, "only"],
+  ])("is %s", (_case: string, status: Parameters<typeof startScreen>[0], expected: StartScreen) => {
+    expect(startScreen(status)).toBe(expected);
+  });
 });
 
 describe("outermost", () => {

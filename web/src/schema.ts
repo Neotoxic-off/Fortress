@@ -9,6 +9,8 @@ export interface Status {
   readonly defaultLocation: string;
   readonly initialized: boolean;
   readonly unlocked: boolean;
+  /** Show Only These is on: the server answers for the chosen files and nothing else. */
+  readonly showing: boolean;
   readonly minPasswordLength: number;
   /** Only known, and only true, while the vault is unlocked. */
   readonly hasRecoveryKey: boolean;
@@ -180,6 +182,7 @@ export function parseStatus(value: unknown): Status {
     defaultLocation: read("defaultLocation", isString),
     initialized: read("initialized", isBoolean),
     unlocked: read("unlocked", isBoolean),
+    showing: read("showing", isBoolean),
     minPasswordLength: read("minPasswordLength", isNumber),
     hasRecoveryKey: read("hasRecoveryKey", isBoolean),
     recoveryKeyUnconfirmed: read("recoveryKeyUnconfirmed", isBoolean),
