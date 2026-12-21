@@ -23,6 +23,26 @@
   <img src="docs/screenshots/library.png" alt="Fortress browsing an Iceland photo folder" width="900" />
 </p>
 
+## Download
+
+Get `fortress.exe` from the [latest release](https://github.com/Neotoxic-off/Fortress/releases/latest).
+It is one file with nothing to install: put it where you want to keep it and start it. It needs
+64-bit Windows with the WebView2 runtime, which Windows 11 has.
+
+**Windows warns the first time.** The executable is not signed, so SmartScreen says "Windows
+protected your PC": choose **More info**, then **Run anyway**. Before that, check that your copy is
+the published one. In PowerShell, this must print the hash in `fortress.exe.sha256`, next to the
+download:
+
+```powershell
+(Get-FileHash fortress.exe).Hash.ToLower()
+```
+
+GitHub builds each release from the tagged commit, with
+[this workflow](.github/workflows/release.yml). To build it yourself, see [Build](#build).
+
+To update, lock the vault, close Fortress and replace the file. Your vault and settings stay.
+
 ## Screenshots
 
 |                                                                                                    |                                                                                           |
@@ -330,6 +350,18 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test           # unit tests, plus HTTP tests against the real server
 ```
+
+## Release
+
+Set the same `version` in `Cargo.toml` and `package.json`, commit, then push a tag with that version:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release workflow runs every check, builds the executable and leaves a draft release on GitHub.
+Read it through, then publish it there.
 
 ## Icons
 
