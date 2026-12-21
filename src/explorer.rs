@@ -14,8 +14,15 @@ const KEYS: [&str; 2] = [
     r"HKCU\Software\Classes\Directory\shell\AddToFortress",
 ];
 
-/// Runs `reg.exe` with these arguments; true when it reports success.
-pub type RunReg = Box<dyn Fn(&[String]) -> Result<bool> + Send + Sync>;
+/// How one run of `reg.exe` ended.
+#[derive(Debug)]
+pub struct RegRun {
+    pub success: bool,
+    pub output: String,
+}
+
+/// Runs `reg.exe` with these arguments.
+pub type RunReg = Box<dyn Fn(&[String]) -> Result<RegRun> + Send + Sync>;
 
 pub struct ExplorerMenu {
     exe: PathBuf,
@@ -27,6 +34,14 @@ fn owned(arguments: &[&str]) -> Vec<String> {
         .iter()
         .map(|argument| (*argument).to_owned())
         .collect()
+}
+
+/// `reg query` prints each subkey on its own line, with the full name of the hive.
+fn lists_key(listing: &str, key: &str) -> bool {
+    let full = key.replacen("HKCU", "HKEY_CURRENT_USER", 1);
+    listing
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case(&full))
 }
 
 /// The `reg.exe` runs that add one menu entry.
@@ -54,6 +69,10 @@ impl ExplorerMenu {
         Self { exe, run_reg }
     }
 
+    fn reg(&self, arguments: &[&str]) -> Result<RegRun> {
+        (self.run_reg)(&owned(arguments))
+    }
+
     pub fn is_shown(config: &ConfigStore) -> Result<bool> {
         Ok(config
             .load()?
@@ -77,7 +96,7 @@ impl ExplorerMenu {
             .ok_or_else(|| anyhow!("the path of Fortress is not valid Unicode"))?;
         for key in KEYS {
             for arguments in entry_commands(key, exe) {
-                if !(self.run_reg)(&arguments)? {
+                if !(self.run_reg)(&arguments)?.success {
                     bail!("reg.exe could not write {key}");
                 }
             }
@@ -88,13 +107,26 @@ impl ExplorerMenu {
     pub fn hide(&self, config: &ConfigStore) -> Result<()> {
         for key in KEYS {
             // Deleting a key that is not there fails too: only one that stays is a failure.
-            let deleted = (self.run_reg)(&owned(&["delete", key, "/f"]))?;
-            if !deleted && (self.run_reg)(&owned(&["query", key]))? {
+            if !self.reg(&["delete", key, "/f"])?.success && !self.is_gone(key)? {
                 bail!("reg.exe could not delete {key}");
             }
         }
         config.update(|saved| saved.explorer_menu = None)?;
         Ok(())
+    }
+
+    /// `reg.exe` answers a missing key and one it may not read alike, in the system's language. So
+    /// the key is gone only when the nearest parent it can list does not name it.
+    fn is_gone(&self, key: &str) -> Result<bool> {
+        let mut child = key;
+        while let Some((parent, _)) = child.rsplit_once('\\') {
+            let listing = self.reg(&["query", parent])?;
+            if listing.success {
+                return Ok(!lists_key(&listing.output, child));
+            }
+            child = parent;
+        }
+        bail!("reg.exe could not read the registry")
     }
 
     /// Points the entry at this executable when Fortress was moved since the entry was made.
@@ -109,7 +141,7 @@ impl ExplorerMenu {
 
 /// Runs the system's `reg.exe` itself, without a shell or a console window.
 #[cfg(windows)]
-pub fn run_reg(arguments: &[String]) -> Result<bool> {
+pub fn run_reg(arguments: &[String]) -> Result<RegRun> {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -120,11 +152,14 @@ pub fn run_reg(arguments: &[String]) -> Result<bool> {
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .context("cannot run reg.exe")?;
-    Ok(output.status.success())
+    Ok(RegRun {
+        success: output.status.success(),
+        output: String::from_utf8_lossy(&output.stdout).into_owned(),
+    })
 }
 
 #[cfg(not(windows))]
-pub fn run_reg(_arguments: &[String]) -> Result<bool> {
+pub fn run_reg(_arguments: &[String]) -> Result<RegRun> {
     bail!("Explorer's menu exists only on Windows")
 }
 
@@ -149,36 +184,53 @@ pub mod tests {
     #[derive(Clone, Default)]
     pub struct FakeRegistry {
         recorded: Arc<Mutex<Recorded>>,
-        /// The subcommand that fails.
-        failing: Option<&'static str>,
+        /// The subcommands that fail.
+        failing: &'static [&'static str],
+    }
+
+    /// What `reg query` prints for `parent`: the keys right below it. Every account has `CLSID`.
+    fn children(keys: &BTreeSet<String>, parent: &str) -> Vec<String> {
+        let below = format!("{parent}\\");
+        let names: BTreeSet<&str> = keys
+            .iter()
+            .map(String::as_str)
+            .chain([r"HKCU\Software\Classes\CLSID"])
+            .filter_map(|key| key.strip_prefix(&below)?.split('\\').next())
+            .collect();
+        let hive = parent.replacen("HKCU", "HKEY_CURRENT_USER", 1);
+        names.iter().map(|name| format!("{hive}\\{name}")).collect()
     }
 
     impl FakeRegistry {
-        fn failing(subcommand: &'static str) -> Self {
+        fn failing(subcommands: &'static [&'static str]) -> Self {
             Self {
-                failing: Some(subcommand),
+                failing: subcommands,
                 ..Self::default()
             }
         }
 
-        fn run(&self, arguments: &[String]) -> Result<bool> {
+        fn run(&self, arguments: &[String]) -> Result<RegRun> {
             let [subcommand, key, ..] = arguments else {
                 bail!("too few arguments");
             };
             let mut recorded = self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
             recorded.runs.push(arguments.to_vec());
-            if self.failing == Some(subcommand.as_str()) {
-                return Ok(false);
-            }
-            Ok(match subcommand.as_str() {
+            let mut output = String::new();
+            let success = match subcommand.as_str() {
+                failing if self.failing.contains(&failing) => false,
                 "add" => {
                     let menu_key = key.trim_end_matches(r"\command");
                     recorded.keys.insert(menu_key.to_owned());
                     true
                 }
                 "delete" => recorded.keys.remove(key),
-                _ => recorded.keys.contains(key),
-            })
+                _ => {
+                    let lines = children(&recorded.keys, key);
+                    output = lines.join("\r\n");
+                    !lines.is_empty()
+                }
+            };
+            Ok(RegRun { success, output })
         }
 
         pub fn menu(&self, exe: &str) -> ExplorerMenu {
@@ -246,7 +298,18 @@ pub mod tests {
     fn hide_that_leaves_the_key_fails_and_keeps_the_setting_on() -> TestResult {
         let scratch = ScratchDir::new()?;
         let config = config(&scratch);
-        let menu = FakeRegistry::failing("delete").menu(EXE);
+        let menu = FakeRegistry::failing(&["delete"]).menu(EXE);
+        menu.show(&config)?;
+        assert!(menu.hide(&config).is_err());
+        assert!(ExplorerMenu::is_shown(&config)?);
+        Ok(())
+    }
+
+    #[test]
+    fn hide_that_cannot_check_the_key_fails_and_keeps_the_setting_on() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let config = config(&scratch);
+        let menu = FakeRegistry::failing(&["delete", "query"]).menu(EXE);
         menu.show(&config)?;
         assert!(menu.hide(&config).is_err());
         assert!(ExplorerMenu::is_shown(&config)?);
@@ -257,7 +320,7 @@ pub mod tests {
     fn show_that_cannot_write_fails_and_leaves_the_setting_off() -> TestResult {
         let scratch = ScratchDir::new()?;
         let config = config(&scratch);
-        let menu = FakeRegistry::failing("add").menu(EXE);
+        let menu = FakeRegistry::failing(&["add"]).menu(EXE);
         assert!(menu.show(&config).is_err());
         assert!(!ExplorerMenu::is_shown(&config)?);
         Ok(())
