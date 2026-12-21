@@ -418,8 +418,9 @@ impl Importer {
         thread::Builder::new()
             .name("fortress-import".to_owned())
             .spawn(move || {
-                if let Err(error) = importer.run() {
-                    journal::error(&format!("import stopped: {error:#}"));
+                if let Err(error) = crate::task::unless_panics(|| importer.run()) {
+                    importer.0.queue.clear_poison();
+                    journal::error(&format!("import stopped: {}", journal::reason(&error)));
                     importer.stop(&error);
                 }
             })?;

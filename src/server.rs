@@ -270,6 +270,11 @@ impl AppState {
         Ok(())
     }
 
+    /// False while only chosen files are shown, or when that cannot be told.
+    pub fn may_save(&self) -> bool {
+        self.shown().is_ok_and(|shown| shown.is_empty())
+    }
+
     fn shown(&self) -> Result<Vec<NodeId>, ApiError> {
         Ok(self
             .0

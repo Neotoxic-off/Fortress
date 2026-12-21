@@ -85,6 +85,21 @@ async fn show_only_serves_the_chosen_file_and_refuses_the_rest() -> TestResult {
 }
 
 #[tokio::test]
+async fn show_only_forbids_saving_until_the_vault_locks() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let shown = server.store("Lisbon.pdf", b"%PDF").await?;
+    let before = server.state.may_save();
+    server.show_only(&[&shown]).await?;
+    let during = server.state.may_save();
+    server.post("/api/lock", json!({})).await?;
+    assert_eq!(
+        (before, during, server.state.may_save()),
+        (true, false, true)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn show_only_refuses_a_job_whose_request_came_just_before() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     let shown = server.store("Lisbon.jpg", b"one").await?;

@@ -397,7 +397,9 @@ impl Watcher {
                 notify();
             }
             // The same trouble at every poll is logged once.
-            if let Some(message) = problem.map(|error| format!("{error:#}"))
+            let described = problem
+                .map(|error| format!("Explorer hand-off failed: {}", journal::reason(&error)));
+            if let Some(message) = described
                 && message != reported
             {
                 journal::error(&message);

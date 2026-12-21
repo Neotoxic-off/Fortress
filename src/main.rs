@@ -154,6 +154,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     thread::spawn(move || watch_explorer(handoff_watch, &menu_state, signal));
     let watched = state.clone();
     thread::spawn(move || server::watch_for_abandonment(&watched));
+    let may_save = state.clone();
     runtime.spawn(serve(listener, state));
     let origin = format!("http://{address}");
     native.run(Launch {
@@ -162,6 +163,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         grants,
         content_protection: saved.preferences.content_protection,
         webview_folder: config::webview_folder()?,
+        may_save: Box::new(move || may_save.may_save()),
     })
 }
 

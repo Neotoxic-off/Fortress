@@ -21,6 +21,21 @@ pub fn init(path: PathBuf) -> io::Result<()> {
         .map_err(|_| io::Error::other("the log file is already set"))
 }
 
+/// Why `error` happened, without its words: they may name a file of the vault or where it came
+/// from, and this log is not encrypted. An I/O error keeps its kind and system code.
+pub fn reason(error: &anyhow::Error) -> String {
+    let io = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<io::Error>());
+    match io {
+        Some(io) => match io.raw_os_error() {
+            Some(code) => format!("{:?} (os error {code})", io.kind()),
+            None => format!("{:?}", io.kind()),
+        },
+        None => "details left out, as they may name a file".to_owned(),
+    }
+}
+
 pub fn error(message: &str) {
     if cfg!(debug_assertions) {
         eprintln!("fortress: {message}");
@@ -76,6 +91,20 @@ fn timestamp() -> String {
 mod tests {
     use super::*;
     use crate::vault::tests::{ScratchDir, TestResult};
+
+    #[test]
+    fn reason_keeps_the_io_kind_and_drops_every_name() {
+        let named = anyhow::Error::from(io::Error::from_raw_os_error(5))
+            .context(r"cannot read C:\Users\me\Secret plans.pdf");
+        let plain = anyhow::anyhow!("Every name from “Secret plans.pdf” is taken.");
+        assert_eq!(
+            [reason(&named), reason(&plain)],
+            [
+                "PermissionDenied (os error 5)".to_owned(),
+                "details left out, as they may name a file".to_owned()
+            ]
+        );
+    }
 
     #[test]
     fn append_adds_lines_to_the_end() -> TestResult {

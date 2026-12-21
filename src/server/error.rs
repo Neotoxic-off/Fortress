@@ -52,7 +52,7 @@ impl IntoResponse for ApiError {
                 StatusCode::BAD_REQUEST
             }
             VaultError::Internal(error) => {
-                journal::error(&format!("{error:#}"));
+                journal::error(&format!("request failed: {}", journal::reason(error)));
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ErrorBody {

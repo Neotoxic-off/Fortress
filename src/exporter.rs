@@ -462,8 +462,9 @@ impl Exporter {
         thread::Builder::new()
             .name("fortress-export".to_owned())
             .spawn(move || {
-                if let Err(error) = exporter.run() {
-                    journal::error(&format!("export stopped: {error:#}"));
+                if let Err(error) = crate::task::unless_panics(|| exporter.run()) {
+                    exporter.0.clear_poison();
+                    journal::error(&format!("export stopped: {}", journal::reason(&error)));
                     exporter.stop(&error);
                 }
             })?;

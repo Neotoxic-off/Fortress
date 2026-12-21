@@ -104,7 +104,10 @@ fn on_drag_drop(proxy: &EventLoopProxy<NativeEvent>, grants: &Grants, event: Dra
                 .collect();
             match grants.allow(GrantKind::Import, usable) {
                 Ok(()) => send(proxy, NativeEvent::Page(PageEvent::Drop(names))),
-                Err(error) => journal::error(&format!("dropped items ignored: {error:#}")),
+                Err(error) => journal::error(&format!(
+                    "dropped items ignored: {}",
+                    journal::reason(&error)
+                )),
             }
         }
         _ => {}
@@ -158,6 +161,8 @@ pub struct Launch {
     pub content_protection: bool,
     /// The `WebView2` user data folder.
     pub webview_folder: PathBuf,
+    /// False while only chosen files are shown: whoever holds the window may look, not save.
+    pub may_save: Box<dyn Fn() -> bool>,
 }
 
 /// A crash dump of the page can hold decrypted files, so none is kept past a run.
@@ -246,6 +251,7 @@ fn configure_webview(
         start_url,
         origin,
         grants,
+        may_save,
         ..
     } = launch;
     let page_proxy = proxy.clone();
@@ -257,7 +263,8 @@ fn configure_webview(
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |url| is_own_page(&url, &origin))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        .with_download_started_handler(|_, path| ask_where_to_save(path))
+        // The PDF viewer saves through a download too, so this covers it as well.
+        .with_download_started_handler(move |_, path| may_save() && ask_where_to_save(path))
         .with_ipc_handler(move |request| on_page_message(&page_proxy, request.body()))
         .with_drag_drop_handler(move |event| {
             on_drag_drop(&proxy, &grants, event);

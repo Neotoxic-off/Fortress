@@ -11,6 +11,13 @@ use crate::importer::{ImportFailure, ImportProgress};
 use crate::journal;
 use crate::vault::VaultError;
 
+/// Runs `work`, turning a panic into an error: a job that panics must still end, since the vault
+/// cannot lock while a job seems to run.
+pub fn unless_panics(work: impl FnOnce() -> Result<()>) -> Result<()> {
+    catch_unwind(AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err(anyhow!("It stopped unexpectedly.")))
+}
+
 #[derive(Clone)]
 pub struct Task {
     /// What the job is called in messages, such as "check".
@@ -84,9 +91,8 @@ impl Task {
         let spawned = thread::Builder::new()
             .name(format!("fortress-{}", self.name))
             .spawn(move || {
-                // A job that panics must still end: while it runs, the vault cannot lock.
-                let outcome = catch_unwind(AssertUnwindSafe(|| work(&task)))
-                    .unwrap_or_else(|_| Err(anyhow!("It stopped unexpectedly.")));
+                let outcome = unless_panics(|| work(&task));
+                task.progress.clear_poison();
                 task.finish(outcome.err());
             });
         if let Err(error) = spawned {
@@ -122,7 +128,7 @@ impl Task {
             progress.current = None;
         });
         if let Some(error) = error {
-            journal::error(&format!("{name} stopped: {error:#}"));
+            journal::error(&format!("{name} stopped: {}", journal::reason(&error)));
         }
         if let Err(lock_error) = ended {
             journal::error(&format!("{name} state lost: {lock_error:#}"));
@@ -173,6 +179,15 @@ pub mod tests {
             .collect();
         assert_eq!(reasons, ["It stopped unexpectedly."]);
         Ok(())
+    }
+
+    #[test]
+    fn unless_panics_turns_a_panic_into_an_error() {
+        let outcome = unless_panics(|| panic!("an index out of range"));
+        assert_eq!(
+            outcome.err().map(|error| error.to_string()),
+            Some("It stopped unexpectedly.".to_owned())
+        );
     }
 
     #[test]
