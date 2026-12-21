@@ -7,6 +7,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::journal;
+
 /// Shell Link header (MS-SHLLINK 2.1): its size and class id.
 const LINK_HEADER_SIZE: usize = 0x4C;
 const LINK_CLSID: [u8; 16] = [
@@ -140,20 +142,34 @@ pub fn stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<Vec<Pat
     Ok(stale)
 }
 
-/// Removes the shortcuts `stale_shortcuts` finds; returns how many.
+/// Removes the shortcuts `stale_shortcuts` finds; returns how many went. One that cannot be
+/// deleted, say held open by Windows, is logged and the others still go.
 pub fn remove_stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<usize> {
     let stale = stale_shortcuts(recent, sources)?;
-    for shortcut in &stale {
-        fs::remove_file(shortcut)?;
-    }
-    Ok(stale.len())
+    let removed = stale
+        .iter()
+        .filter(|shortcut| match fs::remove_file(shortcut) {
+            Ok(()) => true,
+            Err(error) => {
+                journal::error(&format!(
+                    "could not remove the Recent shortcut {}: {error}",
+                    shortcut.display()
+                ));
+                false
+            }
+        })
+        .count();
+    Ok(removed)
 }
 
 #[cfg(test)]
 pub mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
     use super::*;
     use crate::vault::tests::{ScratchDir, TestResult};
 
+    const FILE_SHARE_READ: u32 = 1;
     const ANSI_INFO_HEADER_SIZE: u32 = 0x1C;
 
     fn little_endian(value: usize) -> Result<[u8; 4], Box<dyn std::error::Error>> {
@@ -299,6 +315,32 @@ pub mod tests {
         left.sort();
         assert_eq!(removed, 2);
         assert_eq!(left, ["1.lnk", "2.lnk", "notes.txt"]);
+        Ok(())
+    }
+
+    /// Windows refuses to delete a file another program holds open without sharing deletion.
+    #[test]
+    fn remove_stale_shortcuts_goes_on_past_one_it_cannot_delete() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let imported = scratch.0.join("Imported");
+        let recent = recent_with(
+            &scratch,
+            &[
+                &imported.join("a.jpg"),
+                &imported.join("b.jpg"),
+                &imported.join("c.jpg"),
+            ],
+        )?;
+        let held = recent.join("1.lnk");
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&held)?;
+        let removed = remove_stale_shortcuts(&recent, &[imported])?;
+        drop(holder);
+        assert_eq!(removed, 2);
+        assert_eq!(fs::read_dir(&recent)?.count(), 1);
+        assert!(held.exists());
         Ok(())
     }
 
