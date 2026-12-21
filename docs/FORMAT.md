@@ -657,17 +657,17 @@ and recovery key (`src/vault/backup.rs`). It goes into the chosen folder if that
 already exists is accepted only when its `index.bin` or `index.bin.bak` opens with the vault key
 or, when it has neither, when every blob, sidecar and thumbnail in it does (`require_same_vault`).
 
-For each listed file, the blob is copied byte for byte unless the backup already holds one that
-decrypts; sidecars and thumbnails are copied only when missing (`copy_item`, `copy_if_missing`).
-Then the index is saved there (re-encrypted, so its bytes differ from the vault's), `vault.json`
-and `vault.json.bak` are written as byte copies of the vault's header, and blobs, sidecars and
+For each listed file, the blob, sidecar and thumbnail are copied byte for byte unless the backup
+already holds one that decrypts with the vault key (`copy_item`). A sidecar or thumbnail there that
+does not decrypt is removed when the vault has none to replace it (`copy_unless_open`). Then the
+index is saved there (re-encrypted, so its bytes differ from the vault's), `vault.json` and
+`vault.json.bak` are written as byte copies of the vault's header, and blobs, sidecars and
 thumbnails the index does not list are wiped (`back_up`, `remove_unlisted`). `exports.bin` is not
 copied.
 
 A backup made while a re-key is unfinished may hold files under both keys and has a header with
 `rekey`, so it opens as in section 3. A later backup into the same folder, once the re-key
-finished, replaces its old-key blobs but keeps its old-key sidecars and thumbnails, which the new
-header no longer opens. File contents are not affected.
+finished, replaces every file that only the old key opens.
 
 ## 15. Versioning
 
