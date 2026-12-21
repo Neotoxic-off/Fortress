@@ -142,24 +142,23 @@ pub fn stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<Vec<Pat
     Ok(stale)
 }
 
-/// Removes the shortcuts `stale_shortcuts` finds; returns how many went. One that cannot be
-/// deleted, say held open by Windows, is logged and the others still go.
+/// Removes the shortcuts `stale_shortcuts` finds; returns how many went. The others still go when
+/// one cannot be deleted, say held open by Windows. The log is not encrypted, so it only gets how
+/// many stayed and why: a shortcut is named after the imported file.
 pub fn remove_stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<usize> {
     let stale = stale_shortcuts(recent, sources)?;
-    let removed = stale
+    let failures: Vec<io::ErrorKind> = stale
         .iter()
-        .filter(|shortcut| match fs::remove_file(shortcut) {
-            Ok(()) => true,
-            Err(error) => {
-                journal::error(&format!(
-                    "could not remove the Recent shortcut {}: {error}",
-                    shortcut.display()
-                ));
-                false
-            }
-        })
-        .count();
-    Ok(removed)
+        .filter_map(|shortcut| fs::remove_file(shortcut).err())
+        .map(|error| error.kind())
+        .collect();
+    if !failures.is_empty() {
+        journal::error(&format!(
+            "could not remove {} Recent shortcuts: {failures:?}",
+            failures.len()
+        ));
+    }
+    Ok(stale.len() - failures.len())
 }
 
 #[cfg(test)]
@@ -331,14 +330,20 @@ pub mod tests {
                 &imported.join("c.jpg"),
             ],
         )?;
-        let held = recent.join("1.lnk");
+        let held = recent.join("private-name.lnk");
+        fs::rename(recent.join("1.lnk"), &held)?;
+        let log = scratch.0.join("fortress.log");
+        journal::init(log.clone())?;
         let holder = fs::OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(&held)?;
         let removed = remove_stale_shortcuts(&recent, &[imported])?;
         drop(holder);
+        let log = fs::read_to_string(log)?;
         assert_eq!(removed, 2);
+        assert!(log.contains("could not remove 1 Recent shortcuts"));
+        assert!(!log.contains("private-name"));
         assert_eq!(fs::read_dir(&recent)?.count(), 1);
         assert!(held.exists());
         Ok(())
