@@ -73,6 +73,14 @@ video.</sub>
   it has.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
   structure is kept.
+- **Add to Fortress in Explorer** (off by default): turn on **Show Add to Fortress in Explorer** in
+  Settings, under Explorer, then right-click files or folders and choose **Add to Fortress**. On
+  Windows 11 the entry is under **Show more options** (or Shift+right-click). Fortress opens or
+  comes to the front, asks once for the whole selection, after unlock if the vault is locked, and
+  imports it into a top folder named **Unsorted**. Nothing is imported before you click **Add**;
+  Cancel leaves the files as they are. Windows sends at most 100 items at a time; for more, add
+  the folder that holds them. See [Turning off the Explorer menu](#turning-off-the-explorer-menu)
+  before you remove Fortress.
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
   overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
   original.
@@ -153,8 +161,8 @@ independent decryptor.
   folder itself, are left in place.
 - **App:** a Rust server on `127.0.0.1` with a per-launch session cookie, shown in a native
   WebView2 window. The UI is TypeScript and is embedded in the executable. Only paths you drop
-  on the window or pick in a native dialog can be imported, and exports go only to a folder
-  picked for that in a native dialog. While an export runs, the vault keeps an encrypted list of
+  on the window, pick in a native dialog or agree to when Explorer sent them can be imported, and
+  exports go only to a folder picked for that in a native dialog. While an export runs, the vault keeps an encrypted list of
   the files it is writing; if Fortress stops mid-export, the partial unencrypted copy is
   overwritten with zeros and deleted at the next unlock. The WebView runs in private
   (InPrivate) mode, so it keeps no history, cache or download list on disk. Its own data folder
@@ -162,6 +170,12 @@ independent decryptor.
   (`EBWebView\Crashpad\reports`) at each start and exit, since a dump can hold decrypted
   content. Edge's context menu, its shortcuts (Save, Print, View source, developer tools) and the
   PDF viewer's toolbar are turned off.
+- **Items from Explorer:** each selected item starts `fortress.exe --add "<path>"`, which leaves the
+  path in `%LOCALAPPDATA%\Fortress\handoff` for the open window, or becomes the window when none is
+  open. The path is in plain text there until the window reads it, a moment later, and deletes the
+  file; one older than an hour is deleted unread. Any program you run can write to that folder, so
+  a path found there only makes Fortress ask. The vault, a folder that holds it, whole drives and
+  relative paths are refused.
 - **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
   the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
   copy. A copy that differs from `vault.json` is rewritten from it, or removed, at each
@@ -227,6 +241,18 @@ theme, the other preferences and the vault location are only remembered on each 
 When you import, Fortress encrypts each file, checks the encrypted copy, then overwrites the
 original with zeros and deletes it. The original does **not** go to the Recycle Bin. Export a file
 to get an unencrypted copy back.
+
+### Turning off the Explorer menu
+
+Turn off **Show Add to Fortress in Explorer** in Settings, under Explorer. Fortress then removes the
+two registry keys it made for your Windows account:
+
+- `HKEY_CURRENT_USER\Software\Classes\*\shell\AddToFortress`
+- `HKEY_CURRENT_USER\Software\Classes\Directory\shell\AddToFortress`
+
+Do it before you delete `fortress.exe`: otherwise the menu entry stays and does nothing, until you
+delete those keys by hand. If you only move `fortress.exe`, start it once from its new place and the
+entry follows.
 
 ### OneDrive
 
