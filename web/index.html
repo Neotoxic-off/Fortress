@@ -505,9 +505,16 @@
               <svg class="icon" aria-hidden="true"><use href="#i-trash" /></svg>
               Empty Trash
             </button>
-            <button id="import-button" type="button" class="button primary" aria-haspopup="menu">
+            <button
+              id="import-button"
+              type="button"
+              class="button primary"
+              aria-haspopup="menu"
+              aria-label="Import"
+              title="Import"
+            >
               <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
-              Import
+              <span class="import-label">Import</span>
             </button>
           </header>
 
@@ -787,7 +794,7 @@
       aria-labelledby="handoff-title"
       aria-describedby="handoff-detail"
     >
-      <div class="alert-icon">
+      <div class="alert-icon is-neutral">
         <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
       </div>
       <h2 id="handoff-title" class="alert-title"></h2>
@@ -881,7 +888,7 @@
           recovery key.
         </p>
       </fieldset>
-      <div class="dialog-actions">
+      <div class="dialog-actions settings-footer">
         <span class="fine-print" data-version-label></span>
         <span class="spacer"></span>
         <button id="settings-done" type="button" class="button primary">Done</button>

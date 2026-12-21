@@ -15,8 +15,8 @@
   min-width: 0;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-window);
+  /* No blur of its own: inside it, glass such as the Photos headers would show sharp tiles. */
   background: var(--glass-window);
-  backdrop-filter: var(--blur-window);
   box-shadow: var(--highlight), var(--shadow-window);
   overflow: hidden;
 }
@@ -138,6 +138,7 @@
 
 .browser {
   position: relative;
+  container: browser / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -146,9 +147,53 @@
 
 .toolbar {
   display: flex;
+  flex-wrap: var(--toolbar-wrap, nowrap);
   align-items: center;
-  gap: 12px;
+  gap: 5px 12px;
   padding: 18px 24px 14px 18px;
+}
+
+/* Where two rows are needed, this empty line sends the tools after it to the second one. */
+.toolbar::after {
+  display: var(--toolbar-break, none);
+  flex-basis: 100%;
+  order: 1;
+  content: "";
+}
+
+.toolbar :is(#photo-grouping, #sort-button, .search) {
+  order: var(--tools-order, 0);
+}
+
+/* Photos needs its second row sooner: the grouping control is wide. */
+@container browser (max-width: 900px) {
+  .toolbar:has(#photo-grouping:not([hidden])) {
+    --toolbar-wrap: wrap;
+    --toolbar-break: block;
+    --tools-order: 2;
+    --search-grow: 1;
+  }
+}
+
+@container browser (max-width: 740px) {
+  .import-label {
+    display: none;
+  }
+
+  #import-button {
+    flex: none;
+    width: var(--control-height);
+    padding: 0;
+  }
+}
+
+@container browser (max-width: 680px) {
+  .toolbar {
+    --toolbar-wrap: wrap;
+    --toolbar-break: block;
+    --tools-order: 2;
+    --search-grow: 1;
+  }
 }
 
 .segmented {
@@ -184,7 +229,7 @@
 
 .titles {
   display: flex;
-  flex: 1;
+  flex: 1 0 110px;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
@@ -205,10 +250,10 @@
 
 .search {
   display: flex;
-  flex: none;
+  flex: var(--search-grow, 0) 1 220px;
   align-items: center;
   gap: 8px;
-  width: 220px;
+  min-width: 120px;
   height: var(--control-height);
   padding: 0 16px;
   border: 1px solid var(--hairline);

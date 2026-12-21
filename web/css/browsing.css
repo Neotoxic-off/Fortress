@@ -150,15 +150,17 @@ body:has(#app:not([hidden])) .toasts {
 
 .photo-header {
   position: sticky;
-  top: 0;
+  /* The grid's top padding, or tiles would show in it above the pinned header. */
+  top: -12px;
   z-index: 1;
   display: flex;
   grid-column: 1 / -1;
   align-items: baseline;
   gap: 10px;
   padding: 8px 12px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-row);
-  background: var(--glass-raised);
+  background: var(--glass-soft);
   backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight);
 }
@@ -175,7 +177,7 @@ body:has(#app:not([hidden])) .toasts {
 
 .photo-count {
   font-size: 12px;
-  color: var(--color-tertiary);
+  color: var(--color-secondary);
   font-variant-numeric: tabular-nums;
 }
 
