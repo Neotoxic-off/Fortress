@@ -11,6 +11,13 @@
   flex: 1;
 }
 
+.backup-reminder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .settings-group {
   margin: 0;
   padding: 0;

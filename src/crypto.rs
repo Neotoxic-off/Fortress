@@ -47,17 +47,45 @@ pub fn to_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The random key that encrypts every blob; only stored wrapped by the password key.
+/// The random key that encrypts every blob; only stored wrapped by the password key. While a
+/// re-key runs it also holds the previous key, which reads what is not re-encrypted yet.
 #[derive(Clone)]
-pub struct MasterKey(Zeroizing<[u8; 32]>);
+pub struct MasterKey {
+    bytes: Zeroizing<[u8; 32]>,
+    previous: Option<Zeroizing<[u8; 32]>>,
+}
 
 impl MasterKey {
     pub fn generate() -> Result<Self> {
-        Ok(Self(Zeroizing::new(random_bytes()?)))
+        Ok(Self::from_bytes(Zeroizing::new(random_bytes()?)))
+    }
+
+    fn from_bytes(bytes: Zeroizing<[u8; 32]>) -> Self {
+        Self {
+            bytes,
+            previous: None,
+        }
+    }
+
+    /// This key, with `previous` to read what it does not open; writes use this key only.
+    pub fn with_previous(&self, previous: &Self) -> Self {
+        Self {
+            bytes: self.bytes.clone(),
+            previous: Some(previous.bytes.clone()),
+        }
+    }
+
+    /// This key alone, without a previous one.
+    pub fn current(&self) -> Self {
+        Self::from_bytes(self.bytes.clone())
+    }
+
+    pub fn previous(&self) -> Option<Self> {
+        self.previous.clone().map(Self::from_bytes)
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
-        cipher_for(&self.0)
+        cipher_for(&self.bytes)
     }
 }
 
@@ -116,7 +144,7 @@ pub fn wrap_key(key: &MasterKey, password_key: &[u8; 32]) -> Result<WrappedKey> 
         .encrypt(
             &XNonce::from(nonce),
             Payload {
-                msg: key.0.as_slice(),
+                msg: key.bytes.as_slice(),
                 aad: KEY_WRAP_AAD,
             },
         )
@@ -150,7 +178,16 @@ pub fn unwrap_key(wrapped: &WrappedKey, password_key: &[u8; 32]) -> Result<Maste
     }
     let mut bytes = Zeroizing::new([0_u8; 32]);
     bytes.copy_from_slice(&plain);
-    Ok(MasterKey(bytes))
+    Ok(MasterKey::from_bytes(bytes))
+}
+
+/// Wraps `key` with another vault key: a re-key keeps the new key wrapped by the old one.
+pub fn wrap_key_with(key: &MasterKey, wrapping: &MasterKey) -> Result<WrappedKey> {
+    wrap_key(key, &wrapping.bytes)
+}
+
+pub fn unwrap_key_with(wrapped: &WrappedKey, wrapping: &MasterKey) -> Result<MasterKey> {
+    unwrap_key(wrapped, &wrapping.bytes)
 }
 
 pub fn chunk_count(plain_size: u64) -> u64 {
@@ -257,13 +294,20 @@ impl<R: Read + Seek> BlobReader<R> {
         }
         let mut prefix = [0_u8; NONCE_PREFIX_SIZE];
         input.read_exact(&mut prefix)?;
-        Ok(Self {
+        let mut reader = Self {
             input,
             cipher: key.cipher(),
             prefix,
             plain_size,
             chunk_count: chunk_count(plain_size),
-        })
+        };
+        // During a re-key, a blob whose first chunk the new key does not open is not re-encrypted yet.
+        if let Some(previous) = &key.previous
+            && reader.read_chunk(0).is_err()
+        {
+            reader.cipher = cipher_for(previous);
+        }
+        Ok(reader)
     }
 
     pub fn chunk_count(&self) -> u64 {
@@ -458,7 +502,45 @@ mod tests {
         let password_key = derive_key("correct horse battery", &salt, FAST_KDF)?;
         let wrapped = wrap_key(&key, &password_key)?;
         let unwrapped = unwrap_key(&wrapped, &password_key)?;
-        assert_eq!(*unwrapped.0, *key.0);
+        assert_eq!(*unwrapped.bytes, *key.bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn unwrap_key_with_the_wrapping_key_returns_the_wrapped_key() -> TestResult {
+        let (key, wrapping) = (MasterKey::generate()?, MasterKey::generate()?);
+        let unwrapped = unwrap_key_with(&wrap_key_with(&key, &wrapping)?, &wrapping)?;
+        assert_eq!(*unwrapped.bytes, *key.bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn decrypt_with_a_key_holding_the_previous_one_opens_blobs_of_either() -> TestResult {
+        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
+        let both = new.with_previous(&old);
+        let blobs = [
+            encrypt_bytes(&old, b"before")?,
+            encrypt_bytes(&new, b"after")?,
+        ];
+        assert_eq!(decrypt_bytes(&both, &blobs[0])?, b"before");
+        assert_eq!(decrypt_bytes(&both, &blobs[1])?, b"after");
+        Ok(())
+    }
+
+    #[test]
+    fn encrypt_with_a_key_holding_the_previous_one_uses_the_new_key() -> TestResult {
+        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
+        let blob = encrypt_bytes(&new.with_previous(&old), b"after")?;
+        assert_eq!(decrypt_bytes(&new, &blob)?, b"after");
+        assert!(decrypt_bytes(&old, &blob).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn current_drops_the_previous_key() -> TestResult {
+        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
+        let blob = encrypt_bytes(&old, b"before")?;
+        assert!(decrypt_bytes(&new.with_previous(&old).current(), &blob).is_err());
         Ok(())
     }
 

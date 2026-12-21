@@ -9,9 +9,12 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use std::sync::Arc;
+
 use super::{ApiError, AppState, SESSION_COOKIE, blocking, constant_time_eq};
 use crate::config::vault_root;
 use crate::grants::GrantKind;
+use crate::importer::ImportProgress;
 use crate::share;
 use crate::vault::{MIN_PASSWORD_CHARS, Vault, VaultError};
 
@@ -49,10 +52,45 @@ pub(super) struct Status {
     initialized: bool,
     unlocked: bool,
     min_password_length: usize,
-    has_recovery_key: bool,
-    /// Only known while unlocked.
-    stale_backup: Option<String>,
+    #[serde(flatten)]
+    open: OpenStatus,
     one_drive_folders: Vec<String>,
+}
+
+/// What is only known while unlocked; the defaults while locked.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenStatus {
+    #[serde(flatten)]
+    recovery: RecoveryStatus,
+    stale_backup: Option<String>,
+    /// A re-key started and did not finish.
+    rekey_pending: bool,
+    /// When Back Up Vault last finished, in seconds since 1970.
+    last_backup: Option<u64>,
+    holds_files: bool,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryStatus {
+    has_recovery_key: bool,
+    /// The newest recovery key was never confirmed as written down: the page offers a new one.
+    recovery_key_unconfirmed: bool,
+}
+
+/// Read only once unlocked: the lock screen must show even with a damaged header.
+fn open_status(state: &AppState, vault: &Vault) -> Result<OpenStatus, ApiError> {
+    Ok(OpenStatus {
+        recovery: RecoveryStatus {
+            has_recovery_key: vault.has_recovery_key()?,
+            recovery_key_unconfirmed: vault.recovery_key_unconfirmed()?,
+        },
+        stale_backup: stale_backup_of(vault)?,
+        rekey_pending: vault.rekey_pending()?,
+        last_backup: state.last_backup(vault.root())?,
+        holds_files: vault.holds_files()?,
+    })
 }
 
 /// `vault.json.bak` while it still opens with secrets the vault no longer uses.
@@ -70,10 +108,9 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         Some(vault) => vault.is_unlocked()?,
         None => false,
     };
-    // Read only once unlocked: the lock screen must show even with a damaged header.
-    let (has_recovery_key, stale_backup) = match &vault {
-        Some(vault) if unlocked => (vault.has_recovery_key()?, stale_backup_of(vault)?),
-        _ => (false, None),
+    let open = match &vault {
+        Some(vault) if unlocked => open_status(&state, vault)?,
+        _ => OpenStatus::default(),
     };
     Ok(Json(Status {
         vault_path: vault
@@ -83,8 +120,7 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         initialized: vault.as_ref().is_some_and(|vault| vault.is_initialized()),
         unlocked,
         min_password_length: MIN_PASSWORD_CHARS,
-        has_recovery_key,
-        stale_backup,
+        open,
         one_drive_folders: state.0.one_drive_folders.clone(),
     }))
 }
@@ -181,6 +217,12 @@ struct RecoveryKeyReply<'a> {
     recovery_key: &'a str,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RekeyKeyReply<'a> {
+    recovery_key: Option<&'a str>,
+}
+
 /// `stale_backup` names a `vault.json.bak` that still opens with the previous recovery key.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,16 +246,15 @@ pub(super) async fn setup(
     let password = Zeroizing::new(request.password);
     let location = PathBuf::from(request.location);
     require_granted(&state, &location)?;
-    state.ensure_idle()?;
-    let vault = Vault::new(vault_root(&location), state.0.kdf);
-    let (vault, recovery_key) =
-        blocking(move || vault.create(&password).map(|key| (vault, key))).await?;
-    let root = vault.root().to_path_buf();
-    state
-        .0
-        .config
-        .update(|config| config.vault_path = Some(root))?;
-    state.replace_vault(vault)?;
+    let recovery_key = blocking(move || {
+        state.while_idle(|| {
+            let vault = Vault::new(vault_root(&location), state.0.kdf);
+            let recovery_key = vault.create(&password)?;
+            state.switch_vault(vault)?;
+            Ok(recovery_key)
+        })
+    })
+    .await?;
     recovery_key_response(&RecoveryKeyReply {
         recovery_key: &recovery_key,
     })
@@ -230,7 +271,6 @@ pub(super) async fn open_existing(
 ) -> Result<Json<Status>, ApiError> {
     let picked = PathBuf::from(request.path);
     require_granted(&state, &picked)?;
-    state.ensure_idle()?;
     // The user may pick the vault folder itself or the folder that holds it.
     let path = [picked.clone(), vault_root(&picked)]
         .into_iter()
@@ -240,12 +280,12 @@ pub(super) async fn open_existing(
                 "There is no Fortress vault in that folder.".to_owned(),
             ))
         })?;
-    let saved = path.clone();
-    state
-        .0
-        .config
-        .update(|config| config.vault_path = Some(saved))?;
-    state.replace_vault(Vault::new(path, state.0.kdf))?;
+    let switching = state.clone();
+    blocking(move || {
+        let vault = Vault::new(path, switching.0.kdf);
+        switching.while_idle(|| switching.switch_vault(vault))
+    })
+    .await?;
     status(State(state)).await
 }
 
@@ -296,8 +336,12 @@ pub(super) async fn replace_recovery_key(
 ) -> Result<Response, ApiError> {
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
+    // A running re-key ends with its own new recovery key, which would replace this one unseen.
+    let starter = state.clone();
     let (recovery_key, stale_copy) =
-        blocking(move || vault.replace_recovery_key(&password)).await?;
+        blocking(move || starter.start_job(|| vault.replace_recovery_key(&password))).await?;
+    // A key a re-key made and the page never took no longer works.
+    state.rekey_recovery_key()?.take();
     recovery_key_response(&ReplacedKeyReply {
         recovery_key: &recovery_key,
         stale_backup: stale_copy.as_deref().map(as_text),
@@ -327,7 +371,61 @@ pub(super) async fn recover(
 pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
     let importer = state.0.importer.clone();
     blocking(move || Ok(importer.skip_question()?)).await?;
-    state.ensure_idle()?;
-    state.vault()?.lock()?;
+    let vault = state.vault()?;
+    blocking(move || state.lock_vault(&vault)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The user wrote down the recovery key they were shown.
+pub(super) async fn confirm_recovery_key(
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiError> {
+    let vault = state.vault()?;
+    blocking(move || vault.confirm_recovery_key()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Gives the vault a new key: every file is encrypted again on a worker thread. The current
+/// password and recovery key keep working until that ends; the new recovery key is only made
+/// then, and handed out once by `take_rekey_recovery_key`.
+pub(super) async fn start_rekey(
+    State(state): State<AppState>,
+    Json(request): Json<PasswordRequest>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let password = Zeroizing::new(request.password);
+    let vault = state.vault()?;
+    // From here no other job may start, so none can write with the key the re-key drops.
+    let reserving = state.clone();
+    blocking(move || reserving.while_idle(|| reserving.0.rekey.reserve())).await?;
+    let started = Arc::clone(&vault);
+    if let Err(error) = blocking(move || started.begin_rekey(&password)).await {
+        state.0.rekey.release()?;
+        return Err(error);
+    }
+    let shared = state.clone();
+    state.0.rekey.spawn(move |task| {
+        let recovery_key = vault.rekey(task)?;
+        *shared
+            .rekey_recovery_key()
+            .map_err(|ApiError(error)| error)? = Some(recovery_key);
+        Ok(())
+    });
+    Ok(Json(state.0.rekey.progress()?))
+}
+
+/// The recovery key the last re-key made, once; null when it was taken already, or when no
+/// re-key finished since the vault was unlocked.
+pub(super) async fn take_rekey_recovery_key(
+    State(state): State<AppState>,
+) -> Result<Response, ApiError> {
+    let recovery_key = state.rekey_recovery_key()?.take();
+    recovery_key_response(&RekeyKeyReply {
+        recovery_key: recovery_key.as_deref().map(String::as_str),
+    })
+}
+
+pub(super) async fn rekey_progress(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.rekey.progress()?))
 }

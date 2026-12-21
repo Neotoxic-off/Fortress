@@ -65,7 +65,7 @@ pub(super) async fn start_seal(
         passphrase: share::new_passphrase()?,
     };
     let passphrase = job.passphrase.clone();
-    state.0.sharing.start(move |task| job.run(task))?;
+    state.start_job(|| state.0.sharing.start(move |task| job.run(task)))?;
     state
         .0
         .grants
@@ -102,10 +102,12 @@ pub(super) async fn start_open(
     let opened = path.clone();
     let package = blocking(move || share::open(&opened, &passphrase)).await?;
     let folder = request.folder;
-    state
-        .0
-        .sharing
-        .start(move |task| package.add_to(&vault, &folder, task))?;
+    state.start_job(|| {
+        state
+            .0
+            .sharing
+            .start(move |task| package.add_to(&vault, &folder, task))
+    })?;
     state
         .0
         .grants

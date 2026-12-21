@@ -27,7 +27,7 @@ import {
 import { installSettings } from "./settings.js";
 import { lockThenHide, ShareMonitor } from "./share.js";
 import { shellShortcut } from "./shortcuts.js";
-import { reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
+import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { showVersion } from "./version.js";
 import { Viewer } from "./viewer.js";
@@ -48,8 +48,8 @@ declare global {
 
 type Screen = "onboarding" | "lock" | "app";
 
-const UNCONFIRMED_KEY =
-  "The vault locked before you confirmed your new recovery key. Make another one now.";
+const REKEY_UNFINISHED =
+  "A re-key did not finish. Your files are safe and open as before. Keep your current recovery key: any new one shown by that run does not work. Run Re-key Vault again to finish it.";
 
 class Shell {
   private readonly screens: Readonly<Record<Screen, HTMLElement>> = {
@@ -100,7 +100,11 @@ class Shell {
       onIdle: (): Promise<void> => this.lock(),
       onError: reportError,
       importRunning: (): boolean =>
-        this.imports.running || this.exports.running || this.care.running || this.shares.running,
+        this.imports.running ||
+        this.exports.running ||
+        this.care.running ||
+        this.security.running ||
+        this.shares.running,
       mediaPlaying: documentMediaPlaying,
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
@@ -139,21 +143,32 @@ class Shell {
     } else {
       this.show("app");
       await this.browser.reload();
-      this.showNotices(status);
-      void this.handoffs.open().catch(reportError);
+      await this.showNotices(status);
+      if (this.onApp()) void this.handoffs.open().catch(reportError);
     }
   }
 
   /** Warnings that stay on screen until dismissed or resolved. */
-  private showNotices(status: Status): void {
+  private async showNotices(status: Status): Promise<void> {
     warnStaleBackup(status.staleBackup);
     warnOneDriveVault(status.vaultPath, status.oneDriveFolders);
     this.imports.setOneDriveFolders(status.oneDriveFolders);
-    if (!takeUnconfirmedRecoveryKey()) return;
-    showNotice("unconfirmed-recovery-key", UNCONFIRMED_KEY, {
-      label: "Replace Recovery Key…",
+    this.care.showBackupAge(status);
+    const hiddenByLock = takeUnconfirmedRecoveryKey();
+    if (hiddenByLock || status.recoveryKeyUnconfirmed) this.security.warnUnconfirmedKey();
+    await this.warnUnfinishedRekey(status.rekeyPending);
+  }
+
+  /** Not while this window follows the re-key: it is unfinished because it is running. */
+  private async warnUnfinishedRekey(pending: boolean): Promise<void> {
+    if (!pending || (await this.security.resumeRekey())) {
+      clearNotice("rekey-pending");
+      return;
+    }
+    showNotice("rekey-pending", REKEY_UNFINISHED, {
+      label: "Re-key Vault…",
       run: (): void => {
-        this.security.replaceRecoveryKey();
+        this.security.rekey();
       },
     });
   }
@@ -161,8 +176,19 @@ class Shell {
   private show(screen: Screen): void {
     for (const [name, element] of Object.entries(this.screens)) element.hidden = name !== screen;
     showNoticesOnApp(screen === "app");
-    if (screen === "app") this.idle.start();
-    else this.idle.stop();
+    if (screen === "app") {
+      this.idle.start();
+      return;
+    }
+    this.idle.stop();
+    // Again after a lock: a reload that was still running may have opened the question meanwhile.
+    this.closeHandoff();
+  }
+
+  /** The items from Explorer keep waiting, and their paths leave the screen. */
+  private closeHandoff(): void {
+    this.handoffs.close();
+    dismissHandoff();
   }
 
   private onApp(): boolean {
@@ -182,8 +208,7 @@ class Shell {
   /** An import waiting for "Skip them?" skips them: the server cancels the question first. */
   private async lock(): Promise<void> {
     dismissImportDuplicates();
-    this.handoffs.close();
-    dismissHandoff();
+    this.closeHandoff();
     dismissRecoveryKey();
     this.viewer.close();
     this.browser.reset();

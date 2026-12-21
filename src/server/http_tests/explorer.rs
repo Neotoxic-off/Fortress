@@ -92,6 +92,11 @@ async fn handoff_confirmed_moves_the_whole_batch_into_unsorted() -> TestResult {
     let one = server.original("one.txt", b"1")?;
     let two = server.original("it's two.txt", b"2")?;
     server.add_from_explorer(&[&one, &two]).await?;
+    let recorded = server
+        .state
+        .imported_sources()
+        .map_err(|error| error.0)?
+        .clone();
     let nodes = server.nodes().await?;
     let unsorted = named(&nodes, "Unsorted")?;
     let inside = Some(&unsorted.id);
@@ -99,6 +104,7 @@ async fn handoff_confirmed_moves_the_whole_batch_into_unsorted() -> TestResult {
     assert_eq!(named(&nodes, "one.txt")?.parent.as_ref(), inside);
     assert_eq!(named(&nodes, "it's two.txt")?.parent.as_ref(), inside);
     assert!(!one.exists() && !two.exists());
+    assert_eq!(recorded, [one, two]);
     assert_eq!(server.offer().await?, Value::Null);
     Ok(())
 }
@@ -234,12 +240,15 @@ async fn handoff_that_cannot_start_keeps_waiting_and_grants_nothing() -> TestRes
     let item = server.original("one.txt", b"1")?;
     server.hand_over(&[&item])?;
     let id = server.offer().await?["id"].clone();
+    server.state.0.rekey.reserve()?;
+    let during_rekey = server.answer("confirm", &id).await?;
+    server.state.0.rekey.release()?;
     // A cancelled import that has not stopped yet refuses new items.
     server.state.0.importer.mark_running()?;
     server.state.0.importer.cancel()?;
     let reply = server.answer("confirm", &id).await?;
     let waiting = server.handoffs.next()?.map(|batch| batch.id);
-    assert_eq!(reply.status, 400);
+    assert_eq!((during_rekey.status, reply.status), (400, 400));
     assert_eq!(waiting.as_deref(), id.as_str());
     assert!(
         !server

@@ -28,6 +28,8 @@ mod explorer;
 mod files;
 mod nodes;
 mod preferences;
+mod recent;
+mod rekey;
 mod session;
 mod share;
 mod transfer;
@@ -152,6 +154,7 @@ impl Server {
                     .push(protected);
             }),
             one_drive_folders: vec![ONE_DRIVE.to_owned()],
+            recent_folder: Some(scratch.0.join("Recent")),
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server = Self {

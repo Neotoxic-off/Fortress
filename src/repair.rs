@@ -9,7 +9,8 @@ use crate::crypto::CHUNK_SIZE;
 use crate::importer::{link_count, overwrite_with_zeros};
 use crate::index::NodeId;
 
-const TEMP_EXTENSIONS: [&str; 2] = ["part", "tmp"];
+/// `rekey` is the copy a re-key writes before it replaces a file (src/vault/rekey.rs).
+const TEMP_EXTENSIONS: [&str; 3] = ["part", "tmp", "rekey"];
 // Mirrors the blob layout in crypto.rs: magic and nonce prefix, then one tag per chunk.
 const BLOB_HEADER_BYTES: u64 = 20;
 const TAG_BYTES: u64 = 16;
@@ -251,9 +252,9 @@ mod tests {
     }
 
     #[test]
-    fn remove_temp_files_removes_only_part_and_tmp_files() -> TestResult {
+    fn remove_temp_files_removes_only_part_tmp_and_rekey_files() -> TestResult {
         let scratch = ScratchDir::new()?;
-        let names = ["a.part", "b.tmp", "keep", "keep.bin"];
+        let names = ["a.part", "b.tmp", "c.rekey", "keep", "keep.bin"];
         for name in names {
             fs::write(scratch.0.join(name), b"x")?;
         }
@@ -264,7 +265,7 @@ mod tests {
         left.sort();
         assert_eq!(
             (removed, left),
-            (2, vec!["keep".to_owned(), "keep.bin".to_owned()])
+            (3, vec!["keep".to_owned(), "keep.bin".to_owned()])
         );
         Ok(())
     }

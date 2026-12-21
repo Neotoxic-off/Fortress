@@ -28,16 +28,20 @@ pub(super) async fn start_import(
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
+    state.ensure_not_rekeying()?;
     let paths: Vec<PathBuf> = request.paths.into_iter().map(PathBuf::from).collect();
     if !state.0.grants.take_all(GrantKind::Import, &paths)? {
         return Err(ApiError(VaultError::Rejected(
             "Fortress only imports items you dropped on its window or picked.".to_owned(),
         )));
     }
-    state
-        .0
-        .importer
-        .enqueue(&vault, request.parent.as_ref(), paths)?;
+    state.imported_sources()?.extend(paths.iter().cloned());
+    state.start_job(|| {
+        state
+            .0
+            .importer
+            .enqueue(&vault, request.parent.as_ref(), paths)
+    })?;
     Ok(Json(state.0.importer.progress()?))
 }
 
@@ -84,6 +88,7 @@ pub(super) async fn start_export(
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
+    state.ensure_not_rekeying()?;
     let destination = PathBuf::from(request.destination);
     if !state
         .0
@@ -99,7 +104,8 @@ pub(super) async fn start_export(
         folder: destination,
         clean_photos: request.clean_photos,
     };
-    blocking(move || exporter.enqueue(&vault, &request.ids, target)).await?;
+    let starter = state.clone();
+    blocking(move || starter.start_job(|| exporter.enqueue(&vault, &request.ids, target))).await?;
     Ok(Json(state.0.exporter.progress()?))
 }
 
@@ -115,11 +121,13 @@ pub(super) async fn cancel_export(
     Ok(Json(state.0.exporter.cancel()?))
 }
 
+/// The vault, for a job that may not run during a re-key.
 fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
     let vault = state.vault()?;
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
+    state.ensure_not_rekeying()?;
     Ok(vault)
 }
 
@@ -128,7 +136,7 @@ pub(super) async fn start_check(
     State(state): State<AppState>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     let vault = unlocked_vault(&state)?;
-    state.0.checker.start(move |task| vault.check(task))?;
+    state.start_job(|| state.0.checker.start(move |task| vault.check(task)))?;
     Ok(Json(state.0.checker.progress()?))
 }
 
@@ -162,10 +170,14 @@ pub(super) async fn start_backup(
     }
     let checked = Arc::clone(&vault);
     let target = blocking(move || checked.backup_target(&destination)).await?;
-    state
-        .0
-        .backup
-        .start(move |task| vault.back_up(&target, task))?;
+    let config = state.clone();
+    state.start_job(|| {
+        state.0.backup.start(move |task| {
+            vault.back_up(&target, task)?;
+            config.record_backup(vault.root());
+            Ok(())
+        })
+    })?;
     Ok(Json(state.0.backup.progress()?))
 }
 

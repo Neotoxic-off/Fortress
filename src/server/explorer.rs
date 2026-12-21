@@ -127,6 +127,8 @@ pub(super) async fn confirm_handoff(
     Json(answer): Json<HandoffAnswer>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     let vault = unlocked_vault(&state)?;
+    // Before Unsorted is made; `start_import` checks again.
+    state.ensure_not_rekeying()?;
     let batch = state
         .0
         .handoffs

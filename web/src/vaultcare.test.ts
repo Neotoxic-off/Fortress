@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import type { ImportProgress } from "./schema.js";
-import { backedUpMessage, checkedMessage, describeBackup, describeCheck } from "./vaultcare.js";
+import {
+  backedUpMessage,
+  backupDue,
+  checkedMessage,
+  describeBackup,
+  describeCheck,
+  describeRekey,
+  lastBackupLabel,
+  REKEYED_ADVICE,
+  rekeyedAdvice,
+  rekeyedMessage,
+} from "./vaultcare.js";
 
 const RUNNING: ImportProgress = {
   running: true,
@@ -59,5 +70,62 @@ describe("backedUpMessage", () => {
     [1, "Backed up 1 file. The copy opens with your password."],
   ])("tells %s backed up files as %s", (files: number, expected: string) => {
     expect(backedUpMessage(files)).toBe(expected);
+  });
+});
+
+const DAY = 86_400;
+const NOW = 1_800_000_000;
+
+describe("lastBackupLabel", () => {
+  it.each<[string, number | null, string]>([
+    ["never", null, "Never backed up"],
+    ["this morning", NOW - 3600, "Last backup: today"],
+    ["a day ago", NOW - DAY, "Last backup: yesterday"],
+    ["12 days ago", NOW - 12 * DAY - 5, "Last backup: 12 days ago"],
+    ["a clock set back", NOW + DAY, "Last backup: today"],
+  ])("tells a backup made %s", (_: string, lastBackup: number | null, expected: string) => {
+    expect(lastBackupLabel(lastBackup, NOW)).toBe(expected);
+  });
+});
+
+describe("backupDue", () => {
+  it.each<[string, number | null, boolean, boolean]>([
+    ["an empty vault never backed up", null, false, false],
+    ["a vault with files never backed up", null, true, true],
+    ["a backup exactly 14 days old", NOW - 14 * DAY, true, false],
+    ["a backup 15 days old", NOW - 15 * DAY, true, true],
+    ["a recent backup", NOW - DAY, true, false],
+  ])("for %s is %s", (_: string, lastBackup: number | null, holdsFiles: boolean, due: boolean) => {
+    expect(backupDue({ lastBackup, holdsFiles }, NOW)).toBe(due);
+  });
+});
+
+describe("describeRekey", () => {
+  it("counts the files re-encrypted while running", () => {
+    expect(describeRekey(RUNNING)).toEqual({
+      title: "Re-encrypting 10 of 40 files…",
+      detail: "Keep your current recovery key until the re-key finishes.",
+      ratio: 0.25,
+    });
+  });
+
+  it("says the re-key finished once it stopped", () => {
+    expect(describeRekey({ ...RUNNING, running: false }).title).toBe("Re-key finished");
+  });
+});
+
+describe("rekeyedAdvice", () => {
+  it("says to delete the old backup once every file was re-encrypted", () => {
+    expect(rekeyedAdvice(0)).toBe(REKEYED_ADVICE);
+  });
+
+  it("says to keep the old backup while it may hold damaged files", () => {
+    expect(rekeyedAdvice(1)).toContain("Keep your older backups until you got those files back");
+  });
+});
+
+describe("rekeyedMessage", () => {
+  it("counts the files re-encrypted", () => {
+    expect(rekeyedMessage(2)).toBe("Re-encrypted 2 files with the new key.");
   });
 });

@@ -19,6 +19,7 @@ import {
   type NodeId,
 } from "./model.js";
 import { isInOneDrive, ONEDRIVE_IMPORT_WARNING } from "./onedrive.js";
+import { offerRecentCleanup } from "./recent.js";
 import type { ImportFailure, ImportProgress } from "./schema.js";
 import { reportError, showNotice, showToast } from "./toast.js";
 
@@ -33,7 +34,7 @@ export interface PanelCopy {
   readonly done: (progress: ImportProgress) => string;
   readonly failedTitle: string;
   /** Runs once the job has ended, with or without failures. */
-  readonly finished?: () => void;
+  readonly finished?: (progress: ImportProgress) => void;
   /** Asks the server to stop the job; absent when the panel has no Cancel button. */
   readonly cancel?: () => Promise<ImportProgress>;
   /**
@@ -251,7 +252,7 @@ export class ProgressPanel {
   }
 
   private finish(progress: ImportProgress): void {
-    this.copy.finished?.();
+    this.copy.finished?.(progress);
     if (progress.failures.length === 0) {
       this.panel.hidden = true;
       showToast(finishedMessage(this.copy, progress));
@@ -279,6 +280,7 @@ export class ImportMonitor implements ImportControl {
       ...IMPORT_COPY,
       finished: (): void => {
         this.warnAboutOneDrive();
+        void offerRecentCleanup().catch(reportError);
       },
     };
     this.panel = new ProgressPanel("import", copy, refresh);

@@ -113,6 +113,16 @@ describe("KeyDisplay", () => {
     expect([display.takeUnconfirmed(), display.takeUnconfirmed()]).toEqual([true, false]);
   });
 
+  it("tells a confirmed close from one a lock forced", () => {
+    const confirmed = new KeyDisplay();
+    confirmed.show();
+    const locked = new KeyDisplay();
+    locked.show();
+    locked.dismiss();
+
+    expect([confirmed.closed(), locked.closed()]).toEqual([true, false]);
+  });
+
   it("dismisses nothing when no key is shown", () => {
     const display = new KeyDisplay();
 

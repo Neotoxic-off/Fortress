@@ -22,6 +22,12 @@ impl From<VaultError> for ApiError {
     }
 }
 
+impl From<ApiError> for VaultError {
+    fn from(error: ApiError) -> Self {
+        error.0
+    }
+}
+
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         Self(VaultError::Internal(error))

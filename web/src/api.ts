@@ -10,6 +10,8 @@ import {
   parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
+  parseRekeyedKey,
+  parseShortcutCount,
   parseSealStarted,
   parseStatus,
   parseStringList,
@@ -111,6 +113,38 @@ export async function changePassword(current: string, password: string): Promise
 /** Returns a new recovery key; the previous one stops working, except in a stale backup it names. */
 export async function replaceRecoveryKey(password: string): Promise<NewRecoveryKey> {
   return parseNewRecoveryKey(await readJson(await post("/api/recovery-key", { password })));
+}
+
+/**
+ * Starts encrypting every file again with a new vault key; returns the recovery key that works
+ * once that ends. The current recovery key works until then.
+ */
+export async function startRekey(password: string): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/rekey", { password })));
+}
+
+/** The recovery key a finished re-key made; the server hands it out once. */
+export async function takeRekeyedKey(): Promise<string | null> {
+  return parseRekeyedKey(await readJson(await post("/api/rekey/recovery-key", {})));
+}
+
+/** Records that the user wrote down the recovery key they were shown. */
+export async function confirmRecoveryKey(): Promise<void> {
+  await post("/api/recovery-key/confirm", {});
+}
+
+export async function fetchRekeyProgress(): Promise<ImportProgress> {
+  return parseImportProgress(await getJson("/api/rekey"));
+}
+
+/** Windows Recent shortcuts that still point to originals an import erased. */
+export async function countRecentShortcuts(): Promise<number> {
+  return parseShortcutCount(await getJson("/api/recent-shortcuts"));
+}
+
+/** Removes those shortcuts; returns how many. */
+export async function removeRecentShortcuts(): Promise<number> {
+  return parseShortcutCount(await readJson(await post("/api/recent-shortcuts", {})));
 }
 
 /** Sets a new password with the recovery key; the vault stays locked. */

@@ -16,6 +16,7 @@ mod onedrive;
 mod password;
 mod photo_metadata;
 mod range;
+mod recent;
 mod recovery;
 mod repair;
 mod server;
@@ -109,6 +110,7 @@ fn start(config_path: PathBuf, lock: Option<File>) -> Result<()> {
         explorer_menu: ExplorerMenu::new(env::current_exe()?, Box::new(explorer::run_reg)),
         protect_window: Box::new(move |protected| capture.set(protected)),
         one_drive_folders: onedrive::folders(env::var_os),
+        recent_folder: recent::recent_folder(),
     });
     let spool = Watcher {
         folder: config::handoff_folder()?,

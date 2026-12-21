@@ -51,19 +51,34 @@ impl Task {
         &self,
         work: impl FnOnce(&Self) -> Result<()> + Send + 'static,
     ) -> Result<(), VaultError> {
-        {
-            let mut state = self.state()?;
-            if state.running {
-                return Err(VaultError::Rejected(format!(
-                    "Wait for the {} to finish first.",
-                    self.name
-                )));
-            }
-            *state = ImportProgress {
-                running: true,
-                ..ImportProgress::default()
-            };
+        self.reserve()?;
+        self.spawn(work);
+        Ok(())
+    }
+
+    /// Marks a run as going on, with a fresh progress but no worker yet; refused while one is.
+    pub fn reserve(&self) -> Result<(), VaultError> {
+        let mut state = self.state()?;
+        if state.running {
+            return Err(VaultError::Rejected(format!(
+                "Wait for the {} to finish first.",
+                self.name
+            )));
         }
+        *state = ImportProgress {
+            running: true,
+            ..ImportProgress::default()
+        };
+        Ok(())
+    }
+
+    /// Ends a reserved run that will not start, without listing a failure.
+    pub fn release(&self) -> Result<()> {
+        self.update(|progress| progress.running = false)
+    }
+
+    /// Runs `work` on its own thread for the run `reserve` began.
+    pub fn spawn(&self, work: impl FnOnce(&Self) -> Result<()> + Send + 'static) {
         let task = self.clone();
         let spawned = thread::Builder::new()
             .name(format!("fortress-{}", self.name))
@@ -74,7 +89,6 @@ impl Task {
         if let Err(error) = spawned {
             self.finish(Some(error.into()));
         }
-        Ok(())
     }
 
     pub fn update(&self, change: impl FnOnce(&mut ImportProgress)) -> Result<()> {
@@ -141,6 +155,18 @@ pub mod tests {
         let progress = wait(&task)?;
         assert_eq!(progress.failures.len(), 1);
         assert!(!progress.running);
+        Ok(())
+    }
+
+    #[test]
+    fn reserve_refuses_a_start_until_released() -> TestResult {
+        let task = Task::new("re-key");
+        task.reserve()?;
+        let refused = task.start(|_| Ok(())).is_err();
+        task.release()?;
+        task.start(|_| Ok(()))?;
+        wait(&task)?;
+        assert!(refused);
         Ok(())
     }
 
