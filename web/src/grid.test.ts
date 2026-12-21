@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { dateFormats, formatModified, kindLabel, nameStemLength, tileMeta } from "./grid.js";
+import {
+  dateFormats,
+  formatModified,
+  kindLabel,
+  nameStemLength,
+  tileMeta,
+  tileSignature,
+} from "./grid.js";
 import type { VaultNode } from "./model.js";
 
 function fileNamed(name: string, mime: string): VaultNode {
@@ -31,6 +38,33 @@ describe("tileMeta", () => {
     ["a file", file, 0, "2.4 MB"],
   ])("describes %s", (_case: string, node: VaultNode, childCount: number, expected: string) => {
     expect(tileMeta(node, childCount)).toBe(expected);
+  });
+});
+
+describe("tileSignature", () => {
+  const now = new Date(2026, 11, 20, 18, 30);
+  const tomorrow = new Date(2026, 11, 21, 18, 30);
+  const today = { ...file, modified: seconds(new Date(2026, 11, 20, 9, 0)) };
+
+  it("stays the same for an unchanged item", () => {
+    expect(tileSignature(today, "2.4 MB", now)).toBe(tileSignature({ ...today }, "2.4 MB", now));
+  });
+
+  it.each<[string, VaultNode, string, Date]>([
+    ["renamed", { ...today, name: "dune.jpg" }, "2.4 MB", now],
+    ["of another type", { ...today, mime: "image/png" }, "2.4 MB", now],
+    ["resized", { ...today, size: 2_400_001 }, "2.4 MB", now],
+    ["modified again", { ...today, modified: today.modified + 1 }, "2.4 MB", now],
+    ["with another detail", today, "2.5 MB", now],
+    ["no longer modified today", today, "2.4 MB", tomorrow],
+    [
+      "now a folder",
+      { ...folder, id: today.id, name: today.name, modified: today.modified },
+      "2.4 MB",
+      now,
+    ],
+  ])("changes for an item %s", (_case: string, node: VaultNode, meta: string, at: Date) => {
+    expect(tileSignature(node, meta, at)).not.toBe(tileSignature(today, "2.4 MB", now));
   });
 });
 

@@ -84,7 +84,23 @@ body:has(#action-bar:not([hidden])) .job-panels {
   background: var(--glass-raised);
   backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
-  animation: rise var(--motion) var(--ease);
+  transition:
+    opacity var(--motion) var(--ease),
+    transform var(--motion) var(--ease),
+    display var(--motion) allow-discrete;
+}
+
+.import-panel[hidden] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--motion-fast);
+}
+
+@starting-style {
+  .import-panel {
+    opacity: 0;
+    transform: translateY(12px);
+  }
 }
 
 .import-head {

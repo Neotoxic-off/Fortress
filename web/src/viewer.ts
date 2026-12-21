@@ -212,6 +212,7 @@ function stripThumbnail(file: FileNode): HTMLElement {
   const thumbnail = element("img");
   thumbnail.alt = "";
   thumbnail.loading = "lazy";
+  thumbnail.decoding = "async";
   void thumbnailUrl(file)
     .then((url: string | null) => {
       if (url === null) thumbnail.replaceWith(stripLabel(file));
@@ -234,6 +235,9 @@ export class Viewer implements ViewerControl {
   private readonly play: HTMLButtonElement = required("viewer-play", HTMLButtonElement);
   private files: readonly FileNode[] = [];
   private index: number = 0;
+  /** The list the strip was built from, and the part of it the strip shows. */
+  private stripFiles: readonly FileNode[] = [];
+  private stripShown: readonly [number, number] = [0, 0];
   private returnFocus: HTMLElement | null = null;
   /** Zoom of the photo on stage; null for any other kind. */
   private zoom: PhotoZoom | null = null;
@@ -346,6 +350,7 @@ export class Viewer implements ViewerControl {
     this.zoom = null;
     this.stage.replaceChildren();
     this.strip.replaceChildren();
+    this.stripFiles = [];
     this.files = [];
     this.snippets.clear();
     this.returnFocus?.focus();
@@ -472,14 +477,28 @@ export class Viewer implements ViewerControl {
       return;
     }
     const keepFocus = this.strip.contains(document.activeElement);
+    const [start, end] = this.stripShown;
+    const rebuilt = this.files !== this.stripFiles || this.index < start || this.index >= end;
+    if (rebuilt) this.fillStrip();
+    this.strip.querySelector('[aria-current="true"]')?.removeAttribute("aria-current");
+    const current = this.strip.children.item(this.index - this.stripShown[0]);
+    if (!(current instanceof HTMLElement)) return;
+    current.setAttribute("aria-current", "true");
+    // A new strip jumps into place; within the same strip, the current item glides there.
+    const behavior = rebuilt ? "instant" : "auto";
+    current.scrollIntoView({ block: "nearest", inline: "center", behavior });
+    if (keepFocus) current.focus();
+  }
+
+  /** Builds the strip anew, around the current file: a long list shows only part of it. */
+  private fillStrip(): void {
     const [start, end] = stripWindow(this.files.length, this.index, STRIP_RADIUS);
     const items = this.files
       .slice(start, end)
       .map((file: FileNode, offset: number) => this.stripItem(file, start + offset));
     this.strip.replaceChildren(...items);
-    const current = items[this.index - start];
-    current?.scrollIntoView({ block: "nearest", inline: "center" });
-    if (keepFocus) current?.focus();
+    this.stripFiles = this.files;
+    this.stripShown = [start, end];
   }
 
   private stripItem(file: FileNode, index: number): HTMLButtonElement {
@@ -487,7 +506,6 @@ export class Viewer implements ViewerControl {
       this.show(index);
     });
     item.setAttribute("aria-label", file.name);
-    if (index === this.index) item.setAttribute("aria-current", "true");
     item.append(this.stripArt(file));
     return item;
   }

@@ -179,9 +179,7 @@
   background: var(--glass-capsule);
   backdrop-filter: var(--blur-capsule);
   box-shadow: var(--highlight-capsule), var(--shadow-capsule);
-  transition:
-    border-color var(--motion-fast) var(--ease),
-    box-shadow var(--motion-fast) var(--ease);
+  transition: border-color var(--motion-fast) var(--ease);
 }
 
 .password-capsule:focus-within {

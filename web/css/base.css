@@ -281,9 +281,7 @@ a {
   background: var(--fill-control);
   font-size: 14px;
   outline: none;
-  transition:
-    border-color var(--motion-fast) var(--ease),
-    box-shadow var(--motion-fast) var(--ease);
+  transition: border-color var(--motion-fast) var(--ease);
 }
 
 .field input:focus-visible,
@@ -318,10 +316,12 @@ a {
   overflow: hidden;
 }
 
+/* Scaled rather than sized, so the compositor animates it without laying out the panel. */
 .meter-fill {
-  width: calc(var(--ratio, 0) * 100%);
   height: 100%;
   border-radius: inherit;
   background: var(--color-accent);
-  transition: width var(--motion) var(--ease);
+  transform: scaleX(var(--ratio, 0));
+  transform-origin: left;
+  transition: transform var(--motion) var(--ease);
 }

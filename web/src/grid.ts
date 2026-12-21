@@ -107,6 +107,13 @@ export function tileMeta(node: VaultNode, childCount: number): string {
   return childCount === 0 ? "Empty" : formatCount(childCount, "item");
 }
 
+/** Everything a tile shows: a tile whose signature is unchanged can stay on screen as it is. */
+export function tileSignature(node: VaultNode, meta: string, now: Date): string {
+  const file = node.kind === "file" ? [node.mime, node.size] : [];
+  const date = formatModified(node.modified, now);
+  return JSON.stringify([node.kind, node.name, node.modified, date, meta, ...file]);
+}
+
 /** Length of the part of a name to preselect when renaming: files keep their extension. */
 export function nameStemLength(name: string, isFile: boolean): number {
   return isFile && extensionLabel(name) !== "" ? name.lastIndexOf(".") : name.length;
@@ -142,9 +149,13 @@ export function tileIdAt(target: EventTarget | null): NodeId | null {
 }
 
 /** Stops loading previews for tiles that are no longer shown. */
-export function forgetTiles(): void {
-  observer?.disconnect();
-  loaders.clear();
+export function forgetTiles(tiles: Iterable<HTMLElement>): void {
+  for (const tile of tiles) {
+    const art = tile.querySelector(".art");
+    if (art === null) continue;
+    observer?.unobserve(art);
+    loaders.delete(art);
+  }
 }
 
 /** Swaps the tile name for a field; resolves with the new name, or null when unchanged. */

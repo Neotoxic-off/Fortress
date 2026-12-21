@@ -27,6 +27,7 @@ import {
   setSelected,
   tileIdAt,
   tileMeta,
+  tileSignature,
   type ViewMode,
 } from "./grid.js";
 import { closeMenu, itemButton, openMenu, type MenuItem } from "./menu.js";
@@ -231,8 +232,8 @@ export function emptyCopy(query: string, location: Location): EmptyCopy {
   return location === TRASH ? TRASH_EMPTY : FOLDER_EMPTY;
 }
 
-/** A section of the Photos timeline: its header, sticky while it scrolls, then its tiles. */
-function sectionGroup(section: PhotoSection, tiles: readonly HTMLElement[]): HTMLElement {
+/** A section of the Photos timeline: its header, sticky while it scrolls; its tiles follow. */
+function sectionGroup(section: PhotoSection): HTMLElement {
   const group = element("div", "photo-section");
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", section.label);
@@ -242,8 +243,35 @@ function sectionGroup(section: PhotoSection, tiles: readonly HTMLElement[]): HTM
     element("span", "photo-title", section.label),
     element("span", "photo-count", photoCount(section.files)),
   );
-  group.append(header, ...tiles);
+  group.append(header);
   return group;
+}
+
+/**
+ * Inserts `child`, moving it when it is already on screen: a tile taken off the page and put
+ * back would fade its picture in again.
+ */
+function insertKept(parent: Element, child: Element, before: Element | null): void {
+  if (child.isConnected) parent.moveBefore(child, before);
+  else parent.insertBefore(child, before);
+}
+
+/** Makes `children` the children of `parent`, in order, touching only those out of place. */
+function placeChildren(parent: Element, children: readonly Element[]): void {
+  children.forEach((child: Element, index: number) => {
+    const at = parent.children.item(index);
+    if (child !== at) insertKept(parent, child, at);
+  });
+  while (parent.children.length > children.length) parent.lastElementChild?.remove();
+}
+
+/** Cross-fades the page while `update` changes it, where the engine has view transitions. */
+function crossFade(update: () => void): void {
+  if (!("startViewTransition" in document)) {
+    update();
+    return;
+  }
+  void document.startViewTransition(update).finished.catch(reportError);
 }
 
 /** "“beach.jpg”" for one item, "3 items" for more. */
@@ -356,6 +384,8 @@ export class Browser implements BrowserControl, PaletteHost {
   private childCount: ReadonlyMap<NodeId, number> = new Map();
   private location: Location = null;
   private query: string = "";
+  /** The frame that will render the search typed, while one is pending. */
+  private searchFrame: number | null = null;
   private selection: Selection = EMPTY_SELECTION;
   private items: readonly VaultNode[] = [];
   /** The item arrow keys move from, marked with a focus ring. */
@@ -426,7 +456,7 @@ export class Browser implements BrowserControl, PaletteHost {
       this.setViewMode("list");
     },
     photos: (): void => {
-      this.navigate(PHOTOS);
+      this.goTo(PHOTOS);
     },
   };
 
@@ -523,8 +553,11 @@ export class Browser implements BrowserControl, PaletteHost {
     forward.addEventListener("click", () => {
       this.travel(this.forwardStack, this.backStack);
     });
+    // Fast typing renders once a frame, with the text typed by then.
     search.addEventListener("input", () => {
-      this.search(search.value);
+      this.searchFrame ??= requestAnimationFrame(() => {
+        this.search(search.value);
+      });
     });
     search.addEventListener("keydown", (event: KeyboardEvent) => {
       this.onSearchKey(event);
@@ -555,7 +588,9 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private setViewMode(mode: ViewMode): void {
-    this.showViewMode(mode);
+    crossFade(() => {
+      this.showViewMode(mode);
+    });
     attempt(updatePreferences({ viewMode: mode }));
   }
 
@@ -784,7 +819,7 @@ export class Browser implements BrowserControl, PaletteHost {
       searching: this.searching(),
     };
     renderSidebar(view, (location: Location) => {
-      this.navigate(location);
+      this.goTo(location);
     });
   }
 
@@ -809,18 +844,29 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private renderGrid(): void {
-    forgetTiles();
+    const previous = new Map(this.tiles);
     this.tiles.clear();
-    const fragment = document.createDocumentFragment();
     const now = new Date();
+    const { grid } = this.elements;
     if (this.sections.length === 0) {
-      for (const node of this.items) fragment.append(this.renderTile(node, now));
+      placeChildren(
+        grid,
+        this.items.map((node: VaultNode) => this.renderTile(node, now, previous)),
+      );
+    } else {
+      const groups = this.sections.map((section: PhotoSection) => {
+        const group = sectionGroup(section);
+        // On the page first, so the tiles kept move into it without being taken off.
+        grid.append(group);
+        for (const file of section.files) {
+          insertKept(group, this.renderTile(file, now, previous), null);
+        }
+        return group;
+      });
+      placeChildren(grid, groups);
     }
-    for (const section of this.sections) {
-      const tiles = section.files.map((file: FileNode) => this.renderTile(file, now));
-      fragment.append(sectionGroup(section, tiles));
-    }
-    this.elements.grid.replaceChildren(fragment);
+    const kept = new Set(this.tiles.values());
+    forgetTiles([...previous.values()].filter((tile: HTMLElement) => !kept.has(tile)));
     if (this.active !== null && !this.tiles.has(this.active)) this.active = null;
     this.markActive(this.active);
     const { emptyState, emptyTitle, emptyDetail } = this.elements;
@@ -830,8 +876,17 @@ export class Browser implements BrowserControl, PaletteHost {
     emptyDetail.textContent = copy.detail;
   }
 
-  private renderTile(node: VaultNode, now: Date): HTMLElement {
-    const tile = createTile(node, tileMeta(node, this.childCount.get(node.id) ?? 0), now);
+  /** Keeps the tile already shown for `node` when it would look the same, else makes one. */
+  private renderTile(
+    node: VaultNode,
+    now: Date,
+    shown: ReadonlyMap<NodeId, HTMLElement>,
+  ): HTMLElement {
+    const meta = tileMeta(node, this.childCount.get(node.id) ?? 0);
+    const signature = tileSignature(node, meta, now);
+    const old = shown.get(node.id);
+    const tile = old?.dataset["signature"] === signature ? old : createTile(node, meta, now);
+    tile.dataset["signature"] = signature;
     setSelected(tile, this.selection.ids.has(node.id));
     this.tiles.set(node.id, tile);
     return tile;
@@ -841,8 +896,10 @@ export class Browser implements BrowserControl, PaletteHost {
     const { actionBar, selectionCount, selectionActions } = this.elements;
     const count = this.selection.ids.size;
     actionBar.hidden = count === 0;
-    selectionCount.textContent = count === 0 ? "" : selectionLabel(count);
-    selectionActions.replaceChildren(...(count === 0 ? [] : this.itemMenu().map(actionButton)));
+    // An emptied bar would shrink while it fades out: it keeps its last buttons instead.
+    if (count === 0) return;
+    selectionCount.textContent = selectionLabel(count);
+    selectionActions.replaceChildren(...this.itemMenu().map(actionButton));
   }
 
   /** Changes the selection by repainting only the tiles whose state changed. */
@@ -953,15 +1010,25 @@ export class Browser implements BrowserControl, PaletteHost {
     if (this.moveTo(location)) this.render();
   }
 
+  /** Navigates with a cross-fade; the move happens a frame later, once the old page is captured. */
+  private goTo(location: Location): void {
+    crossFade(() => {
+      this.navigate(location);
+    });
+  }
+
   private travel(from: Location[], to: Location[]): void {
-    const next = from.pop();
-    if (next === undefined) return;
-    to.push(this.location);
-    this.location = next;
-    this.setQuery("");
-    this.selection = EMPTY_SELECTION;
-    this.elements.grid.scrollTop = 0;
-    this.render();
+    if (from.length === 0) return;
+    crossFade(() => {
+      const next = from.pop();
+      if (next === undefined) return;
+      to.push(this.location);
+      this.location = next;
+      this.setQuery("");
+      this.selection = EMPTY_SELECTION;
+      this.elements.grid.scrollTop = 0;
+      this.render();
+    });
   }
 
   private setQuery(query: string): void {
@@ -970,12 +1037,18 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private search(query: string): void {
+    if (this.searchFrame !== null) cancelAnimationFrame(this.searchFrame);
+    this.searchFrame = null;
     this.query = query;
     this.selection = EMPTY_SELECTION;
     this.render();
   }
 
   private onSearchKey(event: KeyboardEvent): void {
+    // Enter and Escape act on the text typed, even before a frame drew it.
+    if (this.searchFrame !== null && (event.key === "Enter" || event.key === "Escape")) {
+      this.search(this.elements.search.value);
+    }
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
@@ -1191,7 +1264,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private open(node: VaultNode): void {
     if (node.kind === "folder") {
-      this.navigate(node.id);
+      this.goTo(node.id);
       return;
     }
     const kind = fileKind(node.mime);

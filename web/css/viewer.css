@@ -9,8 +9,21 @@
   display: flex;
   flex-direction: column;
   background: var(--viewer-backdrop);
-  backdrop-filter: var(--blur-raised);
-  animation: fade var(--motion) var(--ease);
+  transition:
+    opacity var(--motion) var(--ease),
+    display var(--motion) allow-discrete;
+}
+
+.viewer[hidden] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--motion-fast);
+}
+
+@starting-style {
+  .viewer {
+    opacity: 0;
+  }
 }
 
 .viewer-bar {
@@ -192,6 +205,12 @@
   background: var(--glass-soft);
   backdrop-filter: var(--blur-raised);
   overflow-x: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .viewer-strip {
+    scroll-behavior: smooth;
+  }
 }
 
 .viewer-strip:empty {

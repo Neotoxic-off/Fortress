@@ -64,6 +64,12 @@
   }
 }
 
+/* Moving between folders, or between grid and list, cross-fades the page. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--motion-fast);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0s;

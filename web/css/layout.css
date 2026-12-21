@@ -261,9 +261,7 @@
   border-radius: var(--radius-pill);
   background: var(--fill-control);
   color: var(--color-tertiary);
-  transition:
-    border-color var(--motion-fast) var(--ease),
-    box-shadow var(--motion-fast) var(--ease);
+  transition: border-color var(--motion-fast) var(--ease);
 }
 
 .search:focus-within {

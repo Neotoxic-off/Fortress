@@ -215,8 +215,8 @@
   margin: auto;
   border: 1px solid var(--hairline-frost);
   border-radius: 50%;
-  background: var(--glass-frost);
-  backdrop-filter: var(--blur-frost);
+  /* Denser than the frost it replaces: a blur behind every video tile is costly to paint. */
+  background: color-mix(in srgb, var(--glass-frost) 75%, black);
   color: var(--color-white);
 }
 
@@ -340,7 +340,23 @@
   backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
   translate: -50% 0;
-  animation: rise var(--motion) var(--ease);
+  transition:
+    opacity var(--motion) var(--ease),
+    transform var(--motion) var(--ease),
+    display var(--motion) allow-discrete;
+}
+
+.action-bar[hidden] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--motion-fast);
+}
+
+@starting-style {
+  .action-bar {
+    opacity: 0;
+    transform: translateY(12px);
+  }
 }
 
 .selection-count {
@@ -425,7 +441,22 @@
   background: var(--glass-raised);
   backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
-  animation: pop var(--motion-fast) var(--ease);
+  transition:
+    opacity var(--motion-fast) var(--ease),
+    transform var(--motion-fast) var(--ease),
+    display var(--motion-fast) allow-discrete;
+}
+
+.menu[hidden] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@starting-style {
+  .menu {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 .menu-item {

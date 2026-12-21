@@ -61,7 +61,7 @@ export function openMenu(items: readonly MenuItem[], x: number, y: number): void
   restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   menu.replaceChildren(...menuChildren(items));
   menu.hidden = false;
-  // The offset sizes ignore the opening animation, which starts scaled down.
+  // The offset sizes ignore the opening transition, which starts scaled down.
   menu.style.left = `${String(clampToViewport(x, menu.offsetWidth, window.innerWidth))}px`;
   menu.style.top = `${String(clampToViewport(y, menu.offsetHeight, window.innerHeight))}px`;
   menu.querySelector("button")?.focus();
@@ -70,8 +70,8 @@ export function openMenu(items: readonly MenuItem[], x: number, y: number): void
 export function closeMenu(): void {
   const menu = menuElement();
   if (menu.hidden) return;
+  // Its items stay while it fades out; the next opening replaces them.
   menu.hidden = true;
-  menu.replaceChildren();
   if (restoreFocus?.isConnected === true) restoreFocus.focus();
   restoreFocus = null;
 }
