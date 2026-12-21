@@ -383,6 +383,19 @@
   margin-left: 4px;
 }
 
+/* The labels of a single file's actions need about 1010px beside the sidebar. */
+@media (max-width: 1360px) {
+  .action-button {
+    justify-content: center;
+    width: var(--control-height);
+    padding: 0;
+  }
+
+  .action-button span {
+    display: none;
+  }
+}
+
 /* ==========================================================================
    Context menu
    ========================================================================== */

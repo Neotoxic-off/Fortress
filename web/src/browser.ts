@@ -298,8 +298,12 @@ function download(file: FileNode): void {
   link.click();
 }
 
+/** Named and with a tooltip, because a narrow window shows only its icon. */
 function actionButton(item: MenuItem): HTMLButtonElement {
-  return itemButton(item, "action-button", item.run);
+  const created = itemButton(item, "action-button", item.run);
+  created.ariaLabel = item.label;
+  created.title = item.hint === undefined ? item.label : `${item.label}\n${item.hint}`;
+  return created;
 }
 
 function findElements(): BrowserElements {
@@ -1038,7 +1042,7 @@ export class Browser implements BrowserControl, PaletteHost {
       },
       {
         label: "Export…",
-        icon: "download",
+        icon: "export",
         hint: "Write unencrypted copies to a folder you choose",
         run: (): void => {
           attempt(this.exportSelection());
@@ -1046,7 +1050,7 @@ export class Browser implements BrowserControl, PaletteHost {
       },
       {
         label: "Share as Package…",
-        icon: "lock",
+        icon: "package",
         hint: "Seal a copy in one file that opens with a passphrase",
         run: (): void => {
           attempt(this.services.shares.seal(selected.map((node: VaultNode) => node.id)));
@@ -1146,7 +1150,7 @@ export class Browser implements BrowserControl, PaletteHost {
       },
       {
         label: "Open Share Package…",
-        icon: "lock",
+        icon: "package",
         run: (): void => {
           attempt(this.services.shares.open());
         },

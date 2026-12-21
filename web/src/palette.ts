@@ -176,7 +176,7 @@ function snapshotIndex(nodes: readonly VaultNode[]): Map<NodeId, VaultNode> {
 /** Every action that applies now, in the order an empty query lists them. */
 export function paletteActions(view: Omit<PaletteView, "nodes">): PaletteAction[] {
   const other: ViewMode = view.viewMode === "grid" ? "list" : "grid";
-  const exportAction = browserAction("Export Selection…", "download", "export");
+  const exportAction = browserAction("Export Selection…", "export", "export");
   return [
     ...(view.hasPhotos ? [browserAction("Photos", "photos", "photos")] : []),
     browserAction("New Folder", "folder-plus", "new-folder"),
