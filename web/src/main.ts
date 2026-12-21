@@ -109,14 +109,13 @@ class Shell {
     });
     this.palette = new CommandPalette(this.browser);
     this.idle = new IdleLock({
-      onIdle: (): Promise<void> => this.lock(),
+      onIdle: async (): Promise<void> => {
+        // An import or export ends before the vault locks: what it already did stays.
+        await Promise.all([this.imports.stop(), this.exports.stop()]);
+        await this.lock();
+      },
       onError: reportError,
-      importRunning: (): boolean =>
-        this.imports.running ||
-        this.exports.running ||
-        this.care.running ||
-        this.security.running ||
-        this.shares.running,
+      jobRunning: (): boolean => this.care.running || this.security.running || this.shares.running,
       mediaPlaying: (): boolean => documentMediaPlaying() || this.viewer.isPlaying,
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,

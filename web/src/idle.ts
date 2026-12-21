@@ -22,8 +22,8 @@ export interface IdleCheck {
   /** The auto-lock delay, in milliseconds. */
   readonly limit: number;
   readonly mediaPlaying: boolean;
-  /** Locking would make a running import fail. */
-  readonly importRunning: boolean;
+  /** A job auto-lock must not cut short runs: a check, repair, re-key or share package. */
+  readonly jobRunning: boolean;
   /** A hidden page's timers are throttled: only a page visible at both checks tells sleep apart. */
   readonly visible: boolean;
 }
@@ -35,7 +35,7 @@ export function clockJumped(check: IdleCheck): boolean {
 }
 
 export function shouldLock(check: IdleCheck): boolean {
-  if (check.importRunning) return false;
+  if (check.jobRunning) return false;
   if (clockJumped(check)) return true;
   if (check.mediaPlaying) return false;
   return check.now - check.lastActivity >= check.limit;
@@ -47,7 +47,7 @@ export type Repeat = (tick: () => void, milliseconds: number) => () => void;
 export interface IdleSources {
   readonly onIdle: () => Promise<void>;
   readonly onError: (error: unknown) => void;
-  readonly importRunning: () => boolean;
+  readonly jobRunning: () => boolean;
   readonly mediaPlaying: () => boolean;
   readonly visible: () => boolean;
   /** The auto-lock delay, in milliseconds. */
@@ -134,7 +134,7 @@ export class IdleLock {
       lastCheckVisible: this.lastCheckVisible,
       limit: this.sources.limit(),
       mediaPlaying: this.sources.mediaPlaying(),
-      importRunning: this.sources.importRunning(),
+      jobRunning: this.sources.jobRunning(),
       visible: this.sources.visible(),
     };
     this.lastCheck = check.now;
@@ -143,8 +143,8 @@ export class IdleLock {
       this.lock();
       return;
     }
-    // Media and imports count as activity, so the limit starts over once they end.
-    if (check.mediaPlaying || check.importRunning) this.lastActivity = check.now;
+    // Media and jobs count as activity, so the limit starts over once they end.
+    if (check.mediaPlaying || check.jobRunning) this.lastActivity = check.now;
   }
 
   private lock(): void {

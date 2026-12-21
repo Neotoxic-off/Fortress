@@ -128,6 +128,20 @@ async function closeUnaskedQuestion(): Promise<void> {
   if (progress.duplicates === 0) dismissImportDuplicates();
 }
 
+/**
+ * Asks the server to stop the job a panel follows, then waits until it has ended: what it already
+ * did stays. A job the panel does not follow is left alone.
+ */
+export async function stopJob(
+  following: boolean,
+  cancel: () => Promise<unknown>,
+  ended: Promise<void>,
+): Promise<void> {
+  if (!following) return;
+  await cancel();
+  await ended;
+}
+
 /** The toast once every item went through: "Import cancelled. Encrypted 3 items…" after a cancel. */
 export function finishedMessage(copy: PanelCopy, progress: ImportProgress): string {
   const done = copy.done(progress);
@@ -161,6 +175,8 @@ export class ProgressPanel {
   private readonly dismiss: HTMLButtonElement;
   private readonly cancelButton: HTMLButtonElement | null;
   private polling: boolean = false;
+  /** Settles once the followed job has ended. */
+  private ended: Promise<void> = Promise.resolve();
   /** The job waits for the user's answer. */
   private reviewing: boolean = false;
 
@@ -201,7 +217,13 @@ export class ProgressPanel {
   /** Shows the job just started, then follows it unless that is already happening. */
   public follow(started: ImportProgress, fetchProgress: () => Promise<ImportProgress>): void {
     this.render(started);
-    if (!this.polling) void this.track(fetchProgress).catch(reportError);
+    if (!this.polling) this.ended = this.track(fetchProgress).catch(reportError);
+  }
+
+  /** Cancels the job being followed and waits for its end; nothing happens when none runs. */
+  public async stop(): Promise<void> {
+    if (this.copy.cancel === undefined) return;
+    await stopJob(this.running, this.copy.cancel, this.ended);
   }
 
   private async track(fetchProgress: () => Promise<ImportProgress>): Promise<void> {
@@ -313,6 +335,10 @@ export class ImportMonitor implements ImportControl {
     return this.panel.running;
   }
 
+  public stop(): Promise<void> {
+    return this.panel.stop();
+  }
+
   public setDragging(active: boolean, targetName: string): void {
     this.overlay.hidden = !active;
     if (active) this.dropTitle.textContent = `Drop to encrypt into “${targetName}”`;
@@ -336,5 +362,9 @@ export class ExportMonitor implements ExportControl {
   /** True while an export is being followed to its end. */
   public get running(): boolean {
     return this.panel.running;
+  }
+
+  public stop(): Promise<void> {
+    return this.panel.stop();
   }
 }

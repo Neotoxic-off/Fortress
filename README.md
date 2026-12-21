@@ -111,7 +111,9 @@ video.</sub>
   check that backup, then delete the old backup folder yourself: it still opens with the old
   password and recovery key, and Fortress refuses to back up over it.
 - **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
-  Privacy. Playing media, a slideshow and a running import count as activity. Waking the computer from sleep
+  Privacy. Playing media, a slideshow, and a running check, repair, re-key or share package
+  count as activity. A running import or export is cancelled first: what it already did stays.
+  Waking the computer from sleep
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
   the server locks the vault on its own a minute after the delay, unless an import or export
   runs.

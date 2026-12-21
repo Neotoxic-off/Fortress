@@ -27,7 +27,7 @@ function idleFor(elapsed: number): IdleCheck {
     lastCheckVisible: true,
     limit: LIMIT,
     mediaPlaying: false,
-    importRunning: false,
+    jobRunning: false,
     visible: true,
   };
 }
@@ -46,13 +46,13 @@ describe("shouldLock", () => {
     ["just past the limit", idleFor(LIMIT + 1), true],
     ["after a night asleep", idleFor(8 * HOUR), true],
     ["past the limit while media plays", { ...idleFor(LIMIT), mediaPlaying: true }, false],
-    ["past the limit while an import runs", { ...idleFor(LIMIT), importRunning: true }, false],
+    ["past the limit while a re-key runs", { ...idleFor(LIMIT), jobRunning: true }, false],
     ["at a one-minute limit", { ...idleFor(60_000), limit: 60_000 }, true],
     ["under a thirty-minute limit", { ...idleFor(29 * 60_000), limit: 30 * 60_000 }, false],
     ["a check exactly at the latest allowed", checkedAfter(LATEST_CHECK), false],
     ["a check later than that: the computer slept", checkedAfter(LATEST_CHECK + 1), true],
     ["a late check while media plays", checkedAfter(HOUR, { mediaPlaying: true }), true],
-    ["a late check while an import runs", checkedAfter(HOUR, { importRunning: true }), false],
+    ["a late check while a re-key runs", checkedAfter(HOUR, { jobRunning: true }), false],
     ["a late check on a hidden, throttled page", checkedAfter(HOUR, { visible: false }), false],
     [
       "a late first check after the page became visible",
@@ -68,7 +68,7 @@ describe("shouldLock", () => {
 interface World {
   time: number;
   media: boolean;
-  importing: boolean;
+  jobRunning: boolean;
   visible: boolean;
   tick: (() => void) | null;
   intervalsStarted: number;
@@ -80,7 +80,7 @@ function idleLock(onIdle: () => Promise<void>): { world: World; lock: IdleLock }
   const world: World = {
     time: LAST_ACTIVITY,
     media: false,
-    importing: false,
+    jobRunning: false,
     // Hidden, so the tests below can jump the clock between checks without it counting as sleep.
     visible: false,
     tick: null,
@@ -96,7 +96,7 @@ function idleLock(onIdle: () => Promise<void>): { world: World; lock: IdleLock }
     onError: (error: unknown): void => {
       world.errors.push(error);
     },
-    importRunning: (): boolean => world.importing,
+    jobRunning: (): boolean => world.jobRunning,
     mediaPlaying: (): boolean => world.media,
     visible: (): boolean => world.visible,
     limit: (): number => LIMIT,
@@ -158,7 +158,7 @@ describe("IdleLock", () => {
 
   it.each<[string, Partial<World>]>([
     ["playing media", { media: true }],
-    ["a running import", { importing: true }],
+    ["a running re-key", { jobRunning: true }],
   ])(
     "%s counts as activity, so the limit starts over when it ends",
     (_case: string, busy: Partial<World>) => {
@@ -168,7 +168,7 @@ describe("IdleLock", () => {
       fire(world);
       Object.assign(world, {
         media: false,
-        importing: false,
+        jobRunning: false,
         time: world.time + LIMIT - 1,
       });
       fire(world);

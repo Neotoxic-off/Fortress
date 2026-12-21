@@ -10,6 +10,7 @@ import {
   importedMessage,
   type PanelCopy,
   showsCancelReply,
+  stopJob,
 } from "./imports.js";
 import { describeExport } from "./model.js";
 import type { ImportProgress } from "./schema.js";
@@ -80,6 +81,43 @@ describe("finishedMessage", () => {
     ["a cancelled job as cancelled", true, "Export cancelled. Exported 3 files."],
   ])("tells %s", (_case: string, cancelled: boolean, expected: string) => {
     expect(finishedMessage(EXPORT_COPY, { ...FINISHED, cancelled })).toBe(expected);
+  });
+});
+
+describe("stopJob", () => {
+  it("leaves a job the panel does not follow alone", async () => {
+    const calls: string[] = [];
+    await stopJob(
+      false,
+      () => {
+        calls.push("cancel");
+        return Promise.resolve();
+      },
+      Promise.resolve(),
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("cancels a followed job and settles only once it has ended", async () => {
+    const calls: string[] = [];
+    let end = (): void => undefined;
+    const ended = new Promise<void>((resolve: () => void) => {
+      end = resolve;
+    });
+    const stopping = stopJob(
+      true,
+      () => {
+        calls.push("cancel");
+        return Promise.resolve();
+      },
+      ended,
+    ).then(() => calls.push("stopped"));
+    await Promise.resolve();
+    await Promise.resolve();
+    calls.push("ended");
+    end();
+    await stopping;
+    expect(calls).toEqual(["cancel", "ended", "stopped"]);
   });
 });
 
