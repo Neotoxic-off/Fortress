@@ -387,6 +387,70 @@ async fn status_gives_the_time_of_the_last_backup_once_one_finished() -> TestRes
 }
 
 #[tokio::test]
+async fn backup_without_a_folder_goes_where_the_last_one_went() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let again = json!({ "destination": null });
+    let never = server.post("/api/backup", again.clone()).await?;
+    let drive = server.backup_drive()?;
+    server.back_up(&drive).await?;
+    server.finished("/api/backup").await?;
+    let status: Value = server.get("/api/status").await?.json()?;
+    server.store("notes.txt", b"added since").await?;
+    let started = server.post("/api/backup", again.clone()).await?;
+    let failures = server.finished("/api/backup").await?;
+    let copy = Vault::new(vault_root(&drive), FAST_KDF);
+    copy.unlock(PASSWORD)?;
+    let held = copy.nodes()?.len();
+    drop(copy);
+    fs::rename(&drive, server.scratch.0.join("Unplugged"))?;
+    let away = server.post("/api/backup", again).await?;
+    assert_eq!((never.status, started.status, away.status), (400, 200, 400));
+    assert_eq!(
+        status["backupFolder"],
+        vault_root(&drive).display().to_string()
+    );
+    assert_eq!((failures.len(), held), (0, 1));
+    assert!(!drive.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn repair_from_a_picked_backup_puts_a_missing_file_back() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let node = server.store("notes.txt", b"backed up").await?;
+    let drive = server.backup_drive()?;
+    server.back_up(&drive).await?;
+    server.finished("/api/backup").await?;
+    let blobs = server.scratch.0.join("vault").join("blobs");
+    fs::remove_file(blobs.join(node.id.as_str()))?;
+    let body = json!({ "source": drive.display().to_string() });
+    let not_picked = server.post("/api/repair", body.clone()).await?;
+    server.grants.allow(GrantKind::Repair, [drive])?;
+    let started = server.post("/api/repair", body).await?;
+    let failures = server.finished("/api/repair").await?;
+    let progress: Value = server.get("/api/repair").await?.json()?;
+    let file = server
+        .get(&format!("/api/files/{}", node.id.as_str()))
+        .await?;
+    assert_eq!((not_picked.status, started.status), (400, 200));
+    assert_eq!((failures.len(), &progress["repaired"]), (0, &json!(1)));
+    assert_eq!(file.body, b"backed up");
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_during_a_repair_is_refused() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.repair.mark_running()?;
+    let reply = server.send(server.call("POST", "/api/lock")).await?;
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        "Wait for the repair to finish first."
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn backup_that_finished_is_not_reported_failed_when_its_time_cannot_be_saved() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     server.store("notes.txt", b"backed up").await?;

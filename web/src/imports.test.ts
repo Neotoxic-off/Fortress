@@ -25,6 +25,7 @@ const FINISHED: ImportProgress = {
   cancelled: false,
   duplicates: 0,
   skipped: 0,
+  repaired: 0,
 };
 
 const EXPORT_COPY: PanelCopy = {

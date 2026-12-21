@@ -63,7 +63,9 @@ video.</sub>
 - **Recovery key:** setup shows a 52-character recovery key once. Write it down: it is the only
   way back in if you forget your password. On the lock screen, **Forgot password?** takes the key
   and a new password. Settings, under Security, makes a new key; the previous one then stops
-  working. A vault made before recovery keys existed has none until you make one there.
+  working. A vault made before recovery keys existed has none until you make one there. **Test
+  Recovery Key…**, next to it, tells whether the key you wrote down opens the vault, and changes
+  nothing.
 - **Change password** in Settings, under Security. Your files are not encrypted again: the same
   vault key is sealed with the new password, in `vault.json` and its `vault.json.bak` copy. An
   old copy of `vault.json` kept elsewhere (a backup of the vault folder, for example) still opens
@@ -165,7 +167,7 @@ video.</sub>
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
   Privacy.
 - **Setup wizard** to pick where the vault is saved, or open an existing one.
-- **Check Vault** and **Back Up Vault** in Settings, under Vault: see
+- **Check Vault**, **Back Up Vault** and **Repair from Backup** in Settings, under Vault: see
   [Backup and moving to another PC](#backup-and-moving-to-another-pc).
 
 ## How it works
@@ -255,9 +257,14 @@ theme, the other preferences and the vault location are only remembered on each 
   backups copy only what changed, and remove from the backup what you deleted for good, so the
   backup matches the vault. Every file in the backup is checked, and a damaged one is copied
   again. Old files are removed from the backup only after its new list of files is saved, so a
-  backup that stops halfway still opens. Settings says when the last backup finished (kept in
-  `config.json` per vault, as a date only); once a vault with files was never backed up, or not
-  for 14 days, the sidebar offers **Back Up…**.
+  backup that stops halfway still opens. Settings says when the last backup finished and where it
+  went (kept in `config.json` per vault, in plain text); **Back Up Now** then backs up there again
+  in one click, as long as that folder still holds this vault's backup. Once a vault with files was
+  never backed up, or not for 14 days, the sidebar offers a backup.
+- **Repair from Backup** (Settings, under Vault) checks the vault, then replaces each damaged or
+  missing file with the copy from a backup folder you pick. A file is replaced only once its copy
+  is written and checked, and the backup is not changed. What the backup does not hold, or holds
+  damaged too, is listed and left as it was. A backup made before a re-key cannot be used.
 - **Restore or move:** copy the `Fortress Vault` folder to the new place while Fortress is
   closed, or plug in the backup drive. Start Fortress, choose **Open Existing Vault…** and pick
   that folder. Your password and recovery key work as before.

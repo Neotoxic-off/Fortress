@@ -153,6 +153,9 @@ pub struct Config {
     /// text: it tells only a date.
     #[serde(default)]
     pub last_backups: BTreeMap<PathBuf, u64>,
+    /// The folder that backup went into, so the next one takes a single click.
+    #[serde(default)]
+    pub backup_folders: BTreeMap<PathBuf, PathBuf>,
 }
 
 /// Saved preferences load field by field over the defaults: a field that is missing (saved
@@ -209,11 +212,14 @@ impl ConfigStore {
         Ok(config)
     }
 
-    /// Remembers that Back Up Vault of the vault at `vault` finished at `at`.
-    pub fn record_backup(&self, vault: &Path, at: SystemTime) -> Result<()> {
+    /// Remembers that Back Up Vault of the vault at `vault` into `folder` finished at `at`.
+    pub fn record_backup(&self, vault: &Path, folder: &Path, at: SystemTime) -> Result<()> {
         let seconds = at.duration_since(UNIX_EPOCH)?.as_secs();
         self.update(|config| {
             config.last_backups.insert(vault.to_path_buf(), seconds);
+            config
+                .backup_folders
+                .insert(vault.to_path_buf(), folder.to_path_buf());
         })?;
         Ok(())
     }
@@ -223,6 +229,13 @@ impl ConfigStore {
         Ok(self
             .load()?
             .and_then(|config| config.last_backups.get(vault).copied()))
+    }
+
+    /// The folder Back Up Vault of the vault at `vault` last wrote to.
+    pub fn backup_folder(&self, vault: &Path) -> Result<Option<PathBuf>> {
+        Ok(self
+            .load()?
+            .and_then(|config| config.backup_folders.get(vault).cloned()))
     }
 
     pub fn load(&self) -> Result<Option<Config>> {
@@ -308,16 +321,16 @@ mod tests {
     use crate::vault::tests::{ScratchDir, TestResult};
 
     #[test]
-    fn last_backup_returns_the_time_recorded_for_that_vault_only() -> TestResult {
+    fn last_backup_and_its_folder_are_recorded_for_that_vault_only() -> TestResult {
         let scratch = ScratchDir::new()?;
         let store = ConfigStore::new(scratch.0.join("config.json"));
         let at = UNIX_EPOCH + Duration::from_secs(1_800_000_001);
-        store.record_backup(Path::new("D:/Vaults/One"), at)?;
-        assert_eq!(
-            store.last_backup(Path::new("D:/Vaults/One"))?,
-            Some(1_800_000_001)
-        );
-        assert_eq!(store.last_backup(Path::new("D:/Vaults/Two"))?, None);
+        let (one, two) = (Path::new("D:/Vaults/One"), Path::new("D:/Vaults/Two"));
+        store.record_backup(one, Path::new("E:/Backup"), at)?;
+        assert_eq!(store.last_backup(one)?, Some(1_800_000_001));
+        assert_eq!(store.backup_folder(one)?, Some(PathBuf::from("E:/Backup")));
+        assert_eq!(store.last_backup(two)?, None);
+        assert_eq!(store.backup_folder(two)?, None);
         Ok(())
     }
 
@@ -327,7 +340,7 @@ mod tests {
         let store = ConfigStore::new(scratch.0.join("config.json"));
         let vault = PathBuf::from("D:/Vaults/One");
         store.update(|config| config.vault_path = Some(vault.clone()))?;
-        store.record_backup(&vault, UNIX_EPOCH)?;
+        store.record_backup(&vault, Path::new("E:/Backup"), UNIX_EPOCH)?;
         assert_eq!(
             store.load()?.and_then(|config| config.vault_path),
             Some(vault)
@@ -365,6 +378,10 @@ mod tests {
             last_backups: BTreeMap::from([(
                 PathBuf::from("D:/Vaults/Fortress Vault"),
                 1_800_000_000,
+            )]),
+            backup_folders: BTreeMap::from([(
+                PathBuf::from("D:/Vaults/Fortress Vault"),
+                PathBuf::from("E:/Backup/Fortress Vault"),
             )]),
         };
         store.save(&config)?;

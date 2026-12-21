@@ -166,6 +166,7 @@ struct Shared {
     exporter: Exporter,
     checker: Task,
     backup: Task,
+    repair: Task,
     rekey: Task,
     /// Sealing or opening a share package.
     sharing: Task,
@@ -208,6 +209,7 @@ impl AppState {
             exporter: Exporter::default(),
             checker: Task::new("check"),
             backup: Task::new("backup"),
+            repair: Task::new("repair"),
             rekey: Task::new("re-key"),
             sharing: Task::new("share package"),
             protect_window: settings.protect_window,
@@ -229,7 +231,7 @@ impl AppState {
     }
 
     /// Locks the vault once the window has been silent past the auto-lock delay, so a hung or
-    /// crashed page cannot keep it open. Never during an import, export, check or backup; an
+    /// crashed page cannot keep it open. Never while a job runs, such as an export; an
     /// import waiting for "Skip them?" skips them first.
     fn lock_if_abandoned(&self, now: Instant) -> Result<bool, ApiError> {
         let last = *self
@@ -318,6 +320,8 @@ impl AppState {
             "check"
         } else if self.0.backup.is_running()? {
             "backup"
+        } else if self.0.repair.is_running()? {
+            "repair"
         } else if self.0.rekey.is_running()? {
             "re-key"
         } else if self.0.sharing.is_running()? {
@@ -342,8 +346,12 @@ impl AppState {
     }
 
     /// The backup itself succeeded: a reminder that cannot be saved must not report it failed.
-    fn record_backup(&self, vault: &std::path::Path) {
-        if let Err(error) = self.0.config.record_backup(vault, SystemTime::now()) {
+    fn record_backup(&self, vault: &std::path::Path, folder: &std::path::Path) {
+        let recorded = self
+            .0
+            .config
+            .record_backup(vault, folder, SystemTime::now());
+        if let Err(error) = recorded {
             journal::error(&format!("could not record the backup time: {error:#}"));
         }
     }
@@ -522,6 +530,7 @@ pub fn router(state: AppState) -> Router {
             "/api/recovery-key/confirm",
             post(session::confirm_recovery_key),
         )
+        .route("/api/recovery-key/test", post(session::test_recovery_key))
         .route("/api/recover", post(session::recover))
         .route(
             "/api/rekey",
@@ -562,6 +571,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/backup",
             get(transfer::backup_progress).post(transfer::start_backup),
+        )
+        .route(
+            "/api/repair",
+            get(transfer::repair_progress).post(transfer::start_repair),
         )
         .route(
             "/api/share",

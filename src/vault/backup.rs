@@ -53,7 +53,7 @@ fn unusable(error: &io::Error) -> VaultError {
 }
 
 /// Copies `source` to a temporary name, flushed to disk, then renames it once `check` passes.
-fn copy_checked(
+pub(super) fn copy_checked(
     source: &Path,
     target: &Path,
     check: impl FnOnce(File) -> Result<()>,
@@ -103,7 +103,7 @@ fn blob_decrypts(key: &MasterKey, path: &Path) -> bool {
     verified.is_ok()
 }
 
-fn sidecar_opens(key: &MasterKey, path: &Path) -> io::Result<bool> {
+pub(super) fn sidecar_opens(key: &MasterKey, path: &Path) -> io::Result<bool> {
     Ok(blob_meta::decode(key, &fs::read(path)?).is_ok())
 }
 
@@ -163,29 +163,55 @@ fn remove_unlisted(root: &Path, index: &Index) -> io::Result<()> {
     Ok(())
 }
 
-impl Vault {
-    /// Checks the folder the user picked: the backup goes into it when it already holds this
-    /// vault's backup, else into a "Fortress Vault" folder inside it, which is created.
-    pub fn backup_target(&self, picked: &Path) -> Result<BackupTarget, VaultError> {
-        let root = [picked.to_path_buf(), vault_root(picked)]
-            .into_iter()
-            .find(|candidate| Self::exists_at(candidate))
-            .unwrap_or_else(|| vault_root(picked));
-        self.refuse_overlap(&root)?;
-        if root.exists() {
-            self.require_same_vault(&root)?;
-        }
-        for folder in [BLOBS_DIR, THUMBS_DIR] {
-            fs::create_dir_all(root.join(folder)).map_err(|error| unusable(&error))?;
-        }
+impl BackupTarget {
+    pub(super) fn lock(root: PathBuf) -> Result<Self, VaultError> {
         let writer_lock = acquire_writer_lock(&root)?;
-        Ok(BackupTarget {
+        Ok(Self {
             root,
             _writer_lock: writer_lock,
         })
     }
 
-    fn refuse_overlap(&self, target: &Path) -> Result<(), VaultError> {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
+impl Vault {
+    /// The vault in the folder the user picked, or in the "Fortress Vault" folder inside it.
+    pub(super) fn held_backup(picked: &Path) -> Option<PathBuf> {
+        [picked.to_path_buf(), vault_root(picked)]
+            .into_iter()
+            .find(|candidate| Self::exists_at(candidate))
+    }
+
+    /// The backup folder used last, only while it still holds this vault's backup: it is read
+    /// from a plain settings file, so no folder is ever created there.
+    pub fn known_backup_target(&self, folder: &Path) -> Result<BackupTarget, VaultError> {
+        if Self::exists_at(folder) {
+            return self.backup_target(folder);
+        }
+        Err(VaultError::Rejected(format!(
+            "Your last backup is not at {}. Plug its drive in, or back up to another folder from Settings.",
+            folder.display()
+        )))
+    }
+
+    /// Checks the folder the user picked: the backup goes into it when it already holds this
+    /// vault's backup, else into a "Fortress Vault" folder inside it, which is created.
+    pub fn backup_target(&self, picked: &Path) -> Result<BackupTarget, VaultError> {
+        let root = Self::held_backup(picked).unwrap_or_else(|| vault_root(picked));
+        self.refuse_overlap(&root)?;
+        if root.exists() && !self.holds_same_vault(&root)? {
+            return Err(VaultError::Rejected(OTHER_VAULT.to_owned()));
+        }
+        for folder in [BLOBS_DIR, THUMBS_DIR] {
+            fs::create_dir_all(root.join(folder)).map_err(|error| unusable(&error))?;
+        }
+        BackupTarget::lock(root)
+    }
+
+    pub(super) fn refuse_overlap(&self, target: &Path) -> Result<(), VaultError> {
         let vault = self.root.canonicalize()?;
         let target = canonical(target).map_err(|error| unusable(&error))?;
         if target.starts_with(&vault) {
@@ -199,19 +225,14 @@ impl Vault {
 
     /// Mirroring removes whatever this vault does not list, so the folder must hold this vault's
     /// files only: an index there must open with this key, or with no index every file must.
-    fn require_same_vault(&self, root: &Path) -> Result<(), VaultError> {
+    pub(super) fn holds_same_vault(&self, root: &Path) -> Result<bool, VaultError> {
         let key = self.key()?;
         let index = root.join(INDEX_FILE);
         let indexes = [index.clone(), backup_of(&index)];
-        let ours = if indexes.iter().any(|path| path.exists()) {
-            any_index_opens(&key, &indexes)?
+        if indexes.iter().any(|path| path.exists()) {
+            any_index_opens(&key, &indexes)
         } else {
-            files_open(&key, root).map_err(|error| unusable(&error))?
-        };
-        if ours {
-            Ok(())
-        } else {
-            Err(VaultError::Rejected(OTHER_VAULT.to_owned()))
+            files_open(&key, root).map_err(|error| unusable(&error))
         }
     }
 
@@ -350,6 +371,21 @@ mod tests {
             ),
             (false, false, true)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn known_backup_target_takes_only_a_folder_that_still_holds_the_backup() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = Arc::new(new_vault(&scratch)?);
+        let drive = drive(&scratch)?;
+        let away = refusal(vault.known_backup_target(&drive));
+        let created = fs::read_dir(&drive)?.count();
+        backed_up(&vault, &drive)?;
+        let folder = drive.join(VAULT_FOLDER_NAME);
+        assert!(away.is_some_and(|reason| reason.starts_with("Your last backup is not at")));
+        assert_eq!(created, 0);
+        assert_eq!(vault.known_backup_target(&folder)?.root(), folder);
         Ok(())
     }
 

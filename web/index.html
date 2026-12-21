@@ -696,6 +696,25 @@
           <ul id="backup-failures" class="import-failures" hidden></ul>
         </aside>
 
+        <aside id="repair-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="repair-title" class="import-title"></p>
+            <button
+              id="repair-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="repair-current" class="import-current"></p>
+          <div class="meter"><div id="repair-meter" class="meter-fill"></div></div>
+          <p id="repair-detail" class="import-detail"></p>
+          <ul id="repair-failures" class="import-failures" hidden></ul>
+        </aside>
+
         <aside id="rekey-panel" class="import-panel" aria-live="polite" hidden>
           <div class="import-head">
             <p id="rekey-title" class="import-title"></p>
@@ -915,6 +934,9 @@
           <button id="recovery-key-button" type="button" class="button secondary small">
             Create Recovery Key…
           </button>
+          <button id="test-key-button" type="button" class="button secondary small" hidden>
+            Test Recovery Key…
+          </button>
           <button id="rekey-button" type="button" class="button secondary small">
             Re-key Vault…
           </button>
@@ -932,15 +954,22 @@
           <button id="check-vault-button" type="button" class="button secondary small">
             Check Vault…
           </button>
+          <button id="backup-now-button" type="button" class="button secondary small" hidden>
+            Back Up Now
+          </button>
           <button id="backup-vault-button" type="button" class="button secondary small">
             Back Up Vault…
+          </button>
+          <button id="repair-vault-button" type="button" class="button secondary small">
+            Repair from Backup…
           </button>
         </div>
         <p class="toggle-detail vault-care-detail">
           Check Vault decrypts every file to find damage; it changes nothing. Back Up Vault keeps an
           encrypted copy in a folder you pick, such as an external drive. Later backups copy only
           what changed and remove what you deleted for good. The copy opens with your password and
-          recovery key.
+          recovery key. Repair from Backup replaces damaged or missing files with the backup’s
+          copies.
         </p>
       </fieldset>
       <div class="dialog-actions settings-footer">
@@ -1004,6 +1033,35 @@
           <button id="rekey-cancel" type="button" class="button secondary">Cancel</button>
           <button id="rekey-submit" type="submit" class="button primary" disabled>
             Re-key Vault
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="test-key-dialog" class="panel-dialog" aria-labelledby="test-key-title">
+      <form id="test-key-form" class="fields" novalidate>
+        <h2 id="test-key-title" class="dialog-title">Test Recovery Key</h2>
+        <p class="dialog-detail">
+          Type the key you wrote down to see whether it opens this vault. Nothing is changed.
+        </p>
+        <label class="field">
+          <span class="field-label">Recovery key</span>
+          <input
+            id="test-key"
+            class="recovery-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <p id="test-key-hint" class="hint" aria-live="polite"></p>
+        <p id="test-key-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="test-key-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="test-key-submit" type="submit" class="button primary" disabled>
+            Test Key
           </button>
         </div>
       </form>

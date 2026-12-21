@@ -29,6 +29,9 @@ mod header;
 mod pending_exports;
 mod rekey;
 mod repair;
+mod restore;
+
+pub use backup::BackupTarget;
 
 use header::check_strength;
 

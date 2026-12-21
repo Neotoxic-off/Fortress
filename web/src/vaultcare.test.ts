@@ -8,10 +8,12 @@ import {
   describeBackup,
   describeCheck,
   describeRekey,
+  describeRepair,
   lastBackupLabel,
   REKEYED_ADVICE,
   rekeyedAdvice,
   rekeyedMessage,
+  repairedMessage,
 } from "./vaultcare.js";
 
 const RUNNING: ImportProgress = {
@@ -25,6 +27,7 @@ const RUNNING: ImportProgress = {
   cancelled: false,
   duplicates: 0,
   skipped: 0,
+  repaired: 0,
 };
 
 describe("describeCheck", () => {
@@ -61,6 +64,25 @@ describe("checkedMessage", () => {
     [1284, "Checked 1,284 files. Nothing is damaged or missing."],
   ])("tells %s checked files as %s", (files: number, expected: string) => {
     expect(checkedMessage(files)).toBe(expected);
+  });
+});
+
+describe("describeRepair", () => {
+  it.each<[string, boolean, string]>([
+    ["counts the files checked while running", true, "Repairing: 10 of 40 files checked…"],
+    ["says the repair finished once it stopped", false, "Repair finished"],
+  ])("%s", (_: string, running: boolean, expected: string) => {
+    expect(describeRepair({ ...RUNNING, running }).title).toBe(expected);
+  });
+});
+
+describe("repairedMessage", () => {
+  it.each([
+    [0, "Checked 40 files. Nothing is damaged or missing."],
+    [1, "Repaired 1 file from the backup."],
+    [3, "Repaired 3 files from the backup."],
+  ])("tells %s repaired files as %s", (repaired: number, expected: string) => {
+    expect(repairedMessage({ ...RUNNING, running: false, repaired })).toBe(expected);
   });
 });
 

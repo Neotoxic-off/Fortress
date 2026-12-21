@@ -76,6 +76,11 @@ impl MasterKey {
         }
     }
 
+    /// True when both write with one key, whatever previous key they still read.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+
     /// This key alone, without a previous one.
     pub fn current(&self) -> Self {
         Self::from_bytes(self.bytes.clone())

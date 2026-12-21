@@ -22,6 +22,8 @@ export interface Status {
   readonly rekeyPending: boolean;
   /** Only known while unlocked: when Back Up Vault last finished, in seconds since 1970. */
   readonly lastBackup: number | null;
+  /** Only known while unlocked: the folder of that backup, whose drive may be unplugged. */
+  readonly backupFolder: string | null;
   /** Only known while unlocked: the vault lists at least one file. */
   readonly holdsFiles: boolean;
   /** Where OneDrive syncs on this PC. */
@@ -53,6 +55,8 @@ export interface ImportProgress {
   readonly duplicates: number;
   /** Files skipped because the vault already held them: done, but not imported. */
   readonly skipped: number;
+  /** Files Repair from Backup put back. */
+  readonly repaired: number;
 }
 
 /** One item sent from Explorer, where it really is. */
@@ -189,6 +193,7 @@ export function parseStatus(value: unknown): Status {
     staleBackup: read("staleBackup", isNullableString),
     rekeyPending: read("rekeyPending", isBoolean),
     lastBackup: read("lastBackup", isNullableNumber),
+    backupFolder: read("backupFolder", isNullableString),
     holdsFiles: read("holdsFiles", isBoolean),
     oneDriveFolders: parseStringList(isObject(value) ? value["oneDriveFolders"] : undefined),
   };
@@ -240,6 +245,7 @@ export function parseImportProgress(value: unknown): ImportProgress {
     cancelled: read("cancelled", isBoolean),
     duplicates: read("duplicates", isNumber),
     skipped: read("skipped", isNumber),
+    repaired: read("repaired", isNumber),
   };
 }
 

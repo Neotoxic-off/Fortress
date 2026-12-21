@@ -8,6 +8,7 @@ import {
   replaceRecoveryKey,
   startRekey,
   takeRekeyedKey,
+  testRecoveryKey,
   unlockVault,
 } from "./api.js";
 import { onSubmit, required, showMessage } from "./dom.js";
@@ -16,6 +17,7 @@ import type { PasswordCheck } from "./model.js";
 import {
   checkPasswordChange,
   checkRecovery,
+  checkRecoveryKey,
   groupRecoveryKey,
   KeyDisplay,
   recoverySymbols,
@@ -34,6 +36,7 @@ const HTTP_UNAUTHORIZED = 401;
 const UNCONFIRMED_KEY =
   "You did not confirm writing down your newest recovery key, the only one that works. Make another one now.";
 const WRONG_PASSWORD = "Wrong password. Try again.";
+const WRONG_KEY = "That recovery key does not open this vault.";
 
 interface FormParts {
   readonly form: HTMLFormElement;
@@ -350,6 +353,53 @@ class RecoveryKeyDialog {
   }
 }
 
+/** Test Recovery Key: tells whether the key the user wrote down opens the vault. */
+class TestKeyDialog {
+  private readonly dialog: HTMLDialogElement = required("test-key-dialog", HTMLDialogElement);
+  private readonly key: HTMLInputElement = required("test-key", HTMLInputElement);
+  private readonly form: GuardedForm;
+
+  public constructor() {
+    this.form = new GuardedForm(
+      {
+        form: required("test-key-form", HTMLFormElement),
+        fields: [this.key],
+        submit: required("test-key-submit", HTMLButtonElement),
+        error: required("test-key-error", HTMLElement),
+        hint: required("test-key-hint", HTMLElement),
+        check: (): PasswordCheck => checkRecoveryKey(this.key.value),
+        unauthorized: WRONG_KEY,
+      },
+      () => this.test(),
+    );
+    groupOnChange(this.key);
+    closeOn("test-key-cancel", this.dialog);
+    this.dialog.addEventListener("close", () => {
+      this.form.clear();
+    });
+  }
+
+  public open(): void {
+    this.form.clear();
+    this.dialog.showModal();
+    this.key.focus();
+  }
+
+  private async test(): Promise<void> {
+    await testRecoveryKey(this.key.value);
+    this.dialog.close();
+    showToast("That recovery key opens this vault. Keep it safe.");
+  }
+}
+
+/** Shows a typed recovery key the way Fortress writes it, once the field is left. */
+function groupOnChange(key: HTMLInputElement): void {
+  key.addEventListener("change", () => {
+    const symbols = recoverySymbols(key.value);
+    if (symbols !== null) key.value = groupRecoveryKey(symbols);
+  });
+}
+
 function closeOn(buttonId: string, dialog: HTMLDialogElement): void {
   required(buttonId, HTMLButtonElement).addEventListener("click", () => {
     dialog.close();
@@ -362,6 +412,8 @@ export class SecuritySettings {
     "recovery-key-button",
     HTMLButtonElement,
   );
+  private readonly testButton: HTMLButtonElement = required("test-key-button", HTMLButtonElement);
+  private readonly testDialog: TestKeyDialog = new TestKeyDialog();
   private readonly changeDialog: ChangePasswordDialog = new ChangePasswordDialog();
   private readonly keyDialog: RecoveryKeyDialog = new RecoveryKeyDialog(() => {
     this.showHasKey(true);
@@ -378,6 +430,9 @@ export class SecuritySettings {
     });
     this.keyButton.addEventListener("click", () => {
       this.keyDialog.open(this.hasKey);
+    });
+    this.testButton.addEventListener("click", () => {
+      this.testDialog.open();
     });
     required("rekey-button", HTMLButtonElement).addEventListener("click", () => {
       this.rekeyDialog.open();
@@ -417,6 +472,7 @@ export class SecuritySettings {
 
   private showHasKey(hasKey: boolean): void {
     this.hasKey = hasKey;
+    this.testButton.hidden = !hasKey;
     this.keyButton.textContent = hasKey ? "Replace Recovery Key…" : "Create Recovery Key…";
   }
 }
@@ -449,7 +505,7 @@ export class RecoverPanel {
             this.confirmation.value,
             this.minimumLength,
           ),
-        unauthorized: "That recovery key does not open this vault.",
+        unauthorized: WRONG_KEY,
       },
       () => this.recover(),
     );
@@ -474,10 +530,7 @@ export class RecoverPanel {
     required("recover-back", HTMLButtonElement).addEventListener("click", () => {
       this.reset(this.minimumLength);
     });
-    this.key.addEventListener("change", () => {
-      const symbols = recoverySymbols(this.key.value);
-      if (symbols !== null) this.key.value = groupRecoveryKey(symbols);
-    });
+    groupOnChange(this.key);
   }
 
   private async recover(): Promise<void> {

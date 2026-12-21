@@ -51,6 +51,8 @@ pub struct ImportProgress {
     pub duplicates: u64,
     /// Files skipped because the vault already held them: done, but not imported.
     pub skipped: u64,
+    /// Files Repair from Backup put back.
+    pub repaired: u64,
     /// Test hook: the run is cancelled once this many bytes are done.
     #[cfg(test)]
     #[serde(skip)]

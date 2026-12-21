@@ -1,16 +1,18 @@
 import {
   fetchBackupProgress,
   fetchCheckProgress,
+  fetchRepairProgress,
   fetchStatus,
   pickPaths,
   startBackup,
   startCheck,
+  startRepair,
 } from "./api.js";
 import { required } from "./dom.js";
 import { type PanelCopy, ProgressPanel } from "./imports.js";
 import { formatCount, type ImportSummary, progressRatio } from "./model.js";
 import type { ImportProgress, Status } from "./schema.js";
-import { reportError } from "./toast.js";
+import { reportError, showToast } from "./toast.js";
 
 const DAY_SECONDS = 86_400;
 const MILLISECONDS_PER_SECOND = 1000;
@@ -107,6 +109,35 @@ export function backedUpMessage(files: number): string {
   return `Backed up ${formatCount(files, "file")}. The copy opens with your password.`;
 }
 
+/** "Repairing: 12 of 40 files checked…" while running. */
+export function describeRepair(progress: ImportProgress): ImportSummary {
+  const done = progress.doneFiles.toLocaleString("en-US");
+  const title = progress.running
+    ? `Repairing: ${done} of ${formatCount(progress.totalFiles, "file")} checked…`
+    : "Repair finished";
+  return {
+    title,
+    detail: "Only damaged or missing files are replaced. The backup is not changed.",
+    ratio: progressRatio(progress),
+  };
+}
+
+export function repairedMessage(progress: ImportProgress): string {
+  return progress.repaired === 0
+    ? checkedMessage(progress.totalFiles)
+    : `Repaired ${formatCount(progress.repaired, "file")} from the backup.`;
+}
+
+const REPAIR_COPY: PanelCopy = {
+  describe: describeRepair,
+  done: repairedMessage,
+  failedTitle: "Some files could not be repaired",
+  finished: (progress: ImportProgress): void => {
+    // The panel then lists only what failed.
+    if (progress.failures.length > 0 && progress.repaired > 0) showToast(repairedMessage(progress));
+  },
+};
+
 const CHECK_COPY: PanelCopy = {
   describe: describeCheck,
   done: (progress: ImportProgress): string => checkedMessage(progress.totalFiles),
@@ -122,13 +153,17 @@ const BACKUP_COPY: PanelCopy = {
 const noRefresh = (): Promise<void> => Promise.resolve();
 
 /**
- * The Vault group of Settings: Check Vault and Back Up Vault, each followed in its own panel, and
- * when the last backup was, with a reminder in the sidebar once one is due.
+ * The Vault group of Settings: Check Vault, Back Up Vault and Repair from Backup, each followed in
+ * its own panel, and when the last backup was, with a reminder in the sidebar once one is due.
  */
 export class VaultCare {
   private readonly settings: HTMLDialogElement = required("settings-dialog", HTMLDialogElement);
   private readonly checkPanel: ProgressPanel = new ProgressPanel("check", CHECK_COPY, noRefresh);
+  private readonly repairPanel: ProgressPanel = new ProgressPanel("repair", REPAIR_COPY, noRefresh);
   private readonly backupPanel: ProgressPanel;
+  private readonly backUpNow: HTMLButtonElement = required("backup-now-button", HTMLButtonElement);
+  /** Where the last backup went; the next one goes there unless the user picks another folder. */
+  private backupFolder: string | null = null;
   private readonly reminder: HTMLElement = required("backup-reminder", HTMLElement);
 
   public constructor() {
@@ -142,11 +177,19 @@ export class VaultCare {
       },
       noRefresh,
     );
-    for (const id of ["backup-vault-button", "backup-reminder-button"]) {
-      required(id, HTMLButtonElement).addEventListener("click", () => {
-        void this.backUp().catch(reportError);
-      });
-    }
+    required("backup-vault-button", HTMLButtonElement).addEventListener("click", () => {
+      void this.backUpElsewhere().catch(reportError);
+    });
+    this.backUpNow.addEventListener("click", () => {
+      void this.backUp(null).catch(reportError);
+    });
+    required("backup-reminder-button", HTMLButtonElement).addEventListener("click", () => {
+      const started = this.backupFolder === null ? this.backUpElsewhere() : this.backUp(null);
+      void started.catch(reportError);
+    });
+    required("repair-vault-button", HTMLButtonElement).addEventListener("click", () => {
+      void this.repair().catch(reportError);
+    });
     required("check-vault-button", HTMLButtonElement).addEventListener("click", () => {
       void this.check().catch(reportError);
     });
@@ -158,7 +201,15 @@ export class VaultCare {
   /** Says when the vault was last backed up, in Settings and, once one is due, in the sidebar. */
   public showBackupAge(status: Status): void {
     const label = lastBackupLabel(status.lastBackup, nowInSeconds());
-    required("last-backup", HTMLElement).textContent = label;
+    const folder = status.backupFolder;
+    this.backupFolder = folder;
+    required("last-backup", HTMLElement).textContent =
+      folder === null ? label : `${label}, to ${folder}`;
+    this.backUpNow.hidden = folder === null;
+    required("backup-vault-button", HTMLButtonElement).textContent =
+      folder === null ? "Back Up Vault…" : "Back Up Elsewhere…";
+    required("backup-reminder-button", HTMLButtonElement).textContent =
+      folder === null ? "Back Up…" : "Back Up Now";
     required("backup-reminder-text", HTMLElement).textContent = `${label}.`;
     this.reminder.hidden = !backupDue(status, nowInSeconds());
   }
@@ -167,9 +218,9 @@ export class VaultCare {
     this.showBackupAge(await fetchStatus());
   }
 
-  /** True while a check or a backup is being followed to its end. */
+  /** True while a check, a backup or a repair is being followed to its end. */
   public get running(): boolean {
-    return this.checkPanel.running || this.backupPanel.running;
+    return this.checkPanel.running || this.backupPanel.running || this.repairPanel.running;
   }
 
   private async check(): Promise<void> {
@@ -178,9 +229,20 @@ export class VaultCare {
     this.checkPanel.follow(started, fetchCheckProgress);
   }
 
-  private async backUp(): Promise<void> {
+  private async repair(): Promise<void> {
+    const [source] = await pickPaths("repair");
+    if (source === undefined) return;
+    const started = await startRepair(source);
+    this.settings.close();
+    this.repairPanel.follow(started, fetchRepairProgress);
+  }
+
+  private async backUpElsewhere(): Promise<void> {
     const [destination] = await pickPaths("backup");
-    if (destination === undefined) return;
+    if (destination !== undefined) await this.backUp(destination);
+  }
+
+  private async backUp(destination: string | null): Promise<void> {
     const started = await startBackup(destination);
     this.settings.close();
     this.backupPanel.follow(started, fetchBackupProgress);

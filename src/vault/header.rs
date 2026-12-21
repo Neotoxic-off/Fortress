@@ -299,6 +299,20 @@ impl Vault {
         Ok(())
     }
 
+    /// Fails like a wrong password unless `recovery_key` opens the files of this vault. It changes
+    /// nothing, so a written key can be tried before the day it is needed.
+    pub fn test_recovery_key(&self, recovery_key: &str) -> Result<(), VaultError> {
+        let current = self.key()?;
+        let canonical = recovery::format(&*recovery::parse(recovery_key)?);
+        let header = self.read_header()?;
+        let slot = header.recovery.as_ref().ok_or(VaultError::WrongPassword)?;
+        if header.files_key(&slot.open(&canonical)?)?.is_same(&current) {
+            Ok(())
+        } else {
+            Err(VaultError::WrongPassword)
+        }
+    }
+
     pub fn has_recovery_key(&self) -> Result<bool, VaultError> {
         Ok(self.read_header()?.recovery.is_some())
     }
@@ -536,6 +550,47 @@ mod tests {
         ));
         reopened.unlock(NEW_PASSWORD)?;
         assert_eq!(read_back(&reopened, &node)?, b"still here");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_key_test_accepts_the_current_key_only_and_changes_nothing() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = reopened(&scratch);
+        let first = vault.create(PASSWORD)?;
+        let first_opens = vault.test_recovery_key(&first.to_lowercase()).is_ok();
+        let (second, _) = vault.replace_recovery_key(PASSWORD)?;
+        let header = fs::read(vault.root().join(HEADER_FILE))?;
+        assert!(first_opens);
+        vault.test_recovery_key(&second)?;
+        assert!(matches!(
+            vault.test_recovery_key(&first),
+            Err(VaultError::WrongPassword)
+        ));
+        assert_eq!(fs::read(vault.root().join(HEADER_FILE))?, header);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_key_test_during_an_unfinished_rekey_accepts_the_current_key() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = reopened(&scratch);
+        let recovery_key = vault.create(PASSWORD)?;
+        vault.begin_rekey(PASSWORD)?;
+        vault.test_recovery_key(&recovery_key)?;
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_key_test_while_locked_is_refused() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = reopened(&scratch);
+        let recovery_key = vault.create(PASSWORD)?;
+        vault.lock()?;
+        assert!(matches!(
+            vault.test_recovery_key(&recovery_key),
+            Err(VaultError::Locked)
+        ));
         Ok(())
     }
 

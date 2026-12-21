@@ -70,6 +70,8 @@ struct OpenStatus {
     rekey_pending: bool,
     /// When Back Up Vault last finished, in seconds since 1970.
     last_backup: Option<u64>,
+    /// Where that backup went; its drive may be unplugged.
+    backup_folder: Option<String>,
     holds_files: bool,
 }
 
@@ -91,6 +93,12 @@ fn open_status(state: &AppState, vault: &Vault) -> Result<OpenStatus, ApiError> 
         stale_backup: stale_backup_of(vault)?,
         rekey_pending: vault.rekey_pending()?,
         last_backup: state.last_backup(vault.root())?,
+        backup_folder: state
+            .0
+            .config
+            .backup_folder(vault.root())?
+            .as_deref()
+            .map(as_text),
         holds_files: vault.holds_files()?,
     })
 }
@@ -137,6 +145,7 @@ enum PickMode {
     Location,
     Export,
     Backup,
+    Repair,
     Package,
 }
 
@@ -162,6 +171,10 @@ fn show_picker(mode: PickMode) -> Vec<PathBuf> {
             .set_title("Back Up To")
             .pick_folder()
             .map(|folder| vec![folder]),
+        PickMode::Repair => dialog
+            .set_title("Repair From")
+            .pick_folder()
+            .map(|folder| vec![folder]),
         PickMode::Package => dialog
             .set_title("Open Share Package")
             .add_filter("Fortress share package", &[share::EXTENSION])
@@ -172,7 +185,7 @@ fn show_picker(mode: PickMode) -> Vec<PathBuf> {
 }
 
 /// Shows a native dialog; whatever the user picks may then be imported, used as a location,
-/// exported to or backed up to.
+/// exported to, backed up to or repaired from.
 pub(super) async fn pick(
     State(state): State<AppState>,
     Json(request): Json<PickRequest>,
@@ -182,6 +195,7 @@ pub(super) async fn pick(
         PickMode::Location => GrantKind::Location,
         PickMode::Export => GrantKind::Export,
         PickMode::Backup => GrantKind::Backup,
+        PickMode::Repair => GrantKind::Repair,
         PickMode::Package => GrantKind::Package,
         PickMode::Files | PickMode::Folders => GrantKind::Import,
     };
@@ -368,6 +382,23 @@ pub(super) async fn recover(
     let password = Zeroizing::new(request.password);
     let vault = state.vault()?;
     blocking(move || vault.recover_password(&recovery_key, &password)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TestKeyRequest {
+    recovery_key: String,
+}
+
+/// Tells whether a recovery key opens this vault, and changes nothing.
+pub(super) async fn test_recovery_key(
+    State(state): State<AppState>,
+    Json(request): Json<TestKeyRequest>,
+) -> Result<StatusCode, ApiError> {
+    let recovery_key = Zeroizing::new(request.recovery_key);
+    let vault = state.vault()?;
+    blocking(move || vault.test_recovery_key(&recovery_key)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -45,6 +45,7 @@ const STATUS: Status = {
   staleBackup: null,
   rekeyPending: false,
   lastBackup: null,
+  backupFolder: null,
   holdsFiles: false,
   oneDriveFolders: [],
 };
@@ -59,6 +60,7 @@ const PROGRESS: ImportProgress = {
   cancelled: false,
   duplicates: 2,
   skipped: 0,
+  repaired: 0,
 };
 
 describe("parseNode", () => {

@@ -1,4 +1,4 @@
-//! Jobs that run on a worker thread and report progress: import, export, check and backup.
+//! Jobs that run on a worker thread and report progress: import, export, check, backup and repair.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,7 +12,9 @@ use crate::exporter::ExportTarget;
 use crate::grants::GrantKind;
 use crate::importer::ImportProgress;
 use crate::index::NodeId;
-use crate::vault::{Vault, VaultError};
+use crate::vault::{BackupTarget, Vault, VaultError};
+
+const PICK_BACKUP: &str = "Choose the backup folder with the folder picker.";
 
 #[derive(Deserialize)]
 pub(super) struct ImportRequest {
@@ -148,33 +150,50 @@ pub(super) async fn check_progress(
 
 #[derive(Deserialize)]
 pub(super) struct BackupRequest {
-    destination: String,
+    /// Null: the folder of the last backup.
+    destination: Option<String>,
 }
 
-/// Mirrors the vault into a folder the user picked for that in a native dialog: the mirror
-/// removes files there, so no other path is accepted.
+fn take_backup_grant(state: &AppState, kind: GrantKind, folder: &PathBuf) -> Result<(), ApiError> {
+    if state
+        .0
+        .grants
+        .take_all(kind, std::slice::from_ref(folder))?
+    {
+        Ok(())
+    } else {
+        Err(ApiError(VaultError::Rejected(PICK_BACKUP.to_owned())))
+    }
+}
+
+/// The folder the user picked for the backup, or else the one the last backup went into.
+async fn backup_target(
+    state: &AppState,
+    vault: Arc<Vault>,
+    destination: Option<String>,
+) -> Result<BackupTarget, ApiError> {
+    if let Some(destination) = destination.map(PathBuf::from) {
+        take_backup_grant(state, GrantKind::Backup, &destination)?;
+        return blocking(move || vault.backup_target(&destination)).await;
+    }
+    let known = state.0.config.backup_folder(vault.root())?;
+    let folder = known.ok_or_else(|| ApiError(VaultError::Rejected(PICK_BACKUP.to_owned())))?;
+    blocking(move || vault.known_backup_target(&folder)).await
+}
+
+/// Mirrors the vault into a folder the user picked for that in a native dialog, now or for the
+/// last backup: the mirror removes files there, so no other path is accepted.
 pub(super) async fn start_backup(
     State(state): State<AppState>,
     Json(request): Json<BackupRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     let vault = unlocked_vault(&state)?;
-    let destination = PathBuf::from(request.destination);
-    if !state
-        .0
-        .grants
-        .take_all(GrantKind::Backup, std::slice::from_ref(&destination))?
-    {
-        return Err(ApiError(VaultError::Rejected(
-            "Choose the backup folder with the folder picker.".to_owned(),
-        )));
-    }
-    let checked = Arc::clone(&vault);
-    let target = blocking(move || checked.backup_target(&destination)).await?;
+    let target = backup_target(&state, Arc::clone(&vault), request.destination).await?;
     let config = state.clone();
     state.start_job(|| {
         state.0.backup.start(move |task| {
             vault.back_up(&target, task)?;
-            config.record_backup(vault.root());
+            config.record_backup(vault.root(), target.root());
             Ok(())
         })
     })?;
@@ -185,4 +204,30 @@ pub(super) async fn backup_progress(
     State(state): State<AppState>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     Ok(Json(state.0.backup.progress()?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct RepairRequest {
+    source: String,
+}
+
+/// Puts back damaged or missing files from the backup in a folder the user picked for that.
+pub(super) async fn start_repair(
+    State(state): State<AppState>,
+    Json(request): Json<RepairRequest>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    let vault = unlocked_vault(&state)?;
+    let folder = PathBuf::from(request.source);
+    take_backup_grant(&state, GrantKind::Repair, &folder)?;
+    let checked = Arc::clone(&vault);
+    let source = blocking(move || checked.repair_source(&folder)).await?;
+    let repair = &state.0.repair;
+    state.start_job(|| repair.start(move |task| vault.repair_from(&source, task)))?;
+    Ok(Json(repair.progress()?))
+}
+
+pub(super) async fn repair_progress(
+    State(state): State<AppState>,
+) -> Result<Json<ImportProgress>, ApiError> {
+    Ok(Json(state.0.repair.progress()?))
 }

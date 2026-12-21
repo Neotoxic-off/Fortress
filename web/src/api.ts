@@ -25,7 +25,8 @@ import {
   type Status,
 } from "./schema.js";
 
-export type PickMode = "files" | "folders" | "location" | "export" | "backup" | "package";
+export type PickMode =
+  "files" | "folders" | "location" | "export" | "backup" | "repair" | "package";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 const TEXT_PREVIEW_BYTES = 2048;
@@ -131,6 +132,11 @@ export async function takeRekeyedKey(): Promise<string | null> {
 }
 
 /** Records that the user wrote down the recovery key they were shown. */
+/** Resolves when the key opens the vault; it changes nothing. */
+export async function testRecoveryKey(recoveryKey: string): Promise<void> {
+  await post("/api/recovery-key/test", { recoveryKey });
+}
+
 export async function confirmRecoveryKey(): Promise<void> {
   await post("/api/recovery-key/confirm", {});
 }
@@ -255,8 +261,17 @@ export async function fetchCheckProgress(): Promise<ImportProgress> {
 }
 
 /** Mirrors the vault into `destination`, a folder picked with `pickPaths("backup")`. */
-export async function startBackup(destination: string): Promise<ImportProgress> {
+/** Null backs up into the folder of the last backup. */
+export async function startBackup(destination: string | null): Promise<ImportProgress> {
   return parseImportProgress(await readJson(await post("/api/backup", { destination })));
+}
+
+export async function startRepair(source: string): Promise<ImportProgress> {
+  return parseImportProgress(await readJson(await post("/api/repair", { source })));
+}
+
+export async function fetchRepairProgress(): Promise<ImportProgress> {
+  return parseImportProgress(await getJson("/api/repair"));
 }
 
 export async function fetchBackupProgress(): Promise<ImportProgress> {

@@ -68,6 +68,17 @@ function notReady(hint: string): PasswordCheck {
   return { ready: false, hint, strength: 0 };
 }
 
+/** Ready once every character of a recovery key is typed. */
+export function checkRecoveryKey(key: string): PasswordCheck {
+  const symbols = recoverySymbols(key);
+  if (symbols === null) return notReady("A recovery key holds only letters and digits.");
+  if (symbols.length !== RECOVERY_KEY_SYMBOLS) {
+    const count = `${String(symbols.length)} of ${String(RECOVERY_KEY_SYMBOLS)}`;
+    return notReady(`${count} recovery key characters.`);
+  }
+  return { ready: true, hint: "", strength: 0 };
+}
+
 /** The lock screen's reset form: a whole recovery key, then a new password typed twice. */
 export function checkRecovery(
   key: string,
@@ -75,13 +86,8 @@ export function checkRecovery(
   confirmation: string,
   minimum: number,
 ): PasswordCheck {
-  const symbols = recoverySymbols(key);
-  if (symbols === null) return notReady("A recovery key holds only letters and digits.");
-  if (symbols.length !== RECOVERY_KEY_SYMBOLS) {
-    const count = `${String(symbols.length)} of ${String(RECOVERY_KEY_SYMBOLS)}`;
-    return notReady(`${count} recovery key characters.`);
-  }
-  return checkPassword(password, confirmation, minimum);
+  const typed = checkRecoveryKey(key);
+  return typed.ready ? checkPassword(password, confirmation, minimum) : typed;
 }
 
 /** The Change Password form: the current password, then a new one typed twice. */

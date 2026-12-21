@@ -183,7 +183,7 @@ export function paletteActions(view: Omit<PaletteView, "nodes">): PaletteAction[
     browserAction("Import Files…", "plus", "import-files"),
     browserAction("Import Folders…", "folder", "import-folders"),
     ...(view.canExport ? [exportAction] : []),
-    buttonAction("Back Up Vault…", "download", "backup-vault-button"),
+    buttonAction("Back Up Vault…", "download", "backup-reminder-button"),
     buttonAction("Check Vault…", "check", "check-vault-button"),
     buttonAction("Settings", "settings", "settings-button"),
     other === "list"
