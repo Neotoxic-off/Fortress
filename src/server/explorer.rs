@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use anyhow::anyhow;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -12,13 +13,14 @@ use super::transfer::{ImportRequest, start_import};
 use super::{ApiError, AppState, blocking};
 use crate::explorer::ExplorerMenu;
 use crate::grants::GrantKind;
-use crate::handoff::Batch;
+use crate::handoff::{Batch, Item, plain_path};
 use crate::importer::{ImportFailure, ImportProgress};
 use crate::index::NodeId;
 use crate::vault::{Vault, VaultError};
 
 const UNSORTED_FOLDER: &str = "Unsorted";
 const TOUCHES_THE_VAULT: &str = "It is the Fortress vault, holds it or is inside it.";
+const CHANGED: &str = "It changed since Fortress asked, so it was left where it is.";
 const NOT_WAITING: &str = "Those items are no longer waiting. Add them again from Explorer.";
 
 #[derive(Serialize, Deserialize)]
@@ -49,11 +51,21 @@ pub(super) async fn store_menu(
     .await
 }
 
+/// An item the user may add, where it really is.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OfferedItem {
+    path: String,
+    /// The path Explorer sent, when a link or a mapped drive in it leads elsewhere.
+    sent_as: Option<String>,
+    folder: bool,
+}
+
 /// What the page asks about; its answer names only the id, never a path.
 #[derive(Serialize)]
 pub(super) struct Offer {
     id: String,
-    paths: Vec<String>,
+    items: Vec<OfferedItem>,
     /// Left out of the import, each with the reason.
     refused: Vec<ImportFailure>,
 }
@@ -67,33 +79,47 @@ fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
     }
 }
 
-/// Why an item cannot be offered; `None` when it can. Links are resolved on both sides.
-fn refusal(item: &str, vault_root: &Path) -> Option<String> {
-    match Path::new(item).canonicalize() {
-        Ok(real) if real.starts_with(vault_root) || vault_root.starts_with(&real) => {
-            Some(TOUCHES_THE_VAULT.to_owned())
-        }
-        Ok(_) => None,
-        Err(error) => Some(format!("It could not be read: {error}")),
-    }
+/// The vault folder, links resolved, written like the paths of the items.
+fn vault_folder(vault: &Vault) -> Result<PathBuf, VaultError> {
+    let root = vault.root().canonicalize().map_err(anyhow::Error::from)?;
+    let plain = plain_path(&root).ok_or_else(|| anyhow!("the vault path is not valid Unicode"))?;
+    Ok(PathBuf::from(plain))
 }
 
-fn check_batch(batch: Batch, vault_root: &Path) -> Offer {
+fn offered(item: &Item, vault_folder: &Path) -> Result<OfferedItem, String> {
+    let target = item.target.clone()?;
+    let real = Path::new(&target.path);
+    if real.starts_with(vault_folder) || vault_folder.starts_with(real) {
+        return Err(TOUCHES_THE_VAULT.to_owned());
+    }
+    let elsewhere = item.path.to_lowercase() != target.path.to_lowercase();
+    Ok(OfferedItem {
+        path: target.path,
+        sent_as: elsewhere.then(|| item.path.clone()),
+        folder: target.folder,
+    })
+}
+
+fn offer(batch: &Batch, vault_folder: &Path) -> Offer {
     let mut offer = Offer {
-        id: batch.id,
-        paths: Vec::new(),
+        id: batch.id.clone(),
+        items: Vec::new(),
         refused: Vec::new(),
     };
-    for path in batch.items {
-        match refusal(&path, vault_root) {
-            None => offer.paths.push(path),
-            Some(reason) => offer.refused.push(ImportFailure { path, reason }),
+    for item in &batch.items {
+        match offered(item, vault_folder) {
+            Ok(offered) => offer.items.push(offered),
+            Err(reason) => offer.refused.push(ImportFailure {
+                path: item.path.clone(),
+                reason,
+            }),
         }
     }
     offer
 }
 
-/// The next batch to ask about, or null. Refused while locked, so no path reaches the lock screen.
+/// The next batch to ask about, or null; reading it changes nothing. Refused while locked, so no
+/// path reaches the lock screen.
 pub(super) async fn next_handoff(
     State(state): State<AppState>,
 ) -> Result<Json<Option<Offer>>, ApiError> {
@@ -101,18 +127,7 @@ pub(super) async fn next_handoff(
     let Some(batch) = state.0.handoffs.next()? else {
         return Ok(Json(None));
     };
-    let offer = blocking(move || {
-        let root = vault.root().canonicalize().map_err(anyhow::Error::from)?;
-        Ok(check_batch(batch, &root))
-    })
-    .await?;
-    // Only what the page is about to show can be confirmed.
-    if state.0.handoffs.take(&offer.id)?.is_some() && !offer.paths.is_empty() {
-        state.0.handoffs.put_back(Batch {
-            id: offer.id.clone(),
-            items: offer.paths.clone(),
-        })?;
-    }
+    let offer = blocking(move || Ok(offer(&batch, &vault_folder(&vault)?))).await?;
     Ok(Json(Some(offer)))
 }
 
@@ -121,11 +136,20 @@ pub(super) struct HandoffAnswer {
     id: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Confirmed {
+    /// The import, or null when no item was left to add.
+    progress: Option<ImportProgress>,
+    /// Offered, but no longer what the user agreed to.
+    left_out: Vec<ImportFailure>,
+}
+
 /// The user agreed: imports the batch into Unsorted. A batch that cannot start keeps waiting.
 pub(super) async fn confirm_handoff(
     State(state): State<AppState>,
     Json(answer): Json<HandoffAnswer>,
-) -> Result<Json<ImportProgress>, ApiError> {
+) -> Result<Json<Confirmed>, ApiError> {
     let vault = unlocked_vault(&state)?;
     // Before Unsorted is made; `start_import` checks again.
     state.ensure_not_rekeying()?;
@@ -134,14 +158,53 @@ pub(super) async fn confirm_handoff(
         .handoffs
         .take(&answer.id)?
         .ok_or_else(|| ApiError(VaultError::Rejected(NOT_WAITING.to_owned())))?;
-    let started = match blocking(move || unsorted_folder(&vault)).await {
-        Ok(parent) => import_items(&state, parent, &batch.items).await,
-        Err(error) => Err(error),
-    };
-    if started.is_err() {
+    let confirmed = import_batch(&state, vault, batch.clone()).await;
+    if confirmed.is_err() {
         state.0.handoffs.put_back(batch)?;
     }
-    started
+    Ok(Json(confirmed?))
+}
+
+/// Imports the items that are still where and what they were when the user was asked.
+async fn import_batch(
+    state: &AppState,
+    vault: Arc<Vault>,
+    batch: Batch,
+) -> Result<Confirmed, ApiError> {
+    let checked = Arc::clone(&vault);
+    let (items, left_out) =
+        blocking(move || Ok(still_offered(&batch, &vault_folder(&checked)?))).await?;
+    if items.is_empty() {
+        return Ok(Confirmed {
+            progress: None,
+            left_out,
+        });
+    }
+    let parent = blocking(move || unsorted_folder(&vault)).await?;
+    let Json(progress) = import_items(state, parent, &items).await?;
+    Ok(Confirmed {
+        progress: Some(progress),
+        left_out,
+    })
+}
+
+fn still_offered(batch: &Batch, vault_folder: &Path) -> (Vec<OfferedItem>, Vec<ImportFailure>) {
+    let (mut items, mut left_out) = (Vec::new(), Vec::new());
+    for item in &batch.items {
+        // One refused in the question was never agreed to.
+        let Ok(offered) = offered(item, vault_folder) else {
+            continue;
+        };
+        if Item::resolve(item.path.clone()) == *item {
+            items.push(offered);
+        } else {
+            left_out.push(ImportFailure {
+                path: item.path.clone(),
+                reason: CHANGED.to_owned(),
+            });
+        }
+    }
+    (items, left_out)
 }
 
 /// The top folder Unsorted, made when it is missing.
@@ -157,23 +220,24 @@ fn unsorted_folder(vault: &Vault) -> Result<Option<NodeId>, VaultError> {
 async fn import_items(
     state: &AppState,
     parent: Option<NodeId>,
-    items: &[String],
+    items: &[OfferedItem],
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let granted: Vec<PathBuf> = items.iter().map(PathBuf::from).collect();
+    let paths: Vec<String> = items.iter().map(|item| item.path.clone()).collect();
+    let granted: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let grants = &state.0.grants;
     grants.allow(GrantKind::Import, granted.iter().cloned())?;
-    let request = ImportRequest {
-        parent,
-        paths: items.to_vec(),
-    };
-    let started = start_import(State(state.clone()), Json(request)).await;
+    let started = start_import(State(state.clone()), Json(ImportRequest { parent, paths })).await;
     if started.is_err() {
         grants.take_all(GrantKind::Import, &granted)?;
+        return started;
     }
+    // Windows Recent may name an item by the path it was sent with.
+    let sent = items.iter().filter_map(|item| item.sent_as.as_ref());
+    state.imported_sources()?.extend(sent.map(PathBuf::from));
     started
 }
 
-/// The user declined: the batch is forgotten and the files stay as they are.
+/// The user declined, or was told nothing can be added: the batch is forgotten, the files stay.
 pub(super) async fn decline_handoff(
     State(state): State<AppState>,
     Json(answer): Json<HandoffAnswer>,

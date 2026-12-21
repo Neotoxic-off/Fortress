@@ -53,10 +53,25 @@ export interface ImportProgress {
   readonly skipped: number;
 }
 
+/** One item sent from Explorer, where it really is. */
+export interface HandoffItem {
+  readonly path: string;
+  /** The path Explorer sent, when a link or a mapped drive in it leads elsewhere. */
+  readonly sentAs: string | null;
+  readonly folder: boolean;
+}
+
+/** The import of agreed items; null when none was left to add. */
+export interface HandoffStarted {
+  readonly progress: ImportProgress | null;
+  /** Agreed to, but changed since. */
+  readonly leftOut: readonly ImportFailure[];
+}
+
 /** Items sent from Explorer that wait for the user's answer. */
 export interface HandoffOffer {
   readonly id: string;
-  readonly paths: readonly string[];
+  readonly items: readonly HandoffItem[];
   /** Left out of the import, each with the reason. */
   readonly refused: readonly ImportFailure[];
 }
@@ -229,13 +244,31 @@ export function parseExplorerMenu(value: unknown): boolean {
   return fields(value, "The Explorer menu setting")("enabled", isBoolean);
 }
 
+function parseHandoffItem(value: unknown): HandoffItem {
+  const read = fields(value, "An offered item");
+  return {
+    path: read("path", isString),
+    sentAs: read("sentAs", isNullableString),
+    folder: read("folder", isBoolean),
+  };
+}
+
+export function parseHandoffStarted(value: unknown): HandoffStarted {
+  if (!isObject(value)) throw new SchemaError("The reply about the items is not an object.");
+  const progress = value["progress"];
+  return {
+    progress: progress === null ? null : parseImportProgress(progress),
+    leftOut: parseList(value["leftOut"], "The items left out", parseFailure),
+  };
+}
+
 export function parseHandoffOffer(value: unknown): HandoffOffer | null {
   if (value === null) return null;
   const id = fields(value, "The items from Explorer")("id", isString);
   const lists = isObject(value) ? value : {};
   return {
     id,
-    paths: parseStringList(lists["paths"]),
+    items: parseList(lists["items"], "The offered items", parseHandoffItem),
     refused: parseList(lists["refused"], "The refused items", parseFailure),
   };
 }

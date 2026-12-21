@@ -2,6 +2,8 @@
 //! files and one for folders, written with the system's own `reg.exe`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -27,6 +29,8 @@ pub type RunReg = Box<dyn Fn(&[String]) -> Result<RegRun> + Send + Sync>;
 pub struct ExplorerMenu {
     exe: PathBuf,
     run_reg: RunReg,
+    /// Whether the entry is on now, for the thread that watches the spool.
+    enabled: Arc<AtomicBool>,
 }
 
 fn owned(arguments: &[&str]) -> Vec<String> {
@@ -65,8 +69,16 @@ fn entry_commands(key: &str, exe: &str) -> [Vec<String>; 4] {
 }
 
 impl ExplorerMenu {
-    pub fn new(exe: PathBuf, run_reg: RunReg) -> Self {
-        Self { exe, run_reg }
+    pub fn new(exe: PathBuf, run_reg: RunReg, enabled: bool) -> Self {
+        Self {
+            exe,
+            run_reg,
+            enabled: Arc::new(AtomicBool::new(enabled)),
+        }
+    }
+
+    pub fn switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.enabled)
     }
 
     fn reg(&self, arguments: &[&str]) -> Result<RegRun> {
@@ -86,7 +98,9 @@ impl ExplorerMenu {
             self.hide(config)
                 .with_context(|| format!("after a failure ({error:#})"))?;
             Err(error)
-        })
+        })?;
+        self.enabled.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     fn add_entries(&self) -> Result<()> {
@@ -112,6 +126,7 @@ impl ExplorerMenu {
             }
         }
         config.update(|saved| saved.explorer_menu = None)?;
+        self.enabled.store(false, Ordering::Relaxed);
         Ok(())
     }
 
@@ -236,7 +251,7 @@ pub mod tests {
         pub fn menu(&self, exe: &str) -> ExplorerMenu {
             let registry = self.clone();
             let run_reg = move |arguments: &[String]| registry.run(arguments);
-            ExplorerMenu::new(PathBuf::from(exe), Box::new(run_reg))
+            ExplorerMenu::new(PathBuf::from(exe), Box::new(run_reg), false)
         }
 
         pub fn keys(&self) -> Result<Vec<String>> {
@@ -276,8 +291,10 @@ pub mod tests {
         let shown_by_default = ExplorerMenu::is_shown(&config)?;
         menu.show(&config)?;
         let (shown, keys) = (ExplorerMenu::is_shown(&config)?, registry.keys()?);
+        let watched = menu.switch().load(Ordering::Relaxed);
         menu.hide(&config)?;
-        assert_eq!((shown_by_default, shown), (false, true));
+        assert_eq!((shown_by_default, shown, watched), (false, true, true));
+        assert!(!menu.switch().load(Ordering::Relaxed));
         assert_eq!(keys, KEYS);
         assert!(!ExplorerMenu::is_shown(&config)?);
         assert_eq!(registry.keys()?, Vec::<String>::new());
@@ -313,6 +330,7 @@ pub mod tests {
         menu.show(&config)?;
         assert!(menu.hide(&config).is_err());
         assert!(ExplorerMenu::is_shown(&config)?);
+        assert!(menu.switch().load(Ordering::Relaxed));
         Ok(())
     }
 

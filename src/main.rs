@@ -39,7 +39,7 @@ use crate::config::ConfigStore;
 use crate::crypto::{KdfParams, random_bytes, to_hex};
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
-use crate::handoff::{Handoffs, Watcher};
+use crate::handoff::{Handoffs, Spool, Watcher};
 use crate::server::{AppState, Settings};
 use crate::window::{Launch, NativeWindow};
 
@@ -71,21 +71,51 @@ fn show_start_failure(message: &str) {
         .show();
 }
 
+/// How this process came to open the window.
+#[derive(Default)]
+struct Opening {
+    /// The window lock, when it was taken already.
+    lock: Option<File>,
+    /// A menu entry was clicked although the setting is off, so its item was ignored.
+    menu_is_off: bool,
+}
+
+fn spool() -> Result<Spool> {
+    Ok(Spool {
+        folder: config::handoff_folder()?,
+        lock_path: config::window_lock_file()?,
+    })
+}
+
 /// Explorer starts one process per selected item: each leaves its item, and only the one that gets
 /// the lock opens a window, which then takes them all.
 fn launch(config_path: PathBuf) -> Result<()> {
+    let config = ConfigStore::new(config_path);
     let Some(item) = handoff::added_item(env::args_os()) else {
-        return start(config_path, None);
+        return start(config, Opening::default());
     };
-    handoff::leave(&config::handoff_folder()?, &item)?;
-    match handoff::window_lock(&config::window_lock_file()?)? {
-        Some(lock) => start(config_path, Some(lock)),
-        None => Ok(()),
+    let menu_is_off = !ExplorerMenu::is_shown(&config)?;
+    let lock = if menu_is_off {
+        spool()?.window_lock()?
+    } else {
+        spool()?.hand_over(&item, handoff::patience())?
+    };
+    if lock.is_none() {
+        return Ok(());
     }
+    start(config, Opening { lock, menu_is_off })
 }
 
-fn start(config_path: PathBuf, lock: Option<File>) -> Result<()> {
-    let config = ConfigStore::new(config_path);
+/// Takes the lock before anything slow, so a sender never opens a second window meanwhile.
+fn watch_explorer(mut watcher: Watcher, state: &AppState, signal: impl Fn()) {
+    if let Err(error) = watcher.take_lock() {
+        journal::error(&format!("{error:#}"));
+    }
+    state.refresh_explorer_menu();
+    watcher.run(signal);
+}
+
+fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     let saved = config.load()?.unwrap_or_default();
     let token = to_hex(&random_bytes::<32>()?);
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -97,6 +127,13 @@ fn start(config_path: PathBuf, lock: Option<File>) -> Result<()> {
     let capture = native.capture_switch();
     let grants = Grants::default();
     let handoffs = Handoffs::default();
+    let explorer_menu = ExplorerMenu::new(
+        env::current_exe()?,
+        Box::new(explorer::run_reg),
+        saved.explorer_menu.is_some(),
+    );
+    let mut handoff_watch = Watcher::new(spool()?, handoffs.clone(), explorer_menu.switch());
+    handoff_watch.lock = opening.lock;
     let state = AppState::new(Settings {
         token: token.clone(),
         host: address.to_string(),
@@ -106,23 +143,15 @@ fn start(config_path: PathBuf, lock: Option<File>) -> Result<()> {
         vault_path: saved.vault_path,
         preferences: saved.preferences,
         grants: grants.clone(),
-        handoffs: handoffs.clone(),
-        explorer_menu: ExplorerMenu::new(env::current_exe()?, Box::new(explorer::run_reg)),
+        handoffs,
+        explorer_menu,
+        menu_is_off: opening.menu_is_off,
         protect_window: Box::new(move |protected| capture.set(protected)),
         one_drive_folders: onedrive::folders(env::var_os),
         recent_folder: recent::recent_folder(),
     });
-    let spool = Watcher {
-        folder: config::handoff_folder()?,
-        lock_path: config::window_lock_file()?,
-        lock,
-        handoffs,
-    };
     let (menu_state, signal) = (state.clone(), native.handoff_signal());
-    thread::spawn(move || {
-        menu_state.refresh_explorer_menu();
-        spool.run(signal);
-    });
+    thread::spawn(move || watch_explorer(handoff_watch, &menu_state, signal));
     let watched = state.clone();
     thread::spawn(move || server::watch_for_abandonment(&watched));
     runtime.spawn(serve(listener, state));

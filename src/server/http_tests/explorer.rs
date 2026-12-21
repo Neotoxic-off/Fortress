@@ -1,18 +1,22 @@
 //! Items sent from Explorer: the menu setting, and the question before anything is imported.
 
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::{Call, Fallible, Reply, Server, VaultState};
+use crate::handoff::{Item, plain_path};
 use crate::index::Node;
 use crate::vault::tests::{PASSWORD, TestResult};
 
 impl Server {
     /// What the watcher does once a selection is complete.
     fn hand_over(&self, items: &[&Path]) -> TestResult {
-        let items = items.iter().map(|item| item.display().to_string());
+        let items = items
+            .iter()
+            .map(|item| Item::resolve(item.display().to_string()));
         let start = Instant::now();
         self.handoffs.gather(items.collect(), start)?;
         let quiet = start + Duration::from_secs(1);
@@ -39,6 +43,20 @@ impl Server {
         }
         self.wait_for_import().await
     }
+}
+
+/// The path as the server shows it: links and short names resolved.
+fn real(path: &Path) -> Fallible<String> {
+    Ok(plain_path(&path.canonicalize()?).ok_or("not Unicode")?)
+}
+
+fn offered_paths(offer: &Value) -> Vec<&str> {
+    offer["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["path"].as_str())
+        .collect()
 }
 
 fn named<'a>(nodes: &'a [Node], name: &str) -> Fallible<&'a Node> {
@@ -91,6 +109,7 @@ async fn handoff_confirmed_moves_the_whole_batch_into_unsorted() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     let one = server.original("one.txt", b"1")?;
     let two = server.original("it's two.txt", b"2")?;
+    let sources = [real(&one)?, real(&two)?].map(std::path::PathBuf::from);
     server.add_from_explorer(&[&one, &two]).await?;
     let recorded = server
         .state
@@ -104,7 +123,7 @@ async fn handoff_confirmed_moves_the_whole_batch_into_unsorted() -> TestResult {
     assert_eq!(named(&nodes, "one.txt")?.parent.as_ref(), inside);
     assert_eq!(named(&nodes, "it's two.txt")?.parent.as_ref(), inside);
     assert!(!one.exists() && !two.exists());
-    assert_eq!(recorded, [one, two]);
+    assert_eq!(recorded, sources);
     assert_eq!(server.offer().await?, Value::Null);
     Ok(())
 }
@@ -141,9 +160,11 @@ async fn handoff_offers_the_paths_and_touches_nothing_before_an_answer() -> Test
     let server = Server::start(VaultState::Unlocked).await?;
     let item = server.original("one.txt", b"1")?;
     server.hand_over(&[&item])?;
+    let shown = real(&item)?;
     let offer = server.offer().await?;
     let unasked = server.import(&item).await?;
-    assert_eq!(offer["paths"], json!([item.display().to_string()]));
+    assert_eq!(offered_paths(&offer), [shown]);
+    assert_eq!(offer["items"][0]["folder"], json!(false));
     assert_eq!(offer["refused"], json!([]));
     assert_eq!(unasked.status, 400);
     assert!(item.exists());
@@ -189,7 +210,7 @@ async fn handoff_waits_while_locked_and_is_offered_after_unlock() -> TestResult 
     let offer = server.offer().await?;
     assert_eq!(locked.status, 423);
     assert!(!shown.contains("one.txt"));
-    assert_eq!(offer["paths"], json!([item.display().to_string()]));
+    assert_eq!(offered_paths(&offer), [real(&item)?]);
     Ok(())
 }
 
@@ -218,18 +239,21 @@ async fn handoff_leaves_out_the_vault_what_holds_it_and_what_is_gone() -> TestRe
     let offer = server.offer().await?;
     let again = server.offer().await?;
     assert_eq!(offer["refused"].as_array().map(Vec::len), Some(4));
-    assert_eq!(offer["paths"], json!([item.display().to_string()]));
-    assert_eq!(again["refused"], json!([]));
+    assert_eq!(offered_paths(&offer), [real(&item)?]);
+    assert_eq!(again, offer);
     Ok(())
 }
 
 #[tokio::test]
-async fn handoff_with_nothing_importable_is_reported_once_and_dropped() -> TestResult {
+async fn handoff_with_nothing_importable_waits_until_it_is_declined() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     server.hand_over(&[&server.scratch.0])?;
     let offer = server.offer().await?;
-    assert_eq!(offer["paths"], json!([]));
+    let again = server.offer().await?;
+    server.answer("decline", &offer["id"]).await?;
+    assert_eq!(offer["items"], json!([]));
     assert_eq!(offer["refused"].as_array().map(Vec::len), Some(1));
+    assert_eq!(again, offer);
     assert_eq!(server.offer().await?, Value::Null);
     Ok(())
 }
@@ -253,8 +277,93 @@ async fn handoff_that_cannot_start_keeps_waiting_and_grants_nothing() -> TestRes
     assert!(
         !server
             .grants
-            .contains(crate::grants::GrantKind::Import, &item)?
+            .contains(crate::grants::GrantKind::Import, Path::new(&real(&item)?))?
     );
     assert!(item.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoff_leaves_out_what_changed_since_the_question_and_adds_the_rest() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let kept = server.original("kept.txt", b"1")?;
+    let gone = server.original("gone.txt", b"2")?;
+    let replaced = server.original("replaced", b"3")?;
+    server.hand_over(&[&kept, &gone, &replaced])?;
+    let id = server.offer().await?["id"].clone();
+    fs::remove_file(&gone)?;
+    fs::remove_file(&replaced)?;
+    fs::create_dir(&replaced)?;
+    let reply: Value = server.answer("confirm", &id).await?.json()?;
+    server.wait_for_import().await?;
+    assert_eq!(reply["leftOut"].as_array().map(Vec::len), Some(2));
+    assert!(!reply["progress"].is_null());
+    assert!(replaced.exists() && !kept.exists());
+    assert_eq!(server.nodes().await?.len(), 2);
+    Ok(())
+}
+
+/// The path shown and agreed to must be the one imported, whatever a link in it points to later.
+#[cfg(windows)]
+#[tokio::test]
+async fn handoff_through_a_link_shows_the_real_path_and_refuses_a_link_moved_since() -> TestResult {
+    use crate::handoff::tests::junction;
+
+    let server = Server::start(VaultState::Unlocked).await?;
+    let folders = ["agreed", "other"].map(|name| server.scratch.0.join(name));
+    for folder in &folders {
+        fs::create_dir(folder)?;
+        fs::write(folder.join("a.txt"), folder.display().to_string())?;
+    }
+    let link = server.scratch.0.join("link");
+    let sent = link.join("a.txt");
+    junction(&link, &folders[0])?;
+    server.hand_over(&[&sent])?;
+    let offer = server.offer().await?;
+    fs::remove_dir(&link)?;
+    junction(&link, &folders[1])?;
+    let reply: Value = server.answer("confirm", &offer["id"]).await?.json()?;
+    assert_eq!(offered_paths(&offer), [real(&folders[0].join("a.txt"))?]);
+    assert_eq!(
+        offer["items"][0]["sentAs"],
+        json!(sent.display().to_string())
+    );
+    assert_eq!(reply["leftOut"].as_array().map(Vec::len), Some(1));
+    assert_eq!(reply["progress"], Value::Null);
+    assert!(folders.iter().all(|folder| folder.join("a.txt").exists()));
+    assert_eq!(server.nodes().await?.len(), 0);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn handoff_through_a_link_imports_the_real_item() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let real_item = server.original("a.txt", b"1")?;
+    let link = server.scratch.0.join("link");
+    crate::handoff::tests::junction(&link, &server.scratch.0.join("outside"))?;
+    let sent = link.join("a.txt");
+    server.add_from_explorer(&[&sent]).await?;
+    let sources = server
+        .state
+        .imported_sources()
+        .map_err(|error| error.0)?
+        .clone();
+    assert!(!real_item.exists());
+    assert!(sources.contains(&sent));
+    named(&server.nodes().await?, "a.txt")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_opened_by_an_entry_that_is_off_says_so() -> TestResult {
+    let normal = Server::start(VaultState::Missing).await?;
+    let opened_by_entry = Server::start_with(VaultState::Missing, true).await?;
+    let mut marks = Vec::new();
+    for server in [&normal, &opened_by_entry] {
+        let page = String::from_utf8(server.get("/").await?.body)?;
+        marks.push(page.contains("<html data-menu-off lang=\"en\" data-theme="));
+    }
+    assert_eq!(marks, [false, true]);
     Ok(())
 }

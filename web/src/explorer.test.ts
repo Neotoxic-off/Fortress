@@ -4,18 +4,23 @@ import {
   handoffDetail,
   HandoffPrompt,
   handoffQuestion,
+  handoffRow,
   type HandoffSources,
   leftOutMessage,
   saveToggle,
   type Toggle,
+  visibleText,
 } from "./explorer.js";
-import type { HandoffOffer, ImportFailure } from "./schema.js";
+import type { HandoffItem, HandoffOffer, ImportFailure } from "./schema.js";
 
 const VAULT: ImportFailure = { path: "C:\\Docs\\Vault", reason: "It is the vault." };
 const GONE: ImportFailure = { path: "C:\\gone.txt", reason: "It is gone." };
 
-function offer(id: string, paths: readonly string[] = ["C:\\a.txt"]): HandoffOffer {
-  return { id, paths, refused: [] };
+const FILE: HandoffItem = { path: "C:\\a.txt", sentAs: null, folder: false };
+const FOLDER: HandoffItem = { path: "C:\\Trip", sentAs: null, folder: true };
+
+function offer(id: string, items: readonly HandoffItem[] = [FILE]): HandoffOffer {
+  return { id, items, refused: [] };
 }
 
 /** Sources that offer `offers` in turn and record what the prompt does with them. */
@@ -49,26 +54,88 @@ function sources(
 }
 
 describe("handoff wording", () => {
-  it.each<[readonly string[], string, string]>([
-    [["a"], "Add 1 item to Unsorted?", "Its original is erased once encrypted."],
-    [["a", "b", "c"], "Add 3 items to Unsorted?", "Their originals are erased once encrypted."],
-  ])("asks about %j", (paths: readonly string[], question: string, detail: string) => {
-    expect(handoffQuestion(offer("1", paths))).toBe(question);
-    expect(handoffDetail(offer("1", paths))).toBe(detail);
-  });
+  it.each<[string, readonly HandoffItem[], string, string]>([
+    ["one file", [FILE], "Add 1 item to Unsorted?", "Its original is erased once encrypted."],
+    [
+      "files",
+      [FILE, FILE],
+      "Add 2 items to Unsorted?",
+      "Their originals are erased once encrypted.",
+    ],
+    [
+      "one folder",
+      [FOLDER],
+      "Add 1 folder to Unsorted?",
+      "The folder is added with everything inside. Their originals are erased once encrypted.",
+    ],
+    [
+      "files and folders",
+      [FILE, FOLDER, FOLDER],
+      "Add 3 items to Unsorted?",
+      "Folders are added with everything inside. Their originals are erased once encrypted.",
+    ],
+  ])(
+    "asks about %s",
+    (_: string, items: readonly HandoffItem[], question: string, detail: string) => {
+      expect(handoffQuestion(offer("1", items))).toBe(question);
+      expect(handoffDetail(offer("1", items))).toBe(detail);
+    },
+  );
 
   it("adds what is left out to the detail", () => {
     expect(handoffDetail({ ...offer("1"), refused: [VAULT] })).toBe(
-      "Its original is erased once encrypted. “Vault” can’t be added. It is the vault.",
+      "Its original is erased once encrypted. “\u2068Vault\u2069” can’t be added. It is the vault.",
     );
   });
 
   it.each<[string, readonly ImportFailure[], string]>([
     ["nothing", [], ""],
-    ["one item", [VAULT], "“Vault” can’t be added. It is the vault."],
-    ["several items", [VAULT, GONE], "2 items can’t be added, such as “Vault”. It is the vault."],
+    ["one item", [VAULT], "“\u2068Vault\u2069” can’t be added. It is the vault."],
+    [
+      "several items",
+      [VAULT, GONE],
+      "2 items can’t be added, such as “\u2068Vault\u2069”. It is the vault.",
+    ],
   ])("tells %s left out", (_: string, refused: readonly ImportFailure[], expected: string) => {
     expect(leftOutMessage(refused)).toBe(expected);
+  });
+});
+
+describe("handoffRow", () => {
+  it.each<[string, HandoffItem, ReturnType<typeof handoffRow>]>([
+    ["a file", FILE, { name: "a.txt", path: "C:\\a.txt", note: "", sentAs: "" }],
+    [
+      "a folder",
+      FOLDER,
+      { name: "Trip", path: "C:\\Trip", note: "Folder, with everything inside", sentAs: "" },
+    ],
+    [
+      "an item reached through a link",
+      { ...FILE, sentAs: "C:\\link\\a.txt" },
+      { name: "a.txt", path: "C:\\a.txt", note: "", sentAs: "C:\\link\\a.txt" },
+    ],
+    [
+      "a disguised program",
+      { ...FILE, path: "C:\\photo\u202Egpj.exe" },
+      {
+        name: "photo[U+202E]gpj.exe",
+        path: "C:\\photo[U+202E]gpj.exe",
+        note: "",
+        sentAs: "",
+      },
+    ],
+  ])("describes %s", (_: string, item: HandoffItem, expected: ReturnType<typeof handoffRow>) => {
+    expect(handoffRow(item)).toEqual(expected);
+  });
+});
+
+describe("visibleText", () => {
+  it.each<[string, string]>([
+    ["it's été 日本 (50%).txt", "it's été 日本 (50%).txt"],
+    ["a\nb\u0085", "a[U+000A]b[U+0085]"],
+    ["\u200F\u2066x\u2069", "[U+200F][U+2066]x[U+2069]"],
+  ])("writes %j as %j", (text: string, expected: string) => {
+    expect(visibleText(text)).toBe(expected);
   });
 });
 
@@ -126,11 +193,11 @@ describe("HandoffPrompt", () => {
     expect(log).toEqual(["ask late", "accept late"]);
   });
 
-  it("only reports a batch that holds nothing to add", async () => {
+  it("reports a batch that holds nothing to add, then drops it", async () => {
     const refused = { ...offer("1", []), refused: [VAULT] };
     const { sources: from, log } = sources([refused], () => Promise.resolve(true));
     await new HandoffPrompt(from).open();
-    expect(log).toEqual(["“Vault” can’t be added. It is the vault."]);
+    expect(log).toEqual(["“\u2068Vault\u2069” can’t be added. It is the vault.", "decline 1"]);
   });
 });
 

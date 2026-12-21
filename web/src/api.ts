@@ -3,6 +3,7 @@ import {
   parseErrorMessage,
   parseExplorerMenu,
   parseHandoffOffer,
+  parseHandoffStarted,
   parseImportProgress,
   parseNode,
   parseNewRecoveryKey,
@@ -16,6 +17,7 @@ import {
   parseStatus,
   parseStringList,
   type HandoffOffer,
+  type HandoffStarted,
   type ImportProgress,
   type NewRecoveryKey,
   type Preferences,
@@ -291,8 +293,8 @@ export async function fetchHandoff(): Promise<HandoffOffer | null> {
 }
 
 /** Imports the offered items into Unsorted. */
-export async function confirmHandoff(id: string): Promise<ImportProgress> {
-  return parseImportProgress(await readJson(await post("/api/handoff/confirm", { id })));
+export async function confirmHandoff(id: string): Promise<HandoffStarted> {
+  return parseHandoffStarted(await readJson(await post("/api/handoff/confirm", { id })));
 }
 
 /** Forgets the offered items; the files stay as they are. */

@@ -95,8 +95,15 @@
 }
 
 .handoff-item {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 0 8px;
+}
+
+.handoff-item .icon {
+  width: 16px;
+  height: 16px;
+  grid-row: span 4;
 }
 
 .handoff-path {

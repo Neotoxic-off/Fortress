@@ -139,6 +139,8 @@ pub struct Settings {
     pub grants: Grants,
     pub handoffs: Handoffs,
     pub explorer_menu: ExplorerMenu,
+    /// Started from a menu entry although the setting is off: the page says so.
+    pub menu_is_off: bool,
     pub protect_window: ProtectWindow,
     /// Where `OneDrive` syncs on this PC, so the page can warn about a vault or import there.
     pub one_drive_folders: Vec<String>,
@@ -157,6 +159,7 @@ struct Shared {
     grants: Grants,
     handoffs: Handoffs,
     explorer_menu: ExplorerMenu,
+    menu_is_off: bool,
     importer: Importer,
     exporter: Exporter,
     checker: Task,
@@ -196,6 +199,7 @@ impl AppState {
             grants: settings.grants,
             handoffs: settings.handoffs,
             explorer_menu: settings.explorer_menu,
+            menu_is_off: settings.menu_is_off,
             importer: Importer::default(),
             exporter: Exporter::default(),
             checker: Task::new("check"),
@@ -601,7 +605,10 @@ fn themed_index(preferences: Preferences) -> String {
 }
 
 async fn index(State(state): State<AppState>) -> Result<Response, ApiError> {
-    let page = themed_index(state.preferences()?);
+    let mut page = themed_index(state.preferences()?);
+    if state.0.menu_is_off {
+        page = page.replacen("<html ", "<html data-menu-off ", 1);
+    }
     Ok(static_asset("text/html; charset=utf-8", page))
 }
 

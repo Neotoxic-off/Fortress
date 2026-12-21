@@ -2,7 +2,7 @@ import { confirmHandoff, declineHandoff, fetchHandoff, fetchStatus, lockVault } 
 import { Browser } from "./browser.js";
 import { dismissHandoff, dismissImportDuplicates, installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
-import { askHandoff, HandoffPrompt } from "./explorer.js";
+import { askHandoff, HandoffPrompt, leftOutMessage, showMenuOff } from "./explorer.js";
 import {
   documentMediaPlaying,
   IdleLock,
@@ -17,7 +17,7 @@ import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
 import { loadPreferences, preferences } from "./preferences.js";
-import { type HandoffOffer, parseStringList, type Status } from "./schema.js";
+import { type HandoffItem, type HandoffOffer, parseStringList, type Status } from "./schema.js";
 import {
   dismissRecoveryKey,
   type SecuritySettings,
@@ -63,7 +63,10 @@ class Shell {
     fetchNext: fetchHandoff,
     ask: askHandoff,
     accept: async (offer: HandoffOffer): Promise<void> => {
-      this.imports.follow(await confirmHandoff(offer.id), offer.paths);
+      const { progress, leftOut } = await confirmHandoff(offer.id);
+      const paths = offer.items.map((item: HandoffItem) => item.path);
+      if (progress !== null) this.imports.follow(progress, paths);
+      if (leftOut.length > 0) showToast(leftOutMessage(leftOut), "error");
     },
     decline: declineHandoff,
     refuse: (message: string): void => {
@@ -295,6 +298,7 @@ function boot(): void {
   installMenu();
   installDialogs();
   showVersion();
+  showMenuOff();
   const shell = new Shell(installSettings());
   shell.install();
   void start(shell).catch(reportError);

@@ -91,9 +91,9 @@ video.</sub>
   Windows 11 the entry is under **Show more options** (or Shift+right-click). Fortress opens or
   comes to the front, asks once for the whole selection, after unlock if the vault is locked, and
   imports it into a top folder named **Unsorted**. Nothing is imported before you click **Add**;
-  Cancel leaves the files as they are. Windows sends at most 100 items at a time; for more, add
-  the folder that holds them. See [Turning off the Explorer menu](#turning-off-the-explorer-menu)
-  before you remove Fortress.
+  Cancel leaves the files as they are. A folder is added with everything inside. Windows sends at
+  most 100 items at a time; for more, add the folder that holds them. See [Turning off the Explorer
+  menu](#turning-off-the-explorer-menu) before you remove Fortress.
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
   overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
   original.
@@ -185,10 +185,14 @@ independent decryptor.
   PDF viewer's toolbar are turned off.
 - **Items from Explorer:** each selected item starts `fortress.exe --add "<path>"`, which leaves the
   path in `%LOCALAPPDATA%\Fortress\handoff` for the open window, or becomes the window when none is
-  open. The path is in plain text there until the window reads it, a moment later, and deletes the
-  file; one older than an hour is deleted unread. Any program you run can write to that folder, so
-  a path found there only makes Fortress ask. The vault, a folder that holds it, whole drives and
-  relative paths are refused.
+  open. The path is in plain text there until the window reads it and deletes the file, normally
+  within a second. If the window is closing, the new process takes over; if it is stuck, the path
+  stays until a Fortress window next reads the folder, which deletes one older than an hour
+  unused. While the setting is off, `--add` only opens Fortress with a notice (or does nothing if a
+  window is open), and what was left in the folder is deleted. Any program you run can write there,
+  so a path only makes Fortress ask. The question shows where each item really is, links followed,
+  and an item that changed before you click **Add** is left out. Links, the vault, a folder that
+  holds it, whole drives and relative paths are refused.
 - **Safety nets:** one Fortress window at a time can open a vault (`vault.lock`). Each save of
   the index keeps the previous one as `index.bin.bak`, and the header has a `vault.json.bak`
   copy. A copy that differs from `vault.json` is rewritten from it, or removed, at each

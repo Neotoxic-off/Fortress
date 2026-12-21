@@ -5,6 +5,7 @@ import {
   parseErrorMessage,
   parseExplorerMenu,
   parseHandoffOffer,
+  parseHandoffStarted,
   parseImportProgress,
   parseNode,
   parseNewRecoveryKey,
@@ -317,7 +318,7 @@ describe("parseExplorerMenu", () => {
 describe("parseHandoffOffer", () => {
   const offer = {
     id: "h1",
-    paths: ["C:\\it's a.txt"],
+    items: [{ path: "D:\\it's a.txt", sentAs: "Z:\\a.txt", folder: false }],
     refused: [{ path: "C:\\Vault", reason: "It is the vault." }],
   };
 
@@ -330,11 +331,29 @@ describe("parseHandoffOffer", () => {
 
   it.each<[string, unknown]>([
     ["no id", { ...offer, id: undefined }],
-    ["no paths", { ...offer, paths: undefined }],
-    ["a path that is not text", { ...offer, paths: [1] }],
+    ["no items", { ...offer, items: undefined }],
+    ["an item that is only text", { ...offer, items: ["C:\\a.txt"] }],
+    ["an item of no kind", { ...offer, items: [{ path: "C:\\a.txt", sentAs: null }] }],
     ["no refused list", { ...offer, refused: undefined }],
   ])("rejects an offer with %s", (_: string, value: unknown) => {
     expect(() => parseHandoffOffer(value)).toThrow(SchemaError);
+  });
+});
+
+describe("parseHandoffStarted", () => {
+  it.each<[string, unknown]>([
+    ["a started import", { progress: PROGRESS, leftOut: [] }],
+    ["nothing left to add", { progress: null, leftOut: [{ path: "a", reason: "changed" }] }],
+  ])("reads %s", (_: string, value: unknown) => {
+    expect(parseHandoffStarted(value)).toEqual(value);
+  });
+
+  it.each<[string, unknown]>([
+    ["nothing", null],
+    ["no progress", { leftOut: [] }],
+    ["no list of items left out", { progress: PROGRESS }],
+  ])("rejects %s", (_: string, value: unknown) => {
+    expect(() => parseHandoffStarted(value)).toThrow(SchemaError);
   });
 });
 

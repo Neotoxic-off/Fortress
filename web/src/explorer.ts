@@ -1,10 +1,19 @@
 import { fetchExplorerMenu, saveExplorerMenu } from "./api.js";
 import { askUnlessDismissed } from "./dialogs.js";
-import { element, required } from "./dom.js";
+import { element, icon, required } from "./dom.js";
 import { baseName } from "./imports.js";
 import { formatCount } from "./model.js";
-import type { HandoffOffer, ImportFailure } from "./schema.js";
-import { reportError } from "./toast.js";
+import type { HandoffItem, HandoffOffer, ImportFailure } from "./schema.js";
+import { reportError, showToast } from "./toast.js";
+
+const MENU_IS_OFF = "Add to Fortress is turned off in Settings, so nothing was added.";
+const FOLDER_NOTE = "Folder, with everything inside";
+/** Control characters, and those that reorder the text around them. */
+const DECEPTIVE = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+const FIRST_STRONG_ISOLATE = "\u2068";
+const POP_ISOLATE = "\u2069";
+const HEX = 16;
+const CODE_DIGITS = 4;
 
 /** The parts of a checkbox the menu setting uses. */
 export interface Toggle {
@@ -23,26 +32,69 @@ export interface HandoffSources {
   readonly refuse: (message: string) => void;
 }
 
+/** What the question shows about one item. */
+export interface HandoffRow {
+  readonly name: string;
+  readonly path: string;
+  /** Empty for a file. */
+  readonly note: string;
+  /** Empty when the item is where Explorer said. */
+  readonly sentAs: string;
+}
+
+/** Writes characters that could disguise a name as their code: "[U+202E]". */
+export function visibleText(text: string): string {
+  return text.replace(DECEPTIVE, (character: string) => {
+    const code = (character.codePointAt(0) ?? 0).toString(HEX).toUpperCase();
+    return `[U+${code.padStart(CODE_DIGITS, "0")}]`;
+  });
+}
+
+/** A name for the middle of a sentence, which its writing direction cannot reorder. */
+function quoted(path: string): string {
+  return `“${FIRST_STRONG_ISOLATE}${visibleText(baseName(path))}${POP_ISOLATE}”`;
+}
+
+function folderCount(offer: HandoffOffer): number {
+  return offer.items.filter((item: HandoffItem) => item.folder).length;
+}
+
 export function handoffQuestion(offer: HandoffOffer): string {
-  return `Add ${formatCount(offer.paths.length, "item")} to Unsorted?`;
+  const count = offer.items.length;
+  return `Add ${formatCount(count, folderCount(offer) === count ? "folder" : "item")} to Unsorted?`;
 }
 
 /** Says which items stay out and why; empty when all can be added. */
 export function leftOutMessage(refused: readonly ImportFailure[]): string {
   const [first] = refused;
   if (first === undefined) return "";
-  const name = `“${baseName(first.path)}”`;
+  const name = quoted(first.path);
   return refused.length === 1
     ? `${name} can’t be added. ${first.reason}`
     : `${formatCount(refused.length, "item")} can’t be added, such as ${name}. ${first.reason}`;
 }
 
 export function handoffDetail(offer: HandoffOffer): string {
-  const erased =
-    offer.paths.length === 1
-      ? "Its original is erased once encrypted."
-      : "Their originals are erased once encrypted.";
-  return `${erased} ${leftOutMessage(offer.refused)}`.trimEnd();
+  const folders = folderCount(offer);
+  const oneFile = offer.items.length === 1 && folders === 0;
+  return [
+    folders === 0
+      ? ""
+      : `${folders === 1 ? "The folder is" : "Folders are"} added with everything inside.`,
+    `${oneFile ? "Its original is" : "Their originals are"} erased once encrypted.`,
+    leftOutMessage(offer.refused),
+  ]
+    .filter((sentence: string) => sentence !== "")
+    .join(" ");
+}
+
+export function handoffRow(item: HandoffItem): HandoffRow {
+  return {
+    name: visibleText(baseName(item.path)),
+    path: visibleText(item.path),
+    note: item.folder ? FOLDER_NOTE : "",
+    sentAs: item.sentAs === null ? "" : visibleText(item.sentAs),
+  };
 }
 
 /** Asks about each waiting batch in turn, only between `open` and `close`. */
@@ -98,8 +150,9 @@ export class HandoffPrompt {
 
   /** False when the question closed unanswered: the batch then waits for the next unlock. */
   private async settle(offer: HandoffOffer): Promise<boolean> {
-    if (offer.paths.length === 0) {
+    if (offer.items.length === 0) {
       this.sources.refuse(leftOutMessage(offer.refused));
+      await this.sources.decline(offer.id);
       return true;
     }
     const accepted = await this.sources.ask(offer);
@@ -109,9 +162,20 @@ export class HandoffPrompt {
   }
 }
 
-function itemRow(path: string): HTMLLIElement {
+/** `<bdi>` keeps each name and path from reordering what is next to it. */
+function itemRow(item: HandoffItem): HTMLLIElement {
+  const { name, path, note, sentAs } = handoffRow(item);
   const row = element("li", "handoff-item");
-  row.append(element("strong", "", baseName(path)), element("span", "handoff-path", path));
+  const title = element("strong");
+  title.append(element("bdi", "", name));
+  row.append(icon(item.folder ? "folder" : "file"), title);
+  if (note !== "") row.append(element("span", "", note));
+  row.append(element("bdi", "handoff-path", path));
+  if (sentAs !== "") {
+    const sent = element("span", "handoff-path", "Sent as ");
+    sent.append(element("bdi", "", sentAs));
+    row.append(sent);
+  }
   return row;
 }
 
@@ -119,12 +183,17 @@ function itemRow(path: string): HTMLLIElement {
 export async function askHandoff(offer: HandoffOffer): Promise<boolean | null> {
   const list = required("handoff-items", HTMLUListElement);
   required("handoff-detail", HTMLElement).textContent = handoffDetail(offer);
-  list.replaceChildren(...offer.paths.map(itemRow));
+  list.replaceChildren(...offer.items.map(itemRow));
   try {
     return await askUnlessDismissed("handoff", handoffQuestion(offer));
   } finally {
     list.replaceChildren();
   }
+}
+
+/** Says why nothing happens when a menu entry left behind opened the window (src/server.rs). */
+export function showMenuOff(): void {
+  if (document.documentElement.dataset["menuOff"] !== undefined) showToast(MENU_IS_OFF);
 }
 
 /** Saves the toggle's new state; a failed save puts it back. */
