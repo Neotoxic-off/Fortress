@@ -39,7 +39,13 @@ download:
 ```
 
 GitHub builds each release from the tagged commit, with
-[this workflow](.github/workflows/release.yml). To build it yourself, see [Build](#build).
+[this workflow](.github/workflows/release.yml). To build it yourself, see [Build](#build). From
+v0.1.3, GitHub also signs a statement that this workflow built the file; with the
+[GitHub CLI](https://cli.github.com), this checks it:
+
+```powershell
+gh attestation verify fortress.exe -R Neotoxic-off/Fortress
+```
 
 To update, lock the vault, close Fortress and replace the file. Your vault and settings stay.
 
