@@ -1,33 +1,96 @@
-//! Check Vault: decrypts every listed file and compares the index with the blob folder.
+//! Check Vault: decrypts every listed file, compares its content with the hash taken at import and
+//! the index with the blob folder.
 //! It only reads: nothing is repaired or deleted here.
 
+use std::fmt;
 use std::fs::File;
 use std::io;
+use std::path::Path;
 
 use anyhow::Result;
 
 use super::Vault;
-use crate::crypto::{BlobReader, MasterKey};
-use crate::index::{Index, Node, NodeId, NodeKind};
+use crate::crypto::{BlobReader, MasterKey, OtherContent};
+use crate::index::{Index, Node, NodeKind};
 use crate::journal;
 use crate::task::Task;
 
 const MISSING: &str = "Its encrypted file is missing from the vault folder.";
 const DAMAGED: &str = "It is damaged: its encrypted file does not decrypt.";
+const OTHER_CONTENT: &str = "Its encrypted file holds the content of another file.";
 const UNLISTED: &str = "The vault folder holds this encrypted file, but the vault does not list it. The next unlock puts it in the \u{201c}Recovered\u{201d} folder.";
 
-/// A file the index lists, with the plain size of its blob.
+/// A file the index lists, with the plain size of its blob and the hash of its content, if known.
 pub(super) struct ListedFile<'a> {
     pub node: &'a Node,
     pub size: u64,
+    pub hash: Option<&'a str>,
+}
+
+/// What is wrong with a file's blob.
+pub(super) enum BlobProblem {
+    Missing,
+    Damaged,
+    OtherContent,
+    /// Reading failed, which tells nothing about the content: a cable, a lock, a bad sector.
+    Unreadable(String),
+}
+
+impl fmt::Display for BlobProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => formatter.write_str(MISSING),
+            Self::Damaged => formatter.write_str(DAMAGED),
+            Self::OtherContent => formatter.write_str(OTHER_CONTENT),
+            Self::Unreadable(error) => {
+                write!(formatter, "Its encrypted file could not be read: {error}")
+            }
+        }
+    }
+}
+
+impl From<anyhow::Error> for BlobProblem {
+    fn from(error: anyhow::Error) -> Self {
+        if error.is::<OtherContent>() {
+            return Self::OtherContent;
+        }
+        match error.downcast_ref::<io::Error>().map(io::Error::kind) {
+            Some(io::ErrorKind::NotFound) => Self::Missing,
+            Some(io::ErrorKind::UnexpectedEof) | None => Self::Damaged,
+            Some(_) => Self::Unreadable(format!("{error:#}")),
+        }
+    }
+}
+
+/// What is wrong with the blob of `file` at `path`; `None` when it holds that file's content.
+pub(super) fn blob_problem(
+    key: &MasterKey,
+    path: &Path,
+    file: &ListedFile<'_>,
+) -> Option<BlobProblem> {
+    let verified = File::open(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|blob| BlobReader::open(blob, key, file.size)?.verify_content(file.hash));
+    verified.err().map(|error| {
+        let detail = format!("blob {} failed its check: {error:#}", file.node.id.as_str());
+        let problem = BlobProblem::from(error);
+        if !matches!(problem, BlobProblem::Missing) {
+            journal::error(&detail);
+        }
+        problem
+    })
 }
 
 /// Every file the index lists, trashed ones included.
 pub(super) fn file_nodes(index: &Index) -> Vec<ListedFile<'_>> {
     index
         .nodes()
-        .filter_map(|node| match node.kind {
-            NodeKind::File { size, .. } => Some(ListedFile { node, size }),
+        .filter_map(|node| match &node.kind {
+            NodeKind::File { size, hash, .. } => Some(ListedFile {
+                node,
+                size: *size,
+                hash: hash.as_deref(),
+            }),
             NodeKind::Folder => None,
         })
         .collect()
@@ -57,8 +120,8 @@ impl Vault {
         announce(task, &files)?;
         for file in files {
             task.update(|progress| progress.current = Some(file.node.name.clone()))?;
-            if let Some(reason) = self.blob_problem(&key, &file.node.id, file.size) {
-                task.fail(&file.node.name, &reason)?;
+            if let Some(problem) = blob_problem(&key, &self.blob_path(&file.node.id), &file) {
+                task.fail(&file.node.name, &problem.to_string())?;
             }
             count_done(task, file.size)?;
         }
@@ -71,22 +134,6 @@ impl Vault {
         }
         Ok(())
     }
-
-    /// What is wrong with the blob of `id`; `None` when every chunk decrypts.
-    fn blob_problem(&self, key: &MasterKey, id: &NodeId, size: u64) -> Option<String> {
-        let file = match File::open(self.blob_path(id)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Some(MISSING.to_owned());
-            }
-            Err(error) => return Some(format!("Its encrypted file could not be read: {error}")),
-        };
-        let verified = BlobReader::open(file, key, size).and_then(|mut reader| reader.verify_all());
-        verified.err().map(|error| {
-            journal::error(&format!("blob {} is damaged: {error:#}", id.as_str()));
-            DAMAGED.to_owned()
-        })
-    }
 }
 
 #[cfg(test)]
@@ -95,6 +142,7 @@ mod tests {
 
     use super::*;
     use crate::importer::ImportProgress;
+    use crate::index::NodeId;
     use crate::task::tests::wait;
     use crate::vault::tests::{ScratchDir, TestResult, import, new_vault};
 
@@ -151,6 +199,30 @@ mod tests {
         assert_eq!(fs::read(vault.blob_path(&damaged.id))?, bytes);
         assert_eq!(vault.nodes()?.len(), 2);
         Ok(())
+    }
+
+    #[test]
+    fn check_reports_two_blobs_of_one_size_swapped_on_disk() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = std::sync::Arc::new(new_vault(&scratch)?);
+        let first = import(&vault, &scratch, "a.txt", b"first")?;
+        let second = import(&vault, &scratch, "b.txt", b"other")?;
+        let (one, two) = (vault.blob_path(&first.id), vault.blob_path(&second.id));
+        let (first_blob, second_blob) = (fs::read(&one)?, fs::read(&two)?);
+        fs::write(&one, second_blob)?;
+        fs::write(&two, first_blob)?;
+        let progress = checked(&vault)?;
+        let mut found = reasons(&progress);
+        found.sort_unstable();
+        assert_eq!(found, [("a.txt", OTHER_CONTENT), ("b.txt", OTHER_CONTENT)]);
+        Ok(())
+    }
+
+    #[test]
+    fn blob_that_cannot_be_read_is_not_called_damaged() {
+        let refused = io::Error::from(io::ErrorKind::PermissionDenied);
+        let problem = BlobProblem::from(anyhow::Error::from(refused));
+        assert!(matches!(problem, BlobProblem::Unreadable(_)));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { isStraightRun, PATTERN_HINT } from "./password.js";
-import type { ImportProgress } from "./schema.js";
+import type { ImportProgress, Status } from "./schema.js";
 
 export type NodeId = string;
 
@@ -410,6 +410,17 @@ export function describeExport(progress: ImportProgress): ImportSummary {
     detail: `${bytesDone(progress)} · unencrypted copies`,
     ratio: progressRatio(progress),
   };
+}
+
+export type StartScreen = "setup" | "missing" | "lock" | "app";
+
+/** The screen the vault state calls for; an open vault stays open even when its drive went away. */
+export function startScreen(
+  status: Pick<Status, "vaultPath" | "initialized" | "unlocked">,
+): StartScreen {
+  if (status.vaultPath === null) return "setup";
+  if (status.unlocked) return "app";
+  return status.initialized ? "lock" : "missing";
 }
 
 /** The visible slice of a filmstrip: `radius` items on each side of `index`. */

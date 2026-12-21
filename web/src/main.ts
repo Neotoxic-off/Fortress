@@ -12,7 +12,7 @@ import {
 } from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
-import { shortcutName } from "./model.js";
+import { shortcutName, startScreen } from "./model.js";
 import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
@@ -134,21 +134,33 @@ class Shell {
     }, repeatInWindow);
   }
 
-  /** Shows the screen the vault state calls for: setup, lock or the browser. */
+  /** Shows the screen the vault state calls for: see `startScreen`. */
   public async refresh(): Promise<void> {
     const status = await fetchStatus();
-    if (status.vaultPath === null || !status.initialized) {
-      this.show("onboarding");
-      this.onboarding.showWizard(status);
-    } else if (!status.unlocked) {
-      this.show("lock");
-      this.onboarding.showLock(status);
-    } else {
-      this.show("app");
-      await this.browser.reload();
-      await this.showNotices(status);
-      if (this.onApp()) void this.handoffs.open().catch(reportError);
+    switch (startScreen(status)) {
+      case "setup":
+        this.show("onboarding");
+        this.onboarding.showWizard(status);
+        break;
+      case "missing":
+        this.show("onboarding");
+        this.onboarding.showMissing(status);
+        break;
+      case "lock":
+        this.show("lock");
+        this.onboarding.showLock(status);
+        break;
+      case "app":
+        await this.showApp(status);
+        break;
     }
+  }
+
+  private async showApp(status: Status): Promise<void> {
+    this.show("app");
+    await this.browser.reload();
+    await this.showNotices(status);
+    if (this.onApp()) void this.handoffs.open().catch(reportError);
   }
 
   /** Warnings that stay on screen until dismissed or resolved. */

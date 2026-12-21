@@ -257,6 +257,29 @@
         </div>
       </section>
 
+      <section id="step-missing" class="sheet" aria-labelledby="missing-title" hidden>
+        <div class="logo-slot logo-large" data-logo></div>
+        <h1 id="missing-title" class="title">Fortress can’t find your vault</h1>
+        <p class="lede">
+          It is not at the place below. If the vault is on an external drive, plug the drive in and
+          try again. If you moved the folder, open it from its new place.
+        </p>
+        <div class="path-card">
+          <svg class="icon path-icon" aria-hidden="true"><use href="#i-folder" /></svg>
+          <div class="path-text">
+            <span class="path-label">Vault location</span>
+            <span id="missing-path" class="path-value"></span>
+          </div>
+        </div>
+        <div class="sheet-actions">
+          <button id="missing-setup" type="button" class="button secondary">New Vault…</button>
+          <button id="missing-open" type="button" class="button secondary">
+            Open Existing Vault…
+          </button>
+          <button id="missing-retry" type="button" class="button primary">Try Again</button>
+        </div>
+      </section>
+
       <section id="step-location" class="sheet" aria-labelledby="location-title" hidden>
         <p class="eyebrow">Step 1 of 2</p>
         <h1 id="location-title" class="title">Choose where to keep your vault</h1>

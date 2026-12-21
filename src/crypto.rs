@@ -6,6 +6,7 @@
 //! binds the index and a "last chunk" flag, so chunks cannot be reordered,
 //! swapped between files or truncated without failing authentication.
 
+use std::fmt;
 use std::io::{Read, Seek, SeekFrom, Write};
 
 use anyhow::{Result, anyhow, bail};
@@ -271,6 +272,18 @@ impl<W: Write> BlobWriter<W> {
     }
 }
 
+/// The blob authenticates, but its content is not what the index lists under its id.
+#[derive(Debug)]
+pub struct OtherContent;
+
+impl fmt::Display for OtherContent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the blob holds the content of another file")
+    }
+}
+
+impl std::error::Error for OtherContent {}
+
 pub struct BlobReader<R: Read + Seek> {
     input: R,
     cipher: XChaCha20Poly1305,
@@ -365,6 +378,23 @@ impl<R: Read + Seek> BlobReader<R> {
             self.read_chunk(index)?;
         }
         Ok(())
+    }
+
+    /// Like `verify_all`, and compares the plain content with `hash` (BLAKE3, as hex): two blobs
+    /// of one size swapped on disk both authenticate. A file imported before hashes has none.
+    pub fn verify_content(&mut self, hash: Option<&str>) -> Result<()> {
+        let Some(expected) = hash else {
+            return self.verify_all();
+        };
+        let mut hasher = blake3::Hasher::new();
+        for index in 0..self.chunk_count {
+            hasher.update(&Zeroizing::new(self.read_chunk(index)?));
+        }
+        if hasher.finalize().to_hex().as_str() == expected {
+            Ok(())
+        } else {
+            Err(OtherContent.into())
+        }
     }
 }
 

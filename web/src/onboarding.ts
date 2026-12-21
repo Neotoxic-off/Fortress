@@ -6,7 +6,7 @@ import type { Status } from "./schema.js";
 import { RecoverPanel, showRecoveryKey } from "./security.js";
 import { errorMessage, reportError } from "./toast.js";
 
-type WizardStep = "welcome" | "location" | "password";
+type WizardStep = "welcome" | "missing" | "location" | "password";
 
 const SHAKE_MILLISECONDS = 400;
 const HTTP_UNAUTHORIZED = 401;
@@ -20,11 +20,13 @@ export class Onboarding {
   private readonly onReady: () => void;
   private readonly steps: Readonly<Record<WizardStep, HTMLElement>> = {
     welcome: required("step-welcome", HTMLElement),
+    missing: required("step-missing", HTMLElement),
     location: required("step-location", HTMLElement),
     password: required("step-password", HTMLElement),
   };
   private readonly stepFocus: Readonly<Record<WizardStep, HTMLElement>> = {
     welcome: required("welcome-start", HTMLButtonElement),
+    missing: required("missing-retry", HTMLButtonElement),
     location: required("location-next", HTMLButtonElement),
     password: required("password-new", HTMLInputElement),
   };
@@ -51,6 +53,7 @@ export class Onboarding {
     this.onReady = onReady;
     this.recoverPanel = new RecoverPanel(this.lockPanel, onReady);
     this.installWelcome();
+    this.installMissing();
     this.installLocation();
     this.installPassword();
     onSubmit(this.lockPanel, () => {
@@ -70,6 +73,13 @@ export class Onboarding {
     this.showStep("welcome");
   }
 
+  /** The vault opened last is not where it was: its drive may be unplugged. */
+  public showMissing(status: Status): void {
+    this.showWizard(status);
+    required("missing-path", HTMLElement).textContent = status.vaultPath ?? "";
+    this.showStep("missing");
+  }
+
   public showLock(status: Status): void {
     this.lockPath.textContent = status.vaultPath ?? "";
     this.recoverPanel.reset(status.minPasswordLength);
@@ -84,6 +94,16 @@ export class Onboarding {
     });
     onClick("welcome-open", () => {
       void this.openExisting().catch(reportError);
+    });
+  }
+
+  private installMissing(): void {
+    onClick("missing-retry", this.onReady);
+    onClick("missing-open", () => {
+      void this.openExisting().catch(reportError);
+    });
+    onClick("missing-setup", () => {
+      this.showStep("welcome");
     });
   }
 

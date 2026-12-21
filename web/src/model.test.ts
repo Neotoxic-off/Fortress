@@ -31,6 +31,7 @@ import {
   selectAll,
   selectOnly,
   shortcutName,
+  startScreen,
   stripWindow,
   totalSize,
   trashItems,
@@ -45,6 +46,7 @@ import type {
   NodeId,
   PasswordCheck,
   Selection,
+  StartScreen,
   TreeRow,
   VaultNode,
 } from "./model.js";
@@ -865,6 +867,29 @@ describe("shortcutName", () => {
 
     expect(name).toBe(expected);
   });
+});
+
+describe("startScreen", () => {
+  const at = "E:\\Fortress Vault";
+
+  it.each<[string, string | null, boolean, boolean, StartScreen]>([
+    ["setup when no vault was ever opened", null, false, false, "setup"],
+    ["missing when the vault opened last is gone", at, false, false, "missing"],
+    ["lock when the vault is there", at, true, false, "lock"],
+    ["app when it is open", at, true, true, "app"],
+    ["app when its drive went away while open", at, false, true, "app"],
+  ])(
+    "is %s",
+    (
+      _case: string,
+      vaultPath: string | null,
+      initialized: boolean,
+      unlocked: boolean,
+      expected: StartScreen,
+    ) => {
+      expect(startScreen({ vaultPath, initialized, unlocked })).toBe(expected);
+    },
+  );
 });
 
 describe("outermost", () => {

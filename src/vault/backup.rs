@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::check::{ListedFile, announce, count_done, file_nodes};
+use super::check::{ListedFile, announce, blob_problem, count_done, file_nodes};
 use super::{
     BLOBS_DIR, HEADER_FILE, INDEX_FILE, META_EXTENSION, THUMBS_DIR, Vault, VaultError,
     acquire_writer_lock, backup_of, load_index, remove_leftover, save_index, write_atomic,
@@ -91,16 +91,13 @@ fn copy_unless_open(
     Ok(())
 }
 
-/// True when every chunk of the blob at `path` decrypts with `key` as `size` plain bytes;
-/// `None` takes the size from the file's length.
-fn blob_decrypts(key: &MasterKey, path: &Path, size: Option<u64>) -> bool {
+/// True when every chunk of the blob at `path` decrypts with `key`, its size taken from the file's
+/// length.
+fn blob_decrypts(key: &MasterKey, path: &Path) -> bool {
     let verified = File::open(path)
         .map_err(anyhow::Error::from)
         .and_then(|file| {
-            let size = match size {
-                Some(size) => size,
-                None => repair::plain_size(file.metadata()?.len()).context("too short")?,
-            };
+            let size = repair::plain_size(file.metadata()?.len()).context("too short")?;
             BlobReader::open(file, key, size)?.verify_all()
         });
     verified.is_ok()
@@ -136,11 +133,9 @@ fn all_open(
 fn files_open(key: &MasterKey, root: &Path) -> io::Result<bool> {
     let blobs = root.join(BLOBS_DIR);
     let thumbs = root.join(THUMBS_DIR);
-    Ok(
-        all_open(&blobs, "", |path| Ok(blob_decrypts(key, path, None)))?
-            && all_open(&blobs, META_EXTENSION, |path| sidecar_opens(key, path))?
-            && all_open(&thumbs, "", |path| thumbnail_opens(key, path))?,
-    )
+    Ok(all_open(&blobs, "", |path| Ok(blob_decrypts(key, path)))?
+        && all_open(&blobs, META_EXTENSION, |path| sidecar_opens(key, path))?
+        && all_open(&thumbs, "", |path| thumbnail_opens(key, path))?)
 }
 
 fn any_index_opens(key: &MasterKey, paths: &[PathBuf]) -> Result<bool, VaultError> {
@@ -252,15 +247,15 @@ impl Vault {
         Ok(())
     }
 
-    /// Copies a file's blob, sidecar and thumbnail, each unless the backup's copy decrypts.
+    /// Copies a file's blob, sidecar and thumbnail, each unless the backup's copy is good.
     fn copy_item(&self, key: &MasterKey, target: &Path, file: &ListedFile<'_>) -> Result<()> {
         let id = &file.node.id;
         let blob = target.join(BLOBS_DIR).join(id.as_str());
-        if !blob_decrypts(key, &blob, Some(file.size)) {
+        if blob_problem(key, &blob, file).is_some() {
             copy_checked(&self.blob_path(id), &blob, |copy| {
                 BlobReader::open(copy, key, file.size)?
-                    .verify_all()
-                    .context("The copy does not decrypt")
+                    .verify_content(file.hash)
+                    .context("The copy is not the file the vault lists")
             })?;
         }
         copy_unless_open(

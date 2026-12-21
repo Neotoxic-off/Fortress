@@ -380,7 +380,8 @@ A decryptor must authenticate a chunk before it uses its bytes. Fortress authent
 chunk of a new blob before it deletes the original (`src/vault.rs`, `stage_stream`).
 
 A container does not say which file it is: two whole blobs of the same size swapped on disk both
-still decrypt. The index's `hash` (section 6) tells them apart; the `kind` field does the same for
+still decrypt. The index's `hash` (section 6) tells them apart, and Check Vault and Back Up Vault
+compare it (`src/crypto.rs`, `verify_content`); the `kind` field does the same for
 sidecars and the export list (sections 8 and 10).
 
 ## 6. The index: `index.bin`
