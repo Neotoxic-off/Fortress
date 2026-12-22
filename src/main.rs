@@ -149,6 +149,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         protect_window: Box::new(move |protected| capture.set(protected)),
         one_drive_folders: onedrive::folders(env::var_os),
         recent_folder: recent::recent_folder(),
+        webview_folder: config::webview_folder()?,
     });
     let (menu_state, signal) = (state.clone(), native.handoff_signal());
     thread::spawn(move || watch_explorer(handoff_watch, &menu_state, signal));

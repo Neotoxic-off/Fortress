@@ -152,13 +152,23 @@ async fn lock_during_the_duplicates_question_skips_them_and_locks_the_vault() ->
 }
 
 #[tokio::test]
-async fn silent_window_during_an_import_keeps_the_vault_open() -> TestResult {
+async fn silent_window_during_an_import_cancels_it_and_waits_for_it_to_stop() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     server.state.0.importer.mark_running()?;
     server.last_request_was(ABANDONED)?;
     let locked = server.state.lock_if_abandoned(Instant::now());
     assert!(matches!(locked, Ok(false)));
+    assert!(server.state.0.importer.progress()?.cancelled);
     assert_eq!(server.get("/api/nodes").await?.status, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_removes_the_crash_dumps_of_the_page() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let dump = server.crash_dump()?;
+    let reply = server.post("/api/lock", json!({})).await?;
+    assert_eq!((reply.status, dump.exists()), (204, false));
     Ok(())
 }
 
@@ -185,12 +195,13 @@ async fn silent_window_during_a_backup_keeps_the_vault_open() -> TestResult {
 }
 
 #[tokio::test]
-async fn silent_window_during_an_export_keeps_the_vault_open() -> TestResult {
+async fn silent_window_during_an_export_cancels_it_and_waits_for_it_to_stop() -> TestResult {
     let server = Server::start(VaultState::Unlocked).await?;
     server.state.0.exporter.mark_running()?;
     server.last_request_was(ABANDONED)?;
     let locked = server.state.lock_if_abandoned(Instant::now());
     assert!(matches!(locked, Ok(false)));
+    assert!(server.state.0.exporter.progress()?.cancelled);
     assert_eq!(server.get("/api/nodes").await?.status, 200);
     Ok(())
 }

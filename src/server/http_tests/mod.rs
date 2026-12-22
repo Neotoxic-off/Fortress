@@ -161,6 +161,7 @@ impl Server {
             }),
             one_drive_folders: vec![ONE_DRIVE.to_owned()],
             recent_folder: Some(scratch.0.join("Recent")),
+            webview_folder: scratch.0.join("WebView2"),
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server = Self {
@@ -239,6 +240,15 @@ impl Server {
             ..self.call("PUT", path)
         })
         .await
+    }
+
+    /// A crash dump as `WebView2` writes it into this server's user data folder.
+    fn crash_dump(&self) -> Fallible<PathBuf> {
+        let reports = self.scratch.0.join(r"WebView2\EBWebView\Crashpad\reports");
+        fs::create_dir_all(&reports)?;
+        let dump = reports.join("page.dmp");
+        fs::write(&dump, b"decrypted pixels")?;
+        Ok(dump)
     }
 
     fn protections(&self) -> Fallible<Vec<bool>> {

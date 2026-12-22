@@ -148,6 +148,8 @@ pub struct Settings {
     pub one_drive_folders: Vec<String>,
     /// Windows Recent, whose shortcuts to erased originals the page offers to remove.
     pub recent_folder: Option<PathBuf>,
+    /// The `WebView2` user data folder: a crash dump written there goes when the vault locks.
+    pub webview_folder: PathBuf,
 }
 
 struct Shared {
@@ -173,6 +175,7 @@ struct Shared {
     protect_window: ProtectWindow,
     one_drive_folders: Vec<String>,
     recent_folder: Option<PathBuf>,
+    webview_folder: PathBuf,
     /// What imports took since the vault was unlocked: shortcuts to these may be removed.
     imported_sources: Mutex<Vec<PathBuf>>,
     /// The recovery key a finished re-key made, until the page takes it.
@@ -213,6 +216,7 @@ impl AppState {
             rekey: Task::new("re-key"),
             sharing: Task::new("share package"),
             protect_window: settings.protect_window,
+            webview_folder: settings.webview_folder,
             one_drive_folders: settings.one_drive_folders,
             recent_folder: settings.recent_folder,
             imported_sources: Mutex::default(),
@@ -231,8 +235,9 @@ impl AppState {
     }
 
     /// Locks the vault once the window has been silent past the auto-lock delay, so a hung or
-    /// crashed page cannot keep it open. Never while a job runs, such as an export; an
-    /// import waiting for "Skip them?" skips them first.
+    /// crashed page cannot keep it open. An import waiting for "Skip them?" skips them first. A
+    /// running import or export is cancelled, and a later check locks once it has stopped; any
+    /// other job keeps the vault open.
     fn lock_if_abandoned(&self, now: Instant) -> Result<bool, ApiError> {
         let last = *self
             .0
@@ -251,6 +256,8 @@ impl AppState {
         if !vault.is_unlocked()? {
             return Ok(false);
         }
+        self.0.importer.cancel()?;
+        self.0.exporter.cancel()?;
         match self.lock_vault(&vault) {
             Err(VaultError::Rejected(_)) => Ok(false),
             other => Ok(other.map(|()| true)?),
@@ -411,6 +418,7 @@ impl AppState {
     fn lock_vault(&self, vault: &Vault) -> Result<(), VaultError> {
         self.while_idle(|| {
             vault.lock()?;
+            crate::window::remove_crash_reports(&self.0.webview_folder);
             Ok(self.forget_session()?)
         })
     }

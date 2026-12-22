@@ -115,8 +115,8 @@ video.</sub>
   count as activity. A running import or export is cancelled first: what it already did stays.
   Waking the computer from sleep
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
-  the server locks the vault on its own a minute after the delay, unless an import or export
-  runs.
+  the server locks the vault on its own a minute after the delay. It cancels a running import or
+  export first; a check, repair, re-key or share package keeps the vault open until it ends.
 - **Password rules:** at least 15 characters, not one character repeated and not a straight run
   like `abcdefghijklmnop`. They apply to a new password (setup, change, reset with the recovery key); a vault keeps opening with the password
   it has.
@@ -221,7 +221,7 @@ independent decryptor.
   overwritten with zeros and deleted at the next unlock. The WebView runs in private
   (InPrivate) mode, so it keeps no history, cache or download list on disk. Its own data folder
   is `%LOCALAPPDATA%\Fortress\WebView2`; Fortress deletes WebView2's crash dumps there
-  (`EBWebView\Crashpad\reports`) at each start and exit, since a dump can hold decrypted
+  (`EBWebView\Crashpad\reports`) at each start, lock and exit, since a dump can hold decrypted
   content. Edge's context menu, its shortcuts (Save, Print, View source, developer tools) and the
   PDF viewer's toolbar are turned off.
 - **Items from Explorer:** each selected item starts `fortress.exe --add "<path>"`, which leaves the

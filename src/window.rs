@@ -166,7 +166,7 @@ pub struct Launch {
 }
 
 /// A crash dump of the page can hold decrypted files, so none is kept past a run.
-fn remove_crash_reports(webview_folder: &Path) {
+pub fn remove_crash_reports(webview_folder: &Path) {
     let reports: PathBuf = CRASH_REPORTS
         .iter()
         .fold(webview_folder.to_path_buf(), |path, part| path.join(part));
