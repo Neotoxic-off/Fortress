@@ -94,6 +94,7 @@ export interface Preferences {
   readonly contentProtection: boolean;
   readonly autoLockMinutes: AutoLockMinutes;
   readonly sort: SortOrder;
+  readonly checkUpdates: boolean;
 }
 
 const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
@@ -298,6 +299,7 @@ export function parsePreferences(value: unknown): Preferences {
     contentProtection: read("contentProtection", isBoolean),
     autoLockMinutes: read("autoLockMinutes", oneOf(AUTO_LOCK_MINUTES)),
     sort: parseSort(isObject(value) ? value["sort"] : undefined),
+    checkUpdates: read("checkUpdates", isBoolean),
   };
 }
 
@@ -307,6 +309,41 @@ function parseSort(value: unknown): SortOrder {
     key: read("key", oneOf(SORT_KEYS)),
     direction: read("direction", oneOf(SORT_DIRECTIONS)),
   };
+}
+
+/** Where checking for, then installing, a newer Fortress stands. */
+export type UpdateStatus =
+  | { readonly state: "idle" | "checking" | "upToDate" }
+  | {
+      readonly state: "available" | "installing" | "installed";
+      readonly version: string;
+      readonly notes: string;
+    }
+  | { readonly state: "failed"; readonly message: string };
+
+const UPDATE_STATES = [
+  "idle",
+  "checking",
+  "upToDate",
+  "available",
+  "installing",
+  "installed",
+  "failed",
+] as const;
+
+export function parseUpdateStatus(value: unknown): UpdateStatus {
+  const read = fields(value, "The update status");
+  const state = read("state", oneOf(UPDATE_STATES));
+  switch (state) {
+    case "available":
+    case "installing":
+    case "installed":
+      return { state, version: read("version", isString), notes: read("notes", isString) };
+    case "failed":
+      return { state, message: read("message", isString) };
+    default:
+      return { state };
+  }
 }
 
 /** The `error` text of an API error body, if it has one. */

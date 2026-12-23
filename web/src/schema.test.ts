@@ -18,6 +18,7 @@ import {
   parseSealStarted,
   parseStatus,
   parseStringList,
+  parseUpdateStatus,
   SchemaError,
 } from "./schema.js";
 import type { ImportProgress, Status } from "./schema.js";
@@ -445,6 +446,7 @@ describe("parsePreferences", () => {
     contentProtection: false,
     autoLockMinutes: 1,
     sort: { key: "modified", direction: "descending" },
+    checkUpdates: true,
   };
 
   it("reads a valid payload", () => {
@@ -464,6 +466,8 @@ describe("parsePreferences", () => {
     ["a text sort", { ...valid, sort: "size" }],
     ["an auto-lock delay Settings does not offer", { ...valid, autoLockMinutes: 10 }],
     ["an auto-lock delay as text", { ...valid, autoLockMinutes: "5" }],
+    ["an update flag as text", { ...valid, checkUpdates: "yes" }],
+    ["a missing update flag", { ...valid, checkUpdates: undefined }],
     [
       "a missing auto-lock delay",
       { theme: "rose", viewMode: "grid", contentProtection: true, sort: valid.sort },
@@ -484,5 +488,27 @@ describe("parseShortcutCount", () => {
     const act: () => unknown = (): unknown => parseShortcutCount({});
 
     expect(act).toThrow(new SchemaError('The shortcut count has no valid "count".'));
+  });
+});
+
+describe("parseUpdateStatus", () => {
+  it.each<[string, unknown]>([
+    ["idle", { state: "idle" }],
+    ["up to date", { state: "upToDate" }],
+    ["an offer", { state: "available", version: "0.2.0", notes: "- Faster" }],
+    ["an install that finished", { state: "installed", version: "0.2.0", notes: "" }],
+    ["a failure", { state: "failed", message: "Could not check for updates: offline." }],
+  ])("reads %s", (_case: string, value: unknown) => {
+    expect(parseUpdateStatus(value)).toEqual(value);
+  });
+
+  it.each<[string, unknown]>([
+    ["an unknown state", { state: "downloading" }],
+    ["an offer without notes", { state: "available", version: "0.2.0" }],
+    ["an offer with a numeric version", { state: "available", version: 2, notes: "" }],
+    ["a failure without a message", { state: "failed" }],
+    ["nothing", null],
+  ])("rejects %s", (_case: string, value: unknown) => {
+    expect(() => parseUpdateStatus(value)).toThrow(SchemaError);
   });
 });

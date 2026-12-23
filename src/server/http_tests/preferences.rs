@@ -18,7 +18,8 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
             "viewMode": "grid",
             "contentProtection": true,
             "sort": { "key": "name", "direction": "ascending" },
-            "autoLockMinutes": 5
+            "autoLockMinutes": 5,
+            "checkUpdates": true
         })
     );
     Ok(())
@@ -32,7 +33,8 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
         "viewMode": "list",
         "contentProtection": false,
         "sort": { "key": "size", "direction": "descending" },
-        "autoLockMinutes": 15
+        "autoLockMinutes": 15,
+        "checkUpdates": true
     });
     let reply = server.put("/api/preferences", wanted.clone()).await?;
     let saved = ConfigStore::new(server.scratch.0.join("config.json"))
@@ -56,7 +58,8 @@ async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> T
         "viewMode": "grid",
         "contentProtection": true,
         "sort": { "key": "name", "direction": "ascending" },
-        "autoLockMinutes": 5
+        "autoLockMinutes": 5,
+        "checkUpdates": true
     });
     let reply = server.put("/api/preferences", bad).await?;
     assert_eq!(reply.status, 400);
@@ -95,7 +98,8 @@ async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
                 "viewMode": "grid",
                 "contentProtection": false,
                 "sort": { "key": "name", "direction": "ascending" },
-                "autoLockMinutes": 5
+                "autoLockMinutes": 5,
+                "checkUpdates": true
             })),
             ..server.call("PUT", "/api/preferences")
         })
@@ -115,7 +119,8 @@ async fn index_page_carries_the_saved_theme() -> TestResult {
         "viewMode": "grid",
         "contentProtection": true,
         "sort": { "key": "name", "direction": "ascending" },
-        "autoLockMinutes": 5
+        "autoLockMinutes": 5,
+        "checkUpdates": true
     });
     server.put("/api/preferences", wanted).await?;
     let after = String::from_utf8(server.get("/").await?.body)?;
@@ -132,7 +137,8 @@ async fn setup_keeps_the_saved_preferences() -> TestResult {
         "viewMode": "list",
         "contentProtection": true,
         "sort": { "key": "name", "direction": "ascending" },
-        "autoLockMinutes": 5
+        "autoLockMinutes": 5,
+        "checkUpdates": true
     });
     server.put("/api/preferences", wanted).await?;
     server

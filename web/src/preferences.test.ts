@@ -10,6 +10,7 @@ const SAVED: Preferences = {
   contentProtection: false,
   autoLockMinutes: 15,
   sort: { key: "size", direction: "descending" },
+  checkUpdates: false,
 };
 
 interface FakeServer {
@@ -60,6 +61,7 @@ describe("preferences", () => {
       contentProtection: true,
       autoLockMinutes: 5,
       sort: { key: "name", direction: "ascending" },
+      checkUpdates: true,
     });
   });
 

@@ -16,6 +16,7 @@ import {
   parseSealStarted,
   parseStatus,
   parseStringList,
+  parseUpdateStatus,
   type HandoffOffer,
   type HandoffStarted,
   type ImportProgress,
@@ -23,6 +24,7 @@ import {
   type Preferences,
   type SealStarted,
   type Status,
+  type UpdateStatus,
 } from "./schema.js";
 
 export type PickMode =
@@ -91,6 +93,18 @@ export async function fetchStatus(): Promise<Status> {
 
 export async function fetchPreferences(): Promise<Preferences> {
   return parsePreferences(await getJson("/api/preferences"));
+}
+
+export async function fetchUpdate(): Promise<UpdateStatus> {
+  return parseUpdateStatus(await getJson("/api/update"));
+}
+
+export async function checkForUpdate(): Promise<UpdateStatus> {
+  return parseUpdateStatus(await readJson(await post("/api/update/check", {})));
+}
+
+export async function installUpdate(): Promise<UpdateStatus> {
+  return parseUpdateStatus(await readJson(await post("/api/update/install", {})));
 }
 
 export async function savePreferences(preferences: Preferences): Promise<Preferences> {

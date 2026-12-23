@@ -419,6 +419,12 @@
             <div id="folder-tree" class="nav-list"></div>
           </div>
           <div class="sidebar-footer">
+            <div id="update-notice" class="backup-reminder" hidden>
+              <p id="update-notice-text" class="fine-print" aria-live="polite"></p>
+              <button id="update-notice-button" type="button" class="button secondary small">
+                What’s New
+              </button>
+            </div>
             <div id="backup-reminder" class="backup-reminder" hidden>
               <p id="backup-reminder-text" class="fine-print"></p>
               <button id="backup-reminder-button" type="button" class="button secondary small">
@@ -450,7 +456,7 @@
           </div>
         </nav>
 
-        <main class="browser">
+        <main id="browser-pane" class="browser">
           <header class="toolbar">
             <div class="segmented">
               <button id="nav-back" type="button" class="segment" aria-label="Back" title="Back">
@@ -590,6 +596,19 @@
             <p id="empty-detail" class="empty-detail"></p>
           </div>
         </main>
+
+        <section id="update-view" class="update-view" aria-labelledby="update-title" hidden>
+          <header class="update-header">
+            <h2 id="update-title" class="dialog-title"></h2>
+            <span class="spacer"></span>
+            <button id="update-install" type="button" class="button primary" hidden>
+              Install Update
+            </button>
+            <button id="update-close" type="button" class="button secondary">Back to Files</button>
+          </header>
+          <p id="update-state" class="toggle-detail" aria-live="polite"></p>
+          <article id="update-notes" class="markdown update-notes"></article>
+        </section>
       </div>
 
       <div id="action-bar" class="action-bar" role="toolbar" aria-label="Selected items" hidden>
@@ -924,6 +943,25 @@
             </span>
           </span>
         </label>
+      </fieldset>
+      <fieldset class="settings-group">
+        <legend class="section-title">Updates</legend>
+        <label class="toggle-row">
+          <input id="check-updates" type="checkbox" aria-describedby="check-updates-detail" />
+          <span>
+            Check for updates at start
+            <span id="check-updates-detail" class="toggle-detail">
+              Fortress asks GitHub for a newer version each time it starts, so GitHub sees your IP
+              address. An update installs only once its signature shows Fortress made it.
+            </span>
+          </span>
+        </label>
+        <p id="update-settings-status" class="toggle-detail" aria-live="polite"></p>
+        <div class="settings-buttons">
+          <button id="update-check-button" type="button" class="button secondary small">
+            Check Now
+          </button>
+        </div>
       </fieldset>
       <fieldset class="settings-group">
         <legend class="section-title">Security</legend>

@@ -13,10 +13,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::{AppState, SESSION_COOKIE, Settings, router};
+use super::{AppState, SESSION_COOKIE, Settings, Updater, router};
 use crate::explorer::tests::{EXE, FakeRegistry};
 use crate::grants::{GrantKind, Grants};
 use crate::handoff::Handoffs;
+use crate::update::current_version;
+use crate::update::tests::{EXECUTABLE, FakeSource, public_keys};
 use fortress_core::config::{ConfigStore, Preferences};
 use fortress_core::index::Node;
 use fortress_core::testing::{FAST_KDF, PASSWORD, ScratchDir};
@@ -34,6 +36,7 @@ mod session;
 mod share;
 mod showing;
 mod transfer;
+mod update;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -42,6 +45,10 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_POLLS: u32 = 250;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
 const ONE_DRIVE: &str = r"C:\Users\me\OneDrive";
+/// The program an update replaces, and the newer release the fake GitHub offers.
+const PROGRAM: &str = "fortress.exe";
+const RUNNING_PROGRAM: &[u8] = b"the running fortress.exe";
+const NEWER_RELEASE: &str = "v99.0.0";
 
 /// One request; every field is sent as is, so tests can forge any of them.
 struct Call {
@@ -134,6 +141,7 @@ impl Server {
                 Some(path)
             }
         };
+        fs::write(scratch.0.join(PROGRAM), RUNNING_PROGRAM)?;
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         let grants = Grants::default();
@@ -162,6 +170,12 @@ impl Server {
             one_drive_folders: vec![ONE_DRIVE.to_owned()],
             recent_folder: Some(scratch.0.join("Recent")),
             webview_folder: scratch.0.join("WebView2"),
+            updater: Updater::new(
+                Box::new(FakeSource::offering(NEWER_RELEASE, EXECUTABLE)),
+                public_keys().to_vec(),
+                current_version()?,
+                scratch.0.join(PROGRAM),
+            ),
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server = Self {

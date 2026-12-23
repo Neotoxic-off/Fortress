@@ -10,6 +10,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   contentProtection: true,
   autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
   sort: DEFAULT_SORT,
+  checkUpdates: true,
 };
 
 let current: Preferences = DEFAULT_PREFERENCES;

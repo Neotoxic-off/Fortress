@@ -47,7 +47,12 @@ v0.1.3, GitHub also signs a statement that this workflow built the file; with th
 gh attestation verify fortress.exe -R Neotoxic-off/Fortress
 ```
 
-To update, lock the vault, close Fortress and replace the file. Your vault and settings stay.
+**Updates.** At each start Fortress asks GitHub whether a newer version is out (Settings, Updates
+turns this off; Check Now asks at once). A newer version shows in the sidebar: What’s New shows its
+patch notes, and Install Update downloads it. Fortress installs it only if its signed manifest names
+that version, its size and its SHA-256, so a file changed on the way, or an older release, is
+refused. It runs from the next start; your vault and settings stay. To update by hand, lock the
+vault, close Fortress and replace the file.
 
 ## Screenshots
 
@@ -371,6 +376,13 @@ git push origin v0.1.0
 
 The release workflow runs every check, builds the executable and leaves a draft release on GitHub.
 Read it through, then publish it there.
+
+The `sign` job writes `fortress.manifest.json` (product, version, size, SHA-256 of `fortress.exe`)
+and signs it with Ed25519 into `fortress.manifest.sig`. It runs in the `release-signing`
+environment, which waits for the maintainer’s approval and alone holds the `UPDATE_SIGNING_KEY`
+secret (the PEM private key). The app trusts two public keys (`SIGNING_KEYS` in `src/update.rs`):
+that one, and a backup key kept offline, which can sign a release that replaces a leaked key. A fork
+that publishes its own releases puts its own public keys there, or its builds refuse its updates.
 
 ## Icons
 

@@ -36,6 +36,7 @@ import { lockThenHide, ShareMonitor } from "./share.js";
 import { shellShortcut } from "./shortcuts.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
+import { UpdateMonitor } from "./updates.js";
 import { showVersion } from "./version.js";
 import { Viewer } from "./viewer.js";
 
@@ -84,6 +85,7 @@ class Shell {
   });
   private readonly exports: ExportMonitor = new ExportMonitor();
   private readonly care: VaultCare = new VaultCare();
+  private readonly updates: UpdateMonitor = new UpdateMonitor();
   private readonly shares: ShareMonitor;
   private readonly browser: Browser;
   private readonly palette: CommandPalette;
@@ -128,6 +130,7 @@ class Shell {
   }
 
   public install(): void {
+    this.updates.install();
     document.addEventListener("keydown", (event: KeyboardEvent) => {
       this.handleKey(event);
     });
@@ -171,6 +174,7 @@ class Shell {
     this.show("app");
     await this.browser.reload();
     await this.showNotices(status);
+    void this.updates.refresh().catch(reportError);
     if (this.onApp()) void this.handoffs.open().catch(reportError);
   }
 

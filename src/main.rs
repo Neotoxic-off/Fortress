@@ -7,6 +7,7 @@ mod onedrive;
 mod range;
 mod recent;
 mod server;
+mod update;
 mod window;
 
 use std::env;
@@ -21,7 +22,7 @@ use tokio::net::TcpListener;
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
 use crate::handoff::{Handoffs, Spool, Watcher};
-use crate::server::{AppState, Settings};
+use crate::server::{AppState, Settings, Updater};
 use crate::window::{Launch, NativeWindow};
 use fortress_core::config::{self, ConfigStore};
 use fortress_core::crypto::{KdfParams, random_bytes, to_hex};
@@ -111,8 +112,12 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     let capture = native.capture_switch();
     let grants = Grants::default();
     let handoffs = Handoffs::default();
+    let exe = env::current_exe()?;
+    if let Err(error) = update::remove_leftovers(&exe) {
+        journal::error(&format!("could not remove the previous version: {error}"));
+    }
     let explorer_menu = ExplorerMenu::new(
-        env::current_exe()?,
+        exe.clone(),
         Box::new(explorer::run_reg),
         saved.explorer_menu.is_some(),
     );
@@ -134,12 +139,17 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         one_drive_folders: onedrive::folders(env::var_os),
         recent_folder: recent::recent_folder(),
         webview_folder: config::webview_folder()?,
+        updater: updater(&exe)?,
     });
     let (menu_state, signal) = (state.clone(), native.handoff_signal());
     thread::spawn(move || watch_explorer(handoff_watch, &menu_state, signal));
     let watched = state.clone();
     thread::spawn(move || server::watch_for_abandonment(&watched));
     let may_save = state.clone();
+    if saved.preferences.check_updates {
+        let _entered = runtime.enter();
+        state.check_for_update();
+    }
     runtime.spawn(serve(listener, state));
     let origin = format!("http://{address}");
     native.run(Launch {
@@ -150,6 +160,15 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         webview_folder: config::webview_folder()?,
         may_save: Box::new(move || may_save.may_save()),
     })
+}
+
+fn updater(exe: &Path) -> Result<Updater> {
+    Ok(Updater::new(
+        Box::new(update::GitHub),
+        update::SIGNING_KEYS.to_vec(),
+        update::current_version()?,
+        exe.to_path_buf(),
+    ))
 }
 
 async fn serve(listener: TcpListener, state: AppState) {

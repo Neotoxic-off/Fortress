@@ -11,6 +11,7 @@ mod session;
 mod sharing;
 mod showing;
 mod transfer;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -38,6 +39,7 @@ use fortress_core::vault::{Vault, VaultError};
 use zeroize::Zeroizing;
 
 use error::{ApiError, blocking, internal};
+pub use update::Updater;
 
 const SESSION_COOKIE: &str = "fortress_session";
 const LAUNCH_PATH: &str = "/launch";
@@ -103,6 +105,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "toast.js",
     "vaultcare.js",
     "undo.js",
+    "updates.js",
     "version.js",
     "viewer.js",
     "zoom.js",
@@ -150,6 +153,7 @@ pub struct Settings {
     pub recent_folder: Option<PathBuf>,
     /// The `WebView2` user data folder: a crash dump written there goes when the vault locks.
     pub webview_folder: PathBuf,
+    pub updater: Updater,
 }
 
 struct Shared {
@@ -176,6 +180,7 @@ struct Shared {
     one_drive_folders: Vec<String>,
     recent_folder: Option<PathBuf>,
     webview_folder: PathBuf,
+    updater: Arc<Updater>,
     /// What imports took since the vault was unlocked: shortcuts to these may be removed.
     imported_sources: Mutex<Vec<PathBuf>>,
     /// The recovery key a finished re-key made, until the page takes it.
@@ -217,6 +222,7 @@ impl AppState {
             sharing: Task::new("share package"),
             protect_window: settings.protect_window,
             webview_folder: settings.webview_folder,
+            updater: Arc::new(settings.updater),
             one_drive_folders: settings.one_drive_folders,
             recent_folder: settings.recent_folder,
             imported_sources: Mutex::default(),
@@ -544,6 +550,9 @@ pub fn router(state: AppState) -> Router {
             "/api/preferences",
             get(preferences::read_preferences).put(preferences::store_preferences),
         )
+        .route("/api/update", get(update::read_update))
+        .route("/api/update/check", post(update::check_update))
+        .route("/api/update/install", post(update::install_update))
         .route("/api/pick", post(session::pick))
         .route("/api/setup", post(session::setup))
         .route("/api/open", post(session::open_existing))

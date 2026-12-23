@@ -71,8 +71,52 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  release:
+  # Signs the update manifest the app checks before it installs an update. It runs apart from the
+  # build, which runs third-party code, and only once the maintainer approves the environment.
+  sign:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release-signing
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Check the hash
+        run: cd release && sha256sum --check fortress.exe.sha256
+
+      - name: Write and sign the update manifest
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          size="$(stat -c %s release/fortress.exe)"
+          hash="$(cut -d " " -f 1 release/fortress.exe.sha256)"
+          printf '{"product":"fortress","version":"%s","size":%s,"sha256":"%s"}' \
+            "${TAG#v}" "$size" "$hash" > release/fortress.manifest.json
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          openssl pkeyutl -sign -rawin -inkey "$key" \
+            -in release/fortress.manifest.json -out release/fortress.manifest.sig
+          test "$(stat -c %s release/fortress.manifest.sig)" -eq 64
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: |
+            release/fortress.manifest.json
+            release/fortress.manifest.sig
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [build, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -88,6 +132,11 @@ jobs:
           name: release
           path: release
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: release
+
       - name: Check the hash
         run: cd release && sha256sum --check fortress.exe.sha256
 
@@ -101,4 +150,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$TAG" --draft --verify-tag --generate-notes \
-            --title "Fortress $TAG" release/fortress.exe release/fortress.exe.sha256
+            --title "Fortress $TAG" release/fortress.exe release/fortress.exe.sha256 \
+            release/fortress.manifest.json release/fortress.manifest.sig

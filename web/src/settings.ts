@@ -13,11 +13,15 @@ export function installSettings(): SecuritySettings {
   const options = required("theme-options", HTMLElement);
   const capture = required("capture-protection", HTMLInputElement);
   const autoLock = required("auto-lock", HTMLSelectElement);
+  const checkUpdates = required("check-updates", HTMLInputElement);
   const security = new SecuritySettings();
   const refreshExplorer = installExplorerSetting();
   options.replaceChildren(...THEMES.map(themeOption));
   capture.addEventListener("change", () => {
     save({ contentProtection: capture.checked });
+  });
+  checkUpdates.addEventListener("change", () => {
+    save({ checkUpdates: checkUpdates.checked });
   });
   autoLock.addEventListener("change", () => {
     const minutes = AUTO_LOCK_MINUTES.find(
@@ -30,6 +34,7 @@ export function installSettings(): SecuritySettings {
     checkTheme(options, current.theme);
     capture.checked = current.contentProtection;
     autoLock.value = String(current.autoLockMinutes);
+    checkUpdates.checked = current.checkUpdates;
     void security.refresh().catch(reportError);
     void refreshExplorer().catch(reportError);
     dialog.showModal();
