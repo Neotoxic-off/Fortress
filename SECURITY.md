@@ -29,6 +29,9 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   the right to read its memory or take a dump of it, keeps Windows Error Reporting from collecting
   crash dumps of it, and keeps the unlocked vault key out of the page file. The device key of a
   format 2 vault is sealed with DPAPI for your Windows account.
+- **A fake library beside the program.** Windows loads the libraries `fortress.exe` needs from
+  System32 only, so a DLL that a download left in the folder Fortress runs from, such as
+  Downloads, is never loaded.
 - **Accidental loss while importing.** An original is erased only after its encrypted copy has
   been checked and saved in the vault.
 
