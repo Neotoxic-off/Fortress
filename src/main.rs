@@ -207,6 +207,25 @@ async fn serve(listener: TcpListener, state: AppState) {
 mod tests {
     use super::*;
 
+    /// A download can leave a library in the folder the program runs from, such as Downloads:
+    /// Windows must take the libraries this program needs from its own folder, never from there.
+    /// This test program needs `userenv.dll` as Fortress does; a copy of it with a fake one
+    /// beside it must still start.
+    #[cfg(windows)]
+    #[test]
+    fn a_library_planted_beside_the_program_is_never_loaded() -> anyhow::Result<()> {
+        let scratch: fortress_core::testing::ScratchDir = fortress_core::testing::ScratchDir::new()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let copy: PathBuf = scratch.0.join("planted.exe");
+        std::fs::copy(env::current_exe()?, &copy)?;
+        std::fs::write(scratch.0.join("userenv.dll"), b"not a library")?;
+        let started: std::process::Output = std::process::Command::new(&copy)
+            .args(["--exact", "no test has this name"])
+            .output()?;
+        assert!(started.status.success(), "{:?}", started.status);
+        Ok(())
+    }
+
     #[test]
     fn start_failure_message_gives_the_reason_and_the_log_path() {
         let error: anyhow::Error = anyhow::anyhow!("WebView2 is not installed");

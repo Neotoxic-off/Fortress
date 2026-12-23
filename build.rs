@@ -13,6 +13,8 @@ const UI_SOURCES: &str = "web/src";
 const UI_OUTPUT: &str = "web/dist";
 /// Shown instead of a commit when git is not available (a source archive, for example).
 const NO_COMMIT: &str = "no commit";
+/// The `LoadLibraryEx` flag that searches System32 only.
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed={ICON}");
@@ -24,6 +26,11 @@ fn main() -> io::Result<()> {
     println!("cargo:rustc-env=FORTRESS_COMMIT={}", commit());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return Ok(());
+    }
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // Windows takes the libraries the executable imports from System32 only, never from the
+        // folder it runs from, where a download may have dropped a fake one (DLL planting).
+        println!("cargo:rustc-link-arg=/DEPENDENTLOADFLAG:{LOAD_LIBRARY_SEARCH_SYSTEM32:#x}");
     }
     winresource::WindowsResource::new().set_icon(ICON).compile()
 }
