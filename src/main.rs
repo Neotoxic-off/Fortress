@@ -4,6 +4,7 @@ mod explorer;
 mod grants;
 mod handoff;
 mod onedrive;
+mod protection;
 mod range;
 mod recent;
 mod server;
@@ -14,7 +15,9 @@ use std::env;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::thread;
+use std::time::Instant;
 
 use anyhow::Result;
 use tokio::net::TcpListener;
@@ -23,8 +26,9 @@ use tokio::runtime::{EnterGuard, Runtime};
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
 use crate::handoff::{Handoffs, Spool, Watcher};
-use crate::server::{AppState, Settings, Updater};
-use crate::window::{CaptureSwitch, Launch, NativeWindow};
+use crate::protection::{Dpapi, RamKeyMemory, WindowsHello};
+use crate::server::{AppState, Settings, Updater, VaultGuards};
+use crate::window::{CaptureSwitch, Launch, LockSignal, NativeWindow};
 use fortress_core::config::{self, Config, ConfigStore};
 use fortress_core::crypto::{KdfParams, random_bytes, to_hex};
 use fortress_core::journal;
@@ -33,6 +37,8 @@ fn main() -> Result<()> {
     let config_path: PathBuf = config::config_file()?;
     let log_path: PathBuf = config_path.with_file_name("fortress.log");
     journal::init(log_path.clone())?;
+    // First, before any secret is in memory.
+    protection::harden_process(&env::current_exe()?);
     // The release build has no console: a startup failure is shown in a message box and logged.
     launch(config_path).inspect_err(|error| {
         journal::error(&format!("Fortress could not start: {error:#}"));
@@ -113,6 +119,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     let native: NativeWindow = NativeWindow::create();
     let capture: CaptureSwitch = native.capture_switch();
     let grants: Grants = Grants::default();
+    let window_handle: Arc<OnceLock<isize>> = Arc::default();
     let handoffs: Handoffs = Handoffs::default();
     let exe: PathBuf = env::current_exe()?;
     if let Err(error) = update::remove_leftovers(&exe) {
@@ -133,6 +140,10 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         default_location: config::default_vault_parent()?,
         kdf: KdfParams::RECOMMENDED,
         devices_folder: config::devices_folder()?,
+        vault_guards: VaultGuards {
+            device_protector: Some(Arc::new(Dpapi)),
+            key_memory: Some(Arc::new(RamKeyMemory)),
+        },
         vault_path: saved.vault_path,
         preferences: saved.preferences,
         grants: grants.clone(),
@@ -145,11 +156,19 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         recent_folder: recent::recent_folder(),
         webview_folder: config::webview_folder()?,
         updater: updater(&exe)?,
+        input_idle: Box::new(protection::input_idle),
+        clock: Box::new(Instant::now),
+        hello: Arc::new(WindowsHello {
+            window: Arc::clone(&window_handle),
+        }),
     });
     let (menu_state, signal) = (state.clone(), native.handoff_signal());
     thread::spawn(move || watch_explorer(handoff_watch, &menu_state, signal));
-    let watched: AppState = state.clone();
-    thread::spawn(move || server::watch_for_abandonment(&watched));
+    let (watched, signal): (AppState, Arc<LockSignal>) =
+        (state.clone(), Arc::new(native.lock_signal()));
+    let watch_signal: Arc<LockSignal> = Arc::clone(&signal);
+    thread::spawn(move || server::watch_unattended(&watched, &|| watch_signal.send()));
+    protection::lock_when_the_user_leaves(state.clone(), signal);
     let may_save: AppState = state.clone();
     if saved.preferences.check_updates {
         let _entered: EnterGuard<'_> = runtime.enter();
@@ -163,7 +182,8 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         grants,
         content_protection: saved.preferences.content_protection,
         webview_folder: config::webview_folder()?,
-        may_save: Box::new(move || may_save.may_save()),
+        window_handle,
+        may_save: Box::new(move || may_save.may_download()),
     })
 }
 

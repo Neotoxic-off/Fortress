@@ -29,7 +29,7 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
 
 #[tokio::test]
 async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestResult {
-    let server: Server = Server::start(VaultState::Locked).await?;
+    let server: Server = Server::start(VaultState::Missing).await?;
     let wanted: Value = json!({
         "theme": "midnight",
         "viewMode": "list",

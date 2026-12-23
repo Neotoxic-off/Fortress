@@ -10,6 +10,7 @@ use serde::Deserialize;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::task::JoinError;
 
+use super::reauth::reauth_required;
 use super::{ApiError, AppState, blocking, internal};
 use crate::range::{self, RangeRequest};
 use fortress_core::crypto::BlobReader;
@@ -68,6 +69,10 @@ pub(super) async fn read_file(
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    // A download leaves a decrypted copy on disk: only once the user confirmed it is them.
+    if query.download && !state.reauthenticated()? {
+        return Ok(reauth_required());
+    }
     let vault: Arc<Vault> = state.vault()?;
     let (reader, info): (BlobReader<std::fs::File>, FileInfo) =
         blocking(move || vault.open_file(&id)).await?;

@@ -1,4 +1,5 @@
-//! Locking the vault once the window stops calling.
+//! Locking the vault on its own: the window stops calling, Windows sees no input, or the user
+//! leaves the PC.
 
 use std::fs;
 use std::path::PathBuf;
@@ -243,5 +244,95 @@ async fn vault_made_by_setup_stays_open_while_the_window_calls() -> TestResult {
     let locked: Result<bool, ApiError> = server.state.lock_if_abandoned(Instant::now());
     assert!(matches!(locked, Ok(false)));
     assert!(server.unlocked().await?);
+    Ok(())
+}
+
+/// The default 5-minute delay, with no grace.
+const IDLE: Duration = Duration::from_mins(5);
+const JUST_UNDER_IDLE: Duration = Duration::from_secs(299);
+
+#[tokio::test]
+async fn no_input_in_windows_past_the_delay_locks_the_vault() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.time.set_input_idle(Some(IDLE));
+    let locked: Result<bool, ApiError> = server.state.lock_if_idle(Instant::now() + IDLE);
+    assert!(matches!(locked, Ok(true)));
+    assert!(!server.unlocked().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn input_in_windows_within_the_delay_or_unknown_keeps_the_vault_open() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.time.set_input_idle(Some(JUST_UNDER_IDLE));
+    let recent: Result<bool, ApiError> = server.state.lock_if_idle(Instant::now() + IDLE);
+    server.time.set_input_idle(None);
+    let unknown: Result<bool, ApiError> = server.state.lock_if_idle(Instant::now() + IDLE);
+    assert!(matches!((recent, unknown), (Ok(false), Ok(false))));
+    assert!(server.unlocked().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn media_the_page_reports_playing_counts_as_input() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.time.set_input_idle(Some(IDLE));
+    let reply: Reply = server.post("/api/media", json!({})).await?;
+    let locked: Result<bool, ApiError> = server.state.lock_if_idle(Instant::now());
+    assert_eq!(reply.status, 204);
+    assert!(matches!(locked, Ok(false)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unattended_reason_names_the_idle_lock() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.time.set_input_idle(Some(IDLE));
+    let reason: Option<&str> = server
+        .state
+        .unattended_reason(Instant::now() + IDLE)
+        .map_err(|error| error.0)?;
+    assert_eq!(reason, Some("Windows saw no input for the auto-lock delay"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn leaving_the_pc_locks_the_vault_at_once() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let locked: bool = crate::server::lock_on_leave(&server.state, "Windows locked");
+    assert!(locked);
+    assert!(!server.unlocked().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn leaving_during_a_check_locks_the_vault_once_it_ends() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.state.0.checker.mark_running()?;
+    let during: bool = crate::server::lock_on_leave(&server.state, "the PC is going to sleep");
+    let still_running: Option<&str> = server
+        .state
+        .unattended_reason(Instant::now())
+        .map_err(|error| error.0)?;
+    server.state.0.checker.release()?;
+    let after: Option<&str> = server
+        .state
+        .unattended_reason(Instant::now())
+        .map_err(|error| error.0)?;
+    assert_eq!(
+        (during, still_running, after),
+        (false, None, Some("the user left the PC"))
+    );
+    assert!(!server.unlocked().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn leaving_without_a_vault_changes_nothing() -> TestResult {
+    let server: Server = Server::start(VaultState::Missing).await?;
+    assert!(!crate::server::lock_on_leave(
+        &server.state,
+        "Windows locked"
+    ));
     Ok(())
 }

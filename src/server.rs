@@ -6,6 +6,7 @@ mod explorer;
 mod files;
 mod nodes;
 mod preferences;
+mod reauth;
 mod recent;
 mod session;
 mod sharing;
@@ -14,6 +15,7 @@ mod transfer;
 mod update;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LockResult, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -34,11 +36,13 @@ use fortress_core::exporter::Exporter;
 use fortress_core::importer::Importer;
 use fortress_core::index::NodeId;
 use fortress_core::journal;
+use fortress_core::oplog::SecretProtector;
 use fortress_core::task::Task;
-use fortress_core::vault::{Vault, VaultError};
+use fortress_core::vault::{KeyMemory, Vault, VaultError};
 use zeroize::Zeroizing;
 
 use error::{ApiError, blocking, internal};
+pub use reauth::Hello;
 pub use update::Updater;
 
 const SESSION_COOKIE: &str = "fortress_session";
@@ -92,6 +96,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "password.js",
     "photos.js",
     "preferences.js",
+    "reauth.js",
     "recent.js",
     "recovery.js",
     "schema.js",
@@ -137,6 +142,20 @@ const STYLES: &[(&str, &str)] = assets!(
 
 /// Applies screen-capture protection to the window, from any thread.
 pub type ProtectWindow = Box<dyn Fn(bool) + Send + Sync>;
+/// The time since the user last touched keyboard, mouse or touch anywhere in the Windows
+/// session; `None` when it cannot be told.
+pub type InputIdle = Box<dyn Fn() -> Option<Duration> + Send + Sync>;
+/// The current instant, injected so tests can move time.
+pub type Clock = Box<dyn Fn() -> Instant + Send + Sync>;
+
+/// What the app hands each vault it opens so the OS guards its secrets.
+#[derive(Clone, Default)]
+pub struct VaultGuards {
+    /// Seals this device's keys for vaults of format 2.
+    pub device_protector: Option<Arc<dyn SecretProtector>>,
+    /// Keeps the key of the unlocked vault out of the page file.
+    pub key_memory: Option<Arc<dyn KeyMemory>>,
+}
 
 pub struct Settings {
     pub token: String,
@@ -146,6 +165,7 @@ pub struct Settings {
     pub kdf: KdfParams,
     /// Where this device keeps its key for each vault of format 2.
     pub devices_folder: PathBuf,
+    pub vault_guards: VaultGuards,
     pub vault_path: Option<PathBuf>,
     pub preferences: Preferences,
     pub grants: Grants,
@@ -163,6 +183,10 @@ pub struct Settings {
     /// The `WebView2` user data folder: a crash dump written there goes when the vault locks.
     pub webview_folder: PathBuf,
     pub updater: Updater,
+    pub input_idle: InputIdle,
+    /// Times the grace of a confirmation that it is still the user.
+    pub clock: Clock,
+    pub hello: Arc<dyn Hello>,
 }
 
 struct Shared {
@@ -172,6 +196,7 @@ struct Shared {
     default_location: PathBuf,
     kdf: KdfParams,
     devices_folder: PathBuf,
+    vault_guards: VaultGuards,
     vault: RwLock<Option<Arc<Vault>>>,
     preferences: RwLock<Preferences>,
     grants: Grants,
@@ -192,6 +217,9 @@ struct Shared {
     recent_folder: Option<PathBuf>,
     webview_folder: PathBuf,
     updater: Arc<Updater>,
+    input_idle: InputIdle,
+    clock: Clock,
+    hello: Arc<dyn Hello>,
     /// What imports took since the vault was unlocked: shortcuts to these may be removed.
     imported_sources: Mutex<Vec<PathBuf>>,
     /// The recovery key a finished re-key made, until the page takes it.
@@ -202,21 +230,44 @@ struct Shared {
     job_start: Mutex<()>,
     /// When the window last made an authenticated request.
     last_request: Mutex<Instant>,
+    /// When the page last said media was playing, which counts as the user being there.
+    last_media: Mutex<Instant>,
+    /// Until when the user's last confirmation that it is them holds.
+    reauth_until: Mutex<Option<Instant>>,
+    /// The user left the PC while a job kept the vault open: it locks once the job ends.
+    leave_pending: AtomicBool,
 }
 
 #[derive(Clone)]
 pub struct AppState(Arc<Shared>);
 
 /// The vault at `root`, keeping this device's keys for vaults of format 2 in `devices_folder`.
-fn new_vault(root: PathBuf, kdf: KdfParams, devices_folder: &std::path::Path) -> Vault {
-    Vault::new(root, kdf).with_devices(devices_folder.to_path_buf())
+fn new_vault(
+    root: PathBuf,
+    kdf: KdfParams,
+    devices_folder: &std::path::Path,
+    guards: &VaultGuards,
+) -> Vault {
+    let mut vault: Vault = Vault::new(root, kdf).with_devices(devices_folder.to_path_buf());
+    if let Some(protector) = &guards.device_protector {
+        vault = vault.with_device_protector(Arc::clone(protector));
+    }
+    if let Some(memory) = &guards.key_memory {
+        vault = vault.with_key_memory(Arc::clone(memory));
+    }
+    vault
 }
 
 impl AppState {
     pub fn new(settings: Settings) -> Self {
-        let vault: Option<Arc<Vault>> = settings
-            .vault_path
-            .map(|path| Arc::new(new_vault(path, settings.kdf, &settings.devices_folder)));
+        let vault: Option<Arc<Vault>> = settings.vault_path.map(|path| {
+            Arc::new(new_vault(
+                path,
+                settings.kdf,
+                &settings.devices_folder,
+                &settings.vault_guards,
+            ))
+        });
         Self(Arc::new(Shared {
             token: settings.token,
             host: settings.host,
@@ -224,6 +275,7 @@ impl AppState {
             default_location: settings.default_location,
             kdf: settings.kdf,
             devices_folder: settings.devices_folder,
+            vault_guards: settings.vault_guards,
             vault: RwLock::new(vault),
             preferences: RwLock::new(settings.preferences),
             grants: settings.grants,
@@ -243,11 +295,17 @@ impl AppState {
             updater: Arc::new(settings.updater),
             one_drive_folders: settings.one_drive_folders,
             recent_folder: settings.recent_folder,
+            input_idle: settings.input_idle,
+            clock: settings.clock,
+            hello: settings.hello,
             imported_sources: Mutex::default(),
             rekey_recovery_key: Mutex::default(),
             shown: RwLock::default(),
             job_start: Mutex::default(),
             last_request: Mutex::new(Instant::now()),
+            last_media: Mutex::new(Instant::now()),
+            reauth_until: Mutex::default(),
+            leave_pending: AtomicBool::new(false),
         }))
     }
 
@@ -259,9 +317,7 @@ impl AppState {
     }
 
     /// Locks the vault once the window has been silent past the auto-lock delay, so a hung or
-    /// crashed page cannot keep it open. An import waiting for "Skip them?" skips them first. A
-    /// running import or export is cancelled, and a later check locks once it has stopped; any
-    /// other job keeps the vault open.
+    /// crashed page cannot keep it open (see `lock_unattended`).
     fn lock_if_abandoned(&self, now: Instant) -> Result<bool, ApiError> {
         let last: Instant = *self
             .0
@@ -272,12 +328,45 @@ impl AppState {
         if now.saturating_duration_since(last) < limit {
             return Ok(false);
         }
+        self.lock_unattended()
+    }
+
+    /// Locks the vault once Windows saw no input past the auto-lock delay, whatever the page
+    /// does; media the page reports playing counts as input (see `lock_unattended`).
+    fn lock_if_idle(&self, now: Instant) -> Result<bool, ApiError> {
+        let Some(idle): Option<Duration> = (self.0.input_idle)() else {
+            return Ok(false);
+        };
+        let last_media: Instant = *self
+            .0
+            .last_media
+            .lock()
+            .map_err(|_| internal("media clock lock poisoned"))?;
+        let limit: Duration = self.preferences()?.auto_lock_minutes.delay();
+        if idle < limit || now.saturating_duration_since(last_media) < limit {
+            return Ok(false);
+        }
+        self.lock_unattended()
+    }
+
+    /// Locks the vault now that the user left the PC; when a job keeps it open, it locks once
+    /// the job ends (see `lock_unattended`).
+    fn lock_on_leave(&self) -> Result<bool, ApiError> {
+        self.0.leave_pending.store(true, Ordering::SeqCst);
+        self.lock_unattended()
+    }
+
+    /// Locks the vault the user left without a word. An import waiting for "Skip them?" skips
+    /// them first. A running import or export is cancelled, and a later check locks once it has
+    /// stopped; any other job keeps the vault open.
+    fn lock_unattended(&self) -> Result<bool, ApiError> {
         self.0.importer.skip_question()?;
         let vault: Arc<Vault> = match self.vault() {
             Err(ApiError(VaultError::NotInitialized)) => return Ok(false),
             other => other?,
         };
         if !vault.is_unlocked()? {
+            self.0.leave_pending.store(false, Ordering::SeqCst);
             return Ok(false);
         }
         self.0.importer.cancel()?;
@@ -288,18 +377,66 @@ impl AppState {
         }
     }
 
+    /// Why the vault should lock on its own now, checked in this order; `None` while it should not.
+    fn unattended_reason(&self, now: Instant) -> Result<Option<&'static str>, ApiError> {
+        Ok(if self.0.leave_pending.load(Ordering::SeqCst) {
+            self.lock_unattended()?.then_some("the user left the PC")
+        } else if self.lock_if_abandoned(now)? {
+            Some("the window stopped calling")
+        } else if self.lock_if_idle(now)? {
+            Some("Windows saw no input for the auto-lock delay")
+        } else {
+            None
+        })
+    }
+
+    fn record_media(&self, at: Instant) -> Result<(), ApiError> {
+        *self
+            .0
+            .last_media
+            .lock()
+            .map_err(|_| internal("media clock lock poisoned"))? = at;
+        Ok(())
+    }
+
+    /// True within the grace of the user's last confirmation that it is them.
+    fn reauthenticated(&self) -> Result<bool, ApiError> {
+        let until: Option<Instant> = *self.reauth_until()?;
+        Ok(until.is_some_and(|until| (self.0.clock)() < until))
+    }
+
+    fn record_reauth(&self) -> Result<(), ApiError> {
+        *self.reauth_until()? = Some((self.0.clock)() + reauth::REAUTH_GRACE);
+        Ok(())
+    }
+
+    fn reauth_until(&self) -> Result<MutexGuard<'_, Option<Instant>>, ApiError> {
+        self.0
+            .reauth_until
+            .lock()
+            .map_err(|_| internal("confirmation clock lock poisoned"))
+    }
+
     /// What only the unlocked session may keep: the paths picked or dropped, the imported paths,
-    /// an untaken recovery key and the choice of Show Only These.
+    /// an untaken recovery key, the choice of Show Only These and a confirmation of the user.
     fn forget_session(&self) -> Result<(), ApiError> {
         self.0.grants.clear()?;
         self.imported_sources()?.clear();
         self.rekey_recovery_key()?.take();
+        self.reauth_until()?.take();
+        self.0.leave_pending.store(false, Ordering::SeqCst);
         self.0
             .shown
             .write()
             .map_err(|_| internal("shown files lock poisoned"))?
             .clear();
         Ok(())
+    }
+
+    /// The native download of a page, such as a PDF saved from its viewer, writes a decrypted
+    /// copy: only while all files may be saved and the user confirmed it is them.
+    pub fn may_download(&self) -> bool {
+        self.may_save() && self.reauthenticated().is_ok_and(|fresh| fresh)
     }
 
     /// False while only chosen files are shown, or when that cannot be told.
@@ -450,7 +587,12 @@ impl AppState {
 
     /// The vault at `root`, as this app opens every vault.
     fn vault_at(&self, root: PathBuf) -> Vault {
-        new_vault(root, self.0.kdf, &self.0.devices_folder)
+        new_vault(
+            root,
+            self.0.kdf,
+            &self.0.devices_folder,
+            &self.0.vault_guards,
+        )
     }
 
     /// Remembers `vault` as the one to open from now on, then shows it.
@@ -496,14 +638,32 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
         .find_map(|pair| pair.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='))
 }
 
-/// Runs for the life of the app on its own thread.
-pub fn watch_for_abandonment(state: &AppState) {
+/// Runs for the life of the app on its own thread; calls `on_locked` each time it locks.
+pub fn watch_unattended(state: &AppState, on_locked: &dyn Fn()) {
     loop {
         thread::sleep(ABANDON_CHECK);
-        match state.lock_if_abandoned(Instant::now()) {
-            Ok(true) => journal::error("vault locked: the window stopped calling"),
-            Ok(false) => {}
-            Err(error) => journal::error(&format!("abandon check failed: {}", error.0)),
+        match state.unattended_reason(Instant::now()) {
+            Ok(Some(reason)) => {
+                journal::error(&format!("vault locked: {reason}"));
+                on_locked();
+            }
+            Ok(None) => {}
+            Err(error) => journal::error(&format!("auto-lock check failed: {}", error.0)),
+        }
+    }
+}
+
+/// Locks the vault because the user left the PC (`why`); true when it locked now.
+pub fn lock_on_leave(state: &AppState, why: &str) -> bool {
+    match state.lock_on_leave() {
+        Ok(locked) => {
+            let outcome: &str = if locked { "locked" } else { "not locked yet" };
+            journal::error(&format!("vault {outcome}: {why}"));
+            locked
+        }
+        Err(error) => {
+            journal::error(&format!("lock on {why} failed: {}", error.0));
+            false
         }
     }
 }
@@ -560,6 +720,8 @@ fn rejection(state: &AppState, request: &Request) -> Option<Response> {
 }
 
 pub fn router(state: AppState) -> Router {
+    // Only within the grace of the user's confirmation that it is them (reauth.rs).
+    let confirmed = || middleware::from_fn_with_state(state.clone(), reauth::require_reauth);
     Router::new()
         .route("/", get(index))
         .route("/css/{name}", get(style))
@@ -578,6 +740,69 @@ pub fn router(state: AppState) -> Router {
         .route("/api/update/check", post(update::check_update))
         .route("/api/update/install", post(update::install_update))
         .route("/api/pick", post(session::pick))
+        .merge(session_routes())
+        .route("/api/show", post(showing::show_only))
+        .route("/api/nodes", get(nodes::list_nodes))
+        .route("/api/folders", post(nodes::create_folder))
+        .route("/api/nodes/{id}/rename", post(nodes::rename))
+        .route("/api/move", post(nodes::move_nodes))
+        .route("/api/trash", post(nodes::trash_nodes))
+        .route("/api/restore", post(nodes::restore_nodes))
+        .route("/api/purge", post(nodes::purge_nodes).layer(confirmed()))
+        .route(
+            "/api/import",
+            get(transfer::import_progress).post(transfer::start_import),
+        )
+        .route("/api/import/cancel", post(transfer::cancel_import))
+        .route("/api/import/duplicates", post(transfer::answer_duplicates))
+        .route(
+            "/api/recent-shortcuts",
+            get(recent::count_shortcuts).post(recent::remove_shortcuts),
+        )
+        .route(
+            "/api/export",
+            get(transfer::export_progress).merge(post(transfer::start_export).layer(confirmed())),
+        )
+        .route("/api/export/cancel", post(transfer::cancel_export))
+        .route(
+            "/api/check",
+            get(transfer::check_progress).post(transfer::start_check),
+        )
+        .route(
+            "/api/backup",
+            get(transfer::backup_progress).post(transfer::start_backup),
+        )
+        .route(
+            "/api/repair",
+            get(transfer::repair_progress).post(transfer::start_repair),
+        )
+        .route(
+            "/api/share",
+            get(sharing::share_progress).merge(post(sharing::start_seal).layer(confirmed())),
+        )
+        .route("/api/share/open", post(sharing::start_open))
+        .route(
+            "/api/explorer-menu",
+            get(explorer::read_menu).put(explorer::store_menu),
+        )
+        .route("/api/handoff", get(explorer::next_handoff))
+        .route("/api/handoff/confirm", post(explorer::confirm_handoff))
+        .route("/api/handoff/decline", post(explorer::decline_handoff))
+        .route("/api/files/{id}", get(files::read_file))
+        .route(
+            "/api/thumbs/{id}",
+            get(files::read_thumbnail)
+                .put(files::store_thumbnail)
+                .layer(DefaultBodyLimit::max(MAX_THUMBNAIL_UPLOAD)),
+        )
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+/// Opening, unlocking and locking the vault, its password and recovery key, and the
+/// confirmation that it is still the user.
+fn session_routes() -> Router<AppState> {
+    Router::new()
         .route("/api/setup", post(session::setup))
         .route("/api/open", post(session::open_existing))
         .route("/api/unlock", post(session::unlock))
@@ -598,63 +823,12 @@ pub fn router(state: AppState) -> Router {
             post(session::take_rekey_recovery_key),
         )
         .route("/api/lock", post(session::lock))
+        .route("/api/media", post(session::media_playing))
+        .route(
+            "/api/reauth",
+            get(reauth::reauth_status).post(reauth::reauthenticate),
+        )
         .route("/api/upgrade", post(session::upgrade))
-        .route("/api/show", post(showing::show_only))
-        .route("/api/nodes", get(nodes::list_nodes))
-        .route("/api/folders", post(nodes::create_folder))
-        .route("/api/nodes/{id}/rename", post(nodes::rename))
-        .route("/api/move", post(nodes::move_nodes))
-        .route("/api/trash", post(nodes::trash_nodes))
-        .route("/api/restore", post(nodes::restore_nodes))
-        .route("/api/purge", post(nodes::purge_nodes))
-        .route(
-            "/api/import",
-            get(transfer::import_progress).post(transfer::start_import),
-        )
-        .route("/api/import/cancel", post(transfer::cancel_import))
-        .route("/api/import/duplicates", post(transfer::answer_duplicates))
-        .route(
-            "/api/recent-shortcuts",
-            get(recent::count_shortcuts).post(recent::remove_shortcuts),
-        )
-        .route(
-            "/api/export",
-            get(transfer::export_progress).post(transfer::start_export),
-        )
-        .route("/api/export/cancel", post(transfer::cancel_export))
-        .route(
-            "/api/check",
-            get(transfer::check_progress).post(transfer::start_check),
-        )
-        .route(
-            "/api/backup",
-            get(transfer::backup_progress).post(transfer::start_backup),
-        )
-        .route(
-            "/api/repair",
-            get(transfer::repair_progress).post(transfer::start_repair),
-        )
-        .route(
-            "/api/share",
-            get(sharing::share_progress).post(sharing::start_seal),
-        )
-        .route("/api/share/open", post(sharing::start_open))
-        .route(
-            "/api/explorer-menu",
-            get(explorer::read_menu).put(explorer::store_menu),
-        )
-        .route("/api/handoff", get(explorer::next_handoff))
-        .route("/api/handoff/confirm", post(explorer::confirm_handoff))
-        .route("/api/handoff/decline", post(explorer::decline_handoff))
-        .route("/api/files/{id}", get(files::read_file))
-        .route(
-            "/api/thumbs/{id}",
-            get(files::read_thumbnail)
-                .put(files::store_thumbnail)
-                .layer(DefaultBodyLimit::max(MAX_THUMBNAIL_UPLOAD)),
-        )
-        .layer(middleware::from_fn_with_state(state.clone(), guard))
-        .with_state(state)
 }
 
 fn find_asset(assets: &[(&str, &'static str)], name: &str) -> Option<&'static str> {

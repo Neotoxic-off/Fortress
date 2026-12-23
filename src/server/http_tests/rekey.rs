@@ -149,6 +149,7 @@ async fn lock_during_a_rekey_is_refused() -> TestResult {
 #[tokio::test]
 async fn jobs_and_deleting_for_good_during_a_rekey_are_refused() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
     let node: Node = server.store("notes.txt", b"stays").await?;
     let original: PathBuf = server.original("more.txt", b"later")?;
     server.state.0.rekey.mark_running()?;
@@ -235,6 +236,7 @@ async fn lock_waits_for_a_job_that_starts() -> TestResult {
 #[tokio::test]
 async fn deleting_for_good_waits_for_a_rekey_that_starts() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
     let node: Node = server.store("notes.txt", b"goes").await?;
     let ids: Value = json!({ "ids": [node.id.as_str()] });
     server.post("/api/trash", ids.clone()).await?;

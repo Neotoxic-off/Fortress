@@ -6,14 +6,15 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::{AppState, SESSION_COOKIE, Settings, Updater, router};
+use super::{AppState, Hello, SESSION_COOKIE, Settings, Updater, VaultGuards, router};
 use crate::explorer::tests::{EXE, FakeRegistry};
 use crate::grants::{GrantKind, Grants};
 use crate::handoff::Handoffs;
@@ -30,6 +31,7 @@ mod explorer;
 mod files;
 mod nodes;
 mod preferences;
+mod reauth;
 mod recent;
 mod rekey;
 mod session;
@@ -108,6 +110,61 @@ struct Progress {
     running: bool,
 }
 
+/// Windows Hello as a test sets it: whether it is set up, and whether the user passes it.
+#[derive(Default)]
+struct FakeHello {
+    available: AtomicBool,
+    verifies: AtomicBool,
+}
+
+impl Hello for FakeHello {
+    fn available(&self) -> bool {
+        self.available.load(Ordering::SeqCst)
+    }
+
+    fn verify(&self, _: &str) -> anyhow::Result<bool> {
+        Ok(self.verifies.load(Ordering::SeqCst))
+    }
+}
+
+/// A clock and an input idle time the test moves; reads go through a poisoned lock too.
+#[derive(Clone)]
+struct FakeTime {
+    now: Arc<Mutex<Instant>>,
+    input_idle: Arc<Mutex<Option<Duration>>>,
+}
+
+impl FakeTime {
+    fn new() -> Self {
+        Self {
+            now: Arc::new(Mutex::new(Instant::now())),
+            input_idle: Arc::new(Mutex::new(Some(Duration::ZERO))),
+        }
+    }
+
+    fn now(&self) -> Instant {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn advance(&self, by: Duration) {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) += by;
+    }
+
+    fn input_idle(&self) -> Option<Duration> {
+        *self
+            .input_idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_input_idle(&self, idle: Option<Duration>) {
+        *self
+            .input_idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = idle;
+    }
+}
+
 enum VaultState {
     Missing,
     Locked,
@@ -123,6 +180,8 @@ struct Server {
     default_location: PathBuf,
     scratch: ScratchDir,
     state: AppState,
+    hello: Arc<FakeHello>,
+    time: FakeTime,
 }
 
 impl Server {
@@ -155,6 +214,8 @@ impl Server {
             (Handoffs::default(), FakeRegistry::default());
         let protections: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
         let recorded: Arc<Mutex<Vec<bool>>> = Arc::clone(&protections);
+        let (hello, time): (Arc<FakeHello>, FakeTime) = (Arc::default(), FakeTime::new());
+        let (clock, idle): (FakeTime, FakeTime) = (time.clone(), time.clone());
         let state: AppState = AppState::new(Settings {
             token: TOKEN.to_owned(),
             host: addr.to_string(),
@@ -162,6 +223,7 @@ impl Server {
             default_location: default_location.clone(),
             kdf: FAST_KDF,
             devices_folder: scratch.0.join("devices"),
+            vault_guards: VaultGuards::default(),
             vault_path,
             preferences: Preferences::default(),
             grants: grants.clone(),
@@ -185,6 +247,9 @@ impl Server {
                 current_version()?,
                 scratch.0.join(PROGRAM),
             ),
+            input_idle: Box::new(move || idle.input_idle()),
+            clock: Box::new(move || clock.now()),
+            hello: Arc::clone(&hello) as Arc<dyn Hello>,
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server: Server = Self {
@@ -196,6 +261,8 @@ impl Server {
             default_location,
             scratch,
             state,
+            hello,
+            time,
         };
         if matches!(vault, VaultState::Unlocked) {
             let reply: Reply = server
@@ -263,6 +330,17 @@ impl Server {
             ..self.call("PUT", path)
         })
         .await
+    }
+
+    /// Confirms it is the user with the password, as the re-auth dialog does.
+    async fn confirm(&self) -> Fallible<()> {
+        let reply: Reply = self
+            .post("/api/reauth", json!({ "password": PASSWORD }))
+            .await?;
+        if reply.status != 204 {
+            return Err(format!("the confirmation answered {}", reply.status).into());
+        }
+        Ok(())
     }
 
     /// A crash dump as `WebView2` writes it into this server's user data folder.
@@ -334,7 +412,9 @@ impl Server {
         Ok(folder)
     }
 
+    /// Exports as the user does: confirmed first.
     async fn export(&self, node: &Node, destination: &Path) -> Fallible<Reply> {
+        self.confirm().await?;
         let body: Value = json!({ "ids": [node.id.as_str()], "destination": destination.display().to_string(), "cleanPhotos": true });
         self.post("/api/export", body).await
     }

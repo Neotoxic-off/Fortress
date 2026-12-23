@@ -1,6 +1,7 @@
 //! Choosing, creating, opening, unlocking and locking the vault, and its password and recovery key.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -494,5 +495,11 @@ pub(super) async fn upgrade(State(state): State<AppState>) -> Result<StatusCode,
     }
     let vault: Arc<Vault> = state.vault()?;
     blocking(move || state.while_idle(|| vault.upgrade())).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The page plays media: that counts as the user being there, though Windows sees no input.
+pub(super) async fn media_playing(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    state.record_media(Instant::now())?;
     Ok(StatusCode::NO_CONTENT)
 }

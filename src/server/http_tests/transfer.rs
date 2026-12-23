@@ -228,8 +228,9 @@ async fn lock_during_an_export_is_refused_and_keeps_the_vault_unlocked() -> Test
     Ok(())
 }
 
+/// A lock ends any confirmation, so the confirmation is asked for first.
 #[tokio::test]
-async fn export_while_locked_is_refused_with_locked_and_writes_nothing() -> TestResult {
+async fn export_while_locked_is_refused_and_writes_nothing() -> TestResult {
     let server: Server = Server::start(VaultState::Locked).await?;
     let folder: PathBuf = server.export_folder()?;
     server.grants.allow(GrantKind::Export, [folder.clone()])?;
@@ -239,7 +240,7 @@ async fn export_while_locked_is_refused_with_locked_and_writes_nothing() -> Test
         "cleanPhotos": true,
     });
     let reply: Reply = server.post("/api/export", body).await?;
-    assert_eq!(reply.status, 423);
+    assert_eq!(reply.status, 403);
     assert_eq!(fs::read_dir(&folder)?.count(), 0);
     Ok(())
 }

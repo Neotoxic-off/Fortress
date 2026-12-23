@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Result, bail};
 use image::{ImageBuffer, ImageFormat, Rgba};
@@ -35,6 +35,8 @@ enum PageEvent {
     Drop(Vec<String>),
     /// Items from Explorer wait for an answer; the page asks the server which.
     Handoff,
+    /// The server locked the vault on its own: the page shows the lock screen at once.
+    Locked,
     /// The title bar shows Restore instead of Maximize while the window is maximized.
     Maximized(bool),
 }
@@ -49,6 +51,7 @@ impl PageEvent {
                 serde_json::to_string(paths)?
             ),
             Self::Handoff => "window.fortressNative?.handoff()".to_owned(),
+            Self::Locked => "window.fortressNative?.locked()".to_owned(),
             Self::Maximized(maximized) => format!("window.fortressNative?.maximized({maximized})"),
         })
     }
@@ -160,6 +163,18 @@ impl CaptureSwitch {
     }
 }
 
+/// Tells the page, from any thread, that the server locked the vault on its own.
+pub struct LockSignal(Mutex<EventLoopProxy<NativeEvent>>);
+
+impl LockSignal {
+    pub fn send(&self) {
+        match self.0.lock() {
+            Ok(proxy) => send(&proxy, NativeEvent::Page(PageEvent::Locked)),
+            Err(_) => journal::error("lock signal lock poisoned"),
+        }
+    }
+}
+
 /// Dropped paths are granted for import, then handed to the page.
 fn on_drag_drop(proxy: &EventLoopProxy<NativeEvent>, grants: &Grants, event: DragDropEvent) {
     match event {
@@ -259,6 +274,8 @@ pub struct Launch {
     pub content_protection: bool,
     /// The `WebView2` user data folder.
     pub webview_folder: PathBuf,
+    /// Where the window's handle goes once built, for the Windows Hello prompt to sit over it.
+    pub window_handle: Arc<OnceLock<isize>>,
     /// False while only chosen files are shown: whoever holds the window may look, not save.
     pub may_save: Box<dyn Fn() -> bool>,
 }
@@ -291,6 +308,10 @@ impl NativeWindow {
         CaptureSwitch(Mutex::new(self.event_loop.create_proxy()))
     }
 
+    pub fn lock_signal(&self) -> LockSignal {
+        LockSignal(Mutex::new(self.event_loop.create_proxy()))
+    }
+
     /// Called when items from Explorer wait: flashes the taskbar button and tells the page.
     pub fn handoff_signal(&self) -> impl Fn() + Send + use<> {
         let proxy: EventLoopProxy<NativeEvent> = self.event_loop.create_proxy();
@@ -309,6 +330,7 @@ impl NativeWindow {
             .with_window_icon(Some(window_icon()?))
             .with_content_protection(launch.content_protection)
             .build(&event_loop)?;
+        publish_handle(&window, &launch.window_handle);
         let webview_folder: PathBuf = launch.webview_folder.clone();
         remove_crash_reports(&webview_folder);
         let mut context: WebContext = WebContext::new(Some(webview_folder.clone()));
@@ -401,6 +423,17 @@ fn with_system_shadow(builder: WindowBuilder) -> WindowBuilder {
 fn with_system_shadow(builder: WindowBuilder) -> WindowBuilder {
     builder
 }
+
+#[cfg(windows)]
+fn publish_handle(window: &Window, slot: &OnceLock<isize>) {
+    use tao::platform::windows::WindowExtWindows;
+    if slot.set(window.hwnd()).is_err() {
+        journal::error("the window handle was published already");
+    }
+}
+
+#[cfg(not(windows))]
+fn publish_handle(_: &Window, _: &OnceLock<isize>) {}
 
 /// No Edge context menu (Save as, Print, Inspect) and no browser shortcuts (Ctrl+S, Ctrl+P,
 /// F12, Ctrl+Shift+I): each would reach a decrypted page. The page blocks them too (main.ts).
@@ -515,6 +548,15 @@ mod tests {
         assert_eq!(
             event.script()?,
             r#"window.fortressNative?.drop(["C:\\a \"b\".txt"])"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn page_event_locked_tells_the_page_to_show_the_lock() -> Result<()> {
+        assert_eq!(
+            PageEvent::Locked.script()?,
+            "window.fortressNative?.locked()"
         );
         Ok(())
     }

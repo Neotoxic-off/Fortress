@@ -23,6 +23,7 @@ async fn sealed(server: &Server) -> Fallible<(PathBuf, String)> {
     let node: Node = server.store("notes.txt", b"shared words").await?;
     let folder: PathBuf = server.export_folder()?;
     server.grants.allow(GrantKind::Export, [folder.clone()])?;
+    server.confirm().await?;
     let body: Value =
         json!({ "ids": [node.id.as_str()], "destination": folder.display().to_string() });
     let started: SealStarted = server.post("/api/share", body).await?.json()?;
@@ -89,6 +90,7 @@ async fn open_of_a_package_never_picked_is_refused() -> TestResult {
 #[tokio::test]
 async fn seal_into_a_folder_never_picked_is_refused_and_writes_nothing() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
     let node: Node = server.store("notes.txt", b"words").await?;
     let folder: PathBuf = server.export_folder()?;
     let body: Value =
@@ -114,6 +116,7 @@ async fn lock_while_a_share_package_is_sealed_is_refused() -> TestResult {
 #[tokio::test]
 async fn seal_into_the_vault_folder_is_refused_and_keeps_the_grant() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
     let node: Node = server.store("notes.txt", b"words").await?;
     let inside: PathBuf = server.scratch.0.join("vault");
     server.grants.allow(GrantKind::Export, [inside.clone()])?;
@@ -129,6 +132,7 @@ async fn seal_into_the_vault_folder_is_refused_and_keeps_the_grant() -> TestResu
 #[tokio::test]
 async fn seal_of_an_unknown_item_is_not_found_and_keeps_the_grant() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
     let folder: PathBuf = server.export_folder()?;
     server.grants.allow(GrantKind::Export, [folder.clone()])?;
     let body: Value = json!({

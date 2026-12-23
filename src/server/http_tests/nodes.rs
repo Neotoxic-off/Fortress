@@ -65,6 +65,7 @@ async fn restore_of_a_trashed_item_puts_it_back() -> TestResult {
 #[tokio::test]
 async fn purge_of_a_trashed_item_deletes_it() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
     let node: Node = server.store("notes.txt", b"gone").await?;
     server.trash(&node).await?;
     let reply: Reply = server
@@ -78,6 +79,7 @@ async fn purge_of_a_trashed_item_deletes_it() -> TestResult {
 #[tokio::test]
 async fn purge_of_an_item_not_in_the_trash_is_refused_and_keeps_it() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
     let node: Node = server.store("notes.txt", b"stay").await?;
     let reply: Reply = server
         .post("/api/purge", json!({ "ids": [node.id.as_str()] }))
