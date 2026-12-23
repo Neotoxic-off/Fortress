@@ -14,6 +14,7 @@ import {
 import { onSubmit, required, showMessage } from "./dom.js";
 import { type PanelCopy, ProgressPanel } from "./imports.js";
 import type { PasswordCheck } from "./model.js";
+import { leavePane } from "./panes.js";
 import {
   checkPasswordChange,
   checkRecovery,
@@ -266,7 +267,7 @@ class RekeyDialog {
   private async rekey(): Promise<void> {
     const started: ImportProgress = await startRekey(this.password.value);
     this.dialog.close();
-    required("settings-dialog", HTMLDialogElement).close();
+    leavePane("settings");
     clearNotice("rekey-pending");
     this.panel.follow(started, fetchRekeyProgress);
   }
@@ -409,7 +410,7 @@ function closeOn(buttonId: string, dialog: HTMLDialogElement): void {
   });
 }
 
-/** The Security group of Settings: change the password, create or replace the recovery key. */
+/** The Security section of Settings: change the password, create or replace the recovery key. */
 export class SecuritySettings {
   private readonly keyButton: HTMLButtonElement = required(
     "recovery-key-button",

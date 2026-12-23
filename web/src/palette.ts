@@ -10,6 +10,7 @@ import {
   type NodeId,
   type VaultNode,
 } from "./model.js";
+import { showPane } from "./panes.js";
 import { chooseTheme } from "./settings.js";
 import { ROOT_NAME } from "./sidebar.js";
 import { THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
@@ -328,6 +329,7 @@ export class CommandPalette {
     );
     const nodes: Entry[] = found.nodes.map((match: NodeMatch) =>
       this.entry(optionElement(icon(nodeGlyph(match.node)), match.node.name, match.path), () => {
+        showPane("browser");
         this.host.reveal(match.node.id);
       }),
     );
@@ -349,9 +351,14 @@ export class CommandPalette {
   }
 
   private runAction(command: PaletteCommand): void {
-    if (command.kind === "browser") this.host.runCommand(command.name);
-    else if (command.kind === "theme") chooseTheme(command.theme);
-    else required(command.id, HTMLButtonElement).click();
+    if (command.kind === "browser") {
+      showPane("browser");
+      this.host.runCommand(command.name);
+    } else if (command.kind === "theme") {
+      chooseTheme(command.theme);
+    } else {
+      required(command.id, HTMLButtonElement).click();
+    }
   }
 
   private onKey(event: KeyboardEvent): void {

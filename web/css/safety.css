@@ -1,17 +1,10 @@
 /* --- Privacy: auto-lock delay (Settings) --- */
 
-.auto-lock-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-  font-size: 13px;
-}
-
 .auto-lock-select {
   flex: none;
-  padding: 4px 10px;
+  min-width: 140px;
+  height: 36px;
+  padding: 0 12px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
   background: var(--fill-control);
@@ -29,11 +22,7 @@
   box-shadow: 0 0 0 3px var(--ring);
 }
 
-/* Data safety: Vault settings group and OneDrive warning */
-
-.vault-care-detail {
-  margin: 10px 0 0;
-}
+/* Data safety: OneDrive warning */
 
 .onedrive-warning {
   margin: 12px 0 0;

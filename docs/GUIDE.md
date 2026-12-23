@@ -30,7 +30,7 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   check that backup, then delete the old backup folder yourself: it still opens with the old
   password and recovery key, and Fortress refuses to back up over it.
 - **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
-  Privacy. Playing media, a slideshow, and a running check, repair, re-key or share package
+  Privacy & Lock. Playing media, a slideshow, and a running check, repair, re-key or share package
   count as activity. A running import or export is cancelled first: what it already did stays.
   Waking the computer from sleep
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
@@ -114,7 +114,7 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   and show on the lock screen too.
 - **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
-  Privacy.
+  Privacy & Lock.
 - **Setup wizard** to pick where the vault is saved, or open an existing one.
 - **Check Vault**, **Back Up Vault** and **Repair from Backup** in Settings, under Vault: see
   [Backup and moving to another PC](#backup-and-moving-to-another-pc).

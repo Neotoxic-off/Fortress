@@ -11,6 +11,7 @@ import {
 import { required } from "./dom.js";
 import { type PanelCopy, ProgressPanel } from "./imports.js";
 import { formatCount, type ImportSummary, progressRatio } from "./model.js";
+import { leavePane } from "./panes.js";
 import type { ImportProgress, Status } from "./schema.js";
 import { reportError, showToast } from "./toast.js";
 
@@ -153,11 +154,10 @@ const BACKUP_COPY: PanelCopy = {
 const noRefresh = (): Promise<void> => Promise.resolve();
 
 /**
- * The Vault group of Settings: Check Vault, Back Up Vault and Repair from Backup, each followed in
+ * The Vault section of Settings: Check Vault, Back Up Vault and Repair from Backup, each followed in
  * its own panel, and when the last backup was, with a reminder in the sidebar once one is due.
  */
 export class VaultCare {
-  private readonly settings: HTMLDialogElement = required("settings-dialog", HTMLDialogElement);
   private readonly checkPanel: ProgressPanel = new ProgressPanel("check", CHECK_COPY, noRefresh);
   private readonly repairPanel: ProgressPanel = new ProgressPanel("repair", REPAIR_COPY, noRefresh);
   private readonly backupPanel: ProgressPanel;
@@ -226,7 +226,7 @@ export class VaultCare {
 
   private async check(): Promise<void> {
     const started: ImportProgress = await startCheck();
-    this.settings.close();
+    leavePane("settings");
     this.checkPanel.follow(started, fetchCheckProgress);
   }
 
@@ -234,7 +234,7 @@ export class VaultCare {
     const [source]: string[] = await pickPaths("repair");
     if (source === undefined) return;
     const started: ImportProgress = await startRepair(source);
-    this.settings.close();
+    leavePane("settings");
     this.repairPanel.follow(started, fetchRepairProgress);
   }
 
@@ -245,7 +245,7 @@ export class VaultCare {
 
   private async backUp(destination: string | null): Promise<void> {
     const started: ImportProgress = await startBackup(destination);
-    this.settings.close();
+    leavePane("settings");
     this.backupPanel.follow(started, fetchBackupProgress);
   }
 }

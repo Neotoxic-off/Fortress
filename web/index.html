@@ -609,6 +609,415 @@
           <p id="update-state" class="toggle-detail" aria-live="polite"></p>
           <article id="update-notes" class="markdown update-notes"></article>
         </section>
+
+        <section id="settings-view" class="settings-view" aria-labelledby="settings-title" hidden>
+          <nav class="settings-menu" aria-labelledby="settings-title">
+            <button id="settings-back" type="button" class="button secondary small settings-back">
+              <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
+              Back to Files
+            </button>
+            <h2 id="settings-title" class="settings-title">Settings</h2>
+            <div
+              id="settings-tabs"
+              class="settings-tabs"
+              role="tablist"
+              aria-orientation="vertical"
+              aria-labelledby="settings-title"
+            >
+              <button
+                id="settings-tab-appearance"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="true"
+                aria-controls="settings-appearance"
+                data-section="appearance"
+              >
+                Appearance
+              </button>
+              <button
+                id="settings-tab-privacy"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="settings-privacy"
+                tabindex="-1"
+                data-section="privacy"
+              >
+                Privacy &amp; Lock
+              </button>
+              <button
+                id="settings-tab-explorer"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="settings-explorer"
+                tabindex="-1"
+                data-section="explorer"
+              >
+                Explorer
+              </button>
+              <button
+                id="settings-tab-security"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="settings-security"
+                tabindex="-1"
+                data-section="security"
+              >
+                Security
+              </button>
+              <button
+                id="settings-tab-vault"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="settings-vault"
+                tabindex="-1"
+                data-section="vault"
+              >
+                Vault
+              </button>
+              <button
+                id="settings-tab-updates"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="settings-updates"
+                tabindex="-1"
+                data-section="updates"
+              >
+                Updates
+              </button>
+              <button
+                id="settings-tab-about"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="settings-about"
+                tabindex="-1"
+                data-section="about"
+              >
+                About
+              </button>
+            </div>
+          </nav>
+
+          <div class="settings-content">
+            <section
+              id="settings-appearance"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-appearance"
+            >
+              <h3 class="settings-heading">Appearance</h3>
+              <div class="settings-card">
+                <div class="settings-row settings-row-stacked">
+                  <div class="settings-row-text">
+                    <p id="theme-title" class="settings-row-title">Theme</p>
+                    <p class="settings-row-detail">
+                      Colors for the whole window. Ctrl+K also switches themes.
+                    </p>
+                  </div>
+                  <div
+                    id="theme-options"
+                    class="theme-options"
+                    role="radiogroup"
+                    aria-labelledby="theme-title"
+                  ></div>
+                </div>
+              </div>
+            </section>
+
+            <section
+              id="settings-privacy"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-privacy"
+              hidden
+            >
+              <h3 class="settings-heading">Privacy &amp; Lock</h3>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label for="capture-protection" class="settings-row-title">
+                      Hide from screen capture
+                    </label>
+                    <p id="capture-detail" class="settings-row-detail">
+                      Screenshots, recordings and screen sharing show the window blank, your own
+                      included.
+                    </p>
+                  </div>
+                  <input
+                    id="capture-protection"
+                    class="settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-describedby="capture-detail"
+                  />
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label for="auto-lock" class="settings-row-title">Lock after</label>
+                    <p id="auto-lock-detail" class="settings-row-detail">
+                      Without input, playing media or a running import. Ctrl+L locks at once.
+                    </p>
+                  </div>
+                  <select
+                    id="auto-lock"
+                    class="auto-lock-select"
+                    aria-describedby="auto-lock-detail"
+                  >
+                    <option value="1">1 minute</option>
+                    <option value="5">5 minutes</option>
+                    <option value="15">15 minutes</option>
+                    <option value="30">30 minutes</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section
+              id="settings-explorer"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-explorer"
+              hidden
+            >
+              <h3 class="settings-heading">Explorer</h3>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label for="explorer-menu" class="settings-row-title">
+                      Show Add to Fortress in Explorer
+                    </label>
+                    <p id="explorer-detail" class="settings-row-detail">
+                      Right-click files or folders to add them to Unsorted. On Windows 11 it is
+                      under Show more options. Turn it off before you remove Fortress from this PC.
+                    </p>
+                  </div>
+                  <input
+                    id="explorer-menu"
+                    class="settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-describedby="explorer-detail"
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section
+              id="settings-security"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-security"
+              hidden
+            >
+              <h3 class="settings-heading">Security</h3>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Password</p>
+                    <p class="settings-row-detail">
+                      Your files stay as they are; only the password that opens them changes.
+                    </p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="change-password-button" type="button" class="button secondary">
+                      Change Password…
+                    </button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Recovery key</p>
+                    <p class="settings-row-detail">
+                      The only way back in if you forget your password. A new key stops the previous
+                      one from working.
+                    </p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="test-key-button" type="button" class="button secondary" hidden>
+                      Test Recovery Key…
+                    </button>
+                    <button id="recovery-key-button" type="button" class="button secondary">
+                      Create Recovery Key…
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <h4 class="settings-subheading">Takes a while</h4>
+              <div class="settings-card settings-card-heavy">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Re-key Vault</p>
+                    <p class="settings-row-detail">
+                      A new password still lets an old copy of the vault open your files with the
+                      old one. Re-key Vault encrypts every file again with a new key, so old copies
+                      and old passwords stop working.
+                    </p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="rekey-button" type="button" class="button secondary">
+                      Re-key Vault…
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section
+              id="settings-vault"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-vault"
+              hidden
+            >
+              <h3 class="settings-heading">Vault</h3>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Back up</p>
+                    <p id="last-backup" class="settings-row-status"></p>
+                    <p class="settings-row-detail">
+                      Keeps an encrypted copy in a folder you pick, such as an external drive. Later
+                      backups copy only what changed and remove what you deleted for good. The copy
+                      opens with your password and recovery key.
+                    </p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="backup-now-button" type="button" class="button secondary" hidden>
+                      Back Up Now
+                    </button>
+                    <button id="backup-vault-button" type="button" class="button secondary">
+                      Back Up Vault…
+                    </button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Check Vault</p>
+                    <p class="settings-row-detail">
+                      Decrypts every file to find damage; it changes nothing.
+                    </p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="check-vault-button" type="button" class="button secondary">
+                      Check Vault…
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <h4 class="settings-subheading">Changes files in the vault</h4>
+              <div class="settings-card settings-card-heavy">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Repair from Backup</p>
+                    <p class="settings-row-detail">
+                      Replaces damaged or missing files with the backup’s copies.
+                    </p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="repair-vault-button" type="button" class="button secondary">
+                      Repair from Backup…
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section
+              id="settings-updates"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-updates"
+              hidden
+            >
+              <h3 class="settings-heading">Updates</h3>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <label for="check-updates" class="settings-row-title">
+                      Check for updates at start
+                    </label>
+                    <p id="check-updates-detail" class="settings-row-detail">
+                      Fortress asks GitHub for a newer version each time it starts, so GitHub sees
+                      your IP address. An update installs only once its signature shows Fortress
+                      made it.
+                    </p>
+                  </div>
+                  <input
+                    id="check-updates"
+                    class="settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-describedby="check-updates-detail"
+                  />
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Check now</p>
+                    <p
+                      id="update-settings-status"
+                      class="settings-row-status"
+                      aria-live="polite"
+                    ></p>
+                    <p class="settings-row-detail">Asks GitHub once, whatever the setting above.</p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="update-check-button" type="button" class="button secondary">
+                      Check Now
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section
+              id="settings-about"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-about"
+              hidden
+            >
+              <h3 class="settings-heading">About</h3>
+              <div class="settings-card">
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Version</p>
+                    <p class="settings-row-detail" data-version-label></p>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">License</p>
+                    <p class="settings-row-detail">
+                      MIT License. Source code and license text:
+                      <span class="settings-mono">github.com/Neotoxic-off/Fortress</span>
+                    </p>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Log file</p>
+                    <p class="settings-row-detail">
+                      Errors the window cannot show go to
+                      <span class="settings-mono">%APPDATA%\Fortress\fortress.log</span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
       </div>
 
       <div id="action-bar" class="action-bar" role="toolbar" aria-label="Selected items" hidden>
@@ -896,124 +1305,6 @@
       <div class="alert-actions">
         <button id="show-only-cancel" type="button" class="button secondary">Cancel</button>
         <button id="show-only-confirm" type="button" class="button primary">Show</button>
-      </div>
-    </dialog>
-
-    <dialog id="settings-dialog" class="panel-dialog" aria-labelledby="settings-title">
-      <h2 id="settings-title" class="dialog-title">Settings</h2>
-      <fieldset class="settings-group">
-        <legend class="section-title">Appearance</legend>
-        <div id="theme-options" class="theme-options"></div>
-      </fieldset>
-      <fieldset class="settings-group">
-        <legend class="section-title">Privacy</legend>
-        <label class="toggle-row">
-          <input id="capture-protection" type="checkbox" aria-describedby="capture-detail" />
-          <span>
-            Hide from screen capture
-            <span id="capture-detail" class="toggle-detail">
-              Screenshots, recordings and screen sharing show the window blank, your own included.
-            </span>
-          </span>
-        </label>
-        <label class="auto-lock-row">
-          <span>
-            Lock after
-            <span class="toggle-detail">
-              Without input, playing media or a running import. Ctrl+L locks at once.
-            </span>
-          </span>
-          <select id="auto-lock" class="auto-lock-select">
-            <option value="1">1 minute</option>
-            <option value="5">5 minutes</option>
-            <option value="15">15 minutes</option>
-            <option value="30">30 minutes</option>
-          </select>
-        </label>
-      </fieldset>
-      <fieldset class="settings-group">
-        <legend class="section-title">Explorer</legend>
-        <label class="toggle-row">
-          <input id="explorer-menu" type="checkbox" aria-describedby="explorer-detail" />
-          <span>
-            Show Add to Fortress in Explorer
-            <span id="explorer-detail" class="toggle-detail">
-              Right-click files or folders to add them to Unsorted. On Windows 11 it is under Show
-              more options. Turn it off before you remove Fortress from this PC.
-            </span>
-          </span>
-        </label>
-      </fieldset>
-      <fieldset class="settings-group">
-        <legend class="section-title">Updates</legend>
-        <label class="toggle-row">
-          <input id="check-updates" type="checkbox" aria-describedby="check-updates-detail" />
-          <span>
-            Check for updates at start
-            <span id="check-updates-detail" class="toggle-detail">
-              Fortress asks GitHub for a newer version each time it starts, so GitHub sees your IP
-              address. An update installs only once its signature shows Fortress made it.
-            </span>
-          </span>
-        </label>
-        <p id="update-settings-status" class="toggle-detail" aria-live="polite"></p>
-        <div class="settings-buttons">
-          <button id="update-check-button" type="button" class="button secondary small">
-            Check Now
-          </button>
-        </div>
-      </fieldset>
-      <fieldset class="settings-group">
-        <legend class="section-title">Security</legend>
-        <div class="settings-buttons">
-          <button id="change-password-button" type="button" class="button secondary small">
-            Change Password…
-          </button>
-          <button id="recovery-key-button" type="button" class="button secondary small">
-            Create Recovery Key…
-          </button>
-          <button id="test-key-button" type="button" class="button secondary small" hidden>
-            Test Recovery Key…
-          </button>
-          <button id="rekey-button" type="button" class="button secondary small">
-            Re-key Vault…
-          </button>
-        </div>
-        <p class="toggle-detail vault-care-detail">
-          A new password still lets an old copy of the vault open your files with the old one.
-          Re-key Vault encrypts every file again with a new key, so old copies and old passwords
-          stop working.
-        </p>
-      </fieldset>
-      <fieldset class="settings-group">
-        <legend class="section-title">Vault</legend>
-        <p id="last-backup" class="toggle-detail"></p>
-        <div class="settings-buttons">
-          <button id="check-vault-button" type="button" class="button secondary small">
-            Check Vault…
-          </button>
-          <button id="backup-now-button" type="button" class="button secondary small" hidden>
-            Back Up Now
-          </button>
-          <button id="backup-vault-button" type="button" class="button secondary small">
-            Back Up Vault…
-          </button>
-          <button id="repair-vault-button" type="button" class="button secondary small">
-            Repair from Backup…
-          </button>
-        </div>
-        <p class="toggle-detail vault-care-detail">
-          Check Vault decrypts every file to find damage; it changes nothing. Back Up Vault keeps an
-          encrypted copy in a folder you pick, such as an external drive. Later backups copy only
-          what changed and remove what you deleted for good. The copy opens with your password and
-          recovery key. Repair from Backup replaces damaged or missing files with the backup’s
-          copies.
-        </p>
-      </fieldset>
-      <div class="dialog-actions settings-footer">
-        <span class="fine-print" data-version-label></span>
-        <span class="spacer"></span>
-        <button id="settings-done" type="button" class="button primary">Done</button>
       </div>
     </dialog>
 

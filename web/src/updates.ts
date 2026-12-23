@@ -1,6 +1,7 @@
 import { checkForUpdate, fetchUpdate, installUpdate } from "./api.js";
 import { required } from "./dom.js";
 import { parseMarkdown, renderMarkdown } from "./markdown.js";
+import { leavePane, showPane } from "./panes.js";
 import type { UpdateStatus } from "./schema.js";
 import { reportError } from "./toast.js";
 
@@ -53,8 +54,6 @@ export class UpdateMonitor {
   private shownNotes: string | null = null;
   private readonly notice: HTMLElement = required("update-notice", HTMLElement);
   private readonly noticeLine: HTMLElement = required("update-notice-text", HTMLElement);
-  private readonly view: HTMLElement = required("update-view", HTMLElement);
-  private readonly browserPane: HTMLElement = required("browser-pane", HTMLElement);
   private readonly title: HTMLElement = required("update-title", HTMLElement);
   private readonly stateLine: HTMLElement = required("update-state", HTMLElement);
   private readonly notes: HTMLElement = required("update-notes", HTMLElement);
@@ -74,11 +73,6 @@ export class UpdateMonitor {
     this.installButton.addEventListener("click", () => {
       void this.run(installUpdate);
     });
-    for (const id of ["library-nav", "folder-tree"]) {
-      required(id, HTMLElement).addEventListener("click", () => {
-        this.close();
-      });
-    }
   }
 
   public async refresh(): Promise<void> {
@@ -135,12 +129,10 @@ export class UpdateMonitor {
   }
 
   private open(): void {
-    this.view.hidden = false;
-    this.browserPane.hidden = true;
+    showPane("update");
   }
 
   private close(): void {
-    this.view.hidden = true;
-    this.browserPane.hidden = false;
+    leavePane("update");
   }
 }

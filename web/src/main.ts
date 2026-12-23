@@ -23,6 +23,7 @@ import { type FileNode, isFile, shortcutName, startScreen } from "./model.js";
 import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
+import { installPanes, leavePane } from "./panes.js";
 import { loadPreferences, preferences } from "./preferences.js";
 import {
   type HandoffItem,
@@ -37,7 +38,7 @@ import {
   takeUnconfirmedRecoveryKey,
   warnStaleBackup,
 } from "./security.js";
-import { installSettings } from "./settings.js";
+import { SettingsPage } from "./settings.js";
 import { lockThenHide, ShareMonitor } from "./share.js";
 import { shellShortcut, type ShellShortcut } from "./shortcuts.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
@@ -97,10 +98,12 @@ class Shell {
   private readonly palette: CommandPalette;
   private readonly onboarding: Onboarding;
   private readonly idle: IdleLock;
+  private readonly settings: SettingsPage;
   private readonly security: SecuritySettings;
 
-  public constructor(security: SecuritySettings) {
-    this.security = security;
+  public constructor(settings: SettingsPage) {
+    this.settings = settings;
+    this.security = settings.security;
     // An import may end after an idle lock skipped its question: the locked vault lists nothing.
     this.imports = new ImportMonitor(() =>
       this.onApp() ? this.browser.reload() : Promise.resolve(),
@@ -136,6 +139,7 @@ class Shell {
   }
 
   public install(): void {
+    installPanes();
     this.updates.install();
     document.addEventListener("keydown", (event: KeyboardEvent) => {
       this.handleKey(event);
@@ -262,6 +266,7 @@ class Shell {
     this.closeHandoff();
     dismissRecoveryKey();
     this.viewer.close();
+    leavePane("settings");
     this.browser.reset();
     try {
       // The share passphrase stays while the server refuses the lock: its package is still sealed.
@@ -291,6 +296,10 @@ class Shell {
     if (shortcutName(event) === PALETTE_SHORTCUT) {
       event.preventDefault();
       this.palette.open();
+      return;
+    }
+    if (this.settings.isOpen) {
+      this.settings.handleKey(event);
       return;
     }
     this.browser.handleKey(event);
@@ -347,7 +356,7 @@ function boot(): void {
   installDialogs();
   showVersion();
   showMenuOff();
-  const shell: Shell = new Shell(installSettings());
+  const shell: Shell = new Shell(new SettingsPage());
   shell.install();
   void start(shell).catch(reportError);
 }
