@@ -45,10 +45,10 @@ enum Role {
     Thumbnail,
 }
 
-/// An encrypted file of the vault with its size on disk.
 /// A file re-keyed: its name as the progress shows it, and why it is listed, when it is.
 type Rekeyed = (String, Result<Option<&'static str>>);
 
+/// An encrypted file of the vault with its size on disk.
 struct EncryptedFile {
     role: Role,
     path: PathBuf,
@@ -148,7 +148,6 @@ fn rekey_file(key: &MasterKey, path: &Path) -> Result<bool> {
     rewritten.map(|()| true)
 }
 
-/// The name of the item a file belongs to, else the file's own name.
 /// `work` applied to each file, several files at once, the results in the order of `files`.
 /// Files that share a temporary name (`blobs/<id>`, its `.part` and its `.meta`) are handled one
 /// after the other, so no two rewrites ever write the same `.rekey` file.
@@ -176,6 +175,7 @@ fn each_file<R: Send>(
     results.into_iter().map(|(_, result)| result).collect()
 }
 
+/// The name of the item a file belongs to, else the file's own name.
 fn label(index: &Index, file: &EncryptedFile) -> String {
     file.id()
         .and_then(|id| index.get(&id).ok().map(|node| node.name.clone()))
@@ -360,6 +360,7 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::{Mutex, PoisonError};
 
     use super::*;
     use crate::config::Protection;
@@ -371,6 +372,65 @@ mod tests {
     use crate::vault::{BackupTarget, HEADER_FILE};
 
     const NEW_PASSWORD: &str = "a different long passphrase";
+
+    /// Each call of `each_file`'s work: the file's temporary name, its position and its thread.
+    type Call = (PathBuf, usize, std::thread::ThreadId);
+
+    #[test]
+    fn each_file_runs_the_files_of_one_temporary_name_in_order_on_one_thread() -> TestResult {
+        let blobs: PathBuf = PathBuf::from("vault").join("blobs");
+        let thumbs: PathBuf = PathBuf::from("vault").join("thumbs");
+        let ids: Vec<String> = (0..12).map(|number| format!("{number:032x}")).collect();
+        let files: Vec<EncryptedFile> = [("", Role::Blob), ("", Role::Thumbnail)]
+            .into_iter()
+            .chain([("part", Role::Blob), ("meta", Role::Sidecar)])
+            .flat_map(|(extension, role)| ids.iter().map(move |id| (id.clone(), extension, role)))
+            .map(|(id, extension, role)| EncryptedFile {
+                path: match role {
+                    Role::Thumbnail => thumbs.join(&id),
+                    _ => blobs.join(&id).with_extension(extension),
+                },
+                role,
+                size: 1,
+            })
+            .collect();
+        let calls: Mutex<Vec<Call>> = Mutex::new(Vec::new());
+        let results: Vec<usize> = each_file(&files, |file| {
+            let position: usize = files
+                .iter()
+                .position(|listed| listed.path == file.path)
+                .unwrap_or(usize::MAX);
+            let call: Call = (
+                file.path.with_extension(REKEY_EXTENSION),
+                position,
+                std::thread::current().id(),
+            );
+            calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(call);
+            position
+        });
+        let calls: Vec<Call> = calls.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let mut by_name: BTreeMap<PathBuf, Vec<(usize, std::thread::ThreadId)>> = BTreeMap::new();
+        for (name, position, thread) in calls {
+            by_name.entry(name).or_default().push((position, thread));
+        }
+        assert_eq!(results, (0..files.len()).collect::<Vec<usize>>());
+        assert_eq!(by_name.len(), 24);
+        for runs in by_name.values() {
+            let positions: Vec<usize> = runs.iter().map(|(position, _)| *position).collect();
+            let mut sorted: Vec<usize> = positions.clone();
+            sorted.sort_unstable();
+            assert_eq!(positions, sorted);
+            assert!(runs.iter().all(|(_, thread)| *thread == runs[0].1));
+        }
+        let one_blob: &Vec<(usize, std::thread::ThreadId)> = by_name
+            .get(&blobs.join(&ids[0]).with_extension(REKEY_EXTENSION))
+            .ok_or("no calls for the first blob")?;
+        assert_eq!(one_blob.len(), 3);
+        Ok(())
+    }
 
     /// A vault holding two files, one with a thumbnail, and its first recovery key.
     struct Fixture {
