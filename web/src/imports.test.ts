@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, type Mock, vi } from "vitest";
 
 import {
+  agreeToFirstImport,
   baseName,
   cancelState,
   type CancelState,
@@ -145,15 +146,59 @@ describe("duplicatesQuestion", () => {
 });
 
 describe("importedMessage", () => {
-  it.each<[string, number, string]>([
-    ["every file as encrypted", 0, "Encrypted 3 items into your vault."],
+  it.each<[string, number, number, string]>([
+    ["every file as moved in", 3, 0, "3 items are now in Fortress. The originals were erased."],
+    ["one file in the singular", 1, 0, "1 item is now in Fortress. The original was erased."],
     [
       "skipped duplicates apart",
+      3,
       1,
-      "Encrypted 2 items into your vault. 1 file already in the vault, skipped.",
+      "2 items are now in Fortress. The originals were erased. 1 file already in the vault, skipped.",
     ],
-    ["an import of only duplicates", 3, "3 files already in the vault, skipped."],
-  ])("tells %s", (_: string, skipped: number, expected: string): void => {
-    expect(importedMessage({ ...FINISHED, skipped })).toBe(expected);
+    ["an import of only duplicates", 3, 3, "3 files already in the vault, skipped."],
+    ["an import that did nothing", 0, 0, "Nothing was imported."],
+  ])("tells %s", (_: string, doneFiles: number, skipped: number, expected: string): void => {
+    expect(importedMessage({ ...FINISHED, doneFiles, skipped })).toBe(expected);
+  });
+});
+
+describe("agreeToFirstImport", () => {
+  it.each<[string, boolean, boolean, boolean, number, number]>([
+    ["goes on without asking once explained", true, false, true, 0, 0],
+    ["asks first, then goes on and remembers", false, true, true, 1, 1],
+    ["asks first and stops on Cancel without remembering", false, false, false, 1, 0],
+  ])(
+    "%s",
+    async (
+      _: string,
+      explained: boolean,
+      answer: boolean,
+      expected: boolean,
+      asked: number,
+      remembered: number,
+    ): Promise<void> => {
+      const ask: Mock<() => Promise<boolean>> = vi.fn(() => Promise.resolve(answer));
+      const remember: Mock<() => Promise<void>> = vi.fn(() => Promise.resolve());
+
+      const agreed: boolean = await agreeToFirstImport(explained, ask, remember);
+
+      expect([agreed, ask.mock.calls.length, remember.mock.calls.length]).toEqual([
+        expected,
+        asked,
+        remembered,
+      ]);
+    },
+  );
+
+  it("does not go on when remembering fails", async () => {
+    const failed: Error = new Error("save failed");
+
+    const agreeing: Promise<boolean> = agreeToFirstImport(
+      false,
+      () => Promise.resolve(true),
+      () => Promise.reject(failed),
+    );
+
+    await expect(agreeing).rejects.toBe(failed);
   });
 });

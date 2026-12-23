@@ -460,6 +460,7 @@ describe("parsePreferences", () => {
     sort: { key: string; direction: string };
     checkUpdates: boolean;
     animatedBackground: boolean;
+    importExplained: boolean;
   } = {
     theme: "midnight",
     viewMode: "list",
@@ -468,6 +469,7 @@ describe("parsePreferences", () => {
     sort: { key: "modified", direction: "descending" },
     checkUpdates: true,
     animatedBackground: false,
+    importExplained: true,
   };
 
   it("reads a valid payload", () => {
@@ -491,6 +493,8 @@ describe("parsePreferences", () => {
     ["a missing update flag", { ...valid, checkUpdates: undefined }],
     ["a background flag as text", { ...valid, animatedBackground: "no" }],
     ["a missing background flag", { ...valid, animatedBackground: undefined }],
+    ["an import flag as text", { ...valid, importExplained: "yes" }],
+    ["a missing import flag", { ...valid, importExplained: undefined }],
     [
       "a missing auto-lock delay",
       { theme: "rose", viewMode: "grid", contentProtection: true, sort: valid.sort },

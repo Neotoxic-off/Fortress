@@ -20,7 +20,8 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
             "sort": { "key": "name", "direction": "ascending" },
             "autoLockMinutes": 5,
             "checkUpdates": true,
-            "animatedBackground": true
+            "animatedBackground": true,
+            "importExplained": false
         })
     );
     Ok(())
@@ -36,7 +37,8 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
         "sort": { "key": "size", "direction": "descending" },
         "autoLockMinutes": 15,
         "checkUpdates": true,
-        "animatedBackground": true
+        "animatedBackground": true,
+        "importExplained": true
     });
     let reply: Reply = server.put("/api/preferences", wanted.clone()).await?;
     let saved: Config = ConfigStore::new(server.scratch.0.join("config.json"))

@@ -118,7 +118,8 @@ impl From<AutoLockMinutes> for u8 {
     }
 }
 
-/// Every field is required and nothing else is accepted, so a bad update is refused whole.
+/// Every field but `import_explained` is required and nothing else is accepted, so a bad update is
+/// refused whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Preferences {
@@ -131,6 +132,10 @@ pub struct Preferences {
     pub check_updates: bool,
     /// Let the wallpaper glows drift slowly.
     pub animated_background: bool,
+    /// The user read what an import does to the originals, shown once before the first import.
+    /// Optional in an update: one that leaves it out sets it back to unread.
+    #[serde(default)]
+    pub import_explained: bool,
 }
 
 impl Default for Preferences {
@@ -143,6 +148,7 @@ impl Default for Preferences {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
+            import_explained: false,
         }
     }
 }
@@ -396,6 +402,7 @@ mod tests {
                 auto_lock_minutes: AutoLockMinutes(15),
                 check_updates: true,
                 animated_background: false,
+                import_explained: true,
             },
             last_backups: BTreeMap::from([(
                 PathBuf::from("D:/Vaults/Fortress Vault"),
@@ -453,6 +460,7 @@ mod tests {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
+            import_explained: false,
         }
     }
 
@@ -574,6 +582,7 @@ mod tests {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
+            import_explained: false,
         };
         assert_eq!(config.preferences, expected);
         Ok(())

@@ -1490,6 +1490,26 @@
     </dialog>
 
     <dialog
+      id="first-import-dialog"
+      class="alert"
+      aria-labelledby="first-import-title"
+      aria-describedby="first-import-detail"
+    >
+      <div class="alert-icon is-neutral">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
+      </div>
+      <h2 id="first-import-title" class="alert-title"></h2>
+      <p id="first-import-detail" class="alert-detail">
+        Fortress moves your files in: each file is encrypted, checked, then the original is erased
+        from where it was. Keep a backup of your vault.
+      </p>
+      <div class="alert-actions">
+        <button id="first-import-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="first-import-confirm" type="button" class="button primary">Continue</button>
+      </div>
+    </dialog>
+
+    <dialog
       id="upgrade-dialog"
       class="alert"
       aria-labelledby="upgrade-title"

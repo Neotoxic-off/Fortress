@@ -12,6 +12,7 @@ const SAVED: Preferences = {
   sort: { key: "size", direction: "descending" },
   checkUpdates: false,
   animatedBackground: false,
+  importExplained: true,
 };
 
 interface FakeServer {
@@ -64,6 +65,7 @@ describe("preferences", () => {
       sort: { key: "name", direction: "ascending" },
       checkUpdates: true,
       animatedBackground: true,
+      importExplained: false,
     });
   });
 

@@ -12,6 +12,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sort: DEFAULT_SORT,
   checkUpdates: true,
   animatedBackground: true,
+  importExplained: false,
 };
 
 let current: Preferences = DEFAULT_PREFERENCES;

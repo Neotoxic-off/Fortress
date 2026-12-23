@@ -100,6 +100,8 @@ export interface Preferences {
   readonly sort: SortOrder;
   readonly checkUpdates: boolean;
   readonly animatedBackground: boolean;
+  /** The sheet on what an import does was read and agreed to, before the first import. */
+  readonly importExplained: boolean;
 }
 
 const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
@@ -314,6 +316,7 @@ export function parsePreferences(value: unknown): Preferences {
     sort: parseSort(isObject(value) ? value["sort"] : undefined),
     checkUpdates: read("checkUpdates", isBoolean),
     animatedBackground: read("animatedBackground", isBoolean),
+    importExplained: read("importExplained", isBoolean),
   };
 }
 

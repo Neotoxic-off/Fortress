@@ -8,7 +8,7 @@ import {
   startImport,
 } from "./api.js";
 import type { ExportControl, ImportControl } from "./contracts.js";
-import { confirmImportDuplicates, dismissImportDuplicates } from "./dialogs.js";
+import { confirmFirstImport, confirmImportDuplicates, dismissImportDuplicates } from "./dialogs.js";
 import { element, required } from "./dom.js";
 import { repeatInWindow } from "./idle.js";
 import {
@@ -19,6 +19,7 @@ import {
   type NodeId,
 } from "./model.js";
 import { isInOneDrive, ONEDRIVE_IMPORT_WARNING } from "./onedrive.js";
+import { preferences, updatePreferences } from "./preferences.js";
 import { offerRecentCleanup } from "./recent.js";
 import type { ImportFailure, ImportProgress } from "./schema.js";
 import { reportError, showNotice, showToast } from "./toast.js";
@@ -71,13 +72,31 @@ export function baseName(path: string): string {
   return parts.at(-1) ?? path;
 }
 
-/** Files skipped because the vault already held them were handled, not encrypted. */
+/** What became of the originals: erased once in Fortress, kept when skipped as already there. */
 export function importedMessage(progress: ImportProgress): string {
   const imported: number = progress.doneFiles - progress.skipped;
-  const encrypted: string = `Encrypted ${formatCount(imported, "item")} into your vault.`;
+  const moved: string =
+    imported === 1
+      ? "1 item is now in Fortress. The original was erased."
+      : `${formatCount(imported, "item")} are now in Fortress. The originals were erased.`;
   const skipped: string = `${formatCount(progress.skipped, "file")} already in the vault, skipped.`;
-  if (progress.skipped === 0) return encrypted;
-  return imported === 0 ? skipped : `${encrypted} ${skipped}`;
+  if (imported === 0) return progress.skipped === 0 ? "Nothing was imported." : skipped;
+  return progress.skipped === 0 ? moved : `${moved} ${skipped}`;
+}
+
+/**
+ * Before the first import ever, says what an import does to the originals; true to go on. Going
+ * on is remembered, so the sheet shows once.
+ */
+export async function agreeToFirstImport(
+  explained: boolean,
+  ask: () => Promise<boolean>,
+  remember: () => Promise<void>,
+): Promise<boolean> {
+  if (explained) return true;
+  if (!(await ask())) return false;
+  await remember();
+  return true;
 }
 
 export function exportedMessage(files: number): string {
@@ -314,6 +333,12 @@ export class ImportMonitor implements ImportControl {
 
   public async start(parent: NodeId | null, paths: readonly string[]): Promise<void> {
     if (paths.length === 0) return;
+    const agreed: boolean = await agreeToFirstImport(
+      preferences().importExplained,
+      confirmFirstImport,
+      () => updatePreferences({ importExplained: true }),
+    );
+    if (!agreed) return;
     this.follow(await startImport(parent, paths), paths);
   }
 

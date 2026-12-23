@@ -34,13 +34,14 @@ const CONFIRM: string = "confirm";
 const DISMISSED: string = "dismissed";
 const CANCEL: string = "cancel";
 /** Alert dialogs in index.html, each with `<name>-dialog`, `-title`, `-cancel` and `-confirm`. */
-const ALERTS: readonly ["delete", "export-warning", "duplicates", "handoff", "show-only"] = [
+const ALERTS: readonly [
   "delete",
   "export-warning",
   "duplicates",
   "handoff",
   "show-only",
-];
+  "first-import",
+] = ["delete", "export-warning", "duplicates", "handoff", "show-only", "first-import"];
 
 type AlertName = (typeof ALERTS)[number];
 const TREE_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
@@ -80,6 +81,11 @@ export function confirmDelete(title: string): Promise<boolean> {
 /** Says what Show Only These guards and what it does not; resolves true to go on. */
 export function confirmShowOnly(title: string): Promise<boolean> {
   return ask("show-only", title);
+}
+
+/** Says, before the first import, that originals are erased; resolves true to go on. */
+export function confirmFirstImport(): Promise<boolean> {
+  return ask("first-import", "Before your first import");
 }
 
 /** Warns that an export writes unencrypted copies; resolves true when the user goes on. */
