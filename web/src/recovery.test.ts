@@ -7,6 +7,7 @@ import {
   groupRecoveryKey,
   KeyDisplay,
   recoverySymbols,
+  sheetDate,
   staleBackupMessage,
 } from "./recovery.js";
 
@@ -146,5 +147,11 @@ describe("staleBackupMessage", () => {
     expect(message).toBe(
       "Fortress couldn't update vault.json.bak. It still opens with your old password or recovery key. Delete it by hand: C:\\Vault\\vault.json.bak.",
     );
+  });
+});
+
+describe("sheetDate", () => {
+  it("writes the day in words, as a printed sheet reads", () => {
+    expect(sheetDate(new Date(2026, 11, 23))).toBe("December 23, 2026");
   });
 });

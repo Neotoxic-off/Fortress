@@ -341,3 +341,51 @@
   font-size: 13px;
   color: var(--color-secondary);
 }
+
+/* ==========================================================================
+   Printed recovery key: on paper only the key sheet shows, never the vault or its path.
+   ========================================================================== */
+
+.print-sheet {
+  display: none;
+}
+
+@media print {
+  :root > body > :not(.print-sheet) {
+    display: none;
+  }
+
+  body {
+    overflow: visible;
+    background: #ffffff;
+    color: #000000;
+    font-size: 12pt;
+    line-height: 1.5;
+  }
+
+  .print-sheet {
+    display: block;
+    max-width: 16cm;
+    margin: 2cm auto;
+  }
+
+  .print-sheet-title {
+    margin: 0;
+    font-size: 18pt;
+  }
+
+  .print-sheet-date {
+    margin: 4pt 0 0;
+  }
+
+  .print-sheet-key {
+    margin: 24pt 0;
+    padding: 16pt;
+    border: 1pt solid #000000;
+    font-family: var(--font-mono);
+    font-size: 16pt;
+    letter-spacing: 0.04em;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+}

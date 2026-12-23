@@ -22,6 +22,7 @@ import {
   groupRecoveryKey,
   KeyDisplay,
   recoverySymbols,
+  sheetDate,
   staleBackupMessage,
 } from "./recovery.js";
 import type { ImportProgress, NewRecoveryKey, Status } from "./schema.js";
@@ -116,12 +117,27 @@ function installKeyDialog(dialog: HTMLDialogElement, written: HTMLInputElement):
   next.addEventListener("click", () => {
     dialog.close();
   });
+  required("recovery-print", HTMLButtonElement).addEventListener("click", () => {
+    printRecoveryKey(required("recovery-key", HTMLElement).textContent);
+  });
   dialog.addEventListener("cancel", (event: Event) => {
     event.preventDefault();
   });
   dialog.addEventListener("close", () => {
     if (keyDisplay.mustStay(written.checked)) dialog.showModal();
   });
+}
+
+/** Prints the key sheet alone (dialogs.css); the key leaves the page once printing is done. */
+function printRecoveryKey(recoveryKey: string): void {
+  required("recovery-sheet-date", HTMLElement).textContent = sheetDate(new Date());
+  required("recovery-sheet-key", HTMLElement).textContent = recoveryKey;
+  window.addEventListener("afterprint", clearRecoverySheet, { once: true });
+  window.print();
+}
+
+function clearRecoverySheet(): void {
+  required("recovery-sheet-key", HTMLElement).textContent = "";
 }
 
 /** Shows a new recovery key once; resolves to true when the user wrote it down, false when a lock hid it. */
@@ -158,6 +174,7 @@ async function showReplacedKey(recoveryKey: string): Promise<void> {
 export function dismissRecoveryKey(): void {
   if (!keyDisplay.dismiss()) return;
   required("recovery-key", HTMLElement).textContent = "";
+  clearRecoverySheet();
   required("recovery-dialog", HTMLDialogElement).close();
 }
 

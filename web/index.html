@@ -1631,17 +1631,33 @@
         password. Fortress shows it once.
       </p>
       <p id="recovery-key" class="recovery-key"></p>
+      <p class="dialog-detail">Don’t keep this on this computer. Print it or write it down.</p>
       <label class="toggle-row">
         <input id="recovery-written" type="checkbox" />
         <span>I have written it down</span>
       </label>
       <div class="dialog-actions">
+        <button id="recovery-print" type="button" class="button secondary">Print</button>
         <span class="spacer"></span>
         <button id="recovery-continue" type="button" class="button primary" disabled>
           Continue
         </button>
       </div>
     </dialog>
+
+    <section id="recovery-sheet" class="print-sheet" aria-hidden="true">
+      <h1 class="print-sheet-title">Fortress recovery key</h1>
+      <p id="recovery-sheet-date" class="print-sheet-date"></p>
+      <p id="recovery-sheet-key" class="print-sheet-key"></p>
+      <p>
+        This key opens your Fortress vault if you forget your password. On the lock screen, click
+        “Forgot password?”, type the key, then choose a new password.
+      </p>
+      <p>
+        Anyone with this key and a copy of your vault can open it. Keep this paper somewhere safe,
+        away from your computer, and don’t keep a photo or a copy of it on the computer.
+      </p>
+    </section>
 
     <dialog
       id="share-key-dialog"

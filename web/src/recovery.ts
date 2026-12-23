@@ -37,6 +37,11 @@ export class KeyDisplay {
   }
 }
 
+/** The date on a printed recovery key: "December 23, 2026". */
+export function sheetDate(date: Date): string {
+  return date.toLocaleDateString("en-US", { dateStyle: "long" });
+}
+
 /** What to do about a `vault.json.bak` that Fortress could neither update nor remove. */
 export function staleBackupMessage(path: string): string {
   return `Fortress couldn't update vault.json.bak. It still opens with your old password or recovery key. Delete it by hand: ${path}.`;
