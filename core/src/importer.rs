@@ -3,20 +3,21 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, DirEntry, File, Metadata, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, WaitTimeoutResult};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 
-use crate::index::NodeId;
+use crate::index::{IndexError, Node, NodeId};
 use crate::journal;
-use crate::vault::{NewFile, Vault, VaultError};
+use crate::vault::{NewFile, StagedFile, Vault, VaultError};
 
 // Originals are deleted only once their batch is saved in the index.
 const BATCH_FILES: usize = 1000;
@@ -167,7 +168,7 @@ impl PlannedFile {
 
     /// The original may be deleted only if it is still exactly what was encrypted.
     fn is_unchanged(&self, original: &File, encrypted_size: u64) -> io::Result<bool> {
-        let metadata = original.metadata()?;
+        let metadata: Metadata = original.metadata()?;
         Ok(metadata.len() == self.size
             && encrypted_size == self.size
             && metadata.modified().ok() == self.modified)
@@ -175,7 +176,7 @@ impl PlannedFile {
 }
 
 fn file_name(path: &Path) -> Result<String> {
-    let name = path
+    let name: &OsStr = path
         .file_name()
         .ok_or_else(|| anyhow!("{} has no name", path.display()))?;
     name.to_str()
@@ -222,10 +223,10 @@ impl Walker<'_> {
     }
 
     fn plan_entry(&mut self, entry: &DirEntry, parent: &[String]) -> Result<(), String> {
-        let path = entry.path();
+        let path: PathBuf = entry.path();
         let unreadable = |error: io::Error| format!("It could not be read: {error}");
-        let file_type = entry.file_type().map_err(unreadable)?;
-        let relative = [
+        let file_type: fs::FileType = entry.file_type().map_err(unreadable)?;
+        let relative: Vec<String> = [
             parent,
             &[file_name(&path).map_err(|error| error.to_string())?],
         ]
@@ -236,7 +237,7 @@ impl Walker<'_> {
             }
             self.pending.push((path, relative));
         } else if file_type.is_file() {
-            let metadata = entry.metadata().map_err(unreadable)?;
+            let metadata: Metadata = entry.metadata().map_err(unreadable)?;
             self.plan
                 .files
                 .push(PlannedFile::new(path, relative, &metadata));
@@ -252,13 +253,13 @@ impl Walker<'_> {
 }
 
 fn plan_import(source: &Path, vault_root: &Path) -> Result<Plan> {
-    let metadata = fs::symlink_metadata(source)?;
+    let metadata: Metadata = fs::symlink_metadata(source)?;
     if is_inside_vault(source, vault_root)? {
         bail!("Items inside the Fortress vault folder can't be imported.");
     }
-    let name = file_name(source)?;
+    let name: String = file_name(source)?;
     if metadata.is_file() {
-        let file = PlannedFile::new(source.to_path_buf(), vec![name], &metadata);
+        let file: PlannedFile = PlannedFile::new(source.to_path_buf(), vec![name], &metadata);
         return Ok(Plan {
             files: vec![file],
             ..Plan::default()
@@ -267,7 +268,7 @@ fn plan_import(source: &Path, vault_root: &Path) -> Result<Plan> {
     if !metadata.is_dir() {
         bail!("Only files and folders can be imported.");
     }
-    let mut walker = Walker {
+    let mut walker: Walker<'_> = Walker {
         vault_root,
         plan: Plan::default(),
         pending: vec![(source.to_path_buf(), vec![name])],
@@ -275,7 +276,7 @@ fn plan_import(source: &Path, vault_root: &Path) -> Result<Plan> {
     while let Some((directory, relative)) = walker.pending.pop() {
         walker.visit(directory, relative);
     }
-    let mut plan = walker.plan;
+    let mut plan: Plan = walker.plan;
     plan.folders.sort();
     plan.directories
         .sort_by_key(|directory| Reverse(directory.components().count()));
@@ -289,11 +290,11 @@ fn destination<'a>(
     file: &'a PlannedFile,
     parents: &'a Parents,
 ) -> Result<(&'a str, &'a Option<NodeId>)> {
-    let (name, folders) = file
+    let (name, folders): (&String, &[String]) = file
         .relative
         .split_last()
         .ok_or_else(|| anyhow!("The file has no name."))?;
-    let parent = parents
+    let parent: &Option<NodeId> = parents
         .get(folders)
         .ok_or_else(|| anyhow!("Its folder could not be created in the vault."))?;
     Ok((name, parent))
@@ -331,7 +332,7 @@ impl Importer {
             parent: None,
             source,
         })?;
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         queue.progress.running = true;
         queue.progress.duplicates = held_files(&queue.held);
         drop(queue);
@@ -345,11 +346,11 @@ impl Importer {
         parent: Option<&NodeId>,
         sources: Vec<PathBuf>,
     ) -> Result<(), VaultError> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if queue.progress.cancelled && queue.progress.running {
             return Err(VaultError::Rejected(STILL_CANCELLING.to_owned()));
         }
-        let idle = !queue.progress.running;
+        let idle: bool = !queue.progress.running;
         if idle {
             queue.progress = ImportProgress {
                 running: true,
@@ -372,7 +373,7 @@ impl Importer {
     /// Drops the queued sources and stops the run after the file in hand; files already
     /// encrypted are listed in the vault as usual. Does nothing when no import runs.
     pub fn cancel(&self) -> Result<ImportProgress> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if queue.progress.running {
             queue.jobs.clear();
             queue.progress.cancelled = true;
@@ -383,7 +384,7 @@ impl Importer {
 
     /// Answers "Skip them?" for the files the vault already holds; refused when no run asks.
     pub fn answer_duplicates(&self, import: bool) -> Result<ImportProgress, VaultError> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if queue.progress.duplicates == 0 {
             return Err(VaultError::Rejected(NO_QUESTION.to_owned()));
         }
@@ -397,7 +398,7 @@ impl Importer {
     /// keeps their originals, and a cancelled run is awaited, so the vault never locks mid-commit.
     /// A run still busy after `STOP_TIMEOUT` is left running: the lock is then refused.
     pub fn skip_question(&self) -> Result<()> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if queue.progress.duplicates == 0 && !queue.progress.cancelled {
             return Ok(());
         }
@@ -418,7 +419,7 @@ impl Importer {
     }
 
     fn spawn_worker(&self) -> Result<()> {
-        let importer = self.clone();
+        let importer: Importer = self.clone();
         thread::Builder::new()
             .name("fortress-import".to_owned())
             .spawn(move || {
@@ -435,7 +436,7 @@ impl Importer {
     fn stop(&self, error: &anyhow::Error) {
         match self.queue() {
             Ok(mut queue) => {
-                let reason = format!("The import stopped: {error:#}");
+                let reason: String = format!("The import stopped: {error:#}");
                 let failures: Vec<ImportFailure> = queue
                     .jobs
                     .drain(..)
@@ -464,7 +465,7 @@ impl Importer {
     /// The next job; once none is left, held duplicates are settled first, as the user says.
     fn next_job(&self) -> Result<Option<Job>> {
         loop {
-            let mut queue = self.queue()?;
+            let mut queue: MutexGuard<'_, Queue> = self.queue()?;
             if let Some(job) = queue.jobs.pop_front() {
                 return Ok(Some(job));
             }
@@ -482,7 +483,7 @@ impl Importer {
     /// Imports the held files if the user says so; otherwise they are dropped and their
     /// originals stay where they are.
     fn settle_held(&self) -> Result<()> {
-        let (held, import) = self.await_answer()?;
+        let (held, import): (Vec<Held>, bool) = self.await_answer()?;
         if !import {
             discard_held(held);
             return Ok(());
@@ -498,11 +499,11 @@ impl Importer {
 
     /// Asks the page and waits; a cancel, or no answer in time, skips the held files.
     fn await_answer(&self) -> Result<(Vec<Held>, bool)> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         queue.progress.duplicates = held_files(&queue.held);
         queue.progress.current = None;
-        let timeout = queue.answer_timeout.unwrap_or(ANSWER_TIMEOUT);
-        let (mut queue, _) = self
+        let timeout: Duration = queue.answer_timeout.unwrap_or(ANSWER_TIMEOUT);
+        let (mut queue, _): (MutexGuard<'_, Queue>, WaitTimeoutResult) = self
             .0
             .answered
             .wait_timeout_while(queue, timeout, |queue| {
@@ -510,7 +511,8 @@ impl Importer {
             })
             .map_err(|_| anyhow!(QUEUE_POISONED))?;
         queue.progress.duplicates = 0;
-        let import = queue.import_duplicates.take() == Some(true) && !queue.progress.cancelled;
+        let import: bool =
+            queue.import_duplicates.take() == Some(true) && !queue.progress.cancelled;
         if !import {
             queue.progress.skipped += held_files(&queue.held);
         }
@@ -523,7 +525,7 @@ impl Importer {
     }
 
     fn fail(&self, path: &Path, reason: &dyn fmt::Display) -> Result<()> {
-        let failure = ImportFailure {
+        let failure: ImportFailure = ImportFailure {
             path: path.display().to_string(),
             reason: reason.to_string(),
         };
@@ -531,7 +533,7 @@ impl Importer {
     }
 
     fn process(&self, job: &Job) -> Result<()> {
-        let Some(plan) = self.plan(job)? else {
+        let Some(plan): Option<Plan> = self.plan(job)? else {
             return Ok(());
         };
         self.update(|progress| {
@@ -541,11 +543,11 @@ impl Importer {
         for (path, reason) in &plan.skipped {
             self.fail(path, reason)?;
         }
-        let parents = self.create_folders(job, &plan)?;
-        let duplicates = self.import_files(job, &plan, &parents)?;
+        let parents: HashMap<Vec<String>, Option<NodeId>> = self.create_folders(job, &plan)?;
+        let duplicates: Vec<Staged<'_>> = self.import_files(job, &plan, &parents)?;
         self.remove_emptied(&plan.directories)?;
         if !duplicates.is_empty() {
-            let files = duplicates
+            let files: Vec<(PlannedFile, NewFile)> = duplicates
                 .into_iter()
                 .map(|(file, new_file)| (file.clone(), new_file))
                 .collect();
@@ -568,8 +570,9 @@ impl Importer {
     ) -> Result<Vec<Staged<'a>>> {
         // A locked vault refuses every file at staging, which reports each one.
         let known: HashSet<String> = job.vault.content_hashes().unwrap_or_default();
-        let (mut batch, mut duplicates) = (Vec::new(), Vec::new());
-        let mut batch_bytes = 0_u64;
+        let (mut batch, mut duplicates): (Vec<Staged<'a>>, Vec<Staged<'a>>) =
+            (Vec::new(), Vec::new());
+        let mut batch_bytes: u64 = 0_u64;
         for file in &plan.files {
             if self.is_cancelled()? {
                 break;
@@ -594,7 +597,7 @@ impl Importer {
     /// Plans the job; None when it cannot be planned or the run was cancelled meanwhile, so a
     /// cancel during a long scan creates no folder.
     fn plan(&self, job: &Job) -> Result<Option<Plan>> {
-        let planned = job
+        let planned: Result<Plan> = job
             .vault
             .root()
             .canonicalize()
@@ -620,8 +623,9 @@ impl Importer {
 
     /// Creates the whole folder tree in one index write and maps each relative path to its id.
     fn create_folders(&self, job: &Job, plan: &Plan) -> Result<Parents> {
-        let mut parents = HashMap::from([(Vec::new(), job.parent.clone())]);
-        let created = match job
+        let mut parents: HashMap<Vec<String>, Option<NodeId>> =
+            HashMap::from([(Vec::new(), job.parent.clone())]);
+        let created: Vec<Result<Option<NodeId>, IndexError>> = match job
             .vault
             .ensure_folder_paths(job.parent.as_ref(), &plan.folders)
         {
@@ -650,10 +654,10 @@ impl Importer {
         file: &'a PlannedFile,
         parents: &Parents,
     ) -> Result<Option<Staged<'a>>> {
-        let mut counted = 0_u64;
-        let staged = destination(file, parents).and_then(|(name, parent)| {
+        let mut counted: u64 = 0_u64;
+        let staged: Result<NewFile> = destination(file, parents).and_then(|(name, parent)| {
             self.update(|progress| progress.current = Some(name.to_owned()))?;
-            let staged = job.vault.stage_file(&file.source, &mut |bytes| {
+            let staged: StagedFile = job.vault.stage_file(&file.source, &mut |bytes| {
                 counted += bytes;
                 self.count_chunk(bytes)
             })?;
@@ -688,17 +692,17 @@ impl Importer {
             .map(|(file, new_file)| (*file, new_file.staged.size()))
             .collect();
         let new_files: Vec<NewFile> = batch.into_iter().map(|(_, new_file)| new_file).collect();
-        let results = match vault.commit_files(new_files) {
+        let results: Vec<Result<Node, VaultError>> = match vault.commit_files(new_files) {
             Ok(results) => results,
             Err(error) => {
-                let reason = error.to_string();
+                let reason: String = error.to_string();
                 return encrypted
                     .iter()
                     .try_for_each(|(file, _)| self.fail(&file.source, &reason));
             }
         };
         for ((file, size), result) in encrypted.into_iter().zip(results) {
-            let outcome = result
+            let outcome: Result<Removal, String> = result
                 .map_err(|error| error.to_string())
                 .and_then(|_| remove_original(file, size));
             match outcome {
@@ -749,8 +753,8 @@ enum Removal {
 }
 
 fn remove_original(file: &PlannedFile, encrypted_size: u64) -> Result<Removal, String> {
-    let _folder = hold_folder(&file.source).map_err(|error| not_deleted(&error))?;
-    let (original, removal) = wipe_original(file, encrypted_size)?;
+    let _folder: File = hold_folder(&file.source).map_err(|error| not_deleted(&error))?;
+    let (original, removal): (FileIdentity, Removal) = wipe_original(file, encrypted_size)?;
     if delete_if_same(&file.source, original).map_err(|error| not_deleted(&error))? {
         Ok(removal)
     } else {
@@ -763,15 +767,16 @@ fn wipe_original(
     file: &PlannedFile,
     encrypted_size: u64,
 ) -> Result<(FileIdentity, Removal), String> {
-    let original = open_original(&file.source).map_err(|error| not_deleted(&error))?;
+    let original: File = open_original(&file.source).map_err(|error| not_deleted(&error))?;
     if !file
         .is_unchanged(&original, encrypted_size)
         .map_err(|error| not_deleted(&error))?
     {
         return Err(CHANGED_DURING_IMPORT.to_owned());
     }
-    let removal = wipe(&original, file.size)?;
-    let identity = FileIdentity::of(&original).map_err(|error| not_deleted(&error))?;
+    let removal: Removal = wipe(&original, file.size)?;
+    let identity: FileIdentity =
+        FileIdentity::of(&original).map_err(|error| not_deleted(&error))?;
     Ok((identity, removal))
 }
 
@@ -857,7 +862,7 @@ struct FileIdentity {
 impl FileIdentity {
     #[cfg(windows)]
     fn of(file: &File) -> io::Result<Self> {
-        let information = winapi_util::file::information(file)?;
+        let information: winapi_util::file::Information = winapi_util::file::information(file)?;
         Ok(Self {
             volume: information.volume_serial_number(),
             index: information.file_index(),
@@ -867,7 +872,7 @@ impl FileIdentity {
     #[cfg(unix)]
     fn of(file: &File) -> io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
-        let metadata = file.metadata()?;
+        let metadata: Metadata = file.metadata()?;
         Ok(Self {
             volume: metadata.dev(),
             index: metadata.ino(),
@@ -883,7 +888,7 @@ fn hold_folder(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_LIST_DIRECTORY: u32 = 0x1;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    let folder = path
+    let folder: &Path = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the file has no folder"))?;
     OpenOptions::new()
@@ -915,7 +920,7 @@ fn delete_if_same(path: &Path, original: FileIdentity) -> io::Result<bool> {
     if FileIdentity::of(&open_name(path, FILE_READ_ATTRIBUTES, 0)?)? != original {
         return Ok(false);
     }
-    let deleted = open_name(
+    let deleted: File = open_name(
         path,
         DELETE | FILE_READ_ATTRIBUTES,
         FILE_FLAG_DELETE_ON_CLOSE,
@@ -966,7 +971,7 @@ pub fn link_count(file: &File) -> io::Result<u64> {
 /// on hard drives and only best-effort on SSDs.
 pub fn overwrite_with_zeros(mut file: &File, length: u64) -> io::Result<()> {
     file.seek(SeekFrom::Start(0))?;
-    let mut writer = BufWriter::with_capacity(WIPE_BUFFER_BYTES, file);
+    let mut writer: BufWriter<&File> = BufWriter::with_capacity(WIPE_BUFFER_BYTES, file);
     io::copy(&mut io::repeat(0).take(length), &mut writer)?;
     writer.flush()?;
     file.sync_all()
@@ -989,7 +994,7 @@ mod tests {
     }
 
     fn photo_folder(parent: &Path) -> Fallible<PathBuf> {
-        let root = parent.join("Japan");
+        let root: PathBuf = parent.join("Japan");
         fs::create_dir_all(root.join("Kyoto"))?;
         fs::create_dir_all(root.join("Empty"))?;
         fs::write(root.join("notes.md"), b"# Japan")?;
@@ -998,13 +1003,13 @@ mod tests {
     }
 
     fn unlocked_vault(root: PathBuf) -> Fallible<Arc<Vault>> {
-        let vault = Vault::new(root, FAST_KDF);
+        let vault: Vault = Vault::new(root, FAST_KDF);
         vault.create(PASSWORD)?;
         Ok(Arc::new(vault))
     }
 
     fn import(vault: &Arc<Vault>, source: PathBuf) -> Fallible<ImportProgress> {
-        let importer = Importer::default();
+        let importer: Importer = Importer::default();
         importer.process(&Job {
             vault: Arc::clone(vault),
             parent: None,
@@ -1023,9 +1028,9 @@ mod tests {
 
     #[test]
     fn plan_import_of_a_folder_lists_files_and_folders_with_relative_paths() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let root = photo_folder(&scratch.0)?;
-        let plan = plan_import(&root, &scratch.0.join("vault"))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let root: PathBuf = photo_folder(&scratch.0)?;
+        let plan: Plan = plan_import(&root, &scratch.0.join("vault"))?;
         let mut files: Vec<String> = plan
             .files
             .iter()
@@ -1047,10 +1052,10 @@ mod tests {
 
     #[test]
     fn process_folder_imports_structure_and_deletes_originals() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let root = photo_folder(&scratch.0)?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let progress = import(&vault, root.clone())?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let root: PathBuf = photo_folder(&scratch.0)?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let progress: ImportProgress = import(&vault, root.clone())?;
         assert_eq!(
             names(&vault)?,
             ["Empty", "Japan", "Kyoto", "notes.md", "temple.jpg"]
@@ -1069,10 +1074,10 @@ mod tests {
 
     #[test]
     fn process_single_file_keeps_its_size() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("clip.mp4");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("clip.mp4");
         fs::write(&source, vec![7_u8; 3000])?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
         import(&vault, source)?;
         let kinds: Vec<NodeKind> = vault.nodes()?.into_iter().map(|node| node.kind).collect();
         assert_eq!(
@@ -1089,15 +1094,15 @@ mod tests {
 
     #[test]
     fn process_single_file_keeps_its_original_modified_date() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("old.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("old.txt");
         fs::write(&source, b"from 2001")?;
-        let original_seconds = 1_000_000_000;
+        let original_seconds: u64 = 1_000_000_000;
         File::options()
             .write(true)
             .open(&source)?
             .set_modified(UNIX_EPOCH + Duration::from_secs(original_seconds))?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
         import(&vault, source)?;
         let dates: Vec<u64> = vault
             .nodes()?
@@ -1110,11 +1115,11 @@ mod tests {
 
     #[test]
     fn process_with_a_locked_vault_keeps_originals_and_reports_failures() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let root = photo_folder(&scratch.0)?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let root: PathBuf = photo_folder(&scratch.0)?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
         vault.lock()?;
-        let progress = import(&vault, root.clone())?;
+        let progress: ImportProgress = import(&vault, root.clone())?;
         assert!(root.join("Kyoto").join("temple.jpg").exists());
         assert_eq!((progress.done_files, progress.failures.len()), (2, 3));
         Ok(())
@@ -1122,21 +1127,21 @@ mod tests {
 
     #[test]
     fn process_missing_source_reports_one_failure() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let progress = import(&vault, scratch.0.join("missing"))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let progress: ImportProgress = import(&vault, scratch.0.join("missing"))?;
         assert_eq!(progress.failures.len(), 1);
         Ok(())
     }
 
     #[test]
     fn process_folder_holding_the_vault_skips_the_vault_and_keeps_it_working() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let documents = scratch.0.join("Documents");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let documents: PathBuf = scratch.0.join("Documents");
         fs::create_dir_all(&documents)?;
         fs::write(documents.join("letter.txt"), b"hello")?;
-        let vault = unlocked_vault(documents.join("Fortress Vault"))?;
-        let progress = import(&vault, documents.clone())?;
+        let vault: Arc<Vault> = unlocked_vault(documents.join("Fortress Vault"))?;
+        let progress: ImportProgress = import(&vault, documents.clone())?;
         assert_eq!(
             reasons(&progress),
             ["This is the Fortress vault, so it was left in place."]
@@ -1144,7 +1149,7 @@ mod tests {
         assert!(Vault::exists_at(vault.root()));
         assert!(!documents.join("letter.txt").exists());
         vault.lock()?;
-        let reopened = Vault::new(vault.root().to_path_buf(), FAST_KDF);
+        let reopened: Vault = Vault::new(vault.root().to_path_buf(), FAST_KDF);
         reopened.unlock(PASSWORD)?;
         assert_eq!(names(&reopened)?, ["Documents", "letter.txt"]);
         Ok(())
@@ -1152,9 +1157,9 @@ mod tests {
 
     #[test]
     fn process_a_file_inside_the_vault_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let progress = import(&vault, vault.root().join("vault.json"))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let progress: ImportProgress = import(&vault, vault.root().join("vault.json"))?;
         assert_eq!(
             reasons(&progress),
             ["Items inside the Fortress vault folder can't be imported."]
@@ -1165,10 +1170,10 @@ mod tests {
 
     #[test]
     fn remove_original_keeps_a_file_that_grew_after_encryption() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("download.crdownload");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("download.crdownload");
         fs::write(&source, b"partial")?;
-        let planned = PlannedFile::new(
+        let planned: PlannedFile = PlannedFile::new(
             source.clone(),
             vec!["download.crdownload".to_owned()],
             &fs::metadata(&source)?,
@@ -1184,10 +1189,10 @@ mod tests {
 
     #[test]
     fn remove_original_deletes_an_unchanged_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("photo.jpg");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("photo.jpg");
         fs::write(&source, b"jpeg")?;
-        let planned = PlannedFile::new(
+        let planned: PlannedFile = PlannedFile::new(
             source.clone(),
             vec!["photo.jpg".to_owned()],
             &fs::metadata(&source)?,
@@ -1200,7 +1205,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn storage_tells_files_written_in_place_from_compressed_sparse_and_cloud_ones() {
-        let attributes = [
+        let attributes: [u32; 9] = [
             0x20,
             0x80,
             0x200,
@@ -1231,16 +1236,16 @@ mod tests {
     #[test]
     fn process_of_a_compressed_file_imports_it_deletes_the_original_and_says_it_was_not_wiped()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("notes.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("notes.txt");
         fs::write(&source, b"notes")?;
-        let compressed = std::process::Command::new("compact")
+        let compressed: std::process::Output = std::process::Command::new("compact")
             .arg("/c")
             .arg(&source)
             .output()?;
         assert!(compressed.status.success());
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let progress = import(&vault, source.clone())?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let progress: ImportProgress = import(&vault, source.clone())?;
         assert_eq!(names(&vault)?, ["notes.txt"]);
         assert_eq!(reasons(&progress), [NOT_WIPED]);
         assert!(!source.exists());
@@ -1249,10 +1254,10 @@ mod tests {
 
     #[test]
     fn delete_if_same_keeps_a_file_that_took_the_originals_name() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("photo.jpg");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("photo.jpg");
         fs::write(&source, b"jpeg")?;
-        let original = FileIdentity::of(&File::open(&source)?)?;
+        let original: FileIdentity = FileIdentity::of(&File::open(&source)?)?;
         fs::rename(&source, scratch.0.join("moved away.jpg"))?;
         fs::write(&source, b"never imported")?;
         assert!(!delete_if_same(&source, original)?);
@@ -1263,16 +1268,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn held_folder_takes_no_file_moved_or_linked_in_and_keeps_its_path() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let parent = scratch.0.join("Shared");
-        let folder = parent.join("Photos");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let parent: PathBuf = scratch.0.join("Shared");
+        let folder: PathBuf = parent.join("Photos");
         fs::create_dir_all(&folder)?;
-        let source = folder.join("photo.jpg");
+        let source: PathBuf = folder.join("photo.jpg");
         fs::write(&source, b"jpeg")?;
-        let victim = scratch.0.join("thesis.docx");
+        let victim: PathBuf = scratch.0.join("thesis.docx");
         fs::write(&victim, b"years of work")?;
-        let held = hold_folder(&source)?;
-        let refused = [
+        let held: File = hold_folder(&source)?;
+        let refused: [bool; 4] = [
             fs::hard_link(&victim, folder.join("linked.docx")),
             fs::rename(&victim, folder.join("moved.docx")),
             fs::rename(&folder, parent.join("Renamed")),
@@ -1286,10 +1291,10 @@ mod tests {
 
     #[test]
     fn overwrite_with_zeros_keeps_the_length_and_zeroes_every_byte() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("diary.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("diary.txt");
         fs::write(&source, b"my secret diary")?;
-        let original = open_original(&source)?;
+        let original: File = open_original(&source)?;
         overwrite_with_zeros(&original, 15)?;
         assert_eq!(fs::read(&source)?, vec![0_u8; 15]);
         Ok(())
@@ -1297,7 +1302,7 @@ mod tests {
 
     #[test]
     fn open_original_of_a_missing_file_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
         assert!(open_original(&scratch.0.join("missing")).is_err());
         Ok(())
     }
@@ -1305,12 +1310,12 @@ mod tests {
     #[test]
     fn remove_original_with_another_hard_link_removes_only_its_name_and_keeps_the_bytes()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("index.js");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("index.js");
         fs::write(&source, b"shared bytes")?;
-        let other_link = scratch.0.join("store-index.js");
+        let other_link: PathBuf = scratch.0.join("store-index.js");
         fs::hard_link(&source, &other_link)?;
-        let planned = PlannedFile::new(
+        let planned: PlannedFile = PlannedFile::new(
             source.clone(),
             vec!["index.js".to_owned()],
             &fs::metadata(&source)?,
@@ -1324,15 +1329,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn remove_original_keeps_a_file_another_program_holds_open_for_writing() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("draft.docx");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("draft.docx");
         fs::write(&source, b"draft")?;
-        let planned = PlannedFile::new(
+        let planned: PlannedFile = PlannedFile::new(
             source.clone(),
             vec!["draft.docx".to_owned()],
             &fs::metadata(&source)?,
         );
-        let _other_program = OpenOptions::new().write(true).open(&source)?;
+        let _other_program: File = OpenOptions::new().write(true).open(&source)?;
         assert!(remove_original(&planned, 5).is_err());
         assert_eq!(fs::read(&source)?, b"draft");
         Ok(())
@@ -1340,9 +1345,9 @@ mod tests {
 
     #[test]
     fn stop_clears_queued_jobs_and_allows_a_new_run() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let importer: Importer = Importer::default();
         importer.queue()?.progress.running = true;
         importer.queue()?.jobs.push_back(Job {
             vault,
@@ -1350,7 +1355,7 @@ mod tests {
             source: scratch.0.join("queued"),
         });
         importer.stop(&anyhow!("disk unplugged"));
-        let progress = importer.progress()?;
+        let progress: ImportProgress = importer.progress()?;
         assert!(!progress.running);
         assert_eq!(reasons(&progress), ["The import stopped: disk unplugged"]);
         Ok(())
@@ -1358,7 +1363,7 @@ mod tests {
 
     #[test]
     fn cancel_while_no_import_runs_changes_nothing() -> TestResult {
-        let importer = Importer::default();
+        let importer: Importer = Importer::default();
         assert_eq!(importer.cancel()?, ImportProgress::default());
         Ok(())
     }
@@ -1366,26 +1371,27 @@ mod tests {
     #[test]
     fn cancel_of_a_running_import_drops_the_queued_sources_and_ends_the_run_as_cancelled()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let importer: Importer = Importer::default();
         importer.mark_running()?;
         importer.enqueue(&vault, None, vec![photo_folder(&scratch.0)?])?;
         assert!(importer.cancel()?.cancelled);
         assert!(importer.next_job()?.is_none());
-        let progress = importer.progress()?;
+        let progress: ImportProgress = importer.progress()?;
         assert!(progress.cancelled && !progress.running);
         Ok(())
     }
 
     #[test]
     fn enqueue_while_a_cancelled_import_is_stopping_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let importer: Importer = Importer::default();
         importer.mark_running()?;
         importer.cancel()?;
-        let result = importer.enqueue(&vault, None, vec![photo_folder(&scratch.0)?]);
+        let result: Result<(), VaultError> =
+            importer.enqueue(&vault, None, vec![photo_folder(&scratch.0)?]);
         assert!(
             matches!(result, Err(VaultError::Rejected(ref reason)) if reason == STILL_CANCELLING)
         );
@@ -1394,10 +1400,10 @@ mod tests {
 
     #[test]
     fn process_after_cancel_imports_no_further_file_and_keeps_the_originals() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let root = photo_folder(&scratch.0)?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let root: PathBuf = photo_folder(&scratch.0)?;
+        let importer: Importer = Importer::default();
         importer.mark_running()?;
         importer.cancel()?;
         importer.process(&Job {
@@ -1422,9 +1428,9 @@ mod tests {
 
     #[test]
     fn process_cancelled_during_the_scan_creates_no_folder() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let importer: Importer = Importer::default();
         importer.mark_running()?;
         importer.cancel()?;
         process_source(&importer, &vault, photo_folder(&scratch.0)?)?;
@@ -1435,13 +1441,13 @@ mod tests {
     #[test]
     fn cancel_after_the_first_file_keeps_it_in_the_vault_and_the_second_original_in_place()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let first = scratch.0.join("first.txt");
-        let second = scratch.0.join("second.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let first: PathBuf = scratch.0.join("first.txt");
+        let second: PathBuf = scratch.0.join("second.txt");
         fs::write(&first, b"0123456789")?;
         fs::write(&second, b"later")?;
-        let importer = Importer::default();
+        let importer: Importer = Importer::default();
         importer.queue()?.progress.cancel_at_bytes = Some(10);
         process_source(&importer, &vault, first.clone())?;
         process_source(&importer, &vault, second.clone())?;
@@ -1453,11 +1459,11 @@ mod tests {
     #[test]
     fn cancel_in_the_middle_of_a_file_drops_it_keeps_its_original_and_leaves_no_staged_blob()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let video = scratch.0.join("video.mp4");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let video: PathBuf = scratch.0.join("video.mp4");
         fs::write(&video, vec![7_u8; CHUNK_SIZE + 1])?;
-        let importer = Importer::default();
+        let importer: Importer = Importer::default();
         importer.queue()?.progress.cancel_at_bytes = Some(1);
         process_source(&importer, &vault, video.clone())?;
         assert_eq!(names(&vault)?, Vec::<String>::new());
@@ -1474,8 +1480,8 @@ mod tests {
         source: PathBuf,
         answer: Option<bool>,
     ) -> Fallible<ImportProgress> {
-        let importer = Importer::default();
-        let mut queue = importer.queue()?;
+        let importer: Importer = Importer::default();
+        let mut queue: MutexGuard<'_, Queue> = importer.queue()?;
         queue.jobs.push_back(Job {
             vault: Arc::clone(vault),
             parent: None,
@@ -1495,20 +1501,20 @@ mod tests {
 
     /// A vault holding "first.txt", and a second original with the same content.
     fn vault_and_copy(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, PathBuf)> {
-        let vault = unlocked_vault(scratch.0.join("vault"))?;
-        let first = scratch.0.join("first.txt");
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let first: PathBuf = scratch.0.join("first.txt");
         fs::write(&first, b"same bytes")?;
         import(&vault, first)?;
-        let copy = scratch.0.join("copy.txt");
+        let copy: PathBuf = scratch.0.join("copy.txt");
         fs::write(&copy, b"same bytes")?;
         Ok((vault, copy))
     }
 
     #[test]
     fn process_holds_back_a_file_the_vault_already_holds_and_keeps_its_original() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
+        let importer: Importer = Importer::default();
         process_source(&importer, &vault, copy.clone())?;
         assert_eq!(names(&vault)?, ["first.txt"]);
         assert!(copy.exists());
@@ -1518,12 +1524,12 @@ mod tests {
 
     #[test]
     fn unanswered_duplicate_is_skipped_keeping_its_original_and_no_staged_blob() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
-        let progress = run_import(&vault, copy.clone(), None)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
+        let progress: ImportProgress = run_import(&vault, copy.clone(), None)?;
         assert_eq!(names(&vault)?, ["first.txt"]);
         assert!(copy.exists());
-        let parts = crate::repair::ids_named(&vault.root().join("blobs"), "part")?;
+        let parts: Vec<NodeId> = crate::repair::ids_named(&vault.root().join("blobs"), "part")?;
         assert_eq!(
             (parts.len(), progress.duplicates, progress.running),
             (0, 0, false)
@@ -1533,8 +1539,8 @@ mod tests {
 
     #[test]
     fn duplicate_imported_anyway_is_listed_and_its_original_deleted() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
         run_import(&vault, copy.clone(), Some(true))?;
         assert_eq!(names(&vault)?, ["copy.txt", "first.txt"]);
         assert!(!copy.exists());
@@ -1543,9 +1549,9 @@ mod tests {
 
     #[test]
     fn skipped_duplicate_is_counted_as_skipped() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
-        let progress = run_import(&vault, copy, Some(false))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
+        let progress: ImportProgress = run_import(&vault, copy, Some(false))?;
         assert_eq!((progress.done_files, progress.skipped), (1, 1));
         Ok(())
     }
@@ -1553,13 +1559,13 @@ mod tests {
     #[test]
     fn folder_with_an_emptied_subfolder_and_a_duplicate_imported_anyway_reports_no_failure()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
-        let trip = scratch.0.join("Trip");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
+        let trip: PathBuf = scratch.0.join("Trip");
         fs::create_dir_all(trip.join("Day1"))?;
         fs::write(trip.join("Day1").join("new.txt"), b"new bytes")?;
         fs::rename(copy, trip.join("copy.txt"))?;
-        let progress = run_import(&vault, trip.clone(), Some(true))?;
+        let progress: ImportProgress = run_import(&vault, trip.clone(), Some(true))?;
         assert_eq!(progress.failures, []);
         assert!(!trip.exists());
         Ok(())
@@ -1567,9 +1573,9 @@ mod tests {
 
     #[test]
     fn cancel_during_the_question_skips_the_duplicate_and_keeps_its_original() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
+        let importer: Importer = Importer::default();
         importer.mark_running()?;
         process_source(&importer, &vault, copy.clone())?;
         importer.cancel()?;
@@ -1583,12 +1589,12 @@ mod tests {
 
     #[test]
     fn skip_question_ends_the_waiting_run_keeping_the_original_and_no_staged_blob() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
+        let importer: Importer = Importer::default();
         importer.hold_for_answer(&vault, copy.clone())?;
         importer.skip_question()?;
-        let progress = importer.progress()?;
+        let progress: ImportProgress = importer.progress()?;
         assert_eq!((progress.running, progress.skipped), (false, 1));
         assert!(copy.exists());
         assert_eq!(staged_parts(&vault)?, 0);
@@ -1597,19 +1603,19 @@ mod tests {
 
     #[test]
     fn skip_question_without_a_question_leaves_the_run_going() -> TestResult {
-        let importer = Importer::default();
+        let importer: Importer = Importer::default();
         importer.mark_running()?;
         importer.skip_question()?;
-        let progress = importer.progress()?;
+        let progress: ImportProgress = importer.progress()?;
         assert!(progress.running && !progress.cancelled);
         Ok(())
     }
 
     #[test]
     fn stop_discards_the_held_duplicates() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, copy) = vault_and_copy(&scratch)?;
-        let importer = Importer::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, copy): (Arc<Vault>, PathBuf) = vault_and_copy(&scratch)?;
+        let importer: Importer = Importer::default();
         process_source(&importer, &vault, copy)?;
         importer.stop(&anyhow!("disk unplugged"));
         assert_eq!(importer.queue()?.held.len(), 0);
@@ -1619,15 +1625,16 @@ mod tests {
 
     #[test]
     fn answer_duplicates_when_nothing_was_asked_is_refused() {
-        let answered = Importer::default().answer_duplicates(true);
+        let answered: Result<ImportProgress, VaultError> =
+            Importer::default().answer_duplicates(true);
         assert!(matches!(answered, Err(VaultError::Rejected(ref reason)) if reason == NO_QUESTION));
     }
 
     #[test]
     fn answer_duplicates_records_the_answer_and_clears_the_question() -> TestResult {
-        let importer = Importer::default();
+        let importer: Importer = Importer::default();
         importer.queue()?.progress.duplicates = 2;
-        let progress = importer.answer_duplicates(false)?;
+        let progress: ImportProgress = importer.answer_duplicates(false)?;
         assert_eq!(progress.duplicates, 0);
         assert_eq!(importer.queue()?.import_duplicates, Some(false));
         Ok(())

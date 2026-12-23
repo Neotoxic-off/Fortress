@@ -19,7 +19,7 @@ const MAX_SOURCE_EDGE: u32 = 16_384;
 const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 
 fn decode_limits() -> Limits {
-    let mut limits = Limits::default();
+    let mut limits: Limits = Limits::default();
     limits.max_image_width = Some(MAX_SOURCE_EDGE);
     limits.max_image_height = Some(MAX_SOURCE_EDGE);
     limits.max_alloc = Some(MAX_DECODE_BYTES);
@@ -29,25 +29,26 @@ fn decode_limits() -> Limits {
 /// Decodes any supported image, applies its EXIF rotation and returns a JPEG thumbnail.
 /// Every pixel buffer Fortress makes on the way is wiped; the decoder's own scratch memory is not.
 pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
-    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    let mut limits = decode_limits();
+    let mut reader: ImageReader<Cursor<&[u8]>> =
+        ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits: Limits = decode_limits();
     reader.limits(limits.clone());
     let mut decoder = reader.into_decoder()?;
     // Unlike `ImageReader::decode`, `into_decoder` does not count the pixels against the limit.
     limits.reserve(decoder.total_bytes())?;
     decoder.set_limits(limits)?;
-    let orientation = decoder.orientation()?;
-    let mut full = DynamicImage::from_decoder(decoder)?;
+    let orientation: Orientation = decoder.orientation()?;
+    let mut full: DynamicImage = DynamicImage::from_decoder(decoder)?;
     // Shrunk before it is turned: turning the full image would free an unwiped copy of it.
-    let mut small = full.thumbnail(MAX_EDGE, MAX_EDGE);
+    let mut small: DynamicImage = full.thumbnail(MAX_EDGE, MAX_EDGE);
     wipe(&mut full);
-    let rgb = small.to_rgb8();
+    let rgb: RgbImage = small.to_rgb8();
     wipe(&mut small);
-    let turned = orient(rgb, orientation);
-    let (width, height) = turned.dimensions();
-    let pixels = Zeroizing::new(turned.into_raw());
+    let turned: RgbImage = orient(rgb, orientation);
+    let (width, height): (u32, u32) = turned.dimensions();
+    let pixels: Zeroizing<Vec<u8>> = Zeroizing::new(turned.into_raw());
     // Sized so the encoder rarely grows it, which would leave an unwiped copy behind.
-    let mut output = Vec::with_capacity(pixels.len());
+    let mut output: Vec<u8> = Vec::with_capacity(pixels.len());
     JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY).encode(
         &pixels,
         width,
@@ -59,12 +60,12 @@ pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
 
 /// Applies the EXIF orientation. A quarter turn makes a new buffer, so the old one is wiped.
 fn orient(mut rgb: RgbImage, orientation: Orientation) -> RgbImage {
-    let mut turned = match orientation {
+    let mut turned: RgbImage = match orientation {
         Orientation::Rotate90 | Orientation::Rotate90FlipH => imageops::rotate90(&rgb),
         Orientation::Rotate270 | Orientation::Rotate270FlipH => imageops::rotate270(&rgb),
         _ => {
             // The other orientations work in place.
-            let mut image = DynamicImage::ImageRgb8(rgb);
+            let mut image: DynamicImage = DynamicImage::ImageRgb8(rgb);
             image.apply_orientation(orientation);
             return image.into_rgb8();
         }
@@ -114,17 +115,17 @@ mod tests {
     #[test]
     fn from_image_bytes_shrinks_a_large_png_to_the_max_edge()
     -> Result<(), Box<dyn std::error::Error>> {
-        let mut png = Vec::new();
+        let mut png: Vec<u8> = Vec::new();
         DynamicImage::ImageRgb8(RgbImage::new(1200, 600))
             .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)?;
-        let thumbnail = image::load_from_memory(&from_image_bytes(&png)?)?;
+        let thumbnail: DynamicImage = image::load_from_memory(&from_image_bytes(&png)?)?;
         assert_eq!((thumbnail.width(), thumbnail.height()), (480, 240));
         Ok(())
     }
 
     /// The 54-byte header of a 24-bit BMP of `width` x `height`, with no pixels after it.
     fn bmp_header(width: u32, height: u32) -> Vec<u8> {
-        let mut header = b"BM".to_vec();
+        let mut header: Vec<u8> = b"BM".to_vec();
         header.extend_from_slice(&[0; 8]);
         header.extend_from_slice(&54_u32.to_le_bytes());
         header.extend_from_slice(&40_u32.to_le_bytes());
@@ -177,7 +178,7 @@ mod tests {
         ($($name:ident: $orientation:expr => $expected:expr,)*) => {$(
             #[test]
             fn $name() {
-                let turned = orient(red_blue(), $orientation);
+                let turned: RgbImage = orient(red_blue(), $orientation);
                 let samples: Vec<u8> = turned.pixels().map(|pixel| pixel.0[0]).collect();
                 assert_eq!((turned.dimensions(), samples), $expected);
             }
@@ -194,7 +195,7 @@ mod tests {
 
     #[test]
     fn wipe_zeroes_a_16_bit_image_in_place() {
-        let mut image =
+        let mut image: DynamicImage =
             DynamicImage::ImageRgb16(ImageBuffer::from_pixel(3, 2, Rgb([65_535_u16; 3])));
         wipe(&mut image);
         assert!(image.as_bytes().iter().all(|byte| *byte == 0));

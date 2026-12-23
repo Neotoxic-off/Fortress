@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, File};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::crypto::CHUNK_SIZE;
 use crate::importer::{link_count, overwrite_with_zeros};
@@ -18,8 +18,8 @@ const TAG_BYTES: u64 = 16;
 /// Plain size of a blob of `encrypted` bytes, derived as `crypto::decrypt_bytes` does.
 #[must_use]
 pub fn plain_size(encrypted: u64) -> Option<u64> {
-    let body = encrypted.checked_sub(BLOB_HEADER_BYTES)?;
-    let chunks = body.div_ceil(CHUNK_SIZE as u64 + TAG_BYTES).max(1);
+    let body: u64 = encrypted.checked_sub(BLOB_HEADER_BYTES)?;
+    let chunks: u64 = body.div_ceil(CHUNK_SIZE as u64 + TAG_BYTES).max(1);
     body.checked_sub(chunks * TAG_BYTES)
 }
 
@@ -31,10 +31,10 @@ fn is_temp(path: &Path) -> bool {
 
 /// Deletes interrupted writes, except those `keep` holds on to.
 pub fn remove_temp_files(directory: &Path, keep: impl Fn(&Path) -> bool) -> io::Result<usize> {
-    let mut removed = 0;
+    let mut removed: usize = 0;
     for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let path = entry.path();
+        let entry: DirEntry = entry?;
+        let path: PathBuf = entry.path();
         if entry.file_type()?.is_file() && is_temp(&path) && !keep(&path) {
             fs::remove_file(entry.path())?;
             removed += 1;
@@ -45,8 +45,8 @@ pub fn remove_temp_files(directory: &Path, keep: impl Fn(&Path) -> bool) -> io::
 
 /// The id of a file named `<id>`, or `<id>.<extension>` when `extension` is not empty.
 fn id_named(entry: &DirEntry, extension: &str) -> Option<NodeId> {
-    let name = entry.file_name().into_string().ok()?;
-    let stem = if extension.is_empty() {
+    let name: String = entry.file_name().into_string().ok()?;
+    let stem: &str = if extension.is_empty() {
         name.as_str()
     } else {
         name.strip_suffix(extension)?.strip_suffix('.')?
@@ -56,7 +56,7 @@ fn id_named(entry: &DirEntry, extension: &str) -> Option<NodeId> {
 
 /// Ids of the files named after an id with `extension` (none when empty); others are left out.
 pub fn ids_named(directory: &Path, extension: &str) -> io::Result<Vec<NodeId>> {
-    let mut ids = Vec::new();
+    let mut ids: Vec<NodeId> = Vec::new();
     for entry in fs::read_dir(directory)? {
         ids.extend(id_named(&entry?, extension));
     }
@@ -85,7 +85,7 @@ pub fn remove_if_empty(placeholder: &Path) -> io::Result<()> {
 /// Removes an export's partial copy, as `wipe_unless_linked` does; a folder there is left alone.
 /// True when it was wiped.
 pub fn remove_part(part: &Path) -> io::Result<bool> {
-    let metadata = match fs::symlink_metadata(part) {
+    let metadata: fs::Metadata = match fs::symlink_metadata(part) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
     };
@@ -108,8 +108,8 @@ fn wipe_unless_linked(path: &Path, metadata: &fs::Metadata) -> io::Result<bool> 
         remove_link(path, metadata)?;
         return Ok(false);
     }
-    let file = open_without_following(path)?;
-    let plain = has_one_plain_name(&file)?;
+    let file: File = open_without_following(path)?;
+    let plain: bool = has_one_plain_name(&file)?;
     if plain {
         overwrite_with_zeros(&file, file.metadata()?.len())?;
     }
@@ -155,8 +155,8 @@ fn open_without_following(path: &Path) -> io::Result<File> {
 fn has_one_plain_name(file: &File) -> io::Result<bool> {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    let metadata = file.metadata()?;
-    let reparse = metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    let metadata: fs::Metadata = file.metadata()?;
+    let reparse: bool = metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
     Ok(metadata.is_file() && !reparse && link_count(file)? == 1)
 }
 
@@ -173,8 +173,8 @@ mod tests {
 
     #[test]
     fn plain_size_inverts_the_encrypted_size_at_every_chunk_boundary() -> TestResult {
-        let key = MasterKey::generate()?;
-        let sizes = [
+        let key: MasterKey = MasterKey::generate()?;
+        let sizes: [usize; 6] = [
             0,
             1,
             CHUNK_SIZE - 1,
@@ -182,7 +182,7 @@ mod tests {
             CHUNK_SIZE + 1,
             2 * CHUNK_SIZE,
         ];
-        let derived = sizes
+        let derived: Vec<Option<u64>> = sizes
             .iter()
             .map(|size| {
                 Ok(plain_size(
@@ -202,8 +202,8 @@ mod tests {
 
     #[test]
     fn wipe_file_deletes_the_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("secret");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let path: PathBuf = scratch.0.join("secret");
         fs::write(&path, b"secret bytes")?;
         wipe_file(&path)?;
         assert!(!path.exists());
@@ -212,12 +212,12 @@ mod tests {
 
     #[test]
     fn clean_export_of_a_hard_link_keeps_the_other_name_and_the_placeholder() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let victim = scratch.0.join("thesis.docx");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let victim: PathBuf = scratch.0.join("thesis.docx");
         fs::write(&victim, b"years of work")?;
-        let part = scratch.0.join(".part");
+        let part: PathBuf = scratch.0.join(".part");
         fs::hard_link(&victim, &part)?;
-        let placeholder = scratch.0.join("notes.txt");
+        let placeholder: PathBuf = scratch.0.join("notes.txt");
         fs::write(&placeholder, b"")?;
         clean_export(&part, &placeholder)?;
         assert_eq!(fs::read(&victim)?, b"years of work");
@@ -229,10 +229,10 @@ mod tests {
     /// A `Documents` folder holding a file, and a junction to it at `link` (no privilege needed).
     #[cfg(windows)]
     fn junction_to_documents(scratch: &ScratchDir, link: &Path) -> TestResult {
-        let target = scratch.0.join("Documents");
+        let target: PathBuf = scratch.0.join("Documents");
         fs::create_dir(&target)?;
         fs::write(target.join("thesis.docx"), b"years of work")?;
-        let made = std::process::Command::new("cmd")
+        let made: std::process::Output = std::process::Command::new("cmd")
             .arg("/C")
             .arg("mklink")
             .arg("/J")
@@ -246,8 +246,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn clean_export_of_a_junction_removes_only_the_junction() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let part = scratch.0.join(".part");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let part: PathBuf = scratch.0.join(".part");
         junction_to_documents(&scratch, &part)?;
         clean_export(&part, &scratch.0.join("notes.txt"))?;
         assert!(fs::symlink_metadata(&part).is_err());
@@ -261,8 +261,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn wipe_file_of_a_junction_removes_only_the_junction() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let meta = scratch.0.join("0123456789abcdef0123456789abcdef.meta");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let meta: PathBuf = scratch.0.join("0123456789abcdef0123456789abcdef.meta");
         junction_to_documents(&scratch, &meta)?;
         wipe_file(&meta)?;
         assert!(fs::symlink_metadata(&meta).is_err());
@@ -275,10 +275,10 @@ mod tests {
 
     #[test]
     fn wipe_file_of_a_hard_link_removes_only_its_name_and_keeps_the_bytes() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let victim = scratch.0.join("thesis.docx");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let victim: PathBuf = scratch.0.join("thesis.docx");
         fs::write(&victim, b"years of work")?;
-        let meta = scratch.0.join("0123456789abcdef0123456789abcdef.meta");
+        let meta: PathBuf = scratch.0.join("0123456789abcdef0123456789abcdef.meta");
         fs::hard_link(&victim, &meta)?;
         wipe_file(&meta)?;
         assert!(!meta.exists());
@@ -288,19 +288,19 @@ mod tests {
 
     #[test]
     fn wipe_file_of_a_missing_file_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
         assert!(wipe_file(&scratch.0.join("missing")).is_err());
         Ok(())
     }
 
     #[test]
     fn remove_temp_files_removes_only_part_tmp_and_rekey_files() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let names = ["a.part", "b.tmp", "c.rekey", "keep", "keep.bin"];
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let names: [&str; 5] = ["a.part", "b.tmp", "c.rekey", "keep", "keep.bin"];
         for name in names {
             fs::write(scratch.0.join(name), b"x")?;
         }
-        let removed = remove_temp_files(&scratch.0, |_| false)?;
+        let removed: usize = remove_temp_files(&scratch.0, |_| false)?;
         let mut left: Vec<String> = fs::read_dir(&scratch.0)?
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
             .collect::<io::Result<_>>()?;
@@ -314,8 +314,8 @@ mod tests {
 
     #[test]
     fn ids_named_finds_only_files_named_after_an_id_with_the_extension() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let id = NodeId::generate()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let id: NodeId = NodeId::generate()?;
         for name in [
             id.as_str().to_owned(),
             format!("{}.meta", id.as_str()),

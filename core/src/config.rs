@@ -7,7 +7,7 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
@@ -170,18 +170,21 @@ pub struct Config {
 fn lenient_preferences<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Preferences, D::Error> {
-    let saved = serde_json::Value::deserialize(deserializer)?;
+    let saved: serde_json::Value = serde_json::Value::deserialize(deserializer)?;
     Ok(parse_saved_preferences(saved))
 }
 
 fn parse_saved_preferences(saved: serde_json::Value) -> Preferences {
-    let mut kept = Preferences::default();
-    let serde_json::Value::Object(fields) = saved else {
+    let mut kept: Preferences = Preferences::default();
+    let serde_json::Value::Object(fields): serde_json::Value = saved else {
         journal::error("saved preferences ignored: not an object");
         return kept;
     };
     for (key, value) in fields {
-        let Ok(serde_json::Value::Object(mut candidate)) = serde_json::to_value(kept) else {
+        let Ok(serde_json::Value::Object(mut candidate)): Result<
+            serde_json::Value,
+            serde_json::Error,
+        > = serde_json::to_value(kept) else {
             return kept;
         };
         candidate.insert(key.clone(), value);
@@ -209,11 +212,11 @@ impl ConfigStore {
 
     /// Loads, changes and saves under one lock, so concurrent updates keep each other's fields.
     pub fn update(&self, change: impl FnOnce(&mut Config)) -> Result<Config> {
-        let _writing = self
+        let _writing: MutexGuard<'_, ()> = self
             .writing
             .lock()
             .map_err(|_| anyhow!("config lock poisoned"))?;
-        let mut config = self.load()?.unwrap_or_default();
+        let mut config: Config = self.load()?.unwrap_or_default();
         change(&mut config);
         self.save(&config)?;
         Ok(config)
@@ -221,7 +224,7 @@ impl ConfigStore {
 
     /// Remembers that Back Up Vault of the vault at `vault` into `folder` finished at `at`.
     pub fn record_backup(&self, vault: &Path, folder: &Path, at: SystemTime) -> Result<()> {
-        let seconds = at.duration_since(UNIX_EPOCH)?.as_secs();
+        let seconds: u64 = at.duration_since(UNIX_EPOCH)?.as_secs();
         self.update(|config| {
             config.last_backups.insert(vault.to_path_buf(), seconds);
             config
@@ -260,12 +263,12 @@ impl ConfigStore {
     }
 
     fn save(&self, config: &Config) -> Result<()> {
-        let folder = self
+        let folder: &Path = self
             .path
             .parent()
             .ok_or_else(|| anyhow!("{} has no parent folder", self.path.display()))?;
         fs::create_dir_all(folder)?;
-        let temp = self.path.with_extension("tmp");
+        let temp: PathBuf = self.path.with_extension("tmp");
         fs::write(&temp, serde_json::to_vec_pretty(config)?)?;
         fs::rename(&temp, &self.path)
             .with_context(|| format!("cannot write {}", self.path.display()))
@@ -281,7 +284,7 @@ fn home_dir() -> Result<PathBuf> {
 
 /// The app's folder under the first variable set, else under `home_fallback` in the home folder.
 fn app_folder(windows_variable: &str, unix_variable: &str, home_fallback: &str) -> Result<PathBuf> {
-    let base = match env::var_os(windows_variable).or_else(|| env::var_os(unix_variable)) {
+    let base: PathBuf = match env::var_os(windows_variable).or_else(|| env::var_os(unix_variable)) {
         Some(folder) => PathBuf::from(folder),
         None => home_dir()?.join(home_fallback),
     };
@@ -319,8 +322,8 @@ pub fn webview_folder() -> Result<PathBuf> {
 
 /// The folder the wizard suggests: Documents when it exists, else the home folder.
 pub fn default_vault_parent() -> Result<PathBuf> {
-    let home = home_dir()?;
-    let documents = home.join("Documents");
+    let home: PathBuf = home_dir()?;
+    let documents: PathBuf = home.join("Documents");
     Ok(if documents.is_dir() { documents } else { home })
 }
 
@@ -336,10 +339,10 @@ mod tests {
 
     #[test]
     fn last_backup_and_its_folder_are_recorded_for_that_vault_only() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let store = ConfigStore::new(scratch.0.join("config.json"));
-        let at = UNIX_EPOCH + Duration::from_secs(1_800_000_001);
-        let (one, two) = (Path::new("D:/Vaults/One"), Path::new("D:/Vaults/Two"));
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let store: ConfigStore = ConfigStore::new(scratch.0.join("config.json"));
+        let at: SystemTime = UNIX_EPOCH + Duration::from_secs(1_800_000_001);
+        let (one, two): (&Path, &Path) = (Path::new("D:/Vaults/One"), Path::new("D:/Vaults/Two"));
         store.record_backup(one, Path::new("E:/Backup"), at)?;
         assert_eq!(store.last_backup(one)?, Some(1_800_000_001));
         assert_eq!(store.backup_folder(one)?, Some(PathBuf::from("E:/Backup")));
@@ -350,9 +353,9 @@ mod tests {
 
     #[test]
     fn record_backup_keeps_the_vault_location_and_preferences() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let store = ConfigStore::new(scratch.0.join("config.json"));
-        let vault = PathBuf::from("D:/Vaults/One");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let store: ConfigStore = ConfigStore::new(scratch.0.join("config.json"));
+        let vault: PathBuf = PathBuf::from("D:/Vaults/One");
         store.update(|config| config.vault_path = Some(vault.clone()))?;
         store.record_backup(&vault, Path::new("E:/Backup"), UNIX_EPOCH)?;
         assert_eq!(
@@ -364,7 +367,7 @@ mod tests {
 
     #[test]
     fn load_without_a_file_returns_none() -> TestResult {
-        let scratch = ScratchDir::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
         assert_eq!(
             ConfigStore::new(scratch.0.join("config.json")).load()?,
             None
@@ -374,9 +377,9 @@ mod tests {
 
     #[test]
     fn save_then_load_returns_the_same_config() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let store = ConfigStore::new(scratch.0.join("nested").join("config.json"));
-        let config = Config {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let store: ConfigStore = ConfigStore::new(scratch.0.join("nested").join("config.json"));
+        let config: Config = Config {
             vault_path: Some(PathBuf::from("D:/Vaults/Fortress Vault")),
             explorer_menu: Some(PathBuf::from("D:/Apps/fortress.exe")),
             preferences: Preferences {
@@ -406,10 +409,10 @@ mod tests {
 
     #[test]
     fn load_of_a_file_without_preferences_uses_the_defaults() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("config.json");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let path: PathBuf = scratch.0.join("config.json");
         fs::write(&path, br#"{ "vaultPath": "D:/Vaults/Fortress Vault" }"#)?;
-        let config = ConfigStore::new(path).load()?.ok_or("no config")?;
+        let config: Config = ConfigStore::new(path).load()?.ok_or("no config")?;
         assert_eq!(
             config.vault_path,
             Some(PathBuf::from("D:/Vaults/Fortress Vault"))
@@ -424,11 +427,11 @@ mod tests {
         ($($name:ident: $preferences:expr => $expected:expr,)*) => {$(
             #[test]
             fn $name() -> TestResult {
-                let scratch = ScratchDir::new()?;
-                let path = scratch.0.join("config.json");
-                let json = format!(r#"{{ "vaultPath": "D:/Vault", "preferences": {} }}"#, $preferences);
+                let scratch: ScratchDir = ScratchDir::new()?;
+                let path: PathBuf = scratch.0.join("config.json");
+                let json: String = format!(r#"{{ "vaultPath": "D:/Vault", "preferences": {} }}"#, $preferences);
                 fs::write(&path, json)?;
-                let config = ConfigStore::new(path).load()?.ok_or("no config")?;
+                let config: Config = ConfigStore::new(path).load()?.ok_or("no config")?;
                 assert_eq!(config.vault_path, Some(PathBuf::from("D:/Vault")));
                 assert_eq!(config.preferences, $expected);
                 Ok(())
@@ -473,11 +476,11 @@ mod tests {
 
     #[test]
     fn update_keeps_the_fields_it_does_not_change() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let store = ConfigStore::new(scratch.0.join("config.json"));
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let store: ConfigStore = ConfigStore::new(scratch.0.join("config.json"));
         store.update(|config| config.vault_path = Some(PathBuf::from("D:/Vault")))?;
         store.update(|config| config.preferences.theme = Theme::Sage)?;
-        let config = store.load()?.ok_or("no config")?;
+        let config: Config = store.load()?.ok_or("no config")?;
         assert_eq!(config.vault_path, Some(PathBuf::from("D:/Vault")));
         assert_eq!(config.preferences.theme, Theme::Sage);
         Ok(())
@@ -546,15 +549,15 @@ mod tests {
 
     #[test]
     fn load_of_preferences_saved_before_sorting_keeps_them_and_sorts_by_name() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("config.json");
-        let saved = r#"{"theme":"rose","viewMode":"list","contentProtection":false}"#;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let path: PathBuf = scratch.0.join("config.json");
+        let saved: &str = r#"{"theme":"rose","viewMode":"list","contentProtection":false}"#;
         fs::write(
             &path,
             format!(r#"{{ "vaultPath": "D:/Vault", "preferences": {saved} }}"#),
         )?;
-        let config = ConfigStore::new(path).load()?.ok_or("no config")?;
-        let expected = Preferences {
+        let config: Config = ConfigStore::new(path).load()?.ok_or("no config")?;
+        let expected: Preferences = Preferences {
             theme: Theme::Rose,
             view_mode: ViewMode::List,
             content_protection: false,
@@ -576,8 +579,8 @@ mod tests {
 
     #[test]
     fn load_with_invalid_json_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("config.json");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let path: PathBuf = scratch.0.join("config.json");
         fs::write(&path, b"{ not json")?;
         assert!(ConfigStore::new(path).load().is_err());
         Ok(())

@@ -23,9 +23,9 @@ pub fn date_taken(bytes: &[u8]) -> Option<String> {
     if !bytes.starts_with(&START_OF_IMAGE) {
         return None;
     }
-    let mut position = START_OF_IMAGE.len();
+    let mut position: usize = START_OF_IMAGE.len();
     loop {
-        let segment = Segment::at(bytes, position)?;
+        let segment: Segment<'_> = Segment::at(bytes, position)?;
         if segment.marker == APP1
             && let Some(tiff) = segment.body.strip_prefix(EXIF_SIGNATURE)
             && let Some(date) = Tiff::new(tiff).and_then(|tiff| tiff.date())
@@ -45,16 +45,16 @@ struct Segment<'a> {
 impl<'a> Segment<'a> {
     /// The header segment starting at `position`; `None` once the image data starts.
     fn at(bytes: &'a [u8], position: usize) -> Option<Self> {
-        let &[prefix, marker, high, low] = bytes.get(position..position + 4)? else {
+        let &[prefix, marker, high, low]: &[u8] = bytes.get(position..position + 4)? else {
             return None;
         };
         if prefix != MARKER_PREFIX || LAST_HEADER_MARKERS.contains(&marker) {
             return None;
         }
         // The length counts its own two bytes.
-        let length = usize::from(u16::from_be_bytes([high, low])).checked_sub(2)?;
-        let start = position + 4;
-        let body = bytes.get(start..start + length)?;
+        let length: usize = usize::from(u16::from_be_bytes([high, low])).checked_sub(2)?;
+        let start: usize = position + 4;
+        let body: &[u8] = bytes.get(start..start + length)?;
         Some(Self {
             marker,
             body,
@@ -71,12 +71,12 @@ struct Tiff<'a> {
 
 impl<'a> Tiff<'a> {
     fn new(bytes: &'a [u8]) -> Option<Self> {
-        let little_endian = match bytes.get(..2)? {
+        let little_endian: bool = match bytes.get(..2)? {
             b"II" => true,
             b"MM" => false,
             _ => return None,
         };
-        let tiff = Self {
+        let tiff: Tiff<'_> = Self {
             bytes,
             little_endian,
         };
@@ -94,7 +94,7 @@ impl<'a> Tiff<'a> {
 
     fn u32_at(&self, offset: usize) -> Option<usize> {
         let quad: [u8; 4] = self.bytes.get(offset..offset + 4)?.try_into().ok()?;
-        let value = if self.little_endian {
+        let value: u32 = if self.little_endian {
             u32::from_le_bytes(quad)
         } else {
             u32::from_be_bytes(quad)
@@ -104,8 +104,8 @@ impl<'a> Tiff<'a> {
 
     /// `DateTimeOriginal` from the Exif directory, else `DateTime` from the first directory.
     fn date(&self) -> Option<String> {
-        let first = self.u32_at(4)?;
-        let original = self
+        let first: usize = self.u32_at(4)?;
+        let original: Option<String> = self
             .entry(first, TAG_EXIF_IFD)
             .and_then(|entry| self.u32_at(entry + 8))
             .and_then(|exif| self.entry(exif, TAG_DATE_TIME_ORIGINAL))
@@ -118,7 +118,7 @@ impl<'a> Tiff<'a> {
 
     /// Offset of the entry tagged `tag` in the directory at `directory`.
     fn entry(&self, directory: usize, tag: u16) -> Option<usize> {
-        let count = usize::from(self.u16_at(directory)?);
+        let count: usize = usize::from(self.u16_at(directory)?);
         (0..count)
             .map(|index| directory + 2 + index * ENTRY_BYTES)
             .find(|&entry| self.u16_at(entry) == Some(tag))
@@ -129,31 +129,32 @@ impl<'a> Tiff<'a> {
         if self.u16_at(entry + 2)? != TYPE_ASCII || self.u32_at(entry + 4)? < DATE_LENGTH {
             return None;
         }
-        let start = self.u32_at(entry + 8)?;
+        let start: usize = self.u32_at(entry + 8)?;
         parse_date(self.bytes.get(start..start.checked_add(DATE_LENGTH)?)?)
     }
 }
 
 /// "2024:05:01 13:45:00" to "2024-05-01T13:45:00"; out-of-range parts give `None`.
 fn parse_date(text: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(text).ok()?;
+    let text: &str = std::str::from_utf8(text).ok()?;
     let number = |range: std::ops::Range<usize>| -> Option<u32> {
-        let digits = text.get(range)?;
+        let digits: &str = text.get(range)?;
         digits
             .bytes()
             .all(|byte| byte.is_ascii_digit())
             .then(|| digits.parse().ok())?
     };
-    let separators = [(4, b':'), (7, b':'), (10, b' '), (13, b':'), (16, b':')];
+    let separators: [(usize, u8); 5] = [(4, b':'), (7, b':'), (10, b' '), (13, b':'), (16, b':')];
     if !separators
         .iter()
         .all(|(at, separator)| text.as_bytes().get(*at) == Some(separator))
     {
         return None;
     }
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    let valid = year > 0
+    let (year, month, day): (u32, u32, u32) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second): (u32, u32, u32) =
+        (number(11..13)?, number(14..16)?, number(17..19)?);
+    let valid: bool = year > 0
         && (1..=12).contains(&month)
         && (1..=31).contains(&day)
         && hour < 24
@@ -198,10 +199,10 @@ pub mod tests {
         // Layout: header 8, IFD0 (2 + 2 entries + 4) = 30 -> 38, DateTime 20 -> 58, Exif IFD
         // (2 + 1 entry + 4) = 18 -> 76, DateTimeOriginal 20.
         let order: &[u8] = if little_endian { b"II" } else { b"MM" };
-        let mut bytes = [order, &u16_bytes(TIFF_MAGIC), &u32_bytes(8)].concat();
+        let mut bytes: Vec<u8> = [order, &u16_bytes(TIFF_MAGIC), &u32_bytes(8)].concat();
         bytes.extend(u16_bytes(2));
         bytes.extend(entry(TAG_DATE_TIME, TYPE_ASCII, 20, 38));
-        let exif_tag = if original.is_some() { TAG_EXIF_IFD } else { 0 };
+        let exif_tag: u16 = if original.is_some() { TAG_EXIF_IFD } else { 0 };
         bytes.extend(entry(exif_tag, 4, 1, 58));
         bytes.extend(u32_bytes(0));
         bytes.extend(CHANGED);
@@ -213,7 +214,7 @@ pub mod tests {
     }
 
     fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
-        let length = u16::try_from(body.len() + 2)
+        let length: [u8; 2] = u16::try_from(body.len() + 2)
             .unwrap_or(u16::MAX)
             .to_be_bytes();
         [&[MARKER_PREFIX, marker][..], &length, body].concat()
@@ -239,7 +240,8 @@ pub mod tests {
 
     #[test]
     fn date_taken_prefers_date_time_original_in_both_byte_orders() {
-        let dates = [true, false].map(|little| date_taken(&jpeg(&tiff(little, Some(ORIGINAL)))));
+        let dates: [Option<String>; 2] =
+            [true, false].map(|little| date_taken(&jpeg(&tiff(little, Some(ORIGINAL)))));
         assert_eq!(
             dates,
             [
@@ -251,7 +253,8 @@ pub mod tests {
 
     #[test]
     fn date_taken_falls_back_to_date_time_without_an_exif_directory() {
-        let dates = [true, false].map(|little| date_taken(&jpeg(&tiff(little, None))));
+        let dates: [Option<String>; 2] =
+            [true, false].map(|little| date_taken(&jpeg(&tiff(little, None))));
         assert_eq!(
             dates,
             [
@@ -263,24 +266,25 @@ pub mod tests {
 
     #[test]
     fn date_taken_without_exif_or_jpeg_is_none() {
-        let no_exif = [&START_OF_IMAGE[..], &segment(0xDA, b"scan")].concat();
-        let results = [&no_exif[..], b"\x89PNG\r\n", b"", b"\xFF"].map(date_taken);
+        let no_exif: Vec<u8> = [&START_OF_IMAGE[..], &segment(0xDA, b"scan")].concat();
+        let results: [Option<String>; 4] =
+            [&no_exif[..], b"\x89PNG\r\n", b"", b"\xFF"].map(date_taken);
         assert_eq!(results, [None, None, None, None]);
     }
 
     #[test]
     fn date_taken_of_every_truncation_is_none() {
-        let bytes = jpeg(&tiff(true, Some(ORIGINAL)));
-        let exif_end = bytes.len() - segment(0xDA, b"scan").len();
+        let bytes: Vec<u8> = jpeg(&tiff(true, Some(ORIGINAL)));
+        let exif_end: usize = bytes.len() - segment(0xDA, b"scan").len();
         assert!((0..exif_end).all(|end| date_taken(&bytes[..end]).is_none()));
     }
 
     #[test]
     fn date_taken_of_corrupted_bytes_never_panics_and_gives_a_valid_date_or_none() {
-        let bytes = jpeg(&tiff(false, Some(ORIGINAL)));
+        let bytes: Vec<u8> = jpeg(&tiff(false, Some(ORIGINAL)));
         let corrupted = (0..bytes.len()).flat_map(|at| {
             [0x00, 0xFF, 0x80].map(|value| {
-                let mut copy = bytes.clone();
+                let mut copy: Vec<u8> = bytes.clone();
                 copy[at] = value;
                 date_taken(&copy)
             })
@@ -290,14 +294,14 @@ pub mod tests {
 
     #[test]
     fn date_taken_with_offsets_past_the_end_is_none() {
-        let mut bytes = tiff(true, Some(ORIGINAL));
+        let mut bytes: Vec<u8> = tiff(true, Some(ORIGINAL));
         bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(date_taken(&jpeg(&bytes)), None);
     }
 
     #[test]
     fn parse_date_rejects_out_of_range_or_malformed_dates() {
-        let results = [
+        let results: [Option<String>; 9] = [
             &b"0000:00:00 00:00:00"[..],
             b"2021:13:01 00:00:00",
             b"2021:01:32 00:00:00",

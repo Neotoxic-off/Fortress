@@ -67,7 +67,7 @@ impl Task {
 
     /// Marks a run as going on, with a fresh progress but no worker yet; refused while one is.
     pub fn reserve(&self) -> Result<(), VaultError> {
-        let mut state = self.state()?;
+        let mut state: MutexGuard<'_, ImportProgress> = self.state()?;
         if state.running {
             return Err(VaultError::Rejected(format!(
                 "Wait for the {} to finish first.",
@@ -88,11 +88,11 @@ impl Task {
 
     /// Runs `work` on its own thread for the run `reserve` began.
     pub fn spawn(&self, work: impl FnOnce(&Self) -> Result<()> + Send + 'static) {
-        let task = self.clone();
-        let spawned = thread::Builder::new()
+        let task: Task = self.clone();
+        let spawned: Result<thread::JoinHandle<()>, std::io::Error> = thread::Builder::new()
             .name(format!("fortress-{}", self.name))
             .spawn(move || {
-                let outcome = unless_panics(|| work(&task));
+                let outcome: Result<()> = unless_panics(|| work(&task));
                 task.progress.clear_poison();
                 task.finish(outcome.err());
             });
@@ -108,7 +108,7 @@ impl Task {
 
     /// Lists one item the job could not handle; the job goes on.
     pub fn fail(&self, path: &str, reason: &str) -> Result<()> {
-        let failure = ImportFailure {
+        let failure: ImportFailure = ImportFailure {
             path: path.to_owned(),
             reason: reason.to_owned(),
         };
@@ -117,8 +117,8 @@ impl Task {
 
     /// Ends the run; an error that stopped it is listed last.
     fn finish(&self, error: Option<anyhow::Error>) {
-        let name = self.name;
-        let ended = self.update(|progress| {
+        let name: &str = self.name;
+        let ended: Result<()> = self.update(|progress| {
             if let Some(error) = &error {
                 progress.failures.push(ImportFailure {
                     path: format!("Vault {name}"),
@@ -149,7 +149,7 @@ pub mod tests {
     /// Waits for the run to end and returns its last progress.
     pub fn wait(task: &Task) -> Result<ImportProgress, Box<dyn std::error::Error>> {
         for _ in 0..MAX_POLLS {
-            let progress = task.progress()?;
+            let progress: ImportProgress = task.progress()?;
             if !progress.running {
                 return Ok(progress);
             }
@@ -160,9 +160,9 @@ pub mod tests {
 
     #[test]
     fn start_runs_the_work_and_ends_with_its_failures() -> TestResult {
-        let task = Task::new("check");
+        let task: Task = Task::new("check");
         task.start(|task| task.fail("a.jpg", "It is damaged."))?;
-        let progress = wait(&task)?;
+        let progress: ImportProgress = wait(&task)?;
         assert_eq!(progress.failures.len(), 1);
         assert!(!progress.running);
         Ok(())
@@ -170,9 +170,9 @@ pub mod tests {
 
     #[test]
     fn start_of_work_that_panics_ends_the_run_with_a_failure() -> TestResult {
-        let task = Task::new("share package");
+        let task: Task = Task::new("share package");
         task.start(|_| panic!("a date out of range"))?;
-        let progress = wait(&task)?;
+        let progress: ImportProgress = wait(&task)?;
         let reasons: Vec<&str> = progress
             .failures
             .iter()
@@ -184,7 +184,7 @@ pub mod tests {
 
     #[test]
     fn unless_panics_turns_a_panic_into_an_error() {
-        let outcome = unless_panics(|| panic!("an index out of range"));
+        let outcome: Result<()> = unless_panics(|| panic!("an index out of range"));
         assert_eq!(
             outcome.err().map(|error| error.to_string()),
             Some("It stopped unexpectedly.".to_owned())
@@ -193,9 +193,9 @@ pub mod tests {
 
     #[test]
     fn reserve_refuses_a_start_until_released() -> TestResult {
-        let task = Task::new("re-key");
+        let task: Task = Task::new("re-key");
         task.reserve()?;
-        let refused = task.start(|_| Ok(())).is_err();
+        let refused: bool = task.start(|_| Ok(())).is_err();
         task.release()?;
         task.start(|_| Ok(()))?;
         wait(&task)?;
@@ -205,7 +205,7 @@ pub mod tests {
 
     #[test]
     fn start_of_work_that_stops_lists_the_reason_last() -> TestResult {
-        let task = Task::new("backup");
+        let task: Task = Task::new("backup");
         task.start(|_| Err(anyhow!("the drive went away")))?;
         let reasons: Vec<String> = wait(&task)?
             .failures
@@ -218,7 +218,7 @@ pub mod tests {
 
     #[test]
     fn start_while_running_is_refused() -> TestResult {
-        let task = Task::new("backup");
+        let task: Task = Task::new("backup");
         task.mark_running()?;
         assert!(matches!(
             task.start(|_| Ok(())),

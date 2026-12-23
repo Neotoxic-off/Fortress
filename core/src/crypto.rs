@@ -8,6 +8,8 @@
 
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::iter::Peekable;
+use std::slice::Chunks;
 
 use anyhow::{Result, anyhow, bail};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -38,11 +40,11 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 /// The bytes `to_hex` wrote; `None` unless `text` is exactly `2 * N` lowercase hex digits.
 #[must_use]
 pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    let digits = text.as_bytes();
+    let digits: &[u8] = text.as_bytes();
     if digits.len() != 2 * N {
         return None;
     }
-    let mut bytes = [0_u8; N];
+    let mut bytes: [u8; N] = [0_u8; N];
     for (byte, pair) in bytes.iter_mut().zip(digits.as_chunks::<2>().0) {
         *byte = hex_digit(pair[0])? << 4 | hex_digit(pair[1])?;
     }
@@ -179,14 +181,14 @@ pub fn derive_key(password: &str, salt: &[u8], params: KdfParams) -> Result<Zero
     if !params.is_within_limits() {
         bail!("key derivation parameters {params:?} exceed the allowed maximum");
     }
-    let argon_params = Params::new(
+    let argon_params: Params = Params::new(
         params.memory_kib,
         params.iterations,
         params.parallelism,
         Some(32),
     )
     .map_err(|error| anyhow!("invalid key derivation parameters: {error}"))?;
-    let mut output = Zeroizing::new([0_u8; 32]);
+    let mut output: Zeroizing<[u8; 32]> = Zeroizing::new([0_u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
         .hash_password_into(password.as_bytes(), salt, output.as_mut_slice())
         .map_err(|error| anyhow!("key derivation failed: {error}"))?;
@@ -200,8 +202,8 @@ pub struct WrappedKey {
 }
 
 pub fn wrap_key(key: &MasterKey, password_key: &[u8; 32]) -> Result<WrappedKey> {
-    let nonce = random_bytes::<24>()?;
-    let ciphertext = cipher_for(password_key)
+    let nonce: [u8; 24] = random_bytes::<24>()?;
+    let ciphertext: Vec<u8> = cipher_for(password_key)
         .encrypt(
             &XNonce::from(nonce),
             Payload {
@@ -223,7 +225,7 @@ pub fn unwrap_key(wrapped: &WrappedKey, password_key: &[u8; 32]) -> Result<Maste
         .as_slice()
         .try_into()
         .map_err(|_| anyhow!("wrapped key nonce has the wrong length"))?;
-    let plain = Zeroizing::new(
+    let plain: Zeroizing<Vec<u8>> = Zeroizing::new(
         cipher_for(password_key)
             .decrypt(
                 &XNonce::from(nonce),
@@ -237,7 +239,7 @@ pub fn unwrap_key(wrapped: &WrappedKey, password_key: &[u8; 32]) -> Result<Maste
     if plain.len() != 32 {
         bail!("master key has the wrong length");
     }
-    let mut bytes = Zeroizing::new([0_u8; 32]);
+    let mut bytes: Zeroizing<[u8; 32]> = Zeroizing::new([0_u8; 32]);
     bytes.copy_from_slice(&plain);
     Ok(MasterKey::from_bytes(bytes))
 }
@@ -262,14 +264,14 @@ pub fn encrypted_size(plain_size: u64) -> u64 {
 }
 
 fn chunk_nonce(prefix: &[u8; NONCE_PREFIX_SIZE], index: u64) -> XNonce {
-    let mut nonce = [0_u8; 24];
+    let mut nonce: [u8; 24] = [0_u8; 24];
     nonce[..NONCE_PREFIX_SIZE].copy_from_slice(prefix);
     nonce[NONCE_PREFIX_SIZE..].copy_from_slice(&index.to_be_bytes());
     XNonce::from(nonce)
 }
 
 fn chunk_aad(index: u64, last: bool) -> [u8; 9] {
-    let mut aad = [0_u8; 9];
+    let mut aad: [u8; 9] = [0_u8; 9];
     aad[..8].copy_from_slice(&index.to_be_bytes());
     aad[8] = u8::from(last);
     aad
@@ -286,7 +288,7 @@ pub struct BlobWriter<W: Write> {
 
 impl<W: Write> BlobWriter<W> {
     pub fn new(mut output: W, key: &MasterKey) -> Result<Self> {
-        let prefix = random_bytes::<NONCE_PREFIX_SIZE>()?;
+        let prefix: [u8; 16] = random_bytes::<NONCE_PREFIX_SIZE>()?;
         output.write_all(BLOB_MAGIC)?;
         output.write_all(&prefix)?;
         Ok(Self {
@@ -307,7 +309,7 @@ impl<W: Write> BlobWriter<W> {
         if plain.len() > CHUNK_SIZE || (!last && plain.len() != CHUNK_SIZE) {
             bail!("a {} byte chunk is not valid here", plain.len());
         }
-        let ciphertext = self
+        let ciphertext: Vec<u8> = self
             .cipher
             .encrypt(
                 &chunk_nonce(&self.prefix, self.next_index),
@@ -356,20 +358,20 @@ pub struct BlobReader<R: Read + Seek> {
 
 impl<R: Read + Seek> BlobReader<R> {
     pub fn open(mut input: R, key: &MasterKey, plain_size: u64) -> Result<Self> {
-        let actual = input.seek(SeekFrom::End(0))?;
-        let expected = encrypted_size(plain_size);
+        let actual: u64 = input.seek(SeekFrom::End(0))?;
+        let expected: u64 = encrypted_size(plain_size);
         if actual != expected {
             bail!("encrypted blob is {actual} bytes, expected {expected}");
         }
         input.seek(SeekFrom::Start(0))?;
-        let mut magic = [0_u8; 4];
+        let mut magic: [u8; 4] = [0_u8; 4];
         input.read_exact(&mut magic)?;
         if &magic != BLOB_MAGIC {
             bail!("not a Fortress blob");
         }
-        let mut prefix = [0_u8; NONCE_PREFIX_SIZE];
+        let mut prefix: [u8; 16] = [0_u8; NONCE_PREFIX_SIZE];
         input.read_exact(&mut prefix)?;
-        let mut reader = Self {
+        let mut reader: BlobReader<R> = Self {
             input,
             cipher: key.cipher(),
             prefix,
@@ -397,8 +399,8 @@ impl<R: Read + Seek> BlobReader<R> {
         if index >= self.chunk_count {
             bail!("chunk {index} is past the end of the blob");
         }
-        let last = index + 1 == self.chunk_count;
-        let plain_len = if last {
+        let last: bool = index + 1 == self.chunk_count;
+        let plain_len: u64 = if last {
             self.plain_size - index * CHUNK_SIZE_U64
         } else {
             CHUNK_SIZE_U64
@@ -406,7 +408,7 @@ impl<R: Read + Seek> BlobReader<R> {
         self.input.seek(SeekFrom::Start(
             BLOB_HEADER_SIZE + index * (CHUNK_SIZE_U64 + TAG_SIZE),
         ))?;
-        let mut sealed = vec![0_u8; usize::try_from(plain_len + TAG_SIZE)?];
+        let mut sealed: Vec<u8> = vec![0_u8; usize::try_from(plain_len + TAG_SIZE)?];
         self.input.read_exact(&mut sealed)?;
         self.cipher
             .decrypt(
@@ -427,12 +429,12 @@ impl<R: Read + Seek> BlobReader<R> {
                 self.plain_size
             );
         }
-        let mut output = Vec::with_capacity(usize::try_from(end - start + 1)?);
+        let mut output: Vec<u8> = Vec::with_capacity(usize::try_from(end - start + 1)?);
         for index in start / CHUNK_SIZE_U64..=end / CHUNK_SIZE_U64 {
-            let chunk = Zeroizing::new(self.read_chunk(index)?);
-            let chunk_start = index * CHUNK_SIZE_U64;
-            let from = usize::try_from(start.saturating_sub(chunk_start))?;
-            let to = usize::try_from((end - chunk_start + 1).min(chunk.len() as u64))?;
+            let chunk: Zeroizing<Vec<u8>> = Zeroizing::new(self.read_chunk(index)?);
+            let chunk_start: u64 = index * CHUNK_SIZE_U64;
+            let from: usize = usize::try_from(start.saturating_sub(chunk_start))?;
+            let to: usize = usize::try_from((end - chunk_start + 1).min(chunk.len() as u64))?;
             output.extend_from_slice(&chunk[from..to]);
         }
         Ok(output)
@@ -449,10 +451,10 @@ impl<R: Read + Seek> BlobReader<R> {
     /// Like `verify_all`, and compares the plain content with `hash` (BLAKE3, as hex): two blobs
     /// of one size swapped on disk both authenticate. A file imported before hashes has none.
     pub fn verify_content(&mut self, hash: Option<&str>) -> Result<()> {
-        let Some(expected) = hash else {
+        let Some(expected): Option<&str> = hash else {
             return self.verify_all();
         };
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher: blake3::Hasher = blake3::Hasher::new();
         for index in 0..self.chunk_count {
             hasher.update(&Zeroizing::new(self.read_chunk(index)?));
         }
@@ -465,8 +467,8 @@ impl<R: Read + Seek> BlobReader<R> {
 }
 
 pub fn encrypt_bytes(key: &MasterKey, plain: &[u8]) -> Result<Vec<u8>> {
-    let mut writer = BlobWriter::new(Vec::new(), key)?;
-    let mut chunks = plain.chunks(CHUNK_SIZE).peekable();
+    let mut writer: BlobWriter<Vec<u8>> = BlobWriter::new(Vec::new(), key)?;
+    let mut chunks: Peekable<Chunks<'_, u8>> = plain.chunks(CHUNK_SIZE).peekable();
     if chunks.peek().is_none() {
         writer.write_chunk(&[], true)?;
     }
@@ -477,15 +479,16 @@ pub fn encrypt_bytes(key: &MasterKey, plain: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub fn decrypt_bytes(key: &MasterKey, blob: &[u8]) -> Result<Vec<u8>> {
-    let body = (blob.len() as u64)
+    let body: u64 = (blob.len() as u64)
         .checked_sub(BLOB_HEADER_SIZE)
         .ok_or_else(|| anyhow!("blob is too short"))?;
-    let chunks = body.div_ceil(CHUNK_SIZE_U64 + TAG_SIZE).max(1);
-    let plain_size = body
+    let chunks: u64 = body.div_ceil(CHUNK_SIZE_U64 + TAG_SIZE).max(1);
+    let plain_size: u64 = body
         .checked_sub(chunks * TAG_SIZE)
         .ok_or_else(|| anyhow!("blob is too short"))?;
-    let mut reader = BlobReader::open(std::io::Cursor::new(blob), key, plain_size)?;
-    let mut output = Vec::with_capacity(usize::try_from(plain_size)?);
+    let mut reader: BlobReader<io::Cursor<&[u8]>> =
+        BlobReader::open(std::io::Cursor::new(blob), key, plain_size)?;
+    let mut output: Vec<u8> = Vec::with_capacity(usize::try_from(plain_size)?);
     for index in 0..reader.chunk_count() {
         output.extend_from_slice(&Zeroizing::new(reader.read_chunk(index)?));
     }
@@ -501,15 +504,16 @@ mod tests {
     #[test]
     fn from_hex_reads_what_to_hex_wrote_and_refuses_anything_else() {
         assert_eq!(from_hex::<2>(&to_hex(&[0x0f, 0xa9])), Some([0x0f, 0xa9]));
-        let refused = ["0fa", "0fa9aa", "0FA9", "0fg9", ""].map(from_hex::<2>);
+        let refused: [Option<[u8; 2]>; 5] =
+            ["0fa", "0fa9aa", "0FA9", "0fg9", ""].map(from_hex::<2>);
         assert_eq!(refused, [None; 5]);
     }
 
     #[test]
     fn open_reads_what_seal_wrote_only_with_the_same_key_nonce_and_aad() -> TestResult {
-        let key = MasterKey::generate()?.derive("test");
-        let nonce = [1; 24];
-        let sealed = key.seal(&nonce, b"aad", b"secret")?;
+        let key: MasterKey = MasterKey::generate()?.derive("test");
+        let nonce: [u8; 24] = [1; 24];
+        let sealed: Vec<u8> = key.seal(&nonce, b"aad", b"secret")?;
         assert_eq!(key.open(&nonce, b"aad", &sealed)?.as_slice(), b"secret");
         assert!(key.open(&[2; 24], b"aad", &sealed).is_err());
         assert!(key.open(&nonce, b"other", &sealed).is_err());
@@ -523,8 +527,8 @@ mod tests {
 
     #[test]
     fn keys_derived_for_other_uses_differ_from_each_other_and_from_the_key() -> TestResult {
-        let key = MasterKey::generate()?;
-        let first = key.derive("one");
+        let key: MasterKey = MasterKey::generate()?;
+        let first: MasterKey = key.derive("one");
         assert!(first.is_same(&key.derive("one")));
         assert!(!first.is_same(&key.derive("two")));
         assert!(!first.is_same(&key));
@@ -549,9 +553,9 @@ mod tests {
         ($($name:ident: $size:expr,)*) => {$(
             #[test]
             fn $name() -> TestResult {
-                let key = MasterKey::generate()?;
-                let plain = pattern($size);
-                let blob = encrypt_bytes(&key, &plain)?;
+                let key: MasterKey = MasterKey::generate()?;
+                let plain: Vec<u8> = pattern($size);
+                let blob: Vec<u8> = encrypt_bytes(&key, &plain)?;
                 assert_eq!(decrypt_bytes(&key, &blob)?, plain);
                 Ok(())
             }
@@ -569,16 +573,16 @@ mod tests {
 
     #[test]
     fn decrypt_with_another_key_fails() -> TestResult {
-        let blob = encrypt_bytes(&MasterKey::generate()?, b"secret")?;
+        let blob: Vec<u8> = encrypt_bytes(&MasterKey::generate()?, b"secret")?;
         assert!(decrypt_bytes(&MasterKey::generate()?, &blob).is_err());
         Ok(())
     }
 
     #[test]
     fn decrypt_with_a_flipped_bit_fails() -> TestResult {
-        let key = MasterKey::generate()?;
-        let mut blob = encrypt_bytes(&key, b"secret")?;
-        let last = blob.len() - 1;
+        let key: MasterKey = MasterKey::generate()?;
+        let mut blob: Vec<u8> = encrypt_bytes(&key, b"secret")?;
+        let last: usize = blob.len() - 1;
         blob[last] ^= 1;
         assert!(decrypt_bytes(&key, &blob).is_err());
         Ok(())
@@ -586,21 +590,23 @@ mod tests {
 
     #[test]
     fn decrypt_with_the_last_chunk_removed_fails() -> TestResult {
-        let key = MasterKey::generate()?;
-        let blob = encrypt_bytes(&key, &pattern(2 * CHUNK_SIZE))?;
-        let truncated = &blob[..usize::try_from(BLOB_HEADER_SIZE + CHUNK_SIZE_U64 + TAG_SIZE)?];
+        let key: MasterKey = MasterKey::generate()?;
+        let blob: Vec<u8> = encrypt_bytes(&key, &pattern(2 * CHUNK_SIZE))?;
+        let truncated: &[u8] =
+            &blob[..usize::try_from(BLOB_HEADER_SIZE + CHUNK_SIZE_U64 + TAG_SIZE)?];
         assert!(decrypt_bytes(&key, truncated).is_err());
         Ok(())
     }
 
     #[test]
     fn read_range_across_a_chunk_boundary_returns_those_bytes() -> TestResult {
-        let key = MasterKey::generate()?;
-        let plain = pattern(2 * CHUNK_SIZE + 10);
-        let blob = encrypt_bytes(&key, &plain)?;
-        let mut reader = BlobReader::open(Cursor::new(blob), &key, plain.len() as u64)?;
-        let start = CHUNK_SIZE_U64 - 3;
-        let end = 2 * CHUNK_SIZE_U64 + 2;
+        let key: MasterKey = MasterKey::generate()?;
+        let plain: Vec<u8> = pattern(2 * CHUNK_SIZE + 10);
+        let blob: Vec<u8> = encrypt_bytes(&key, &plain)?;
+        let mut reader: BlobReader<Cursor<Vec<u8>>> =
+            BlobReader::open(Cursor::new(blob), &key, plain.len() as u64)?;
+        let start: u64 = CHUNK_SIZE_U64 - 3;
+        let end: u64 = 2 * CHUNK_SIZE_U64 + 2;
         assert_eq!(
             reader.read_range(start, end)?,
             plain[CHUNK_SIZE - 3..=2 * CHUNK_SIZE + 2]
@@ -610,44 +616,47 @@ mod tests {
 
     #[test]
     fn read_range_past_the_end_fails() -> TestResult {
-        let key = MasterKey::generate()?;
-        let blob = encrypt_bytes(&key, b"0123456789")?;
-        let mut reader = BlobReader::open(Cursor::new(blob), &key, 10)?;
+        let key: MasterKey = MasterKey::generate()?;
+        let blob: Vec<u8> = encrypt_bytes(&key, b"0123456789")?;
+        let mut reader: BlobReader<Cursor<Vec<u8>>> =
+            BlobReader::open(Cursor::new(blob), &key, 10)?;
         assert!(reader.read_range(5, 10).is_err());
         Ok(())
     }
 
     #[test]
     fn writer_rejects_a_short_chunk_that_is_not_last() -> TestResult {
-        let mut writer = BlobWriter::new(Vec::new(), &MasterKey::generate()?)?;
+        let mut writer: BlobWriter<Vec<u8>> = BlobWriter::new(Vec::new(), &MasterKey::generate()?)?;
         assert!(writer.write_chunk(b"short", false).is_err());
         Ok(())
     }
 
     #[test]
     fn unwrap_key_with_the_right_password_returns_the_master_key() -> TestResult {
-        let key = MasterKey::generate()?;
-        let salt = random_bytes::<16>()?;
-        let password_key = derive_key("correct horse battery", &salt, FAST_KDF)?;
-        let wrapped = wrap_key(&key, &password_key)?;
-        let unwrapped = unwrap_key(&wrapped, &password_key)?;
+        let key: MasterKey = MasterKey::generate()?;
+        let salt: [u8; 16] = random_bytes::<16>()?;
+        let password_key: Zeroizing<[u8; 32]> =
+            derive_key("correct horse battery", &salt, FAST_KDF)?;
+        let wrapped: WrappedKey = wrap_key(&key, &password_key)?;
+        let unwrapped: MasterKey = unwrap_key(&wrapped, &password_key)?;
         assert_eq!(*unwrapped.bytes, *key.bytes);
         Ok(())
     }
 
     #[test]
     fn unwrap_key_with_the_wrapping_key_returns_the_wrapped_key() -> TestResult {
-        let (key, wrapping) = (MasterKey::generate()?, MasterKey::generate()?);
-        let unwrapped = unwrap_key_with(&wrap_key_with(&key, &wrapping)?, &wrapping)?;
+        let (key, wrapping): (MasterKey, MasterKey) =
+            (MasterKey::generate()?, MasterKey::generate()?);
+        let unwrapped: MasterKey = unwrap_key_with(&wrap_key_with(&key, &wrapping)?, &wrapping)?;
         assert_eq!(*unwrapped.bytes, *key.bytes);
         Ok(())
     }
 
     #[test]
     fn decrypt_with_a_key_holding_the_previous_one_opens_blobs_of_either() -> TestResult {
-        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
-        let both = new.with_previous(&old);
-        let blobs = [
+        let (old, new): (MasterKey, MasterKey) = (MasterKey::generate()?, MasterKey::generate()?);
+        let both: MasterKey = new.with_previous(&old);
+        let blobs: [Vec<u8>; 2] = [
             encrypt_bytes(&old, b"before")?,
             encrypt_bytes(&new, b"after")?,
         ];
@@ -676,18 +685,19 @@ mod tests {
 
     #[test]
     fn open_during_a_rekey_reports_a_failed_read_as_such() -> TestResult {
-        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
-        let blob = encrypt_bytes(&new, b"after")?;
-        let drive = FailingDrive(Cursor::new(blob));
-        let opened = BlobReader::open(drive, &new.with_previous(&old), 5);
+        let (old, new): (MasterKey, MasterKey) = (MasterKey::generate()?, MasterKey::generate()?);
+        let blob: Vec<u8> = encrypt_bytes(&new, b"after")?;
+        let drive: FailingDrive = FailingDrive(Cursor::new(blob));
+        let opened: Result<BlobReader<FailingDrive>> =
+            BlobReader::open(drive, &new.with_previous(&old), 5);
         assert!(opened.err().is_some_and(|error| error.is::<io::Error>()));
         Ok(())
     }
 
     #[test]
     fn encrypt_with_a_key_holding_the_previous_one_uses_the_new_key() -> TestResult {
-        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
-        let blob = encrypt_bytes(&new.with_previous(&old), b"after")?;
+        let (old, new): (MasterKey, MasterKey) = (MasterKey::generate()?, MasterKey::generate()?);
+        let blob: Vec<u8> = encrypt_bytes(&new.with_previous(&old), b"after")?;
         assert_eq!(decrypt_bytes(&new, &blob)?, b"after");
         assert!(decrypt_bytes(&old, &blob).is_err());
         Ok(())
@@ -695,26 +705,27 @@ mod tests {
 
     #[test]
     fn current_drops_the_previous_key() -> TestResult {
-        let (old, new) = (MasterKey::generate()?, MasterKey::generate()?);
-        let blob = encrypt_bytes(&old, b"before")?;
+        let (old, new): (MasterKey, MasterKey) = (MasterKey::generate()?, MasterKey::generate()?);
+        let blob: Vec<u8> = encrypt_bytes(&old, b"before")?;
         assert!(decrypt_bytes(&new.with_previous(&old).current(), &blob).is_err());
         Ok(())
     }
 
     #[test]
     fn unwrap_key_with_a_wrong_password_fails() -> TestResult {
-        let key = MasterKey::generate()?;
-        let salt = random_bytes::<16>()?;
-        let password_key = derive_key("correct horse battery", &salt, FAST_KDF)?;
-        let wrapped = wrap_key(&key, &password_key)?;
-        let wrong_key = derive_key("wrong horse battery", &salt, FAST_KDF)?;
+        let key: MasterKey = MasterKey::generate()?;
+        let salt: [u8; 16] = random_bytes::<16>()?;
+        let password_key: Zeroizing<[u8; 32]> =
+            derive_key("correct horse battery", &salt, FAST_KDF)?;
+        let wrapped: WrappedKey = wrap_key(&key, &password_key)?;
+        let wrong_key: Zeroizing<[u8; 32]> = derive_key("wrong horse battery", &salt, FAST_KDF)?;
         assert!(unwrap_key(&wrapped, &wrong_key).is_err());
         Ok(())
     }
 
     #[test]
     fn derive_key_with_excessive_memory_fails() {
-        let params = KdfParams {
+        let params: KdfParams = KdfParams {
             memory_kib: MAX_KDF_MEMORY_KIB + 1,
             ..FAST_KDF
         };
@@ -723,12 +734,12 @@ mod tests {
 
     #[test]
     fn is_within_limits_accepts_four_times_the_recommended_cost_and_no_more() {
-        let most = KdfParams {
+        let most: KdfParams = KdfParams {
             memory_kib: 256 * 1024,
             iterations: 12,
             parallelism: 4,
         };
-        let results = [
+        let results: [bool; 6] = [
             FAST_KDF,
             KdfParams::RECOMMENDED,
             most,

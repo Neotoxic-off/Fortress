@@ -34,7 +34,7 @@ impl TryFrom<String> for NodeId {
 
     /// Ids name files on disk, so only lowercase hex of the exact length is accepted.
     fn try_from(value: String) -> Result<Self, IndexError> {
-        let valid = value.len() == NODE_ID_LENGTH
+        let valid: bool = value.len() == NODE_ID_LENGTH
             && value
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
@@ -137,7 +137,7 @@ pub struct ExportItem {
 }
 
 pub fn validate_name(name: &str) -> Result<(), IndexError> {
-    let invalid = name.is_empty()
+    let invalid: bool = name.is_empty()
         || name.len() > MAX_NAME_BYTES
         || name == "."
         || name == ".."
@@ -169,12 +169,12 @@ pub fn split_extension(name: &str) -> (&str, &str) {
 /// "photo (2).jpg" for "photo.jpg", the stem cut at a character boundary so the name stays
 /// within `MAX_NAME_BYTES`; an extension too long to keep is cut along with the stem.
 pub(crate) fn numbered_name(name: &str, counter: u64) -> String {
-    let suffix = format!(" ({counter})");
-    let (mut stem, mut extension) = split_extension(name);
+    let suffix: String = format!(" ({counter})");
+    let (mut stem, mut extension): (&str, &str) = split_extension(name);
     if suffix.len() + extension.len() >= MAX_NAME_BYTES {
         (stem, extension) = (name, "");
     }
-    let mut end = stem
+    let mut end: usize = stem
         .len()
         .min(MAX_NAME_BYTES - suffix.len() - extension.len());
     while !stem.is_char_boundary(end) {
@@ -206,10 +206,12 @@ impl Children {
         if node.trashed.is_some() {
             return;
         }
-        let Some(names) = self.0.get_mut(&node.parent) else {
+        let Some(names): Option<&mut BTreeMap<String, BTreeSet<NodeId>>> =
+            self.0.get_mut(&node.parent)
+        else {
             return;
         };
-        let key = name_key(&node.name);
+        let key: String = name_key(&node.name);
         if let Some(ids) = names.get_mut(&key) {
             ids.remove(&node.id);
             if ids.is_empty() {
@@ -297,7 +299,7 @@ struct VersionProbe {
 /// save. Read before the index itself, so a newer shape that no longer parses still gets this
 /// error rather than being taken for damage.
 pub fn check_version(plain: &[u8]) -> Result<(), IndexError> {
-    let version =
+    let version: u32 =
         serde_json::from_slice::<VersionProbe>(plain).map_or(UNVERSIONED, |probe| probe.version);
     if version > INDEX_VERSION {
         Err(IndexError::NewerFormat)
@@ -319,7 +321,7 @@ impl From<Vec<Node>> for Index {
             .into_iter()
             .map(|node| (node.id.clone(), node))
             .collect();
-        let mut children = Children::default();
+        let mut children: Children = Children::default();
         for node in nodes.values() {
             children.link(node);
         }
@@ -384,7 +386,7 @@ impl Index {
 
     /// True when the item or a folder holding it is in the Trash.
     fn in_trash(&self, id: &NodeId) -> bool {
-        let mut current = self.nodes.get(id);
+        let mut current: Option<&Node> = self.nodes.get(id);
         while let Some(node) = current {
             if node.trashed.is_some() {
                 return true;
@@ -419,9 +421,9 @@ impl Index {
         if self.child_named(parent, name, None).is_none() {
             return name.to_owned();
         }
-        let mut counter = 2_u64;
+        let mut counter: u64 = 2_u64;
         loop {
-            let candidate = numbered_name(name, counter);
+            let candidate: String = numbered_name(name, counter);
             if self.child_named(parent, &candidate, None).is_none() {
                 return candidate;
             }
@@ -442,7 +444,7 @@ impl Index {
         }
         validate_name(name)?;
         self.require_folder(parent)?;
-        let node = Node {
+        let node: Node = Node {
             id: id.clone(),
             parent: parent.cloned(),
             name: self.unique_name(parent, name),
@@ -485,10 +487,10 @@ impl Index {
         now: u64,
     ) -> Result<Option<NodeId>, IndexError> {
         self.require_folder(parent)?;
-        let mut current = parent.cloned();
+        let mut current: Option<NodeId> = parent.cloned();
         for (segment, fresh_id) in segments.iter().zip(fresh_ids) {
             validate_name(segment)?;
-            let existing = self
+            let existing: Option<(NodeId, NodeKind)> = self
                 .child_named(current.as_ref(), segment, None)
                 .map(|node| (node.id.clone(), node.kind.clone()));
             current = Some(match existing {
@@ -508,11 +510,11 @@ impl Index {
     /// Keeps `modified`, as Explorer does: it is the date of the content, which export restores.
     pub fn rename(&mut self, id: &NodeId, name: &str) -> Result<Node, IndexError> {
         validate_name(name)?;
-        let parent = self.live(id)?.parent.clone();
+        let parent: Option<NodeId> = self.live(id)?.parent.clone();
         if self.child_named(parent.as_ref(), name, Some(id)).is_some() {
             return Err(IndexError::NameTaken(name.to_owned()));
         }
-        let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
+        let node: &mut Node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
         self.children.unlink(node);
         name.clone_into(&mut node.name);
         self.children.link(node);
@@ -520,7 +522,7 @@ impl Index {
     }
 
     fn is_inside(&self, candidate: &NodeId, ancestor: &NodeId) -> bool {
-        let mut current = Some(candidate.clone());
+        let mut current: Option<NodeId> = Some(candidate.clone());
         while let Some(id) = current {
             if id == *ancestor {
                 return true;
@@ -533,7 +535,7 @@ impl Index {
     /// Keeps `modified`, like `rename`.
     pub fn move_node(&mut self, id: &NodeId, parent: Option<&NodeId>) -> Result<(), IndexError> {
         self.require_folder(parent)?;
-        let node = self.live(id)?;
+        let node: &Node = self.live(id)?;
         if parent.is_some_and(|destination| self.is_inside(destination, id)) {
             return Err(IndexError::IntoItself);
         }
@@ -543,7 +545,7 @@ impl Index {
         if self.child_named(parent, &node.name, Some(id)).is_some() {
             return Err(IndexError::NameTaken(node.name.clone()));
         }
-        let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
+        let node: &mut Node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
         self.children.unlink(node);
         node.parent = parent.cloned();
         self.children.link(node);
@@ -551,7 +553,7 @@ impl Index {
     }
 
     fn has_ancestor_in(&self, id: &NodeId, ids: &BTreeSet<&NodeId>) -> bool {
-        let mut current = self.nodes.get(id).and_then(|node| node.parent.as_ref());
+        let mut current: Option<&NodeId> = self.nodes.get(id).and_then(|node| node.parent.as_ref());
         while let Some(parent) = current {
             if ids.contains(parent) {
                 return true;
@@ -573,9 +575,9 @@ impl Index {
             .cloned()
             .collect();
         for id in &tops {
-            let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
+            let node: &mut Node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
             self.children.unlink(node);
-            let from_parent = node.parent.take();
+            let from_parent: Option<NodeId> = node.parent.take();
             node.trashed = Some(Trashed {
                 at: now,
                 from_parent,
@@ -593,7 +595,7 @@ impl Index {
     /// trashed; a taken name gets a number. The latest trashed go first, so a folder put back
     /// with an item that was inside it takes that item back in.
     pub fn restore(&mut self, ids: &[NodeId]) -> Result<(), IndexError> {
-        let mut order = ids
+        let mut order: Vec<(u64, &NodeId)> = ids
             .iter()
             .map(|id| Ok((self.trashed_top(id)?.at, id)))
             .collect::<Result<Vec<_>, IndexError>>()?;
@@ -606,13 +608,13 @@ impl Index {
     }
 
     fn restore_one(&mut self, id: &NodeId) -> Result<(), IndexError> {
-        let parent = self
+        let parent: Option<NodeId> = self
             .trashed_top(id)?
             .from_parent
             .clone()
             .filter(|parent| self.require_folder(Some(parent)).is_ok());
-        let name = self.unique_name(parent.as_ref(), &self.get(id)?.name);
-        let node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
+        let name: String = self.unique_name(parent.as_ref(), &self.get(id)?.name);
+        let node: &mut Node = self.nodes.get_mut(id).ok_or(IndexError::NotFound)?;
         node.trashed = None;
         node.parent = parent;
         node.name = name;
@@ -626,7 +628,7 @@ impl Index {
         for id in ids {
             self.trashed_top(id)?;
         }
-        let removed = self.remove(ids)?;
+        let removed: Vec<NodeId> = self.remove(ids)?;
         self.purged.extend(removed.iter().cloned());
         Ok(removed)
     }
@@ -659,7 +661,7 @@ impl Index {
             self.live(id)?;
         }
         let given: BTreeSet<&NodeId> = ids.iter().collect();
-        let mut items = Vec::new();
+        let mut items: Vec<ExportItem> = Vec::new();
         for id in &given {
             if !self.has_ancestor_in(id, &given) {
                 self.push_tree(&mut items, id)?;
@@ -670,9 +672,10 @@ impl Index {
 
     /// Lists `top` and everything inside it; trashed items are not linked, so they stay out.
     fn push_tree(&self, items: &mut Vec<ExportItem>, top: &NodeId) -> Result<(), IndexError> {
-        let mut pending = vec![(top.clone(), None, self.get(top)?.name.clone())];
+        let mut pending: Vec<(NodeId, Option<usize>, String)> =
+            vec![(top.clone(), None, self.get(top)?.name.clone())];
         while let Some((id, parent, path)) = pending.pop() {
-            let position = items.len();
+            let position: usize = items.len();
             for child in self
                 .children
                 .of(Some(&id))
@@ -699,7 +702,7 @@ impl Index {
             self.get(id)?;
         }
         let mut doomed: BTreeSet<NodeId> = ids.iter().cloned().collect();
-        let mut frontier = ids.to_vec();
+        let mut frontier: Vec<NodeId> = ids.to_vec();
         while let Some(current) = frontier.pop() {
             for child in self.children.of(Some(&current)) {
                 if doomed.insert(child.clone()) {
@@ -776,18 +779,18 @@ mod tests {
 
     #[test]
     fn create_folder_with_a_taken_name_appends_a_number() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.create_folder(id()?, None, "untitled folder", 1)?;
-        let second = index.create_folder(id()?, None, "Untitled Folder", 1)?;
+        let second: Node = index.create_folder(id()?, None, "Untitled Folder", 1)?;
         assert_eq!(second.name, "Untitled Folder (2)");
         Ok(())
     }
 
     #[test]
     fn add_file_with_a_taken_name_keeps_the_extension() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        let second = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let second: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(second.name, "photo (2).jpg");
         Ok(())
     }
@@ -799,8 +802,8 @@ mod tests {
 
     #[test]
     fn numbered_name_shortens_a_255_byte_name_to_255_bytes_keeping_the_extension() {
-        let name = format!("{}.jpg", "x".repeat(251));
-        let numbered = numbered_name(&name, 2);
+        let name: String = format!("{}.jpg", "x".repeat(251));
+        let numbered: String = numbered_name(&name, 2);
         assert_eq!(
             (numbered.len(), numbered.ends_with("x (2).jpg")),
             (255, true)
@@ -809,8 +812,8 @@ mod tests {
 
     #[test]
     fn numbered_name_cuts_at_a_character_boundary() {
-        let name = format!("{}.jpg", "é".repeat(125));
-        let numbered = numbered_name(&name, 2);
+        let name: String = format!("{}.jpg", "é".repeat(125));
+        let numbered: String = numbered_name(&name, 2);
         assert_eq!(
             (numbered.len(), numbered.ends_with("é (2).jpg")),
             (254, true)
@@ -819,36 +822,36 @@ mod tests {
 
     #[test]
     fn numbered_name_with_a_huge_extension_cuts_the_whole_name() {
-        let name = format!("a.{}", "x".repeat(253));
-        let numbered = numbered_name(&name, 2);
+        let name: String = format!("a.{}", "x".repeat(253));
+        let numbered: String = numbered_name(&name, 2);
         assert_eq!((numbered.len(), numbered.starts_with("a.x")), (255, true));
         assert_eq!(validate_name(&numbered), Ok(()));
     }
 
     #[test]
     fn add_file_with_a_taken_255_byte_name_stores_a_valid_name() -> TestResult {
-        let mut index = Index::default();
-        let name = format!("{}.jpg", "x".repeat(251));
+        let mut index: Index = Index::default();
+        let name: String = format!("{}.jpg", "x".repeat(251));
         index.add_file(id()?, None, &name, file(1), 1)?;
-        let second = index.add_file(id()?, None, &name, file(1), 1)?;
+        let second: Node = index.add_file(id()?, None, &name, file(1), 1)?;
         assert_eq!(validate_name(&second.name), Ok(()));
         Ok(())
     }
 
     #[test]
     fn add_file_with_a_taken_numbered_name_takes_the_next_number() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        let third = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let third: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(third.name, "photo (3).jpg");
         Ok(())
     }
 
     #[test]
     fn add_file_with_an_id_already_in_use_fails() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(
             index.add_file(photo.id, None, "other.jpg", file(1), 1),
             Err(IndexError::DuplicateId)
@@ -858,8 +861,8 @@ mod tests {
 
     #[test]
     fn add_file_inside_a_file_fails() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(
             index.add_file(id()?, Some(&photo.id), "x.jpg", file(1), 1),
             Err(IndexError::NotAFolder)
@@ -869,10 +872,10 @@ mod tests {
 
     #[test]
     fn ensure_folder_path_reuses_existing_folders() -> TestResult {
-        let mut index = Index::default();
-        let japan = index.create_folder(id()?, None, "Japan", 1)?;
-        let path = vec!["Japan".to_owned(), "Kyoto".to_owned()];
-        let kyoto = index.ensure_folder_path(None, &path, vec![id()?, id()?], 1)?;
+        let mut index: Index = Index::default();
+        let japan: Node = index.create_folder(id()?, None, "Japan", 1)?;
+        let path: Vec<String> = vec!["Japan".to_owned(), "Kyoto".to_owned()];
+        let kyoto: Option<NodeId> = index.ensure_folder_path(None, &path, vec![id()?, id()?], 1)?;
         assert_eq!(
             index.get(&kyoto.ok_or("no folder")?)?.parent,
             Some(japan.id)
@@ -883,18 +886,19 @@ mod tests {
 
     #[test]
     fn ensure_folder_path_through_a_file_fails() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.add_file(id()?, None, "Japan", file(1), 1)?;
-        let result = index.ensure_folder_path(None, &["Japan".to_owned()], vec![id()?], 1);
+        let result: Result<Option<NodeId>, IndexError> =
+            index.ensure_folder_path(None, &["Japan".to_owned()], vec![id()?], 1);
         assert_eq!(result, Err(IndexError::NameTaken("Japan".to_owned())));
         Ok(())
     }
 
     #[test]
     fn rename_to_a_sibling_name_fails() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.add_file(id()?, None, "a.jpg", file(1), 1)?;
-        let b = index.add_file(id()?, None, "b.jpg", file(1), 1)?;
+        let b: Node = index.add_file(id()?, None, "b.jpg", file(1), 1)?;
         assert_eq!(
             index.rename(&b.id, "A.jpg"),
             Err(IndexError::NameTaken("A.jpg".to_owned()))
@@ -904,17 +908,17 @@ mod tests {
 
     #[test]
     fn rename_changing_only_case_succeeds() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(index.rename(&photo.id, "Photo.jpg")?.name, "Photo.jpg");
         Ok(())
     }
 
     #[test]
     fn move_folder_into_its_descendant_fails() -> TestResult {
-        let mut index = Index::default();
-        let outer = index.create_folder(id()?, None, "outer", 1)?;
-        let inner = index.create_folder(id()?, Some(&outer.id), "inner", 1)?;
+        let mut index: Index = Index::default();
+        let outer: Node = index.create_folder(id()?, None, "outer", 1)?;
+        let inner: Node = index.create_folder(id()?, Some(&outer.id), "inner", 1)?;
         assert_eq!(
             index.move_node(&outer.id, Some(&inner.id)),
             Err(IndexError::IntoItself)
@@ -924,9 +928,9 @@ mod tests {
 
     #[test]
     fn move_file_into_folder_changes_its_parent() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.move_node(&photo.id, Some(&folder.id))?;
         assert_eq!(index.get(&photo.id)?.parent, Some(folder.id));
         Ok(())
@@ -934,9 +938,9 @@ mod tests {
 
     #[test]
     fn rename_and_move_keep_the_modified_date() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 7)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 7)?;
         index.rename(&photo.id, "renamed.jpg")?;
         index.move_node(&photo.id, Some(&folder.id))?;
         assert_eq!(index.get(&photo.id)?.modified, 7);
@@ -945,10 +949,10 @@ mod tests {
 
     #[test]
     fn move_onto_a_taken_name_fails() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
         index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(
             index.move_node(&photo.id, Some(&folder.id)),
             Err(IndexError::NameTaken("photo.jpg".to_owned()))
@@ -958,11 +962,11 @@ mod tests {
 
     #[test]
     fn remove_folder_removes_its_contents_and_returns_file_ids() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let nested = index.create_folder(id()?, Some(&folder.id), "nested", 1)?;
-        let photo = index.add_file(id()?, Some(&nested.id), "photo.jpg", file(1), 1)?;
-        let kept = index.add_file(id()?, None, "kept.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let nested: Node = index.create_folder(id()?, Some(&folder.id), "nested", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&nested.id), "photo.jpg", file(1), 1)?;
+        let kept: Node = index.add_file(id()?, None, "kept.jpg", file(1), 1)?;
         assert_eq!(
             index.remove(std::slice::from_ref(&folder.id))?,
             vec![photo.id]
@@ -979,8 +983,8 @@ mod tests {
 
     #[test]
     fn remove_unknown_id_fails_without_removing_anything() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(index.remove(&[photo.id, id()?]), Err(IndexError::NotFound));
         assert_eq!(index.nodes().count(), 1);
         Ok(())
@@ -994,33 +998,33 @@ mod tests {
     }
 
     fn after_insert() -> Fixture {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
         index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.add_file(id()?, Some(&folder.id), "Photo.jpg", file(1), 1)?;
         Ok(index)
     }
 
     fn after_rename() -> Fixture {
-        let mut index = after_insert()?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = after_insert()?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.rename(&photo.id, "renamed.jpg")?;
         Ok(index)
     }
 
     fn after_move() -> Fixture {
-        let mut index = after_insert()?;
-        let target = index.create_folder(id()?, None, "target", 1)?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = after_insert()?;
+        let target: Node = index.create_folder(id()?, None, "target", 1)?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.move_node(&photo.id, Some(&target.id))?;
         Ok(index)
     }
 
     fn after_remove() -> Fixture {
-        let mut index = after_insert()?;
-        let kept = index.create_folder(id()?, None, "kept", 1)?;
+        let mut index: Index = after_insert()?;
+        let kept: Node = index.create_folder(id()?, None, "kept", 1)?;
         index.add_file(id()?, Some(&kept.id), "photo.jpg", file(1), 1)?;
-        let doomed = index
+        let doomed: NodeId = index
             .child_named(None, "folder", None)
             .ok_or("no folder")?
             .id
@@ -1030,9 +1034,9 @@ mod tests {
     }
 
     fn after_trash_and_restore() -> Fixture {
-        let mut index = after_insert()?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
-        let folder = index
+        let mut index: Index = after_insert()?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let folder: NodeId = index
             .child_named(None, "folder", None)
             .ok_or("no folder")?
             .id
@@ -1044,7 +1048,7 @@ mod tests {
     }
 
     fn after_deserialize() -> Fixture {
-        let json = serde_json::to_string(&after_move()?)?;
+        let json: String = serde_json::to_string(&after_move()?)?;
         Ok(serde_json::from_str(&json)?)
     }
 
@@ -1052,7 +1056,7 @@ mod tests {
         ($($test:ident: $fixture:expr,)*) => {$(
             #[test]
             fn $test() -> TestResult {
-                let index = $fixture()?;
+                let index: Index = $fixture()?;
                 assert_eq!(index.children, rebuilt(&index).children);
                 Ok(())
             }
@@ -1070,16 +1074,16 @@ mod tests {
 
     #[test]
     fn add_file_is_found_by_name_in_any_case() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "Photo.JPG", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "Photo.JPG", file(1), 1)?;
         assert_eq!(index.child_named(None, "photo.jpg", None), Some(&photo));
         Ok(())
     }
 
     #[test]
     fn rename_frees_the_old_name() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "a.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "a.jpg", file(1), 1)?;
         index.rename(&photo.id, "b.jpg")?;
         assert_eq!(
             index.add_file(id()?, None, "a.jpg", file(1), 3)?.name,
@@ -1094,12 +1098,12 @@ mod tests {
 
     #[test]
     fn move_frees_the_old_parent_and_takes_the_new_one() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.move_node(&photo.id, Some(&folder.id))?;
-        let at_root = index.add_file(id()?, None, "photo.jpg", file(1), 3)?;
-        let in_folder = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 3)?;
+        let at_root: Node = index.add_file(id()?, None, "photo.jpg", file(1), 3)?;
+        let in_folder: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 3)?;
         assert_eq!(
             (at_root.name.as_str(), in_folder.name.as_str()),
             ("photo.jpg", "photo (2).jpg")
@@ -1109,9 +1113,9 @@ mod tests {
 
     #[test]
     fn remove_clears_the_children_of_removed_folders() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let nested = index.create_folder(id()?, Some(&folder.id), "nested", 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let nested: Node = index.create_folder(id()?, Some(&folder.id), "nested", 1)?;
         index.add_file(id()?, Some(&nested.id), "photo.jpg", file(1), 1)?;
         index.remove(std::slice::from_ref(&folder.id))?;
         assert_eq!(index.children, Children::default());
@@ -1120,8 +1124,8 @@ mod tests {
 
     #[test]
     fn deserialize_rebuilds_the_lookup() -> TestResult {
-        let index = after_deserialize()?;
-        let target = index.child_named(None, "TARGET", None).ok_or("no target")?;
+        let index: Index = after_deserialize()?;
+        let target: &Node = index.child_named(None, "TARGET", None).ok_or("no target")?;
         assert!(
             index
                 .child_named(Some(&target.id), "photo.jpg", None)
@@ -1132,8 +1136,8 @@ mod tests {
 
     #[test]
     fn equality_ignores_the_lookup() -> TestResult {
-        let index = after_move()?;
-        let without_lookup = Index {
+        let index: Index = after_move()?;
+        let without_lookup: Index = Index {
             children: Children::default(),
             ..index.clone()
         };
@@ -1143,11 +1147,11 @@ mod tests {
 
     #[test]
     fn trash_takes_the_item_out_of_its_folder_and_frees_its_name() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&photo.id), 5)?;
-        let trashed = index.get(&photo.id)?;
+        let trashed: &Node = index.get(&photo.id)?;
         assert_eq!(trashed.parent, None);
         assert_eq!(
             trashed.trashed,
@@ -1156,18 +1160,18 @@ mod tests {
                 from_parent: Some(folder.id.clone())
             })
         );
-        let again = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 6)?;
+        let again: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 6)?;
         assert_eq!(again.name, "photo.jpg");
         Ok(())
     }
 
     #[test]
     fn trash_of_a_folder_with_an_item_inside_it_trashes_only_the_folder() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(&[photo.id.clone(), folder.id.clone()], 2)?;
-        let inside = index.get(&photo.id)?;
+        let inside: &Node = index.get(&photo.id)?;
         assert_eq!(
             (inside.parent.as_ref(), &inside.trashed),
             (Some(&folder.id), &None)
@@ -1178,9 +1182,9 @@ mod tests {
 
     #[test]
     fn trash_of_an_item_already_in_the_trash_fails() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&folder.id), 2)?;
         assert_eq!(index.trash(&[photo.id], 3), Err(IndexError::NotFound));
         Ok(())
@@ -1188,9 +1192,9 @@ mod tests {
 
     #[test]
     fn changes_to_or_into_trashed_items_fail() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&folder.id), 2)?;
         assert_eq!(
             (
@@ -1209,12 +1213,12 @@ mod tests {
 
     #[test]
     fn restore_puts_the_item_back_in_its_folder() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&photo.id), 2)?;
         index.restore(std::slice::from_ref(&photo.id))?;
-        let back = index.get(&photo.id)?;
+        let back: &Node = index.get(&photo.id)?;
         assert_eq!(
             (back.parent.as_ref(), &back.trashed),
             (Some(&folder.id), &None)
@@ -1224,8 +1228,8 @@ mod tests {
 
     #[test]
     fn restore_onto_a_taken_name_appends_a_number() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&photo.id), 2)?;
         index.add_file(id()?, None, "photo.jpg", file(1), 3)?;
         index.restore(std::slice::from_ref(&photo.id))?;
@@ -1235,9 +1239,9 @@ mod tests {
 
     #[test]
     fn restore_when_the_folder_was_deleted_puts_the_item_at_the_root() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&photo.id), 2)?;
         index.trash(std::slice::from_ref(&folder.id), 3)?;
         index.purge(std::slice::from_ref(&folder.id))?;
@@ -1248,9 +1252,9 @@ mod tests {
 
     #[test]
     fn restore_when_the_folder_is_in_the_trash_puts_the_item_at_the_root() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&photo.id), 2)?;
         index.trash(std::slice::from_ref(&folder.id), 3)?;
         index.restore(std::slice::from_ref(&photo.id))?;
@@ -1260,9 +1264,9 @@ mod tests {
 
     #[test]
     fn restore_of_a_folder_with_an_item_trashed_from_it_puts_the_item_back_inside() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&photo.id), 2)?;
         index.trash(std::slice::from_ref(&folder.id), 3)?;
         index.restore(&[photo.id.clone(), folder.id.clone()])?;
@@ -1272,17 +1276,17 @@ mod tests {
 
     #[test]
     fn restore_of_an_item_not_in_the_trash_fails() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(index.restore(&[photo.id]), Err(IndexError::NotFound));
         Ok(())
     }
 
     #[test]
     fn purge_removes_a_trashed_folder_with_its_contents_and_returns_file_ids() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&folder.id), 2)?;
         assert_eq!(
             index.purge(std::slice::from_ref(&folder.id))?,
@@ -1294,8 +1298,8 @@ mod tests {
 
     #[test]
     fn purge_of_an_item_not_in_the_trash_fails_and_removes_nothing() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         assert_eq!(index.purge(&[photo.id]), Err(IndexError::NotFound));
         assert_eq!(index.nodes().count(), 1);
         Ok(())
@@ -1303,7 +1307,7 @@ mod tests {
 
     #[test]
     fn index_saved_before_the_trash_existed_loads_with_nothing_trashed() -> TestResult {
-        let json = r#"[{"id":"0123456789abcdef0123456789abcdef","parent":null,"name":"a.jpg","modified":1,"kind":"file","size":3,"mime":"image/jpeg"}]"#;
+        let json: &str = r#"[{"id":"0123456789abcdef0123456789abcdef","parent":null,"name":"a.jpg","modified":1,"kind":"file","size":3,"mime":"image/jpeg"}]"#;
         let index: Index = serde_json::from_str(json)?;
         let trashed: Vec<&Option<Trashed>> = index.nodes().map(|node| &node.trashed).collect();
         assert_eq!(trashed, [&None]);
@@ -1312,8 +1316,8 @@ mod tests {
 
     #[test]
     fn purge_keeps_a_tombstone_that_survives_a_save() -> TestResult {
-        let mut index = Index::default();
-        let photo = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let photo: Node = index.add_file(id()?, None, "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&photo.id), 2)?;
         index.purge(std::slice::from_ref(&photo.id))?;
         let saved: Index = serde_json::from_str(&serde_json::to_string(&index)?)?;
@@ -1324,10 +1328,10 @@ mod tests {
 
     #[test]
     fn forget_purged_drops_only_the_tombstones_not_kept() -> TestResult {
-        let mut index = Index::default();
-        let kept = index.add_file(id()?, None, "kept.jpg", file(1), 1)?;
-        let gone = index.add_file(id()?, None, "gone.jpg", file(1), 1)?;
-        let both = [kept.id.clone(), gone.id.clone()];
+        let mut index: Index = Index::default();
+        let kept: Node = index.add_file(id()?, None, "kept.jpg", file(1), 1)?;
+        let gone: Node = index.add_file(id()?, None, "gone.jpg", file(1), 1)?;
+        let both: [NodeId; 2] = [kept.id.clone(), gone.id.clone()];
         index.trash(&both, 2)?;
         index.purge(&both)?;
         index.forget_purged(|purged| *purged == kept.id);
@@ -1340,9 +1344,9 @@ mod tests {
 
     #[test]
     fn export_plan_of_a_trashed_item_or_one_inside_a_trashed_folder_fails() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
-        let photo = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
+        let photo: Node = index.add_file(id()?, Some(&folder.id), "photo.jpg", file(1), 1)?;
         index.trash(std::slice::from_ref(&folder.id), 2)?;
         assert!(matches!(
             index.export_plan(&[folder.id]),
@@ -1357,10 +1361,10 @@ mod tests {
 
     #[test]
     fn export_plan_of_a_folder_leaves_out_an_item_trashed_from_it() -> TestResult {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "folder", 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "folder", 1)?;
         index.add_file(id()?, Some(&folder.id), "kept.jpg", file(1), 1)?;
-        let gone = index.add_file(id()?, Some(&folder.id), "gone.jpg", file(1), 1)?;
+        let gone: Node = index.add_file(id()?, Some(&folder.id), "gone.jpg", file(1), 1)?;
         index.trash(&[gone.id], 2)?;
         let paths: Vec<String> = index
             .export_plan(&[folder.id])?
@@ -1372,10 +1376,10 @@ mod tests {
     }
 
     fn folder_with_files(count: usize) -> Result<(Index, NodeId), Box<dyn std::error::Error>> {
-        let mut index = Index::default();
-        let folder = index.create_folder(id()?, None, "big", 1)?;
+        let mut index: Index = Index::default();
+        let folder: Node = index.create_folder(id()?, None, "big", 1)?;
         for number in 0..count {
-            let name = format!("file {number}.jpg");
+            let name: String = format!("file {number}.jpg");
             index.add_file(id()?, Some(&folder.id), &name, file(1), 1)?;
         }
         Ok((index, folder.id))
@@ -1384,8 +1388,8 @@ mod tests {
     /// Finishing at all is the check: a full scan per insert made this fixture quadratic.
     #[test]
     fn add_file_into_a_folder_of_20000_files_finishes() -> TestResult {
-        let (mut index, folder) = folder_with_files(20_000)?;
-        let added = index.add_file(id()?, Some(&folder), "file 0.jpg", file(1), 2)?;
+        let (mut index, folder): (Index, NodeId) = folder_with_files(20_000)?;
+        let added: Node = index.add_file(id()?, Some(&folder), "file 0.jpg", file(1), 2)?;
         assert_eq!(added.name, "file 0 (2).jpg");
         assert_eq!(index.nodes().count(), 20_002);
         Ok(())
@@ -1402,7 +1406,7 @@ mod tests {
 
     #[test]
     fn check_version_refuses_only_a_newer_index() {
-        let results = [
+        let results: [Result<(), IndexError>; 5] = [
             &br#"{"version":3,"nodes":[]}"#[..],
             br#"{"version":2,"nodes":[]}"#,
             br#"{"nodes":[]}"#,
@@ -1418,9 +1422,9 @@ mod tests {
 
     #[test]
     fn saved_index_carries_its_version_and_keeps_taken_and_hash() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.add_file(id()?, None, "photo.jpg", hashed("ab"), 1)?;
-        let json = serde_json::to_value(&index)?;
+        let json: serde_json::Value = serde_json::to_value(&index)?;
         let saved: Index = serde_json::from_value(json.clone())?;
         assert_eq!(json["version"], INDEX_VERSION);
         assert_eq!(saved, index);
@@ -1429,19 +1433,19 @@ mod tests {
 
     #[test]
     fn file_saved_before_taken_existed_serializes_taken_as_null() -> TestResult {
-        let json = r#"[{"id":"0123456789abcdef0123456789abcdef","parent":null,"name":"a.jpg","modified":1,"kind":"file","size":3,"mime":"image/jpeg"}]"#;
+        let json: &str = r#"[{"id":"0123456789abcdef0123456789abcdef","parent":null,"name":"a.jpg","modified":1,"kind":"file","size":3,"mime":"image/jpeg"}]"#;
         let index: Index = serde_json::from_str(json)?;
-        let node = serde_json::to_value(index.nodes().next())?;
+        let node: serde_json::Value = serde_json::to_value(index.nodes().next())?;
         assert_eq!((node["taken"].is_null(), node.get("hash")), (true, None));
         Ok(())
     }
 
     #[test]
     fn content_hashes_skip_trashed_and_unhashed_files() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.add_file(id()?, None, "kept.jpg", hashed("aa"), 1)?;
         index.add_file(id()?, None, "old.jpg", file(1), 1)?;
-        let folder = index.create_folder(id()?, None, "Trip", 1)?;
+        let folder: Node = index.create_folder(id()?, None, "Trip", 1)?;
         index.add_file(id()?, Some(&folder.id), "gone.jpg", hashed("bb"), 1)?;
         index.trash(std::slice::from_ref(&folder.id), 2)?;
         assert_eq!(index.content_hashes(), HashSet::from(["aa".to_owned()]));

@@ -2,6 +2,7 @@
 //! the passphrase Fortress shows once when it seals it. The layout is in docs/FORMAT.md.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -17,10 +18,10 @@ use crate::crypto::{
     encrypt_bytes, encrypted_size, random_bytes, unwrap_key, wrap_key,
 };
 use crate::exporter::{reserve, safe_name};
-use crate::index::{ExportItem, NodeId, NodeKind, validate_name};
+use crate::index::{ExportItem, IndexError, NodeId, NodeKind, validate_name};
 use crate::recovery;
 use crate::task::Task;
-use crate::vault::{NewFile, StagedFile, Vault, VaultError, remove_leftover};
+use crate::vault::{FileInfo, NewFile, StagedFile, Vault, VaultError, remove_leftover};
 
 pub const EXTENSION: &str = "fortress-share";
 const MAGIC: &[u8; 4] = b"FTSP";
@@ -72,7 +73,7 @@ struct SealedFile {
 }
 
 fn part_path(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
+    let mut name: OsString = path.as_os_str().to_owned();
     name.push(".part");
     PathBuf::from(name)
 }
@@ -80,7 +81,7 @@ fn part_path(path: &Path) -> PathBuf {
 /// Sealing always uses the recommended cost and the passphrase holds 256 random bits, so a
 /// package asking for more only makes the reader spend memory and time.
 fn affordable(kdf: KdfParams) -> bool {
-    let most = KdfParams::RECOMMENDED;
+    let most: KdfParams = KdfParams::RECOMMENDED;
     kdf.memory_kib <= most.memory_kib
         && kdf.iterations <= most.iterations
         && kdf.parallelism <= most.parallelism
@@ -113,7 +114,8 @@ pub fn new_passphrase() -> Result<Zeroizing<String>> {
 
 /// The passphrase as it was sealed with, whatever case, spaces and dashes it was typed with.
 fn canonical(text: &str) -> Result<Zeroizing<String>, VaultError> {
-    let bytes = recovery::parse(text).map_err(|_| rejected(NOT_A_PASSPHRASE))?;
+    let bytes: Zeroizing<[u8; 32]> =
+        recovery::parse(text).map_err(|_| rejected(NOT_A_PASSPHRASE))?;
     Ok(recovery::format(&bytes))
 }
 
@@ -131,10 +133,10 @@ impl SealJob {
     /// that could not be finished is removed.
     pub fn run(&self, task: &Task) -> Result<()> {
         self.announce(task)?;
-        let name = safe_name(&format!("{}.{EXTENSION}", self.package_name()));
-        let path = reserve(&self.folder, &name, |path| File::create_new(path).map(drop))?;
-        let part = part_path(&path);
-        let written = self
+        let name: String = safe_name(&format!("{}.{EXTENSION}", self.package_name()));
+        let path: PathBuf = reserve(&self.folder, &name, |path| File::create_new(path).map(drop))?;
+        let part: PathBuf = part_path(&path);
+        let written: Result<()> = self
             .write_file(&part, task)
             .and_then(|()| Ok(fs::rename(&part, &path)?));
         if written.is_err() {
@@ -146,7 +148,7 @@ impl SealJob {
 
     /// Writes the package under its `.part` name, which is renamed once complete.
     fn write_file(&self, path: &Path, task: &Task) -> Result<()> {
-        let mut output = BufWriter::new(File::create_new(path)?);
+        let mut output: BufWriter<File> = BufWriter::new(File::create_new(path)?);
         self.write(&mut output, task)?;
         output
             .into_inner()
@@ -180,15 +182,16 @@ impl SealJob {
 
     /// Header, encrypted manifest, then each file re-encrypted under its own key.
     fn write(&self, output: &mut impl Write, task: &Task) -> Result<()> {
-        let salt = random_bytes::<SALT_SIZE>()?;
-        let passphrase_key = derive_key(&self.passphrase, &salt, self.kdf)?;
-        let (entries, keys) = self.entries(&passphrase_key)?;
-        let manifest_key = MasterKey::generate()?;
-        let manifest = encrypt_bytes(
+        let salt: [u8; 16] = random_bytes::<SALT_SIZE>()?;
+        let passphrase_key: Zeroizing<[u8; 32]> = derive_key(&self.passphrase, &salt, self.kdf)?;
+        let (entries, keys): (Vec<Entry>, Vec<Option<MasterKey>>) =
+            self.entries(&passphrase_key)?;
+        let manifest_key: MasterKey = MasterKey::generate()?;
+        let manifest: Vec<u8> = encrypt_bytes(
             &manifest_key,
             &Zeroizing::new(serde_json::to_vec(&entries)?),
         )?;
-        let header = serde_json::to_vec(&Header {
+        let header: Vec<u8> = serde_json::to_vec(&Header {
             kdf: self.kdf,
             salt: salt.to_vec(),
             key: wrap_key(&manifest_key, &passphrase_key)?,
@@ -206,15 +209,17 @@ impl SealJob {
     /// One entry per item, paths built from the parents that come before their children, and a
     /// fresh key for each file.
     fn entries(&self, passphrase_key: &[u8; 32]) -> Result<(Vec<Entry>, Vec<Option<MasterKey>>)> {
-        let (mut entries, mut keys) = (Vec::new(), Vec::new());
+        let (mut entries, mut keys): (Vec<Entry>, Vec<Option<MasterKey>>) =
+            (Vec::new(), Vec::new());
         for item in &self.items {
-            let parent = item.parent.and_then(|position| entries.get(position));
-            let mut path = parent.map_or_else(Vec::new, |entry: &Entry| entry.path.clone());
+            let parent: Option<&Entry> = item.parent.and_then(|position| entries.get(position));
+            let mut path: Vec<String> =
+                parent.map_or_else(Vec::new, |entry: &Entry| entry.path.clone());
             path.push(item.node.name.clone());
-            let (file, key) = match item.node.kind {
+            let (file, key): (Option<SealedFile>, Option<MasterKey>) = match item.node.kind {
                 NodeKind::File { size, .. } => {
-                    let key = MasterKey::generate()?;
-                    let wrapped = wrap_key(&key, passphrase_key)?;
+                    let key: MasterKey = MasterKey::generate()?;
+                    let wrapped: WrappedKey = wrap_key(&key, passphrase_key)?;
                     (Some(SealedFile { size, key: wrapped }), Some(key))
                 }
                 NodeKind::Folder => (None, None),
@@ -237,12 +242,15 @@ impl SealJob {
     ) -> Result<()> {
         let mut progress = counter(task);
         for (item, key) in self.items.iter().zip(keys) {
-            let Some(key) = key else { continue };
-            let (mut reader, _) = self.vault.open_file(&item.node.id)?;
+            let Some(key): &Option<MasterKey> = key else {
+                continue;
+            };
+            let (mut reader, _): (BlobReader<File>, FileInfo) =
+                self.vault.open_file(&item.node.id)?;
             let mut writer = BlobWriter::new(&mut *output, key)?;
-            let chunks = reader.chunk_count();
+            let chunks: u64 = reader.chunk_count();
             for index in 0..chunks {
-                let chunk = Zeroizing::new(reader.read_chunk(index)?);
+                let chunk: Zeroizing<Vec<u8>> = Zeroizing::new(reader.read_chunk(index)?);
                 writer.write_chunk(&chunk, index + 1 == chunks)?;
                 progress(chunk.len() as u64)?;
             }
@@ -263,11 +271,12 @@ struct Section<'a> {
 
 impl Read for Section<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let left = usize::try_from(self.length.saturating_sub(self.position)).unwrap_or(usize::MAX);
-        let wanted = buffer.len().min(left);
-        let mut file = self.file;
+        let left: usize =
+            usize::try_from(self.length.saturating_sub(self.position)).unwrap_or(usize::MAX);
+        let wanted: usize = buffer.len().min(left);
+        let mut file: &File = self.file;
         file.seek(SeekFrom::Start(self.start + self.position))?;
-        let read = file.read(&mut buffer[..wanted])?;
+        let read: usize = file.read(&mut buffer[..wanted])?;
         self.position += read as u64;
         Ok(read)
     }
@@ -275,7 +284,7 @@ impl Read for Section<'_> {
 
 impl Seek for Section<'_> {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let target = match to {
+        let target: Option<u64> = match to {
             SeekFrom::Start(offset) => Some(offset),
             SeekFrom::End(offset) => self.length.checked_add_signed(offset),
             SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
@@ -309,7 +318,7 @@ impl<R: Read + Seek> Read for Plain<R> {
             self.next += 1;
             self.offset = 0;
         }
-        let count = buffer.len().min(self.chunk.len() - self.offset);
+        let count: usize = buffer.len().min(self.chunk.len() - self.offset);
         buffer[..count].copy_from_slice(&self.chunk[self.offset..self.offset + count]);
         self.offset += count;
         Ok(count)
@@ -328,20 +337,20 @@ pub struct Package {
 /// Opens the package at `path`; a wrong passphrase, another kind of file or a damaged package is
 /// refused with a message that says which.
 pub fn open(path: &Path, passphrase: &str) -> Result<Package, VaultError> {
-    let passphrase = canonical(passphrase)?;
-    let mut file = File::open(path)?;
-    let length = file.metadata()?.len();
-    let header = read_header(&mut file)?;
-    let passphrase_key =
+    let passphrase: Zeroizing<String> = canonical(passphrase)?;
+    let mut file: File = File::open(path)?;
+    let length: u64 = file.metadata()?.len();
+    let header: Header = read_header(&mut file)?;
+    let passphrase_key: Zeroizing<[u8; 32]> =
         derive_key(&passphrase, &header.salt, header.kdf).map_err(|_| rejected(DAMAGED))?;
-    let manifest_key =
+    let manifest_key: MasterKey =
         unwrap_key(&header.key, &passphrase_key).map_err(|_| rejected(WRONG_PASSPHRASE))?;
-    let manifest_start = file.stream_position()?;
-    let data_start = manifest_start + header.manifest_size;
-    let room = length
+    let manifest_start: u64 = file.stream_position()?;
+    let data_start: u64 = manifest_start + header.manifest_size;
+    let room: u64 = length
         .checked_sub(data_start)
         .ok_or_else(|| rejected(DAMAGED))?;
-    let entries = read_manifest(&mut file, header.manifest_size, &manifest_key)?;
+    let entries: Vec<Entry> = read_manifest(&mut file, header.manifest_size, &manifest_key)?;
     check_entries(&entries, room)?;
     Ok(Package {
         file,
@@ -352,13 +361,13 @@ pub fn open(path: &Path, passphrase: &str) -> Result<Package, VaultError> {
 }
 
 fn read_u32(input: &mut impl Read) -> Result<u32, VaultError> {
-    let mut raw = [0_u8; 4];
+    let mut raw: [u8; 4] = [0_u8; 4];
     input.read_exact(&mut raw).map_err(read_error)?;
     Ok(u32::from_le_bytes(raw))
 }
 
 fn read_header(file: &mut File) -> Result<Header, VaultError> {
-    let mut magic = [0_u8; 4];
+    let mut magic: [u8; 4] = [0_u8; 4];
     file.read_exact(&mut magic)
         .map_err(|_| rejected(NOT_A_PACKAGE))?;
     if &magic != MAGIC {
@@ -367,14 +376,14 @@ fn read_header(file: &mut File) -> Result<Header, VaultError> {
     if read_u32(file)? != VERSION {
         return Err(rejected(NEWER_PACKAGE));
     }
-    let length = read_u32(file)?;
+    let length: u32 = read_u32(file)?;
     if length > MAX_HEADER_BYTES {
         return Err(rejected(DAMAGED));
     }
-    let mut bytes = vec![0_u8; usize::try_from(length).map_err(anyhow::Error::from)?];
+    let mut bytes: Vec<u8> = vec![0_u8; usize::try_from(length).map_err(anyhow::Error::from)?];
     file.read_exact(&mut bytes).map_err(read_error)?;
     let header: Header = serde_json::from_slice(&bytes).map_err(|_| rejected(DAMAGED))?;
-    let usable = header.salt.len() == SALT_SIZE
+    let usable: bool = header.salt.len() == SALT_SIZE
         && header.manifest_size <= MAX_MANIFEST_BYTES
         && affordable(header.kdf);
     if !usable {
@@ -384,9 +393,10 @@ fn read_header(file: &mut File) -> Result<Header, VaultError> {
 }
 
 fn read_manifest(file: &mut File, size: u64, key: &MasterKey) -> Result<Vec<Entry>, VaultError> {
-    let mut sealed = vec![0_u8; usize::try_from(size).map_err(anyhow::Error::from)?];
+    let mut sealed: Vec<u8> = vec![0_u8; usize::try_from(size).map_err(anyhow::Error::from)?];
     file.read_exact(&mut sealed).map_err(read_error)?;
-    let plain = Zeroizing::new(decrypt_bytes(key, &sealed).map_err(|_| rejected(DAMAGED))?);
+    let plain: Zeroizing<Vec<u8>> =
+        Zeroizing::new(decrypt_bytes(key, &sealed).map_err(|_| rejected(DAMAGED))?);
     serde_json::from_slice(&plain).map_err(|_| rejected(DAMAGED))
 }
 
@@ -398,14 +408,14 @@ fn check_entries(entries: &[Entry], room: u64) -> Result<(), VaultError> {
     }
     let mut needed: u64 = 0;
     for entry in entries {
-        let named = !entry.path.is_empty()
+        let named: bool = !entry.path.is_empty()
             && entry.path.len() <= MAX_DEPTH
             && entry.path.iter().all(|name| validate_name(name).is_ok());
         // A date the system cannot hold would stop the job halfway.
-        let dated = UNIX_EPOCH
+        let dated: bool = UNIX_EPOCH
             .checked_add(Duration::from_secs(entry.modified))
             .is_some();
-        let size = entry.file.as_ref().map_or(0, |file| file.size);
+        let size: u64 = entry.file.as_ref().map_or(0, |file| file.size);
         if !named || !dated || size > room {
             return Err(rejected(DAMAGED));
         }
@@ -429,7 +439,7 @@ fn within_limits(entries: &[Entry]) -> bool {
     }
     let mut folders: HashSet<&[String]> = HashSet::new();
     for entry in entries {
-        let depth = entry
+        let depth: usize = entry
             .path
             .len()
             .saturating_sub(usize::from(entry.file.is_some()));
@@ -466,18 +476,18 @@ impl Package {
     /// named `folder` at the top of the vault. Nothing is listed when one file fails to decrypt.
     pub fn add_to(&self, vault: &Vault, folder: &str, task: &Task) -> Result<()> {
         self.announce(task)?;
-        let staged = self.stage_all(vault, task)?;
-        let placed = vault
+        let staged: Vec<Option<StagedFile>> = self.stage_all(vault, task)?;
+        let placed: Result<Vec<Result<Option<NodeId>, IndexError>>, VaultError> = vault
             .create_folder(None, folder)
             .and_then(|top| vault.ensure_folder_paths(Some(&top.id), &self.folder_paths()));
-        let parents = match placed {
+        let parents: Vec<Result<Option<NodeId>, IndexError>> = match placed {
             Ok(parents) => parents,
             Err(error) => {
                 discard_all(vault, staged);
                 return Err(error.into());
             }
         };
-        let mut files = Vec::new();
+        let mut files: Vec<(&Entry, NewFile)> = Vec::new();
         for ((entry, staged), parent) in self.entries.iter().zip(staged).zip(parents) {
             match (staged, parent) {
                 (Some(staged), Ok(parent)) => files.push((entry, new_file(entry, staged, parent))),
@@ -516,10 +526,10 @@ impl Package {
 
     /// Stages every file in order; when one fails, those already staged are removed.
     fn stage_all(&self, vault: &Vault, task: &Task) -> Result<Vec<Option<StagedFile>>> {
-        let mut staged = Vec::with_capacity(self.entries.len());
-        let mut start = self.data_start;
+        let mut staged: Vec<Option<StagedFile>> = Vec::with_capacity(self.entries.len());
+        let mut start: u64 = self.data_start;
         for entry in &self.entries {
-            let Some(file) = &entry.file else {
+            let Some(file): &Option<SealedFile> = &entry.file else {
                 staged.push(None);
                 continue;
             };
@@ -543,23 +553,23 @@ impl Package {
         task: &Task,
     ) -> Result<StagedFile, VaultError> {
         task.update(|progress| progress.current = Some(placed.entry.path.join("/")))?;
-        let key =
+        let key: MasterKey =
             unwrap_key(&placed.file.key, &self.passphrase_key).map_err(|_| rejected(DAMAGED))?;
-        let section = Section {
+        let section: Section<'_> = Section {
             file: &self.file,
             start: placed.start,
             length: encrypted_size(placed.file.size),
             position: 0,
         };
-        let reader =
+        let reader: BlobReader<Section<'_>> =
             BlobReader::open(section, &key, placed.file.size).map_err(|_| rejected(DAMAGED))?;
-        let mut plain = Plain {
+        let mut plain: Plain<Section<'_>> = Plain {
             reader,
             next: 0,
             chunk: Zeroizing::default(),
             offset: 0,
         };
-        let staged = vault.stage_stream(&mut plain, &mut counter(task))?;
+        let staged: StagedFile = vault.stage_stream(&mut plain, &mut counter(task))?;
         task.update(|progress| progress.done_files += 1)?;
         Ok(staged)
     }
@@ -593,8 +603,8 @@ mod tests {
 
     impl Shared {
         fn new() -> Fallible<Self> {
-            let scratch = ScratchDir::new()?;
-            let vault = Arc::new(new_vault(&scratch)?);
+            let scratch: ScratchDir = ScratchDir::new()?;
+            let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
             Ok(Self { scratch, vault })
         }
 
@@ -614,14 +624,14 @@ mod tests {
 
         /// The package of `ids` and its passphrase.
         fn seal(&self, ids: &[NodeId]) -> Fallible<(Vec<u8>, Zeroizing<String>)> {
-            let job = self.job(ids)?;
-            let mut package = Vec::new();
+            let job: SealJob = self.job(ids)?;
+            let mut package: Vec<u8> = Vec::new();
             job.write(&mut package, &Task::new("share package"))?;
             Ok((package, job.passphrase))
         }
 
         fn open(&self, package: &[u8], passphrase: &str) -> Fallible<Result<Package, VaultError>> {
-            let path = self.scratch.0.join("received.fortress-share");
+            let path: PathBuf = self.scratch.0.join("received.fortress-share");
             fs::write(&path, package)?;
             Ok(open(&path, passphrase))
         }
@@ -648,17 +658,18 @@ mod tests {
 
     #[test]
     fn add_to_of_a_sealed_package_recreates_its_folders_and_files_in_a_new_folder() -> TestResult {
-        let shared = Shared::new()?;
-        let trip = shared.vault.create_folder(None, "Trip")?;
+        let shared: Shared = Shared::new()?;
+        let trip: Node = shared.vault.create_folder(None, "Trip")?;
         shared.vault.create_folder(Some(&trip.id), "Empty")?;
-        let photo = shared.file("photo.jpg", b"pixels")?;
+        let photo: Node = shared.file("photo.jpg", b"pixels")?;
         shared.vault.move_nodes(&[photo.id], Some(&trip.id))?;
-        let (package, passphrase) = shared.seal(std::slice::from_ref(&trip.id))?;
-        let task = Task::new("share package");
+        let (package, passphrase): (Vec<u8>, Zeroizing<String>) =
+            shared.seal(std::slice::from_ref(&trip.id))?;
+        let task: Task = Task::new("share package");
         shared
             .open(&package, &passphrase)??
             .add_to(&shared.vault, "Shared", &task)?;
-        let copy = shared
+        let copy: Node = shared
             .vault
             .nodes()?
             .into_iter()
@@ -683,29 +694,29 @@ mod tests {
 
     #[test]
     fn open_with_the_passphrase_typed_in_lowercase_without_dashes_opens() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let (package, passphrase) = shared.seal(&[notes.id])?;
-        let typed = passphrase.replace('-', " ").to_lowercase();
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let (package, passphrase): (Vec<u8>, Zeroizing<String>) = shared.seal(&[notes.id])?;
+        let typed: String = passphrase.replace('-', " ").to_lowercase();
         assert_eq!(reason(shared.open(&package, &typed)?), "opened");
         Ok(())
     }
 
     #[test]
     fn open_with_another_passphrase_is_refused_as_wrong() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let (package, _) = shared.seal(&[notes.id])?;
-        let other = new_passphrase()?;
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let (package, _): (Vec<u8>, Zeroizing<String>) = shared.seal(&[notes.id])?;
+        let other: Zeroizing<String> = new_passphrase()?;
         assert_eq!(reason(shared.open(&package, &other)?), WRONG_PASSPHRASE);
         Ok(())
     }
 
     #[test]
     fn open_with_text_that_is_no_passphrase_is_refused() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let (package, _) = shared.seal(&[notes.id])?;
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let (package, _): (Vec<u8>, Zeroizing<String>) = shared.seal(&[notes.id])?;
         assert_eq!(
             reason(shared.open(&package, "password123")?),
             NOT_A_PASSPHRASE
@@ -715,11 +726,11 @@ mod tests {
 
     #[test]
     fn open_of_a_package_cut_short_or_with_bytes_added_is_refused_as_damaged() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let (package, passphrase) = shared.seal(&[notes.id])?;
-        let longer = [package.as_slice(), b"x"].concat();
-        let reasons = [
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let (package, passphrase): (Vec<u8>, Zeroizing<String>) = shared.seal(&[notes.id])?;
+        let longer: Vec<u8> = [package.as_slice(), b"x"].concat();
+        let reasons: [String; 3] = [
             reason(shared.open(&package[..package.len() - 1], &passphrase)?),
             reason(shared.open(&longer, &passphrase)?),
             reason(shared.open(&package[..40], &passphrase)?),
@@ -730,12 +741,12 @@ mod tests {
 
     #[test]
     fn open_of_a_file_that_is_no_package_or_from_a_newer_version_is_refused() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let (mut package, passphrase) = shared.seal(&[notes.id])?;
-        let other = reason(shared.open(b"PK\x03\x04 a zip", &passphrase)?);
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let (mut package, passphrase): (Vec<u8>, Zeroizing<String>) = shared.seal(&[notes.id])?;
+        let other: String = reason(shared.open(b"PK\x03\x04 a zip", &passphrase)?);
         package[4] = 2;
-        let newer = reason(shared.open(&package, &passphrase)?);
+        let newer: String = reason(shared.open(&package, &passphrase)?);
         assert_eq!(
             [other.as_str(), newer.as_str()],
             [NOT_A_PACKAGE, NEWER_PACKAGE]
@@ -745,13 +756,13 @@ mod tests {
 
     #[test]
     fn add_to_of_a_package_with_a_changed_byte_fails_and_lists_nothing() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let (mut package, passphrase) = shared.seal(&[notes.id])?;
-        let last = package.len() - 1;
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let (mut package, passphrase): (Vec<u8>, Zeroizing<String>) = shared.seal(&[notes.id])?;
+        let last: usize = package.len() - 1;
         package[last] ^= 1;
-        let opened = shared.open(&package, &passphrase)??;
-        let added = opened.add_to(&shared.vault, "Shared", &Task::new("share package"));
+        let opened: Package = shared.open(&package, &passphrase)??;
+        let added: Result<()> = opened.add_to(&shared.vault, "Shared", &Task::new("share package"));
         assert!(added.is_err());
         assert_eq!(shared.names()?, ["notes.txt"]);
         Ok(())
@@ -759,22 +770,23 @@ mod tests {
 
     #[test]
     fn add_to_of_a_package_with_two_files_swapped_fails() -> TestResult {
-        let shared = Shared::new()?;
-        let first = shared.file("a.txt", b"aaaa")?;
-        let second = shared.file("b.txt", b"bbbb")?;
-        let (package, passphrase) = shared.seal(&[first.id, second.id])?;
-        let blob = usize::try_from(encrypted_size(4))?;
-        let (head, blobs) = package.split_at(package.len() - 2 * blob);
-        let swapped = [head, &blobs[blob..], &blobs[..blob]].concat();
-        let opened = shared.open(&swapped, &passphrase)??;
-        let added = opened.add_to(&shared.vault, "Shared", &Task::new("share package"));
+        let shared: Shared = Shared::new()?;
+        let first: Node = shared.file("a.txt", b"aaaa")?;
+        let second: Node = shared.file("b.txt", b"bbbb")?;
+        let (package, passphrase): (Vec<u8>, Zeroizing<String>) =
+            shared.seal(&[first.id, second.id])?;
+        let blob: usize = usize::try_from(encrypted_size(4))?;
+        let (head, blobs): (&[u8], &[u8]) = package.split_at(package.len() - 2 * blob);
+        let swapped: Vec<u8> = [head, &blobs[blob..], &blobs[..blob]].concat();
+        let opened: Package = shared.open(&swapped, &passphrase)??;
+        let added: Result<()> = opened.add_to(&shared.vault, "Shared", &Task::new("share package"));
         assert!(added.is_err());
         assert_eq!(shared.names()?, ["a.txt", "b.txt"]);
         Ok(())
     }
 
     fn entry(path: &[&str], size: Option<u64>) -> Fallible<Entry> {
-        let key = wrap_key(&MasterKey::generate()?, &[7; 32])?;
+        let key: WrappedKey = wrap_key(&MasterKey::generate()?, &[7; 32])?;
         Ok(Entry {
             path: path.iter().map(|name| (*name).to_owned()).collect(),
             modified: 0,
@@ -784,9 +796,9 @@ mod tests {
 
     #[test]
     fn check_entries_refuses_unsafe_paths_and_sizes_that_do_not_fill_the_package() -> TestResult {
-        let room = encrypted_size(5);
+        let room: u64 = encrypted_size(5);
         let deep: Vec<&str> = vec!["a"; MAX_DEPTH + 1];
-        let cases = [
+        let cases: [(Entry, u64); 8] = [
             (entry(&["..", "x.txt"], Some(5))?, room),
             (entry(&["a/b.txt"], Some(5))?, room),
             (entry(&["C:\\Windows\\x.txt"], Some(5))?, room),
@@ -796,7 +808,7 @@ mod tests {
             (entry(&["x.txt"], Some(u64::MAX))?, room),
             (dated(u64::MAX)?, room),
         ];
-        let refused = cases
+        let refused: usize = cases
             .iter()
             .filter(|(entry, room)| check_entries(slice_of(entry), *room).is_err())
             .count();
@@ -818,13 +830,13 @@ mod tests {
 
     #[test]
     fn run_names_the_package_after_the_only_item_and_never_replaces_a_file() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let job = shared.job(&[notes.id])?;
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let job: SealJob = shared.job(&[notes.id])?;
         fs::write(shared.scratch.0.join("notes.txt.fortress-share"), b"mine")?;
         job.run(&Task::new("share package"))?;
-        let kept = fs::read(shared.scratch.0.join("notes.txt.fortress-share"))?;
-        let sealed = shared.scratch.0.join("notes.txt (2).fortress-share");
+        let kept: Vec<u8> = fs::read(shared.scratch.0.join("notes.txt.fortress-share"))?;
+        let sealed: PathBuf = shared.scratch.0.join("notes.txt (2).fortress-share");
         assert_eq!(kept, b"mine");
         assert_eq!(reason(open(&sealed, &job.passphrase)), "opened");
         Ok(())
@@ -832,9 +844,9 @@ mod tests {
 
     #[test]
     fn package_name_of_several_items_is_generic() -> TestResult {
-        let shared = Shared::new()?;
-        let first = shared.file("a.txt", b"a")?;
-        let second = shared.file("b.txt", b"b")?;
+        let shared: Shared = Shared::new()?;
+        let first: Node = shared.file("a.txt", b"a")?;
+        let second: Node = shared.file("b.txt", b"b")?;
         assert_eq!(
             shared.job(&[first.id, second.id])?.package_name(),
             SEVERAL_ITEMS
@@ -854,15 +866,16 @@ mod tests {
 
     #[test]
     fn check_entries_refuses_too_many_entries_names_or_folders() {
-        let too_many = folders((0..=MAX_ENTRIES).map(|_| vec!["a".to_owned()]));
-        let deep = vec!["a".to_owned(); MAX_DEPTH];
-        let too_many_names = folders((0..=MAX_SEGMENTS / MAX_DEPTH).map(|_| deep.clone()));
-        let too_many_folders = folders((0..=MAX_FOLDERS / MAX_DEPTH).map(|index| {
-            let mut path = deep.clone();
+        let too_many: Vec<Entry> = folders((0..=MAX_ENTRIES).map(|_| vec!["a".to_owned()]));
+        let deep: Vec<String> = vec!["a".to_owned(); MAX_DEPTH];
+        let too_many_names: Vec<Entry> =
+            folders((0..=MAX_SEGMENTS / MAX_DEPTH).map(|_| deep.clone()));
+        let too_many_folders: Vec<Entry> = folders((0..=MAX_FOLDERS / MAX_DEPTH).map(|index| {
+            let mut path: Vec<String> = deep.clone();
             path[0] = format!("a{index}");
             path
         }));
-        let refused = [too_many, too_many_names, too_many_folders]
+        let refused: usize = [too_many, too_many_names, too_many_folders]
             .iter()
             .filter(|entries| check_entries(entries, 0).is_err())
             .count();
@@ -872,9 +885,9 @@ mod tests {
 
     /// The first bytes of a package whose header is `header`, padded with spaces to `length`.
     fn header_only(header: &Header, length: usize) -> Fallible<Vec<u8>> {
-        let mut json = serde_json::to_vec(header)?;
+        let mut json: Vec<u8> = serde_json::to_vec(header)?;
         json.resize(length.max(json.len()), b' ');
-        let size = u32::try_from(json.len())?;
+        let size: u32 = u32::try_from(json.len())?;
         Ok([
             MAGIC.as_slice(),
             &VERSION.to_le_bytes(),
@@ -895,19 +908,19 @@ mod tests {
 
     #[test]
     fn open_refuses_a_header_past_its_limits_before_trying_the_passphrase() -> TestResult {
-        let shared = Shared::new()?;
-        let passphrase = new_passphrase()?;
-        let costly = KdfParams {
+        let shared: Shared = Shared::new()?;
+        let passphrase: Zeroizing<String> = new_passphrase()?;
+        let costly: KdfParams = KdfParams {
             memory_kib: KdfParams::RECOMMENDED.memory_kib + 1,
             ..KdfParams::RECOMMENDED
         };
-        let packages = [
+        let packages: [Vec<u8>; 4] = [
             header_only(&header(FAST_KDF, 10)?, MAX_HEADER_BYTES as usize + 1)?,
             header_only(&header(FAST_KDF, MAX_MANIFEST_BYTES + 1)?, 0)?,
             header_only(&header(costly, 10)?, 0)?,
             header_only(&header(FAST_KDF, 10)?, 0)?,
         ];
-        let mut reasons = Vec::new();
+        let mut reasons: Vec<String> = Vec::new();
         for package in &packages {
             reasons.push(reason(shared.open(package, &passphrase)?));
         }
@@ -917,11 +930,11 @@ mod tests {
 
     #[test]
     fn run_that_fails_leaves_neither_the_package_nor_its_part() -> TestResult {
-        let shared = Shared::new()?;
-        let notes = shared.file("notes.txt", b"words")?;
-        let folder = shared.scratch.0.join("Desktop");
+        let shared: Shared = Shared::new()?;
+        let notes: Node = shared.file("notes.txt", b"words")?;
+        let folder: PathBuf = shared.scratch.0.join("Desktop");
         fs::create_dir(&folder)?;
-        let job = SealJob {
+        let job: SealJob = SealJob {
             folder: folder.clone(),
             ..shared.job(std::slice::from_ref(&notes.id))?
         };

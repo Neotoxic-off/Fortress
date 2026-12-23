@@ -28,17 +28,17 @@ struct Sealed {
 }
 
 pub fn encode(key: &MasterKey, meta: &BlobMeta) -> Result<Vec<u8>> {
-    let sealed = Sealed {
+    let sealed: Sealed = Sealed {
         kind: KIND.to_owned(),
         version: VERSION,
         meta: meta.clone(),
     };
-    let plain = Zeroizing::new(serde_json::to_vec(&sealed)?);
+    let plain: Zeroizing<Vec<u8>> = Zeroizing::new(serde_json::to_vec(&sealed)?);
     encrypt_bytes(key, &plain)
 }
 
 pub fn decode(key: &MasterKey, bytes: &[u8]) -> Result<BlobMeta> {
-    let plain = Zeroizing::new(decrypt_bytes(key, bytes)?);
+    let plain: Zeroizing<Vec<u8>> = Zeroizing::new(decrypt_bytes(key, bytes)?);
     let sealed: Sealed = serde_json::from_slice(&plain)?;
     if sealed.kind != KIND || sealed.version != VERSION {
         bail!("not a Fortress blob sidecar");
@@ -62,22 +62,22 @@ mod tests {
 
     #[test]
     fn decode_of_an_encoded_sidecar_returns_it() -> TestResult {
-        let key = MasterKey::generate()?;
+        let key: MasterKey = MasterKey::generate()?;
         assert_eq!(decode(&key, &encode(&key, &meta())?)?, meta());
         Ok(())
     }
 
     #[test]
     fn decode_with_another_key_fails() -> TestResult {
-        let sealed = encode(&MasterKey::generate()?, &meta())?;
+        let sealed: Vec<u8> = encode(&MasterKey::generate()?, &meta())?;
         assert!(decode(&MasterKey::generate()?, &sealed).is_err());
         Ok(())
     }
 
     #[test]
     fn decode_of_another_encrypted_file_of_the_vault_fails() -> TestResult {
-        let key = MasterKey::generate()?;
-        let index = encrypt_bytes(&key, br#"{"nodes":[],"purged":[]}"#)?;
+        let key: MasterKey = MasterKey::generate()?;
+        let index: Vec<u8> = encrypt_bytes(&key, br#"{"nodes":[],"purged":[]}"#)?;
         assert!(decode(&key, &index).is_err());
         Ok(())
     }

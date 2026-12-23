@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::crypto::{KdfParams, random_bytes, to_hex};
 use crate::index::Node;
 use crate::path_text::plain_path;
-use crate::vault::{NewFile, Vault};
+use crate::vault::{NewFile, StagedFile, Vault, VaultError};
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -28,8 +28,9 @@ pub struct ScratchDir(pub PathBuf);
 impl ScratchDir {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
         // The temp folder may be spelled with a short name or a link, as on GitHub's runners.
-        let temp = plain_path(&std::env::temp_dir().canonicalize()?).ok_or("not Unicode")?;
-        let path =
+        let temp: String =
+            plain_path(&std::env::temp_dir().canonicalize()?).ok_or("not Unicode")?;
+        let path: PathBuf =
             Path::new(&temp).join(format!("fortress-test-{}", to_hex(&random_bytes::<8>()?)));
         fs::create_dir_all(&path)?;
         Ok(Self(path))
@@ -45,7 +46,7 @@ impl Drop for ScratchDir {
 }
 
 pub fn new_vault(scratch: &ScratchDir) -> Result<Vault, Box<dyn std::error::Error>> {
-    let vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+    let vault: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
     vault.create(PASSWORD)?;
     Ok(vault)
 }
@@ -56,10 +57,10 @@ pub fn import(
     name: &str,
     content: &[u8],
 ) -> Result<Node, Box<dyn std::error::Error>> {
-    let source = scratch.0.join(name);
+    let source: PathBuf = scratch.0.join(name);
     fs::write(&source, content)?;
-    let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
-    let mut results = vault.commit_files(vec![NewFile {
+    let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+    let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
         parent: None,
         name: name.to_owned(),
         staged,

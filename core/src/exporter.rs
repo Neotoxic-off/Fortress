@@ -85,7 +85,7 @@ struct Queue {
 impl Queue {
     /// Adds a job and its totals; true when the queue was idle, so a worker must start.
     fn add(&mut self, job: Job) -> bool {
-        let idle = !self.progress.running;
+        let idle: bool = !self.progress.running;
         if idle {
             self.progress = ImportProgress {
                 running: true,
@@ -106,8 +106,8 @@ fn units(text: &str) -> usize {
 
 /// `stem` cut so that stem, suffix and extension fit in one file name.
 fn fit(stem: &str, suffix: &str, extension: &str) -> String {
-    let room = MAX_NAME_UNITS.saturating_sub(units(suffix) + units(extension));
-    let mut used = 0;
+    let room: usize = MAX_NAME_UNITS.saturating_sub(units(suffix) + units(extension));
+    let mut used: usize = 0;
     let cut: String = stem
         .chars()
         .take_while(|character| {
@@ -121,12 +121,12 @@ fn fit(stem: &str, suffix: &str, extension: &str) -> String {
 /// "photo.jpg", then "photo (2).jpg", "photo (3).jpg"…, each short enough for Windows.
 #[must_use]
 pub fn numbered(name: &str, attempt: u32) -> String {
-    let suffix = if attempt <= 1 {
+    let suffix: String = if attempt <= 1 {
         String::new()
     } else {
         format!(" ({attempt})")
     };
-    let (stem, extension) = match split_extension(name) {
+    let (stem, extension): (&str, &str) = match split_extension(name) {
         (_, extension) if units(extension) > MAX_EXTENSION_UNITS => (name, ""),
         parts => parts,
     };
@@ -134,7 +134,7 @@ pub fn numbered(name: &str, attempt: u32) -> String {
 }
 
 fn is_device(name: &str) -> bool {
-    let stem = name
+    let stem: &str = name
         .split_once('.')
         .map_or(name, |(stem, _)| stem)
         .trim_end();
@@ -157,8 +157,8 @@ pub fn safe_name(name: &str) -> String {
             }
         })
         .collect();
-    let trimmed = replaced.trim_end_matches(['.', ' ']);
-    let named = if trimmed.is_empty() || is_device(trimmed) {
+    let trimmed: &str = replaced.trim_end_matches(['.', ' ']);
+    let named: String = if trimmed.is_empty() || is_device(trimmed) {
         format!("_{trimmed}")
     } else {
         trimmed.to_owned()
@@ -173,7 +173,7 @@ pub fn reserve(
     create: impl Fn(&Path) -> io::Result<()>,
 ) -> Result<PathBuf> {
     for attempt in 1..=MAX_NAME_ATTEMPTS {
-        let candidate = directory.join(numbered(name, attempt));
+        let candidate: PathBuf = directory.join(numbered(name, attempt));
         match create(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -193,7 +193,7 @@ fn decrypt_into(
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<()> {
     for index in 0..reader.chunk_count() {
-        let chunk = Zeroizing::new(reader.read_chunk(index)?);
+        let chunk: Zeroizing<Vec<u8>> = Zeroizing::new(reader.read_chunk(index)?);
         file.write_all(&chunk)?;
         progress(chunk.len() as u64)?;
     }
@@ -211,7 +211,7 @@ enum Cleaning {
 }
 
 fn cleaning(info: &FileInfo) -> Cleaning {
-    let mime = info.mime.as_str();
+    let mime: &str = info.mime.as_str();
     if PHOTO_TYPES.contains(&mime) {
         if info.size > MAX_CLEAN_BYTES {
             Cleaning::Keep(TOO_LARGE_TO_CLEAN)
@@ -232,10 +232,11 @@ fn clean_into(
     mut file: &File,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Written> {
-    let chunks = reader.chunk_count();
-    let mut photo = Zeroizing::new(Vec::with_capacity(usize::try_from(chunks)? * CHUNK_SIZE));
+    let chunks: u64 = reader.chunk_count();
+    let mut photo: Zeroizing<Vec<u8>> =
+        Zeroizing::new(Vec::with_capacity(usize::try_from(chunks)? * CHUNK_SIZE));
     for index in 0..chunks {
-        let chunk = Zeroizing::new(reader.read_chunk(index)?);
+        let chunk: Zeroizing<Vec<u8>> = Zeroizing::new(reader.read_chunk(index)?);
         photo.extend_from_slice(&chunk);
         progress(chunk.len() as u64)?;
     }
@@ -271,8 +272,8 @@ impl FileExport {
 }
 /// The destination must be a folder outside the vault, links resolved.
 pub fn check_destination(destination: &Path, vault_root: &Path) -> Result<(), VaultError> {
-    let root = vault_root.canonicalize()?;
-    let inside = is_inside_vault(destination, &root).map_err(|error| {
+    let root: PathBuf = vault_root.canonicalize()?;
+    let inside: bool = is_inside_vault(destination, &root).map_err(|error| {
         VaultError::Rejected(format!("The export folder can't be used: {error}"))
     })?;
     if inside {
@@ -298,10 +299,10 @@ impl Job {
         directory: Option<PathBuf>,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<Written> {
-        let directory = directory.ok_or_else(|| anyhow!(FOLDER_MISSING))?;
+        let directory: PathBuf = directory.ok_or_else(|| anyhow!(FOLDER_MISSING))?;
         match item.node.kind {
             NodeKind::Folder => {
-                let name = safe_name(&item.node.name);
+                let name: String = safe_name(&item.node.name);
                 Ok(Written::Folder(reserve(&directory, &name, |path| {
                     fs::create_dir(path)
                 })?))
@@ -318,14 +319,14 @@ impl Job {
         directory: &Path,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<Written> {
-        let pending = PendingExport::start(directory, &safe_name(&node.name))?;
+        let pending: PendingExport = PendingExport::start(directory, &safe_name(&node.name))?;
         self.vault.begin_export(&pending)?;
-        let mut export = FileExport {
+        let mut export: FileExport = FileExport {
             pending,
             reserved: None,
             part_created: false,
         };
-        let written = self.fill(node, &mut export, progress);
+        let written: Result<Written> = self.fill(node, &mut export, progress);
         self.settle(&export, written.is_ok());
         written
     }
@@ -336,12 +337,12 @@ impl Job {
         export: &mut FileExport,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<Written> {
-        let (mut reader, info) = self.vault.open_file(&node.id)?;
-        let target = self.claim_name(export)?;
-        let part = export.pending.part.clone();
-        let file = File::create_new(&part)?;
+        let (mut reader, info): (BlobReader<File>, FileInfo) = self.vault.open_file(&node.id)?;
+        let target: PathBuf = self.claim_name(export)?;
+        let part: PathBuf = export.pending.part.clone();
+        let file: File = File::create_new(&part)?;
         export.part_created = true;
-        let written = match self.clean_photos.then(|| cleaning(&info)) {
+        let written: Written = match self.clean_photos.then(|| cleaning(&info)) {
             Some(Cleaning::Clean) => clean_into(&mut reader, &file, progress)?,
             Some(Cleaning::Keep(reason)) => {
                 decrypt_into(&mut reader, &file, progress)?;
@@ -361,14 +362,14 @@ impl Job {
 
     /// Reserves the first free name next to the recorded one and lists that name instead.
     fn claim_name(&self, export: &mut FileExport) -> Result<PathBuf> {
-        let recorded = export.pending.clone();
-        let (directory, name) = recorded
+        let recorded: PendingExport = export.pending.clone();
+        let (directory, name): (&Path, &str) = recorded
             .placeholder_parts()
             .ok_or_else(|| anyhow!(FOLDER_MISSING))?;
-        let target = reserve(directory, name, |path| File::create_new(path).map(drop))?;
+        let target: PathBuf = reserve(directory, name, |path| File::create_new(path).map(drop))?;
         export.reserved = Some(target.clone());
         if target != recorded.placeholder {
-            let moved = PendingExport {
+            let moved: PendingExport = PendingExport {
                 placeholder: target.clone(),
                 ..recorded.clone()
             };
@@ -380,12 +381,12 @@ impl Job {
 
     /// Cleans up what a failed write created, then forgets the files; what is left stays listed.
     fn settle(&self, export: &FileExport, written: bool) {
-        let cleaned = if written { Ok(()) } else { export.clean_up() };
-        let settled = cleaned
+        let cleaned: io::Result<()> = if written { Ok(()) } else { export.clean_up() };
+        let settled: Result<(), VaultError> = cleaned
             .map_err(VaultError::from)
             .and_then(|()| self.vault.end_export(&export.pending));
         // The log is not encrypted: it names neither the export folder nor the file.
-        let reason = match settled {
+        let reason: String = match settled {
             Ok(()) => return,
             Err(VaultError::Internal(cause)) => journal::reason(&cause),
             Err(other) => journal::reason(&other.into()),
@@ -428,14 +429,14 @@ impl Exporter {
         ids: &[NodeId],
         target: ExportTarget,
     ) -> Result<(), VaultError> {
-        let items = vault.export_plan(ids)?;
+        let items: Vec<ExportItem> = vault.export_plan(ids)?;
         check_destination(&target.folder, vault.root())?;
-        let vault = Arc::clone(vault);
-        let mut queue = self.queue()?;
+        let vault: Arc<Vault> = Arc::clone(vault);
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if queue.progress.cancelled && queue.progress.running {
             return Err(VaultError::Rejected(STILL_CANCELLING.to_owned()));
         }
-        let idle = queue.add(Job {
+        let idle: bool = queue.add(Job {
             vault,
             items,
             destination: target.folder,
@@ -452,7 +453,7 @@ impl Exporter {
     /// Drops the queued exports and stops the run after the file in hand, which is written or
     /// cleaned up as usual. Does nothing when no export runs.
     pub fn cancel(&self) -> Result<ImportProgress> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if queue.progress.running {
             queue.jobs.clear();
             queue.progress.cancelled = true;
@@ -465,7 +466,7 @@ impl Exporter {
     }
 
     fn spawn_worker(&self) -> Result<()> {
-        let exporter = self.clone();
+        let exporter: Exporter = self.clone();
         thread::Builder::new()
             .name("fortress-export".to_owned())
             .spawn(move || {
@@ -502,8 +503,8 @@ impl Exporter {
     }
 
     fn next_job(&self) -> Result<Option<Job>> {
-        let mut queue = self.queue()?;
-        let job = queue.jobs.pop_front();
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
+        let job: Option<Job> = queue.jobs.pop_front();
         if job.is_none() {
             queue.progress.running = false;
             queue.progress.current = None;
@@ -517,7 +518,7 @@ impl Exporter {
     }
 
     fn fail(&self, path: &str, reason: &dyn fmt::Display) -> Result<()> {
-        let failure = ImportFailure {
+        let failure: ImportFailure = ImportFailure {
             path: path.to_owned(),
             reason: reason.to_string(),
         };
@@ -530,7 +531,7 @@ impl Exporter {
             if self.is_cancelled()? {
                 break;
             }
-            let directory = match item.parent {
+            let directory: Option<PathBuf> = match item.parent {
                 None => Some(job.destination.clone()),
                 Some(position) => folders.get(position).cloned().flatten(),
             };
@@ -559,7 +560,7 @@ impl Exporter {
         directory: Option<PathBuf>,
     ) -> Result<Option<PathBuf>> {
         self.update(|progress| progress.current = Some(item.path.clone()))?;
-        let (written, counted) = self.write_counted(job, item, directory);
+        let (written, counted): (Result<Written>, u64) = self.write_counted(job, item, directory);
         if let Some(size) = file_size(item) {
             self.update(|progress| {
                 progress.done_files += 1;
@@ -587,8 +588,8 @@ impl Exporter {
         item: &ExportItem,
         directory: Option<PathBuf>,
     ) -> (Result<Written>, u64) {
-        let mut counted = 0_u64;
-        let written = job.write(item, directory, &mut |bytes| {
+        let mut counted: u64 = 0_u64;
+        let written: Result<Written> = job.write(item, directory, &mut |bytes| {
             counted += bytes;
             self.count_chunk(bytes)
         });
@@ -601,22 +602,22 @@ mod tests {
     use super::*;
     use crate::crypto::CHUNK_SIZE;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
-    use crate::vault::NewFile;
+    use crate::vault::{NewFile, StagedFile};
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
     fn unlocked_vault(scratch: &ScratchDir) -> Fallible<Arc<Vault>> {
-        let vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        let vault: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
         vault.create(PASSWORD)?;
         Ok(Arc::new(vault))
     }
 
     /// Imports a file whose content is its own name.
     fn store(vault: &Vault, parent: Option<&NodeId>, name: &str) -> Fallible<Node> {
-        let source = vault.root().with_file_name("source");
+        let source: PathBuf = vault.root().with_file_name("source");
         fs::write(&source, name)?;
-        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
-        let mut results = vault.commit_files(vec![NewFile {
+        let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
             parent: parent.cloned(),
             name: name.to_owned(),
             staged,
@@ -626,7 +627,7 @@ mod tests {
     }
 
     fn destination(scratch: &ScratchDir) -> Fallible<PathBuf> {
-        let folder = scratch.0.join("Desktop");
+        let folder: PathBuf = scratch.0.join("Desktop");
         fs::create_dir_all(&folder)?;
         Ok(folder)
     }
@@ -639,8 +640,8 @@ mod tests {
     }
 
     fn export(vault: &Arc<Vault>, ids: &[NodeId], destination: &Path) -> Fallible<ImportProgress> {
-        let exporter = Exporter::default();
-        let items = vault.export_plan(ids)?;
+        let exporter: Exporter = Exporter::default();
+        let items: Vec<ExportItem> = vault.export_plan(ids)?;
         exporter.process(&Job {
             vault: Arc::clone(vault),
             items,
@@ -652,12 +653,12 @@ mod tests {
 
     /// Every file and folder under `root`, as sorted "a/b" paths.
     fn listing(root: &Path) -> Fallible<Vec<String>> {
-        let mut found = Vec::new();
-        let mut pending = vec![root.to_path_buf()];
+        let mut found: Vec<String> = Vec::new();
+        let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];
         while let Some(directory) = pending.pop() {
             for entry in fs::read_dir(&directory)? {
-                let path = entry?.path();
-                let relative = path
+                let path: PathBuf = entry?.path();
+                let relative: String = path
                     .strip_prefix(root)?
                     .to_string_lossy()
                     .replace('\\', "/");
@@ -690,7 +691,7 @@ mod tests {
 
     #[test]
     fn safe_name_makes_every_name_usable_on_windows() {
-        let cases = [
+        let cases: [(&str, &str); 25] = [
             ("photo.jpg", "photo.jpg"),
             ("NUL", "_NUL"),
             ("nul.txt", "_nul.txt"),
@@ -730,31 +731,31 @@ mod tests {
 
     #[test]
     fn numbered_and_safe_name_shorten_long_names_to_255_units_keeping_the_extension() {
-        let long = format!("{}.jpg", "é".repeat(300));
-        let second = numbered(&long, 2);
-        let safe = safe_name(&long);
+        let long: String = format!("{}.jpg", "é".repeat(300));
+        let second: String = numbered(&long, 2);
+        let safe: String = safe_name(&long);
         assert_eq!((units(&second), second.ends_with("é (2).jpg")), (255, true));
         assert_eq!((units(&safe), safe.ends_with("é.jpg")), (255, true));
     }
 
     #[test]
     fn numbered_treats_a_very_long_extension_as_part_of_the_name() {
-        let name = format!("a.{}", "x".repeat(300));
-        let second = numbered(&name, 2);
+        let name: String = format!("a.{}", "x".repeat(300));
+        let second: String = numbered(&name, 2);
         assert_eq!((units(&second), second.ends_with("x (2)")), (255, true));
     }
 
     #[test]
     fn export_of_a_folder_writes_its_whole_tree_and_no_temporary_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let trips = vault.create_folder(None, "Trips")?;
-        let rome = vault.create_folder(Some(&trips.id), "Rome")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let trips: Node = vault.create_folder(None, "Trips")?;
+        let rome: Node = vault.create_folder(Some(&trips.id), "Rome")?;
         vault.create_folder(Some(&trips.id), "Empty")?;
         store(&vault, Some(&rome.id), "notes.txt")?;
         store(&vault, Some(&trips.id), "beach.jpg")?;
-        let target = destination(&scratch)?;
-        let progress = export(&vault, &[trips.id], &target)?;
+        let target: PathBuf = destination(&scratch)?;
+        let progress: ImportProgress = export(&vault, &[trips.id], &target)?;
         assert_eq!(
             listing(&target)?,
             [
@@ -772,10 +773,10 @@ mod tests {
 
     #[test]
     fn export_onto_a_taken_name_writes_a_numbered_copy_and_never_overwrites() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let notes = store(&vault, None, "notes.txt")?;
-        let target = destination(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let notes: Node = store(&vault, None, "notes.txt")?;
+        let target: PathBuf = destination(&scratch)?;
         fs::write(target.join("notes.txt"), b"mine")?;
         fs::write(target.join("notes (2).txt"), b"mine too")?;
         export(&vault, &[notes.id], &target)?;
@@ -787,11 +788,11 @@ mod tests {
 
     #[test]
     fn export_of_a_folder_onto_a_taken_name_creates_a_numbered_folder() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let trips = vault.create_folder(None, "Trips")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let trips: Node = vault.create_folder(None, "Trips")?;
         store(&vault, Some(&trips.id), "beach.jpg")?;
-        let target = destination(&scratch)?;
+        let target: PathBuf = destination(&scratch)?;
         fs::create_dir(target.join("Trips"))?;
         export(&vault, &[trips.id], &target)?;
         assert_eq!(
@@ -803,13 +804,13 @@ mod tests {
 
     #[test]
     fn export_with_one_unreadable_file_writes_the_others_and_lists_the_failure() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let broken = store(&vault, None, "broken.txt")?;
-        let fine = store(&vault, None, "fine.txt")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let broken: Node = store(&vault, None, "broken.txt")?;
+        let fine: Node = store(&vault, None, "fine.txt")?;
         fs::remove_file(vault.root().join("blobs").join(broken.id.as_str()))?;
-        let target = destination(&scratch)?;
-        let progress = export(&vault, &[broken.id, fine.id], &target)?;
+        let target: PathBuf = destination(&scratch)?;
+        let progress: ImportProgress = export(&vault, &[broken.id, fine.id], &target)?;
         let failed: Vec<&str> = progress
             .failures
             .iter()
@@ -823,14 +824,14 @@ mod tests {
 
     #[test]
     fn export_of_names_windows_reserves_writes_safe_names() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let ids = ["NUL", "notes.", "a?b.txt"]
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let ids: Vec<NodeId> = ["NUL", "notes.", "a?b.txt"]
             .iter()
             .map(|name| Ok(store(&vault, None, name)?.id))
             .collect::<Fallible<Vec<NodeId>>>()?;
-        let target = destination(&scratch)?;
-        let progress = export(&vault, &ids, &target)?;
+        let target: PathBuf = destination(&scratch)?;
+        let progress: ImportProgress = export(&vault, &ids, &target)?;
         assert_eq!(listing(&target)?, ["_NUL", "a_b.txt", "notes"]);
         assert_eq!(progress.failures.len(), 0);
         Ok(())
@@ -839,14 +840,14 @@ mod tests {
     #[test]
     fn export_of_a_255_unit_name_onto_a_taken_name_writes_a_shortened_numbered_copy() -> TestResult
     {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let name = format!("{}.txt", "n".repeat(251));
-        let node = store(&vault, None, &name)?;
-        let target = destination(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let name: String = format!("{}.txt", "n".repeat(251));
+        let node: Node = store(&vault, None, &name)?;
+        let target: PathBuf = destination(&scratch)?;
         fs::write(target.join(&name), b"mine")?;
-        let progress = export(&vault, &[node.id], &target)?;
-        let copy = format!("{} (2).txt", "n".repeat(247));
+        let progress: ImportProgress = export(&vault, &[node.id], &target)?;
+        let copy: String = format!("{} (2).txt", "n".repeat(247));
         assert_eq!(progress.failures.len(), 0);
         assert_eq!(fs::read(target.join(&name))?, b"mine");
         assert_eq!(fs::read(target.join(copy))?, name.as_bytes());
@@ -855,12 +856,12 @@ mod tests {
 
     #[test]
     fn export_that_succeeded_or_failed_leaves_nothing_listed_and_no_leftover() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let broken = store(&vault, None, "broken.txt")?;
-        let fine = store(&vault, None, "fine.txt")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let broken: Node = store(&vault, None, "broken.txt")?;
+        let fine: Node = store(&vault, None, "fine.txt")?;
         fs::remove_file(vault.root().join("blobs").join(broken.id.as_str()))?;
-        let target = destination(&scratch)?;
+        let target: PathBuf = destination(&scratch)?;
         export(&vault, &[broken.id, fine.id], &target)?;
         assert_eq!(listing(&target)?, ["fine.txt"]);
         assert_eq!(vault.pending_exports()?, []);
@@ -869,13 +870,13 @@ mod tests {
 
     #[test]
     fn export_that_cannot_be_recorded_writes_no_plaintext_and_no_placeholder() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let notes = store(&vault, None, "notes.txt")?;
-        let items = vault.export_plan(&[notes.id])?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let notes: Node = store(&vault, None, "notes.txt")?;
+        let items: Vec<ExportItem> = vault.export_plan(&[notes.id])?;
         vault.lock()?;
-        let target = destination(&scratch)?;
-        let exporter = Exporter::default();
+        let target: PathBuf = destination(&scratch)?;
+        let exporter: Exporter = Exporter::default();
         exporter.process(&Job {
             vault: Arc::clone(&vault),
             items,
@@ -889,8 +890,8 @@ mod tests {
 
     /// A failed write's files: a partial copy and the reserved name, both with content.
     fn failed_write(scratch: &ScratchDir, part_created: bool) -> Fallible<FileExport> {
-        let folder = destination(scratch)?;
-        let pending = PendingExport::start(&folder, "notes.txt")?;
+        let folder: PathBuf = destination(scratch)?;
+        let pending: PendingExport = PendingExport::start(&folder, "notes.txt")?;
         fs::write(&pending.part, b"plaintext")?;
         fs::write(&pending.placeholder, b"")?;
         Ok(FileExport {
@@ -902,11 +903,11 @@ mod tests {
 
     #[test]
     fn settle_after_a_failure_cleans_up_even_when_the_list_cannot_be_saved() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let export = failed_write(&scratch, true)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let export: FileExport = failed_write(&scratch, true)?;
         vault.lock()?;
-        let job = Job {
+        let job: Job = Job {
             vault,
             items: Vec::new(),
             destination: scratch.0.clone(),
@@ -920,11 +921,11 @@ mod tests {
 
     #[test]
     fn settle_after_a_failure_keeps_a_reserved_name_someone_wrote_into() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let export = failed_write(&scratch, true)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let export: FileExport = failed_write(&scratch, true)?;
         fs::write(&export.pending.placeholder, b"the user's notes")?;
-        let job = Job {
+        let job: Job = Job {
             vault,
             items: Vec::new(),
             destination: scratch.0.clone(),
@@ -938,18 +939,18 @@ mod tests {
 
     #[test]
     fn export_into_a_taken_name_lists_the_new_name_and_keeps_the_old_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let node = store(&vault, None, "notes.txt")?;
-        let folder = destination(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let node: Node = store(&vault, None, "notes.txt")?;
+        let folder: PathBuf = destination(&scratch)?;
         fs::write(folder.join("notes.txt"), b"the user's notes")?;
-        let job = Job {
+        let job: Job = Job {
             vault: Arc::clone(&vault),
             items: Vec::new(),
             destination: folder.clone(),
             clean_photos: false,
         };
-        let mut listed = Vec::new();
+        let mut listed: Vec<Result<Vec<PathBuf>, VaultError>> = Vec::new();
         job.write_file(&node, &folder, &mut |_| {
             listed.push(vault.pending_exports().map(|pending| {
                 pending
@@ -971,11 +972,11 @@ mod tests {
 
     #[test]
     fn settle_never_touches_a_part_file_this_run_did_not_create() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let export = failed_write(&scratch, false)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let export: FileExport = failed_write(&scratch, false)?;
         vault.begin_export(&export.pending)?;
-        let job = Job {
+        let job: Job = Job {
             vault: Arc::clone(&vault),
             items: Vec::new(),
             destination: scratch.0.clone(),
@@ -989,10 +990,10 @@ mod tests {
 
     #[test]
     fn export_restores_the_original_modified_date() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let notes = store(&vault, None, "notes.txt")?;
-        let target = destination(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let notes: Node = store(&vault, None, "notes.txt")?;
+        let target: PathBuf = destination(&scratch)?;
         export(&vault, &[notes.id], &target)?;
         assert_eq!(
             fs::metadata(target.join("notes.txt"))?.modified()?,
@@ -1003,11 +1004,11 @@ mod tests {
 
     #[test]
     fn plan_of_a_folder_and_a_file_inside_it_lists_the_file_once() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let trips = vault.create_folder(None, "Trips")?;
-        let beach = store(&vault, Some(&trips.id), "beach.jpg")?;
-        let items = vault.export_plan(&[beach.id, trips.id])?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let trips: Node = vault.create_folder(None, "Trips")?;
+        let beach: Node = store(&vault, Some(&trips.id), "beach.jpg")?;
+        let items: Vec<ExportItem> = vault.export_plan(&[beach.id, trips.id])?;
         let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
         assert_eq!(paths, ["Trips", "Trips/beach.jpg"]);
         Ok(())
@@ -1015,8 +1016,8 @@ mod tests {
 
     #[test]
     fn plan_of_an_unknown_item_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
         assert!(matches!(
             vault.export_plan(&[NodeId::generate()?]),
             Err(VaultError::Index(crate::index::IndexError::NotFound))
@@ -1026,8 +1027,8 @@ mod tests {
 
     #[test]
     fn check_destination_inside_the_vault_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
         assert!(matches!(
             check_destination(&vault.root().join("blobs"), vault.root()),
             Err(VaultError::Rejected(_))
@@ -1038,7 +1039,7 @@ mod tests {
 
     #[test]
     fn cancel_while_no_export_runs_changes_nothing() -> TestResult {
-        let exporter = Exporter::default();
+        let exporter: Exporter = Exporter::default();
         assert_eq!(exporter.cancel()?, ImportProgress::default());
         Ok(())
     }
@@ -1046,28 +1047,29 @@ mod tests {
     #[test]
     fn cancel_of_a_running_export_drops_the_queued_exports_and_ends_the_run_as_cancelled()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let node = store(&vault, None, "a.txt")?;
-        let exporter = Exporter::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let node: Node = store(&vault, None, "a.txt")?;
+        let exporter: Exporter = Exporter::default();
         exporter.mark_running()?;
         exporter.enqueue(&vault, &[node.id], target(&scratch)?)?;
         assert!(exporter.cancel()?.cancelled);
         assert!(exporter.next_job()?.is_none());
-        let progress = exporter.progress()?;
+        let progress: ImportProgress = exporter.progress()?;
         assert!(progress.cancelled && !progress.running);
         Ok(())
     }
 
     #[test]
     fn enqueue_while_a_cancelled_export_is_stopping_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let node = store(&vault, None, "a.txt")?;
-        let exporter = Exporter::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let node: Node = store(&vault, None, "a.txt")?;
+        let exporter: Exporter = Exporter::default();
         exporter.mark_running()?;
         exporter.cancel()?;
-        let result = exporter.enqueue(&vault, &[node.id], target(&scratch)?);
+        let result: Result<(), VaultError> =
+            exporter.enqueue(&vault, &[node.id], target(&scratch)?);
         assert!(
             matches!(result, Err(VaultError::Rejected(ref reason)) if reason == STILL_CANCELLING)
         );
@@ -1076,11 +1078,11 @@ mod tests {
 
     #[test]
     fn process_after_cancel_writes_no_further_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let node = store(&vault, None, "a.txt")?;
-        let target = destination(&scratch)?;
-        let exporter = Exporter::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let node: Node = store(&vault, None, "a.txt")?;
+        let target: PathBuf = destination(&scratch)?;
+        let exporter: Exporter = Exporter::default();
         exporter.mark_running()?;
         exporter.cancel()?;
         exporter.process(&Job {
@@ -1094,10 +1096,10 @@ mod tests {
     }
 
     fn store_bytes(vault: &Vault, name: &str, bytes: &[u8]) -> Fallible<Node> {
-        let source = vault.root().with_file_name("source");
+        let source: PathBuf = vault.root().with_file_name("source");
         fs::write(&source, bytes)?;
-        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
-        let mut results = vault.commit_files(vec![NewFile {
+        let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
             parent: None,
             name: name.to_owned(),
             staged,
@@ -1111,7 +1113,7 @@ mod tests {
         ids: &[NodeId],
         (destination, bytes): (&Path, u64),
     ) -> Fallible<ImportProgress> {
-        let exporter = Exporter::default();
+        let exporter: Exporter = Exporter::default();
         exporter.queue()?.progress.cancel_at_bytes = Some(bytes);
         exporter.process(&Job {
             vault: Arc::clone(vault),
@@ -1124,15 +1126,15 @@ mod tests {
 
     #[test]
     fn cancel_after_the_first_file_writes_it_and_not_the_next() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let ids = [
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let ids: [NodeId; 2] = [
             store(&vault, None, "a.txt")?.id,
             store(&vault, None, "b.txt")?.id,
         ];
-        let plan = vault.export_plan(&ids)?;
-        let first = plan.into_iter().next().ok_or("empty plan")?.node.name;
-        let target = destination(&scratch)?;
+        let plan: Vec<ExportItem> = vault.export_plan(&ids)?;
+        let first: String = plan.into_iter().next().ok_or("empty plan")?.node.name;
+        let target: PathBuf = destination(&scratch)?;
         export_cancelled_at(&vault, &ids, (&target, 5))?;
         assert_eq!(listing(&target)?, [first]);
         Ok(())
@@ -1140,11 +1142,11 @@ mod tests {
 
     #[test]
     fn cancel_in_the_middle_of_a_file_cleans_its_part_and_lists_no_failure() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let video = store_bytes(&vault, "video.mp4", &vec![7_u8; CHUNK_SIZE + 1])?;
-        let target = destination(&scratch)?;
-        let progress = export_cancelled_at(&vault, &[video.id], (&target, 1))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let video: Node = store_bytes(&vault, "video.mp4", &vec![7_u8; CHUNK_SIZE + 1])?;
+        let target: PathBuf = destination(&scratch)?;
+        let progress: ImportProgress = export_cancelled_at(&vault, &[video.id], (&target, 1))?;
         assert_eq!(listing(&target)?, Vec::<String>::new());
         assert_eq!(vault.pending_exports()?, []);
         assert_eq!(progress.failures, []);
@@ -1153,11 +1155,11 @@ mod tests {
 
     /// Exports `bytes` stored as `name` with photo cleaning on; returns what was written.
     fn export_cleaned(name: &str, bytes: &[u8]) -> Fallible<(Vec<u8>, ImportProgress)> {
-        let scratch = ScratchDir::new()?;
-        let vault = unlocked_vault(&scratch)?;
-        let node = store_bytes(&vault, name, bytes)?;
-        let folder = destination(&scratch)?;
-        let exporter = Exporter::default();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let node: Node = store_bytes(&vault, name, bytes)?;
+        let folder: PathBuf = destination(&scratch)?;
+        let exporter: Exporter = Exporter::default();
         exporter.process(&Job {
             vault: Arc::clone(&vault),
             items: vault.export_plan(&[node.id])?,
@@ -1174,7 +1176,8 @@ mod tests {
 
     #[test]
     fn export_with_cleaning_writes_the_photo_without_its_metadata() -> TestResult {
-        let (written, progress) = export_cleaned("photo.jpg", COMMENTED_JPEG)?;
+        let (written, progress): (Vec<u8>, ImportProgress) =
+            export_cleaned("photo.jpg", COMMENTED_JPEG)?;
         assert_eq!(written, [0xFF, 0xD8, 0xFF, 0xD9]);
         assert_eq!(progress.failures.len(), 0);
         Ok(())
@@ -1182,8 +1185,8 @@ mod tests {
 
     #[test]
     fn export_with_cleaning_of_a_damaged_photo_writes_it_unchanged_and_lists_it() -> TestResult {
-        let damaged = &COMMENTED_JPEG[..8];
-        let (written, progress) = export_cleaned("photo.jpg", damaged)?;
+        let damaged: &[u8] = &COMMENTED_JPEG[..8];
+        let (written, progress): (Vec<u8>, ImportProgress) = export_cleaned("photo.jpg", damaged)?;
         let reasons: Vec<&str> = progress
             .failures
             .iter()
@@ -1197,7 +1200,8 @@ mod tests {
 
     #[test]
     fn export_with_cleaning_leaves_files_that_are_not_photos_alone() -> TestResult {
-        let (written, progress) = export_cleaned("notes.txt", COMMENTED_JPEG)?;
+        let (written, progress): (Vec<u8>, ImportProgress) =
+            export_cleaned("notes.txt", COMMENTED_JPEG)?;
         assert_eq!(written, COMMENTED_JPEG);
         assert_eq!(progress.failures.len(), 0);
         Ok(())
@@ -1237,7 +1241,8 @@ mod tests {
 
     #[test]
     fn export_with_cleaning_of_a_video_writes_it_unchanged_and_lists_it() -> TestResult {
-        let (written, progress) = export_cleaned("clip.mp4", b"video with gps")?;
+        let (written, progress): (Vec<u8>, ImportProgress) =
+            export_cleaned("clip.mp4", b"video with gps")?;
         let reasons: Vec<&str> = progress
             .failures
             .iter()

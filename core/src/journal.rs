@@ -1,6 +1,7 @@
 //! Errors no window can show (server, import worker, cleanup) go to a log file:
 //! the release build has no console.
 
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ pub fn init(path: PathBuf) -> io::Result<()> {
 /// from, and this log is not encrypted. An I/O error keeps its kind and system code.
 #[must_use]
 pub fn reason(error: &anyhow::Error) -> String {
-    let io = error
+    let io: Option<&io::Error> = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<io::Error>());
     match io {
@@ -41,7 +42,7 @@ pub fn error(message: &str) {
     if cfg!(debug_assertions) {
         eprintln!("fortress: {message}");
     }
-    let Some(path) = LOG_FILE.get() else {
+    let Some(path): Option<&PathBuf> = LOG_FILE.get() else {
         return;
     };
     if let Err(error) = append(path, &format!("{} {message}\n", timestamp())) {
@@ -50,8 +51,8 @@ pub fn error(message: &str) {
 }
 
 fn append(path: &Path, line: &str) -> io::Result<()> {
-    let full = fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_BYTES);
-    let rotation = if full { rotate(path) } else { Ok(()) };
+    let full: bool = fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_BYTES);
+    let rotation: io::Result<()> = if full { rotate(path) } else { Ok(()) };
     OpenOptions::new()
         .create(true)
         .append(true)
@@ -76,7 +77,7 @@ fn rotate(path: &Path) -> io::Result<()> {
 }
 
 fn rotated(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
+    let mut name: OsString = path.as_os_str().to_owned();
     name.push(".1");
     PathBuf::from(name)
 }
@@ -95,9 +96,9 @@ mod tests {
 
     #[test]
     fn reason_keeps_the_io_kind_and_drops_every_name() {
-        let named = anyhow::Error::from(io::Error::from_raw_os_error(5))
+        let named: anyhow::Error = anyhow::Error::from(io::Error::from_raw_os_error(5))
             .context(r"cannot read C:\Users\me\Secret plans.pdf");
-        let plain = anyhow::anyhow!("Every name from “Secret plans.pdf” is taken.");
+        let plain: anyhow::Error = anyhow::anyhow!("Every name from “Secret plans.pdf” is taken.");
         assert_eq!(
             [reason(&named), reason(&plain)],
             [
@@ -109,8 +110,8 @@ mod tests {
 
     #[test]
     fn append_adds_lines_to_the_end() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("fortress.log");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let path: PathBuf = scratch.0.join("fortress.log");
         append(&path, "first\n")?;
         append(&path, "second\n")?;
         assert_eq!(fs::read_to_string(&path)?, "first\nsecond\n");
@@ -119,7 +120,7 @@ mod tests {
 
     #[test]
     fn rotate_of_a_log_another_thread_already_moved_succeeds() -> TestResult {
-        let scratch = ScratchDir::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
         rotate(&scratch.0.join("fortress.log"))?;
         assert!(!scratch.0.join("fortress.log.1").exists());
         Ok(())
@@ -127,9 +128,9 @@ mod tests {
 
     #[test]
     fn append_to_a_log_over_the_limit_moves_it_aside_and_starts_a_fresh_one() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("fortress.log");
-        let old_size = MAX_LOG_BYTES + 1;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let path: PathBuf = scratch.0.join("fortress.log");
+        let old_size: u64 = MAX_LOG_BYTES + 1;
         fs::write(&path, vec![b'x'; usize::try_from(old_size)?])?;
         fs::write(scratch.0.join("fortress.log.1"), b"older")?;
         append(&path, "new\n")?;

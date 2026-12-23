@@ -6,7 +6,7 @@ use std::path::Path;
 /// people write it. `None` when it is not valid Unicode.
 #[must_use]
 pub fn plain_path(canonical: &Path) -> Option<String> {
-    let text = canonical.to_str()?;
+    let text: &str = canonical.to_str()?;
     Some(match text.strip_prefix(r"\\?\UNC\") {
         Some(share) => format!(r"\\{share}"),
         None => text.strip_prefix(r"\\?\").unwrap_or(text).to_owned(),
@@ -19,7 +19,7 @@ mod tests {
 
     #[test]
     fn plain_path_drops_the_canonical_prefix() {
-        let plain = [r"\\?\C:\a b", r"\\?\UNC\server\share\c", r"D:\d"]
+        let plain: [Option<String>; 3] = [r"\\?\C:\a b", r"\\?\UNC\server\share\c", r"D:\d"]
             .map(|path| plain_path(Path::new(path)));
         assert_eq!(
             plain,
