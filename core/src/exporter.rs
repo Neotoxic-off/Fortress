@@ -29,6 +29,10 @@ const MAX_NAME_UNITS: usize = 255;
 /// A longer "extension" is part of the name, so shortening keeps some of what the user typed.
 const MAX_EXTENSION_UNITS: usize = 32;
 const RESERVED_CHARACTERS: &str = "<>:\"/\\|?*";
+/// The marks that make text read right to left from where they stand, until their end: in a
+/// name they can show "photo<RLO>gpj.exe" as "photoexe.jpg".
+const DIRECTION_OVERRIDES: [std::ops::RangeInclusive<char>; 2] =
+    ['\u{202A}'..='\u{202E}', '\u{2066}'..='\u{2069}'];
 /// Device names Windows opens instead of a file, with or without an extension: the list in
 /// Microsoft's "Naming Files, Paths, and Namespaces", which counts the superscript digits ¹, ²
 /// and ³ as digits, plus the console's `CONIN$` and `CONOUT$`.
@@ -143,14 +147,20 @@ fn is_device(name: &str) -> bool {
         .any(|device| device.eq_ignore_ascii_case(stem))
 }
 
-/// A name Windows stores as given, inside the chosen folder: reserved and control characters
-/// become "_", trailing dots and spaces go, a device name gets a "_" in front, and it fits.
+/// A name Windows stores as given, inside the chosen folder: reserved and control characters and
+/// direction overrides become "_", trailing dots and spaces go, a device name gets a "_" in
+/// front, and it fits.
 #[must_use]
 pub fn safe_name(name: &str) -> String {
     let replaced: String = name
         .chars()
         .map(|character| {
-            if character.is_control() || RESERVED_CHARACTERS.contains(character) {
+            if character.is_control()
+                || RESERVED_CHARACTERS.contains(character)
+                || DIRECTION_OVERRIDES
+                    .iter()
+                    .any(|marks| marks.contains(&character))
+            {
                 '_'
             } else {
                 character
@@ -686,6 +696,20 @@ mod tests {
         assert_eq!(
             names,
             ["photo.jpg", "photo (2).jpg", "Trips (3)", ".env (2)"]
+        );
+    }
+
+    #[test]
+    fn safe_name_replaces_the_marks_that_reverse_how_a_name_reads() {
+        // "photo<RLO>gpj.exe" reads "photoexe.jpg" in Explorer but runs as a program.
+        let names: [&str; 3] = [
+            "photo\u{202E}gpj.exe",
+            "a\u{202A}\u{202B}\u{202C}\u{202D}.txt",
+            "b\u{2066}\u{2067}\u{2068}\u{2069}.txt",
+        ];
+        assert_eq!(
+            names.map(safe_name),
+            ["photo_gpj.exe", "a____.txt", "b____.txt"]
         );
     }
 
