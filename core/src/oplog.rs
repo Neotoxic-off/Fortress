@@ -2,6 +2,7 @@
 //! index is what `merge` rebuilds from every log, the same on each device whatever order the
 //! entries arrived in. An entry states the value a field took, not the action that set it.
 
+mod diff;
 mod frame;
 mod hlc;
 mod merge;
@@ -11,6 +12,7 @@ use std::fmt;
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
+pub use diff::{ImmutableChange, diff};
 pub use frame::{Frame, FrameError, Position, open_frame, seal_frame};
 
 pub use hlc::{ClockError, Hlc, MAX_DRIFT_MILLIS};

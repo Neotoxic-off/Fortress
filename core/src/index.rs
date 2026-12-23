@@ -637,6 +637,11 @@ impl Index {
         self.remove(ids).map(drop)
     }
 
+    /// Ids of the items deleted for good whose tombstone is kept.
+    pub(crate) fn purged(&self) -> impl Iterator<Item = &NodeId> {
+        self.purged.iter()
+    }
+
     #[must_use]
     pub fn is_purged(&self, id: &NodeId) -> bool {
         self.purged.contains(id)

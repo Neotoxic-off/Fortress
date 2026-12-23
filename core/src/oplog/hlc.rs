@@ -23,6 +23,17 @@ pub enum ClockError {
     Exhausted,
 }
 
+impl std::fmt::Display for ClockError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::TooFarAhead => "a change is dated too far past this device's clock",
+            Self::Exhausted => "too many changes in one millisecond",
+        })
+    }
+}
+
+impl std::error::Error for ClockError {}
+
 impl Hlc {
     /// The stamp of a local change made at wall time `now`, after `self`, the latest stamp this
     /// device made or saw.
