@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::journal;
+use fortress_core::journal;
 
 /// Shell Link header (MS-SHLLINK 2.1): its size and class id.
 const LINK_HEADER_SIZE: usize = 0x4C;
@@ -166,7 +166,7 @@ pub mod tests {
     use std::os::windows::fs::OpenOptionsExt;
 
     use super::*;
-    use crate::vault::tests::{ScratchDir, TestResult};
+    use fortress_core::testing::{ScratchDir, TestResult};
 
     const FILE_SHARE_READ: u32 = 1;
     const ANSI_INFO_HEADER_SIZE: u32 = 0x1C;

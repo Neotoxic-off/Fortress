@@ -45,6 +45,7 @@ const WEBP_METADATA_FLAGS: u8 = 0x08 | 0x04;
 
 /// The photo without its metadata; `None` when it is not a JPEG, PNG or WebP that can be read to
 /// its end, so it must not be called cleaned.
+#[must_use]
 pub fn strip(photo: &[u8]) -> Option<Vec<u8>> {
     if photo.starts_with(&[MARKER, SOI]) {
         strip_jpeg(photo)
@@ -126,9 +127,7 @@ fn kept_segment(marker: u8, segment: &[u8]) -> Vec<u8> {
     match marker {
         APP0 if payload.starts_with(JFIF_SIGNATURE) => segment.to_vec(),
         APP14 if payload.starts_with(ADOBE_SIGNATURE) => segment.to_vec(),
-        APP1 => orientation(payload)
-            .map(orientation_segment)
-            .unwrap_or_default(),
+        APP1 => orientation(payload).map_or_default(orientation_segment),
         APP2 if payload.starts_with(ICC_SIGNATURE) => segment.to_vec(),
         APP0..=APP15 | COM => Vec::new(),
         _ => segment.to_vec(),

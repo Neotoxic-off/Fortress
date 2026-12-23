@@ -1,29 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod blob_meta;
-mod config;
-mod crypto;
-mod exif;
 mod explorer;
-mod export_list;
-mod exporter;
 mod grants;
 mod handoff;
-mod importer;
-mod index;
-mod journal;
 mod onedrive;
-mod password;
-mod photo_metadata;
 mod range;
 mod recent;
-mod recovery;
-mod repair;
 mod server;
-mod share;
-mod task;
-mod thumbnail;
-mod vault;
 mod window;
 
 use std::env;
@@ -35,13 +18,14 @@ use std::thread;
 use anyhow::Result;
 use tokio::net::TcpListener;
 
-use crate::config::ConfigStore;
-use crate::crypto::{KdfParams, random_bytes, to_hex};
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
 use crate::handoff::{Handoffs, Spool, Watcher};
 use crate::server::{AppState, Settings};
 use crate::window::{Launch, NativeWindow};
+use fortress_core::config::{self, ConfigStore};
+use fortress_core::crypto::{KdfParams, random_bytes, to_hex};
+use fortress_core::journal;
 
 fn main() -> Result<()> {
     let config_path = config::config_file()?;

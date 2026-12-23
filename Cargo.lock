@@ -799,21 +799,33 @@ name = "fortress"
 version = "0.1.5"
 dependencies = [
  "anyhow",
- "argon2",
  "axum",
- "blake3",
- "chacha20poly1305",
+ "fortress-core",
  "futures-util",
  "image",
- "mime_guess",
  "rfd",
  "serde",
  "serde_json",
  "tao",
  "tokio",
- "winapi-util",
  "winresource",
  "wry",
+ "zeroize",
+]
+
+[[package]]
+name = "fortress-core"
+version = "0.1.5"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "blake3",
+ "chacha20poly1305",
+ "image",
+ "mime_guess",
+ "serde",
+ "serde_json",
+ "winapi-util",
  "zeroize",
 ]
 

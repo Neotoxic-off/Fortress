@@ -8,10 +8,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Fallible, Reply, Server, VaultState};
-use crate::config::vault_root;
 use crate::grants::GrantKind;
-use crate::vault::Vault;
-use crate::vault::tests::{FAST_KDF, PASSWORD, TestResult};
+use fortress_core::config::vault_root;
+use fortress_core::testing::{FAST_KDF, PASSWORD, TestResult};
+use fortress_core::vault::Vault;
 
 #[tokio::test]
 async fn import_of_a_path_never_granted_is_rejected_and_keeps_the_original() -> TestResult {

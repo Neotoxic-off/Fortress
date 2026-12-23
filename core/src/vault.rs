@@ -139,11 +139,13 @@ pub struct NewFile {
 
 impl StagedFile {
     /// Plain bytes that were encrypted.
+    #[must_use]
     pub fn size(&self) -> u64 {
         self.content.size
     }
 
     /// BLAKE3 of the plain bytes, as hex.
+    #[must_use]
     pub fn hash(&self) -> &str {
         &self.content.hash
     }
@@ -359,6 +361,7 @@ fn encrypt_stream(
 }
 
 impl Vault {
+    #[must_use]
     pub fn new(root: PathBuf, kdf: KdfParams) -> Self {
         Self {
             root,
@@ -372,6 +375,7 @@ impl Vault {
         &self.root
     }
 
+    #[must_use]
     pub fn exists_at(root: &Path) -> bool {
         root.join(HEADER_FILE).is_file()
     }
@@ -857,63 +861,7 @@ impl Vault {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::crypto::{random_bytes, to_hex};
-    use crate::handoff::plain_path;
-
-    pub type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    pub const FAST_KDF: KdfParams = KdfParams {
-        memory_kib: 64,
-        iterations: 1,
-        parallelism: 1,
-    };
-    pub const PASSWORD: &str = "correct horse battery staple";
-
-    /// A scratch directory removed when the test ends.
-    pub struct ScratchDir(pub PathBuf);
-
-    impl ScratchDir {
-        pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-            // The temp folder may be spelled with a short name or a link, as on GitHub's runners.
-            let temp = plain_path(&std::env::temp_dir().canonicalize()?).ok_or("not Unicode")?;
-            let path =
-                Path::new(&temp).join(format!("fortress-test-{}", to_hex(&random_bytes::<8>()?)));
-            fs::create_dir_all(&path)?;
-            Ok(Self(path))
-        }
-    }
-
-    impl Drop for ScratchDir {
-        fn drop(&mut self) {
-            if let Err(error) = fs::remove_dir_all(&self.0) {
-                eprintln!("could not remove {}: {error}", self.0.display());
-            }
-        }
-    }
-
-    pub fn new_vault(scratch: &ScratchDir) -> Result<Vault, Box<dyn std::error::Error>> {
-        let vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
-        vault.create(PASSWORD)?;
-        Ok(vault)
-    }
-
-    pub fn import(
-        vault: &Vault,
-        scratch: &ScratchDir,
-        name: &str,
-        content: &[u8],
-    ) -> Result<Node, Box<dyn std::error::Error>> {
-        let source = scratch.0.join(name);
-        fs::write(&source, content)?;
-        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
-        let mut results = vault.commit_files(vec![NewFile {
-            parent: None,
-            name: name.to_owned(),
-            staged,
-            modified: None,
-        }])?;
-        Ok(results.pop().ok_or("nothing committed")??)
-    }
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
 
     #[test]
     fn unlock_of_an_index_saved_by_a_newer_build_is_refused_and_keeps_it() -> TestResult {
@@ -1361,19 +1309,5 @@ pub mod tests {
     pub fn read_back(vault: &Vault, node: &Node) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         let (mut reader, info) = vault.open_file(&node.id)?;
         Ok(reader.read_range(0, info.size - 1)?)
-    }
-
-    /// Others may read a file held with this, but nothing may replace or remove it.
-    #[cfg(windows)]
-    pub const SHARE_READ: u32 = 0x1;
-    /// Nothing may even read a file held with this.
-    #[cfg(windows)]
-    pub const SHARE_NOTHING: u32 = 0x0;
-
-    /// Holds `path` open the way another program can, until the handle closes.
-    #[cfg(windows)]
-    pub fn hold_open(path: &Path, share_mode: u32) -> io::Result<File> {
-        use std::os::windows::fs::OpenOptionsExt;
-        File::options().read(true).share_mode(share_mode).open(path)
     }
 }

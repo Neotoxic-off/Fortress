@@ -1,0 +1,29 @@
+[package]
+name = "fortress-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The Fortress vault: encryption, index, import, export and sharing, without any window"
+license.workspace = true
+publish = false
+
+[features]
+# Lets the tests of the apps built on this crate use its test helpers (`testing`).
+test-support = []
+
+[dependencies]
+anyhow.workspace = true
+argon2.workspace = true
+blake3.workspace = true
+chacha20poly1305.workspace = true
+image.workspace = true
+mime_guess.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
+
+[lints]
+workspace = true

@@ -192,6 +192,7 @@ impl BackupTarget {
         })
     }
 
+    #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -346,10 +347,9 @@ mod tests {
     use crate::importer::ImportProgress;
     use crate::index::{Node, NodeId};
     use crate::task::tests::wait;
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
     use crate::vault::OPEN_ELSEWHERE;
-    use crate::vault::tests::{
-        FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault, read_back,
-    };
+    use crate::vault::tests::read_back;
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn back_up_with_a_sidecar_copy_it_cannot_read_lists_the_file_and_keeps_the_copy() -> TestResult
     {
-        use crate::vault::tests::{SHARE_NOTHING, hold_open};
+        use crate::testing::{SHARE_NOTHING, hold_open};
         let scratch = ScratchDir::new()?;
         let (vault, node, drive) = backed_up_during_a_rekey(&scratch)?;
         let (sidecar, _) = copies_of(&drive, &node.id);
@@ -609,7 +609,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn backup_target_with_a_sidecar_it_cannot_read_is_not_taken_for_another_vault() -> TestResult {
-        use crate::vault::tests::{SHARE_NOTHING, hold_open};
+        use crate::testing::{SHARE_NOTHING, hold_open};
         let scratch = ScratchDir::new()?;
         let vault = new_vault(&scratch)?;
         let node = import(&vault, &scratch, "notes.txt", b"ours")?;
@@ -626,7 +626,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn back_up_saves_the_new_index_before_removing_deleted_files() -> TestResult {
-        use crate::vault::tests::{SHARE_READ, hold_open};
+        use crate::testing::{SHARE_READ, hold_open};
         let scratch = ScratchDir::new()?;
         let vault = Arc::new(new_vault(&scratch)?);
         let deleted = import(&vault, &scratch, "old.txt", b"old")?;

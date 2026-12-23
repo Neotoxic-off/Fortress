@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 use super::{ApiError, AppState, blocking};
-use crate::exporter::check_destination;
 use crate::grants::GrantKind;
-use crate::importer::ImportProgress;
-use crate::index::{NodeId, validate_name};
-use crate::share::{self, SealJob};
-use crate::vault::{Vault, VaultError};
+use fortress_core::exporter::check_destination;
+use fortress_core::importer::ImportProgress;
+use fortress_core::index::{NodeId, validate_name};
+use fortress_core::share::{self, SealJob};
+use fortress_core::vault::{Vault, VaultError};
 
 fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
     let vault = state.vault()?;

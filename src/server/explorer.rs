@@ -13,10 +13,11 @@ use super::transfer::{ImportRequest, start_import};
 use super::{ApiError, AppState, blocking};
 use crate::explorer::ExplorerMenu;
 use crate::grants::GrantKind;
-use crate::handoff::{Batch, Item, plain_path};
-use crate::importer::{ImportFailure, ImportProgress};
-use crate::index::NodeId;
-use crate::vault::{Vault, VaultError};
+use crate::handoff::{Batch, Item};
+use fortress_core::importer::{ImportFailure, ImportProgress};
+use fortress_core::index::NodeId;
+use fortress_core::path_text::plain_path;
+use fortress_core::vault::{Vault, VaultError};
 
 const UNSORTED_FOLDER: &str = "Unsorted";
 const TOUCHES_THE_VAULT: &str = "It is the Fortress vault, holds it or is inside it.";

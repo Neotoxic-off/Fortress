@@ -5,8 +5,8 @@ use axum::body::Bytes;
 use axum::extract::State;
 
 use super::{ApiError, AppState, internal};
-use crate::config::Preferences;
-use crate::vault::VaultError;
+use fortress_core::config::Preferences;
+use fortress_core::vault::VaultError;
 
 pub(super) async fn read_preferences(
     State(state): State<AppState>,

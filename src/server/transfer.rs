@@ -8,11 +8,11 @@ use axum::extract::State;
 use serde::Deserialize;
 
 use super::{ApiError, AppState, blocking};
-use crate::exporter::ExportTarget;
 use crate::grants::GrantKind;
-use crate::importer::ImportProgress;
-use crate::index::NodeId;
-use crate::vault::{BackupTarget, Vault, VaultError};
+use fortress_core::exporter::ExportTarget;
+use fortress_core::importer::ImportProgress;
+use fortress_core::index::NodeId;
+use fortress_core::vault::{BackupTarget, Vault, VaultError};
 
 const PICK_BACKUP: &str = "Choose the backup folder with the folder picker.";
 

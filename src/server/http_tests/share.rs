@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{Fallible, Server, VaultState};
 use crate::grants::GrantKind;
-use crate::share;
-use crate::vault::tests::TestResult;
+use fortress_core::share;
+use fortress_core::testing::TestResult;
 
 #[derive(Deserialize)]
 struct SealStarted {

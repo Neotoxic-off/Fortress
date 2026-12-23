@@ -4,6 +4,7 @@
 pub const PATTERN: &str = "Not just one character repeated or a straight run like abcd or 1234.";
 
 /// Why the password is too easy to guess, if it is.
+#[must_use]
 pub fn weakness(password: &str) -> Option<&'static str> {
     is_straight_run(password).then_some(PATTERN)
 }

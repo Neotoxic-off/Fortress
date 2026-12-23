@@ -123,7 +123,7 @@ impl Vault {
         self.change_pending_exports(|pending| pending.retain(|listed| listed != entry))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pending_exports(&self) -> Result<Vec<PendingExport>, VaultError> {
         let guard = self.session()?;
         let session = guard.as_ref().ok_or(VaultError::Locked)?;
@@ -138,7 +138,8 @@ mod tests {
 
     use super::*;
     use crate::crypto::encrypt_bytes;
-    use crate::vault::tests::{PASSWORD, ScratchDir, TestResult, new_vault, relock};
+    use crate::testing::{PASSWORD, ScratchDir, TestResult, new_vault};
+    use crate::vault::tests::relock;
 
     /// An export into `scratch/SecretDestination`, recorded as begun.
     fn begun_export(

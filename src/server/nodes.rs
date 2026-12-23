@@ -7,8 +7,8 @@ use serde::Deserialize;
 
 use super::showing::shown_nodes;
 use super::{ApiError, AppState, blocking};
-use crate::index::{Node, NodeId};
-use crate::vault::{Vault, VaultError};
+use fortress_core::index::{Node, NodeId};
+use fortress_core::vault::{Vault, VaultError};
 
 pub(super) async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<Node>>, ApiError> {
     let (vault, shown) = (state.vault()?, state.shown()?);

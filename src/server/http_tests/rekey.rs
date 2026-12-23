@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::{Call, Fallible, Reply, Server, VaultState};
 use crate::grants::GrantKind;
 use crate::server::AppState;
-use crate::vault::Vault;
-use crate::vault::tests::{PASSWORD, TestResult};
+use fortress_core::testing::{PASSWORD, TestResult};
+use fortress_core::vault::Vault;
 
 /// Long enough for a request that does not wait to have acted.
 const WHILE: Duration = Duration::from_millis(150);

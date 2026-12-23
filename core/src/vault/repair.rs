@@ -225,9 +225,8 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::index::Node;
-    use crate::vault::tests::{
-        PASSWORD, ScratchDir, TestResult, import, names, new_vault, read_back, relock,
-    };
+    use crate::testing::{PASSWORD, ScratchDir, TestResult, import, new_vault};
+    use crate::vault::tests::{names, read_back, relock};
     use crate::vault::{INDEX_FILE, backup_of};
 
     /// Saves once more, then damages the newest index so unlock falls back to the backup.

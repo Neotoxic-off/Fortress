@@ -117,6 +117,7 @@ fn fit(stem: &str, suffix: &str, extension: &str) -> String {
 }
 
 /// "photo.jpg", then "photo (2).jpg", "photo (3).jpg"…, each short enough for Windows.
+#[must_use]
 pub fn numbered(name: &str, attempt: u32) -> String {
     let suffix = if attempt <= 1 {
         String::new()
@@ -142,6 +143,7 @@ fn is_device(name: &str) -> bool {
 
 /// A name Windows stores as given, inside the chosen folder: reserved and control characters
 /// become "_", trailing dots and spaces go, a device name gets a "_" in front, and it fits.
+#[must_use]
 pub fn safe_name(name: &str) -> String {
     let replaced: String = name
         .chars()
@@ -408,7 +410,7 @@ impl Exporter {
     }
 
     /// Holds the exporter busy, as a long export would, without a worker.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn mark_running(&self) -> Result<()> {
         self.queue()?.progress.running = true;
         Ok(())
@@ -593,8 +595,8 @@ impl Exporter {
 mod tests {
     use super::*;
     use crate::crypto::CHUNK_SIZE;
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
     use crate::vault::NewFile;
-    use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 

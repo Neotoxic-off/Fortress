@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Call, Fallible, PASSWORD, Server, VaultState};
-use crate::index::Node;
-use crate::vault::tests::TestResult;
+use fortress_core::index::Node;
+use fortress_core::testing::TestResult;
 
 impl Server {
     async fn show_only(&self, nodes: &[&Node]) -> Fallible<u16> {

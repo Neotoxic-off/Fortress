@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Fallible, Server, VaultState};
-use crate::vault::tests::{PASSWORD, ScratchDir, TestResult, import};
+use fortress_core::testing::{PASSWORD, ScratchDir, TestResult, import};
 
 /// Past the default 5-minute delay plus the 1-minute grace.
 const ABANDONED: Duration = Duration::from_secs(6 * 60 + 1);

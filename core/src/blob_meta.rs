@@ -49,7 +49,7 @@ pub fn decode(key: &MasterKey, bytes: &[u8]) -> Result<BlobMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::tests::TestResult;
+    use crate::testing::TestResult;
 
     fn meta() -> BlobMeta {
         BlobMeta {

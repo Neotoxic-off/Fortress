@@ -24,17 +24,17 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
-use crate::config::{ConfigStore, Preferences};
-use crate::crypto::KdfParams;
 use crate::explorer::ExplorerMenu;
-use crate::exporter::Exporter;
 use crate::grants::Grants;
 use crate::handoff::Handoffs;
-use crate::importer::Importer;
-use crate::index::NodeId;
-use crate::journal;
-use crate::task::Task;
-use crate::vault::{Vault, VaultError};
+use fortress_core::config::{ConfigStore, Preferences};
+use fortress_core::crypto::KdfParams;
+use fortress_core::exporter::Exporter;
+use fortress_core::importer::Importer;
+use fortress_core::index::NodeId;
+use fortress_core::journal;
+use fortress_core::task::Task;
+use fortress_core::vault::{Vault, VaultError};
 use zeroize::Zeroizing;
 
 use error::{ApiError, blocking, internal};
@@ -735,7 +735,7 @@ mod tests {
     #[test]
     fn themed_index_sets_the_theme_on_the_html_tag() {
         let preferences = Preferences {
-            theme: crate::config::Theme::Rose,
+            theme: fortress_core::config::Theme::Rose,
             ..Preferences::default()
         };
         assert!(themed_index(preferences).contains("<html lang=\"en\" data-theme=\"rose\" "));

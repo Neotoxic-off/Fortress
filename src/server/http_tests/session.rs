@@ -7,11 +7,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Fallible, ONE_DRIVE, Reply, Server, VaultState};
-use crate::config::vault_root;
-use crate::vault::Vault;
-use crate::vault::tests::{FAST_KDF, PASSWORD, TestResult};
+use fortress_core::config::vault_root;
+use fortress_core::testing::{FAST_KDF, PASSWORD, TestResult};
 #[cfg(windows)]
-use crate::vault::tests::{SHARE_READ, hold_open};
+use fortress_core::testing::{SHARE_READ, hold_open};
+use fortress_core::vault::Vault;
 
 #[tokio::test]
 async fn setup_in_a_location_never_picked_is_rejected_and_creates_nothing() -> TestResult {

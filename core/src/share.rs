@@ -581,7 +581,8 @@ mod tests {
 
     use super::*;
     use crate::index::Node;
-    use crate::vault::tests::{FAST_KDF, ScratchDir, TestResult, import, new_vault, read_back};
+    use crate::testing::{FAST_KDF, ScratchDir, TestResult, import, new_vault};
+    use crate::vault::tests::read_back;
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 

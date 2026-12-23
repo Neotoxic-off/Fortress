@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use super::{Server, VaultState};
 use crate::recent::tests::shortcut_bytes;
-use crate::vault::Vault;
-use crate::vault::tests::{FAST_KDF, TestResult};
+use fortress_core::testing::{FAST_KDF, TestResult};
+use fortress_core::vault::Vault;
 
 #[tokio::test]
 async fn opening_another_vault_forgets_what_imports_took() -> TestResult {

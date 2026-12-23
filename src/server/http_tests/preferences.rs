@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use super::{Call, Server, VaultState};
-use crate::config::{ConfigStore, Theme};
-use crate::vault::tests::{PASSWORD, TestResult};
+use fortress_core::config::{ConfigStore, Theme};
+use fortress_core::testing::{PASSWORD, TestResult};
 
 #[tokio::test]
 async fn preferences_before_any_vault_are_the_defaults() -> TestResult {

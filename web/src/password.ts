@@ -1,4 +1,4 @@
-/** The rule of src/password.rs, shown as a hint before the server decides. */
+/** The rule of core/src/password.rs, shown as a hint before the server decides. */
 export const PATTERN_HINT = "Not just one character repeated or a straight run like abcd or 1234.";
 
 /** One character repeated (step 0) or a run going up or down by one (step ±1), any case. */

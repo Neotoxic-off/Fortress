@@ -69,6 +69,7 @@ impl MasterKey {
     }
 
     /// This key, with `previous` to read what it does not open; writes use this key only.
+    #[must_use]
     pub fn with_previous(&self, previous: &Self) -> Self {
         Self {
             bytes: self.bytes.clone(),
@@ -77,11 +78,13 @@ impl MasterKey {
     }
 
     /// True when both write with one key, whatever previous key they still read.
+    #[must_use]
     pub fn is_same(&self, other: &Self) -> bool {
         self.bytes == other.bytes
     }
 
     /// This key alone, without a previous one.
+    #[must_use]
     pub fn current(&self) -> Self {
         Self::from_bytes(self.bytes.clone())
     }
@@ -196,10 +199,12 @@ pub fn unwrap_key_with(wrapped: &WrappedKey, wrapping: &MasterKey) -> Result<Mas
     unwrap_key(wrapped, &wrapping.bytes)
 }
 
+#[must_use]
 pub fn chunk_count(plain_size: u64) -> u64 {
     plain_size.div_ceil(CHUNK_SIZE_U64).max(1)
 }
 
+#[must_use]
 pub fn encrypted_size(plain_size: u64) -> u64 {
     BLOB_HEADER_SIZE + plain_size + chunk_count(plain_size) * TAG_SIZE
 }

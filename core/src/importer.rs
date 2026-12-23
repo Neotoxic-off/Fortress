@@ -312,7 +312,7 @@ impl Importer {
     }
 
     /// Holds the importer busy, as a long import would, without a worker.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn mark_running(&self) -> Result<()> {
         self.queue()?.progress.running = true;
         Ok(())
@@ -320,7 +320,7 @@ impl Importer {
 
     /// Test hook: imports `source` and leaves the files the vault already holds waiting for
     /// "Skip them?" on a worker, as a run does once its queue is empty.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hold_for_answer(&self, vault: &Arc<Vault>, source: PathBuf) -> Result<()> {
         self.process(&Job {
             vault: Arc::clone(vault),
@@ -793,7 +793,7 @@ mod tests {
     use super::*;
     use crate::crypto::CHUNK_SIZE;
     use crate::index::NodeKind;
-    use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
     use std::time::{Duration, UNIX_EPOCH};
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;

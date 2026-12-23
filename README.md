@@ -354,10 +354,10 @@ The cargo build stops with a message if `web/dist` is missing or older than `web
 ## Checks
 
 ```sh
-npm run check        # Prettier, tsc --strict, ESLint (typed, strict), Vitest
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test           # unit tests, plus HTTP tests against the real server
+npm run check          # Prettier, tsc --strict, ESLint (typed, strict), Vitest
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace  # unit tests, plus HTTP tests against the real server
 ```
 
 ## Release

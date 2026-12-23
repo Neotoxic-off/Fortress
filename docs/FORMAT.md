@@ -3,10 +3,10 @@
 This document describes the files Fortress keeps in a vault folder, byte by byte where it
 matters. It is written so that someone could build an independent decryptor in another
 language from it alone. Facts cite the code they come from as a file and the function, constant
-or type in it, written `src/file.rs` (`name`). Where the code does not settle a detail, this
-document says so.
+or type in it, written `core/src/file.rs` (`name`), or `src/file.rs` for the desktop app. Where the
+code does not settle a detail, this document says so.
 
-Format version described: **vault format 1** (`src/vault.rs`, `FORMAT_VERSION`).
+Format version described: **vault format 1** (`core/src/vault.rs`, `FORMAT_VERSION`).
 
 ## Contents
 
@@ -32,36 +32,36 @@ Format version described: **vault format 1** (`src/vault.rs`, `FORMAT_VERSION`).
 
 ## 1. Primitives
 
-| What           | Value                                                                          | Source                                                                |
-| -------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| Key derivation | Argon2id, version 0x13 (19), 32-byte output, no secret, no associated data     | `src/crypto.rs` (`derive_key`)                                        |
-| AEAD           | XChaCha20-Poly1305: 32-byte key, 24-byte nonce, 16-byte tag                    | `src/crypto.rs` (`cipher_for`, `chunk_nonce`, `TAG_SIZE`)             |
-| Master key     | 32 random bytes from the system generator                                      | `src/crypto.rs` (`MasterKey::generate`, `random_bytes`)               |
-| Byte order     | Big-endian for every binary integer of a vault (chunk index in nonces and AAD) | `src/crypto.rs` (`chunk_nonce`, `chunk_aad`)                          |
-| Text encoding  | All JSON is UTF-8, written by `serde_json`                                     | `src/vault/header.rs` (`write_header`), `src/vault.rs` (`save_index`) |
-| Times          | Whole seconds since the Unix epoch, as JSON integers                           | `src/vault.rs` (`now`), `src/index.rs` (`Trashed`)                    |
+| What           | Value                                                                          | Source                                                                          |
+| -------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Key derivation | Argon2id, version 0x13 (19), 32-byte output, no secret, no associated data     | `core/src/crypto.rs` (`derive_key`)                                             |
+| AEAD           | XChaCha20-Poly1305: 32-byte key, 24-byte nonce, 16-byte tag                    | `core/src/crypto.rs` (`cipher_for`, `chunk_nonce`, `TAG_SIZE`)                  |
+| Master key     | 32 random bytes from the system generator                                      | `core/src/crypto.rs` (`MasterKey::generate`, `random_bytes`)                    |
+| Byte order     | Big-endian for every binary integer of a vault (chunk index in nonces and AAD) | `core/src/crypto.rs` (`chunk_nonce`, `chunk_aad`)                               |
+| Text encoding  | All JSON is UTF-8, written by `serde_json`                                     | `core/src/vault/header.rs` (`write_header`), `core/src/vault.rs` (`save_index`) |
+| Times          | Whole seconds since the Unix epoch, as JSON integers                           | `core/src/vault.rs` (`now`), `core/src/index.rs` (`Trashed`)                    |
 
 Share packages (section 19) use the same primitives, with little-endian integers in their own
 layout.
 
 The AEAD tag placement (ciphertext followed by its 16-byte tag, in one byte string) comes from
 the `chacha20poly1305` crate's `Aead::encrypt`, which `wrap_key` and `BlobWriter::write_chunk`
-in `src/crypto.rs` call. This is the standard XChaCha20-Poly1305 construction (for example
+in `core/src/crypto.rs` call. This is the standard XChaCha20-Poly1305 construction (for example
 libsodium's `crypto_aead_xchacha20poly1305_ietf_*`). The size formula in the code assumes
-exactly 16 extra bytes per sealed message (`src/crypto.rs`, `encrypted_size`).
+exactly 16 extra bytes per sealed message (`core/src/crypto.rs`, `encrypted_size`).
 
 ### Ids
 
 Every item in the vault has an id: 16 random bytes written as 32 lowercase hex digits
-(`src/index.rs`, `NodeId::generate`). An id read back must be exactly 32 characters of
-`0-9a-f`, or it is refused (`src/index.rs`, `NodeId::try_from`). The same id names the item's
-blob, sidecar and thumbnail files (`src/vault.rs`, `blob_path`, `meta_path`, `thumbnail_path`).
+(`core/src/index.rs`, `NodeId::generate`). An id read back must be exactly 32 characters of
+`0-9a-f`, or it is refused (`core/src/index.rs`, `NodeId::try_from`). The same id names the item's
+blob, sidecar and thumbnail files (`core/src/vault.rs`, `blob_path`, `meta_path`, `thumbnail_path`).
 
 ## 2. Folder layout
 
 A new vault is the `Fortress Vault` folder inside the location the user chose
-(`src/config.rs`, `VAULT_FOLDER_NAME`, `vault_root`). Creating it makes `blobs/` and
-`thumbs/`, takes the lock, then writes the index and then the header (`src/vault.rs`,
+(`core/src/config.rs`, `VAULT_FOLDER_NAME`, `vault_root`). Creating it makes `blobs/` and
+`thumbs/`, takes the lock, then writes the index and then the header (`core/src/vault.rs`,
 `Vault::create`).
 
 ```
@@ -84,29 +84,29 @@ Fortress Vault/
 
 Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 
-| Name              | Source                                          |
-| ----------------- | ----------------------------------------------- |
-| `vault.json`      | `src/vault.rs` (`HEADER_FILE`)                  |
-| `index.bin`       | `src/vault.rs` (`INDEX_FILE`)                   |
-| `backup.mark`     | `src/vault/backup.rs` (`MARK_FILE`)             |
-| `vault.lock`      | `src/vault.rs` (`LOCK_FILE`)                    |
-| `blobs/`          | `src/vault.rs` (`BLOBS_DIR`)                    |
-| `.part`           | `src/vault.rs` (`STAGING_EXTENSION`)            |
-| `.meta`           | `src/vault.rs` (`META_EXTENSION`)               |
-| `thumbs/`         | `src/vault.rs` (`THUMBS_DIR`)                   |
-| `exports.bin`     | `src/vault/pending_exports.rs` (`EXPORTS_FILE`) |
-| `<name>.bak`      | `src/vault.rs` (`backup_of`)                    |
-| `exports.bin.bad` | `src/vault/pending_exports.rs` (`set_aside`)    |
-| `.rekey`          | `src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
+| Name              | Source                                               |
+| ----------------- | ---------------------------------------------------- |
+| `vault.json`      | `core/src/vault.rs` (`HEADER_FILE`)                  |
+| `index.bin`       | `core/src/vault.rs` (`INDEX_FILE`)                   |
+| `backup.mark`     | `core/src/vault/backup.rs` (`MARK_FILE`)             |
+| `vault.lock`      | `core/src/vault.rs` (`LOCK_FILE`)                    |
+| `blobs/`          | `core/src/vault.rs` (`BLOBS_DIR`)                    |
+| `.part`           | `core/src/vault.rs` (`STAGING_EXTENSION`)            |
+| `.meta`           | `core/src/vault.rs` (`META_EXTENSION`)               |
+| `thumbs/`         | `core/src/vault.rs` (`THUMBS_DIR`)                   |
+| `exports.bin`     | `core/src/vault/pending_exports.rs` (`EXPORTS_FILE`) |
+| `<name>.bak`      | `core/src/vault.rs` (`backup_of`)                    |
+| `exports.bin.bad` | `core/src/vault/pending_exports.rs` (`set_aside`)    |
+| `.rekey`          | `core/src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
 
-A folder holds a vault when `vault.json` is a file (`src/vault.rs`, `Vault::exists_at`); an
+A folder holds a vault when `vault.json` is a file (`core/src/vault.rs`, `Vault::exists_at`); an
 existing vault opens whatever its folder is called (`src/server/session.rs`, `open_existing`).
 
 ## 3. The header: `vault.json`
 
-`vault.json` is **not encrypted**. It is pretty-printed JSON (`src/vault/header.rs`,
+`vault.json` is **not encrypted**. It is pretty-printed JSON (`core/src/vault/header.rs`,
 `write_header`). Its shape comes from the structs `Header`, `KeySlot` and `Rekey` in
-`src/vault/header.rs`, and `KdfParams` and `WrappedKey` in `src/crypto.rs`.
+`core/src/vault/header.rs`, and `KdfParams` and `WrappedKey` in `core/src/crypto.rs`.
 
 The password slot is **flattened** into the top level (`Header`, field `password`). The
 recovery slot is a nested object, absent in vaults made before recovery keys existed (`Header`,
@@ -129,33 +129,33 @@ field `recovery`).
 }
 ```
 
-| Field                    | Type                 | Meaning                                                       | Source                                    |
-| ------------------------ | -------------------- | ------------------------------------------------------------- | ----------------------------------------- |
-| `version`                | integer              | Format version; only `1` is accepted                          | `src/vault/header.rs` (`read_header`)     |
-| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                     | `src/crypto.rs` (`KdfParams`)             |
-| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                     | `src/crypto.rs` (`KdfParams`)             |
-| `kdf.parallelism`        | integer              | Argon2 lanes                                                  | `src/crypto.rs` (`KdfParams`)             |
-| `salt`                   | array of byte values | 16 random bytes, new for every slot written                   | `src/vault/header.rs` (`KeySlot::seal`)   |
-| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                               | `src/crypto.rs` (`wrap_key`)              |
-| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes | `src/crypto.rs` (`wrap_key`)              |
-| `recovery`               | object or absent     | the same three fields for the recovery key                    | `src/vault/header.rs` (`Header`)          |
-| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                  | `src/vault/header.rs` (`Header`, `Rekey`) |
-| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)   | `src/vault/header.rs` (`Header`)          |
+| Field                    | Type                 | Meaning                                                       | Source                                         |
+| ------------------------ | -------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
+| `version`                | integer              | Format version; only `1` is accepted                          | `core/src/vault/header.rs` (`read_header`)     |
+| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                     | `core/src/crypto.rs` (`KdfParams`)             |
+| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                     | `core/src/crypto.rs` (`KdfParams`)             |
+| `kdf.parallelism`        | integer              | Argon2 lanes                                                  | `core/src/crypto.rs` (`KdfParams`)             |
+| `salt`                   | array of byte values | 16 random bytes, new for every slot written                   | `core/src/vault/header.rs` (`KeySlot::seal`)   |
+| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                               | `core/src/crypto.rs` (`wrap_key`)              |
+| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes | `core/src/crypto.rs` (`wrap_key`)              |
+| `recovery`               | object or absent     | the same three fields for the recovery key                    | `core/src/vault/header.rs` (`Header`)          |
+| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                  | `core/src/vault/header.rs` (`Header`, `Rekey`) |
+| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)   | `core/src/vault/header.rs` (`Header`)          |
 
 **Byte arrays are JSON arrays of integers**, one per byte. That is `serde_json`'s default
 encoding of `Vec<u8>`; the structs `KeySlot` and `WrappedKey` carry no attribute that would
 change it.
 
 **KDF parameters.** New slots use `memoryKib` 65536 (64 MiB), `iterations` 3, `parallelism` 1
-(`src/crypto.rs`, `KdfParams::RECOMMENDED`). Each slot stores its own parameters and is opened
-with them (`src/vault/header.rs`, `KeySlot::open`). Fortress refuses parameters above
-`memoryKib` 1048576, `iterations` 32 or `parallelism` 16 (`src/crypto.rs`,
+(`core/src/crypto.rs`, `KdfParams::RECOMMENDED`). Each slot stores its own parameters and is opened
+with them (`core/src/vault/header.rs`, `KeySlot::open`). Fortress refuses parameters above
+`memoryKib` 1048576, `iterations` 32 or `parallelism` 16 (`core/src/crypto.rs`,
 `MAX_KDF_MEMORY_KIB`, `MAX_KDF_ITERATIONS`, `MAX_KDF_PARALLELISM`, `derive_key`).
 
 **Unknown fields.** `Header`, `Rekey` and `KeySlot` do not set `deny_unknown_fields`, so
 `serde` ignores extra fields when reading. The next header write drops them.
 
-**When it is written.** Each of these rewrites the whole header (`src/vault/header.rs`):
+**When it is written.** Each of these rewrites the whole header (`core/src/vault/header.rs`):
 creating a vault (`write_new_header`), changing the password (`change_password`), replacing the
 recovery key (`replace_recovery_key`), confirming it (`confirm_recovery_key`), recovering the
 password (`recover_password`), and starting and finishing a re-key (`start_rekey_header`,
@@ -164,9 +164,9 @@ re-encrypted. Only Re-key Vault replaces the master key.
 
 ### During a re-key: `rekey`
 
-Re-key Vault (`src/vault/rekey.rs`) gives the vault a new master key, so a password or recovery
+Re-key Vault (`core/src/vault/rekey.rs`) gives the vault a new master key, so a password or recovery
 key kept with an older copy of `vault.json` (a backup, a synced history) no longer opens any
-file. While it is unfinished the header holds a `rekey` object (`src/vault/header.rs`,
+file. While it is unfinished the header holds a `rekey` object (`core/src/vault/header.rs`,
 `Rekey`), absent otherwise:
 
 ```json
@@ -176,10 +176,10 @@ file. While it is unfinished the header holds a `rekey` object (`src/vault/heade
   }
 ```
 
-| Field      | Meaning                                                                                                                                                                  |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `nextKey`  | the new master key sealed like `wrappedKey` (same AAD `fortress/master-key/v1`), but with the **old master key** as the XChaCha20 key (`src/crypto.rs`, `wrap_key_with`) |
-| `password` | a key slot (section 4) holding the new master key under the current password                                                                                             |
+| Field      | Meaning                                                                                                                                                                       |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nextKey`  | the new master key sealed like `wrappedKey` (same AAD `fortress/master-key/v1`), but with the **old master key** as the XChaCha20 key (`core/src/crypto.rs`, `wrap_key_with`) |
+| `password` | a key slot (section 4) holding the new master key under the current password                                                                                                  |
 
 The steps, each safe to interrupt:
 
@@ -213,9 +213,9 @@ opens nothing: a reader may ignore it. While it is set, Fortress offers to repla
 key.
 
 **Reading while a re-key is unfinished.** The top-level password slot and `recovery` still open
-the **old** key; `nextKey` then gives the new one (`src/vault/header.rs`, `Header::files_key`).
+the **old** key; `nextKey` then gives the new one (`core/src/vault/header.rs`, `Header::files_key`).
 Every FTB1 container is read with the new key, or with the old one when the new key does not open
-its first chunk (`src/crypto.rs`, `BlobReader::open`). So a crash at any step leaves every file
+its first chunk (`core/src/crypto.rs`, `BlobReader::open`). So a crash at any step leaves every file
 readable with the password and with the recovery key held before the re-key; running Re-key Vault
 again takes up the work. Changing or recovering the password during that time seals the new one
 into both the current slot and `rekey.password` (`Header::set_password`). A recovery key replaced
@@ -230,7 +230,7 @@ backup target, because its index no longer opens with the vault key (section 14)
 
 Every header write first writes `vault.json`, then writes the same bytes to `vault.json.bak`.
 If the copy cannot be updated it is removed, so it never keeps an old secret working
-(`src/vault/header.rs`, `write_header`, `update_header_copy`). At unlock and before every header
+(`core/src/vault/header.rs`, `write_header`, `update_header_copy`). At unlock and before every header
 write, a copy that differs from `vault.json` is overwritten with `vault.json`'s bytes
 (`heal_header_copy`). Fortress never reads `vault.json.bak` to unlock: it is a copy for manual
 repair (the test `change_password_rewrites_the_header_backup_too` restores the header from it by
@@ -238,38 +238,38 @@ hand). It has the same format as `vault.json`.
 
 ## 4. Unwrapping the master key
 
-The master key is the one key that encrypts every FTB1 container in the vault (`src/crypto.rs`,
+The master key is the one key that encrypts every FTB1 container in the vault (`core/src/crypto.rs`,
 `MasterKey`); only an unfinished re-key has two (section 3). Each key slot holds it wrapped by a
 key derived from a secret.
 
 ### From the password
 
-1. Read `vault.json`. Check `version == 1` (`src/vault/header.rs`, `read_header`).
+1. Read `vault.json`. Check `version == 1` (`core/src/vault/header.rs`, `read_header`).
 2. Derive the wrapping key: Argon2id v0x13 with the slot's `memoryKib`, `iterations` and
    `parallelism`, output length 32, salt = the slot's 16 `salt` bytes, password = **the UTF-8
-   bytes of the password exactly as typed** (`src/crypto.rs`, `derive_key`). No Unicode
+   bytes of the password exactly as typed** (`core/src/crypto.rs`, `derive_key`). No Unicode
    normalization or trimming is applied anywhere on the way (`src/server/session.rs`, `unlock`,
    passes the request string unchanged).
 3. Decrypt `wrappedKey.ciphertext` with XChaCha20-Poly1305: key = the derived key, nonce = the
    24 `wrappedKey.nonce` bytes, associated data = the 22 ASCII bytes `fortress/master-key/v1`
-   (`src/crypto.rs`, `KEY_WRAP_AAD`, `unwrap_key`).
+   (`core/src/crypto.rs`, `KEY_WRAP_AAD`, `unwrap_key`).
 4. The result must be exactly 32 bytes; that is the master key (`unwrap_key`). A tag failure
-   means a wrong password or an altered slot (`src/vault/header.rs`, `KeySlot::open`).
+   means a wrong password or an altered slot (`core/src/vault/header.rs`, `KeySlot::open`).
 5. If the header holds `rekey`, that key is the old one: also decrypt `rekey.nextKey` with it,
    as in step 3, to get the new one (section 3).
 
-The password slot is the top-level `kdf`, `salt` and `wrappedKey` (`src/vault/header.rs`,
+The password slot is the top-level `kdf`, `salt` and `wrappedKey` (`core/src/vault/header.rs`,
 `open_with_password`).
 
 ### From the recovery key
 
 The recovery slot is `recovery`. Fortress itself only uses it to set a new password
-(`src/vault/header.rs`, `recover_password`). The steps are the same as for the password, with one
+(`core/src/vault/header.rs`, `recover_password`). The steps are the same as for the password, with one
 difference: **the Argon2 input is the canonical text of the recovery key**, not its raw bytes
 (`new_recovery_slot`, `recover_password`).
 
-The recovery key is 32 random bytes (`src/recovery.rs`, `generate`) written in Crockford base32
-(`src/recovery.rs`, `format`):
+The recovery key is 32 random bytes (`core/src/recovery.rs`, `generate`) written in Crockford base32
+(`core/src/recovery.rs`, `format`):
 
 - Alphabet: `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (`ALPHABET`).
 - 52 symbols of 5 bits each, read from the bytes most significant bit first; the 4 bits past
@@ -277,9 +277,9 @@ The recovery key is 32 random bytes (`src/recovery.rs`, `generate`) written in C
 - Groups of 4 symbols joined by `-`: 13 groups, 64 characters, uppercase (`GROUP_SIZE`).
 
 Example of the shape: `0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-GHJ0`
-(`KEY` in the tests of `src/recovery.rs`).
+(`KEY` in the tests of `core/src/recovery.rs`).
 
-To turn what a user typed into the canonical text, as Fortress does (`src/recovery.rs`, `parse`
+To turn what a user typed into the canonical text, as Fortress does (`core/src/recovery.rs`, `parse`
 then `format`):
 
 1. Drop whitespace and `-` (`is_separator`). Exactly 52 characters must remain (`parse`).
@@ -290,33 +290,33 @@ then `format`):
 
 ## 5. The encrypted container: FTB1
 
-Every encrypted file in the vault uses this one container: the index (`src/vault.rs`,
-`save_index`), file blobs (`src/vault.rs`, `encrypt_stream`), sidecars (`src/blob_meta.rs`,
-`encode`), thumbnails (`src/vault.rs`, `write_thumbnail`) and the export list
-(`src/export_list.rs`, `encode`). In a vault the key is always the master key; a share package
+Every encrypted file in the vault uses this one container: the index (`core/src/vault.rs`,
+`save_index`), file blobs (`core/src/vault.rs`, `encrypt_stream`), sidecars (`core/src/blob_meta.rs`,
+`encode`), thumbnails (`core/src/vault.rs`, `write_thumbnail`) and the export list
+(`core/src/export_list.rs`, `encode`). In a vault the key is always the master key; a share package
 (section 19) uses the same container with its own keys.
 
 ### Layout
 
-| Offset | Size | Content                                 | Source                                                   |
-| ------ | ---- | --------------------------------------- | -------------------------------------------------------- |
-| 0      | 4    | ASCII `FTB1` (`46 54 42 31`)            | `src/crypto.rs` (`BLOB_MAGIC`)                           |
-| 4      | 16   | nonce prefix: random, one per container | `src/crypto.rs` (`NONCE_PREFIX_SIZE`, `BlobWriter::new`) |
-| 20     | ...  | chunks, back to back, no separators     | `src/crypto.rs` (`BlobWriter::write_chunk`)              |
+| Offset | Size | Content                                 | Source                                                        |
+| ------ | ---- | --------------------------------------- | ------------------------------------------------------------- |
+| 0      | 4    | ASCII `FTB1` (`46 54 42 31`)            | `core/src/crypto.rs` (`BLOB_MAGIC`)                           |
+| 4      | 16   | nonce prefix: random, one per container | `core/src/crypto.rs` (`NONCE_PREFIX_SIZE`, `BlobWriter::new`) |
+| 20     | ...  | chunks, back to back, no separators     | `core/src/crypto.rs` (`BlobWriter::write_chunk`)              |
 
 The header is 20 bytes (`BLOB_HEADER_SIZE`). There is no length field, no chunk count and no
 version byte other than the magic.
 
 ### Chunks
 
-All in `src/crypto.rs`:
+All in `core/src/crypto.rs`:
 
 - The plaintext is cut into chunks of `CHUNK_SIZE` = 1 048 576 bytes (2^20). Every chunk but the
   last holds exactly that many bytes; the last holds 0 to 2^20 bytes (`BlobWriter::write_chunk`).
 - There is always at least one chunk. An empty plaintext is one empty last chunk (`chunk_count`,
   `encrypt_bytes`). A plaintext that is an exact multiple of 2^20 ends with a full chunk flagged
   last; no empty chunk is added after it (`encrypt_bytes`, and `encrypt_stream` in
-  `src/vault.rs`).
+  `core/src/vault.rs`).
 - Chunk count = `max(1, ceil(plain_size / 2^20))` (`chunk_count`).
 - Each chunk is stored as its ciphertext followed by its 16-byte tag, so a sealed chunk is
   `plain_len + 16` bytes (`BlobReader::read_chunk`).
@@ -328,7 +328,7 @@ All in `src/crypto.rs`:
 nonce = prefix (16 bytes) || i as unsigned 64-bit big-endian (8 bytes)
 ```
 
-(`src/crypto.rs`, `chunk_nonce`). The first chunk is index 0 (`BlobWriter::new`).
+(`core/src/crypto.rs`, `chunk_nonce`). The first chunk is index 0 (`BlobWriter::new`).
 
 ### Associated data of chunk `i` (9 bytes)
 
@@ -336,7 +336,7 @@ nonce = prefix (16 bytes) || i as unsigned 64-bit big-endian (8 bytes)
 aad = i as unsigned 64-bit big-endian (8 bytes) || last (1 byte: 0x01 for the last chunk, else 0x00)
 ```
 
-(`src/crypto.rs`, `chunk_aad`). When reading, `last` is true exactly for index
+(`core/src/crypto.rs`, `chunk_aad`). When reading, `last` is true exactly for index
 `chunk_count - 1` (`BlobReader::read_chunk`).
 
 ### Sizes
@@ -345,14 +345,14 @@ aad = i as unsigned 64-bit big-endian (8 bytes) || last (1 byte: 0x01 for the la
 file_size = 20 + plain_size + chunk_count(plain_size) * 16
 ```
 
-(`src/crypto.rs`, `encrypted_size`). Examples: 0 plain bytes give 36 bytes; 1 byte gives 37;
+(`core/src/crypto.rs`, `encrypted_size`). Examples: 0 plain bytes give 36 bytes; 1 byte gives 37;
 2^20 bytes give 1 048 612; 2^20 + 1 bytes give 1 048 629.
 
 **When the plain size is known** (file blobs: the index stores it), the reader refuses a file
-whose length differs from the formula (`src/crypto.rs`, `BlobReader::open`).
+whose length differs from the formula (`core/src/crypto.rs`, `BlobReader::open`).
 
 **When it is not** (index, sidecar, thumbnail, export list), it is derived from the file length
-(`src/crypto.rs`, `decrypt_bytes`; the same in `src/repair.rs`, `plain_size`):
+(`core/src/crypto.rs`, `decrypt_bytes`; the same in `core/src/repair.rs`, `plain_size`):
 
 ```
 body        = file_size - 20                      (fail if negative)
@@ -365,7 +365,7 @@ plaintext size produces.
 
 ### What is detected
 
-The names in this table are in `src/crypto.rs`.
+The names in this table are in `core/src/crypto.rs`.
 
 | Change                                 | Why it fails                                                                 | Source                                                            |
 | -------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
@@ -379,17 +379,17 @@ The names in this table are in `src/crypto.rs`.
 | Wrong magic                            | refused before decryption                                                    | `BlobReader::open`                                                |
 
 A decryptor must authenticate a chunk before it uses its bytes. Fortress authenticates every
-chunk of a new blob before it deletes the original (`src/vault.rs`, `stage_stream`).
+chunk of a new blob before it deletes the original (`core/src/vault.rs`, `stage_stream`).
 
 A container does not say which file it is: two whole blobs of the same size swapped on disk both
 still decrypt. The index's `hash` (section 6) tells them apart, and Check Vault, Back Up Vault and
-Repair from Backup compare it (`src/crypto.rs`, `verify_content`); the `kind` field does the same for
+Repair from Backup compare it (`core/src/crypto.rs`, `verify_content`); the `kind` field does the same for
 sidecars and the export list (sections 8 and 10).
 
 ## 6. The index: `index.bin`
 
 `index.bin` is an FTB1 container (section 5) whose plaintext is compact UTF-8 JSON
-(`src/vault.rs`, `save_index`, `decode_index`). Its `version` field says which format wrote it
+(`core/src/vault.rs`, `save_index`, `decode_index`). Its `version` field says which format wrote it
 (see "Version" below).
 
 ### Top-level shape
@@ -398,14 +398,14 @@ sidecars and the export list (sections 8 and 10).
 {"version":2,"nodes":[ <node>, ... ],"purged":[ "<id>", ... ]}
 ```
 
-(`src/index.rs`, `StoredIndex`). Nodes are written in ascending id order and tombstones in
+(`core/src/index.rs`, `StoredIndex`). Nodes are written in ascending id order and tombstones in
 ascending order, because both come from sorted collections (`Index`). `purged` may be missing; it
 then defaults to empty. An older shape is also accepted: a bare JSON array of nodes, with no
 tombstones (test `index_saved_before_the_trash_existed_loads_with_nothing_trashed`).
 
 ### Version
 
-`version` is an integer, written as 2 by this build (`src/index.rs`, `INDEX_VERSION`). Indexes
+`version` is an integer, written as 2 by this build (`core/src/index.rs`, `INDEX_VERSION`). Indexes
 saved before the field existed have none and count as version 1 (`UNVERSIONED`); so does the
 bare-array shape. Version 2 added `taken` and `hash` to file nodes. A build reads `version`
 before the rest of the index and refuses one newer than it knows, with "This vault was saved by a
@@ -417,7 +417,7 @@ version 2 index; they drop `taken` and `hash` when they save it.
 
 ### Node
 
-Fields of `Node` and `NodeKind` in `src/index.rs`:
+Fields of `Node` and `NodeKind` in `core/src/index.rs`:
 
 | Field      | Type                            | Meaning                                                                                           |
 | ---------- | ------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -427,7 +427,7 @@ Fields of `Node` and `NodeKind` in `src/index.rs`:
 | `modified` | integer                         | seconds since the epoch                                                                           |
 | `kind`     | string                          | `"folder"` or `"file"`                                                                            |
 | `size`     | integer                         | files only: plaintext size in bytes                                                               |
-| `mime`     | string                          | files only: media type guessed from the name (`src/vault.rs`, `mime_of`)                          |
+| `mime`     | string                          | files only: media type guessed from the name (`core/src/vault.rs`, `mime_of`)                     |
 | `taken`    | string or `null`                | files only: when a photo was taken (below)                                                        |
 | `hash`     | string, absent when unknown     | files only: BLAKE3 of the plain content, 64 lowercase hex digits                                  |
 | `trashed`  | object, absent when not trashed | see "Trash" below                                                                                 |
@@ -451,25 +451,25 @@ internally tagged by `kind` and flattened into `Node`. Example:
 
 `taken` is the Exif `DateTimeOriginal` (tag `0x9003` in the Exif directory), else `DateTime`
 (tag `0x0132` in the first directory), of a JPEG whose Exif block lies in its first 1 MiB,
-written `"YYYY-MM-DDTHH:MM:SS"` in the camera's local time, with no time zone (`src/exif.rs`,
-`date_taken`; `src/vault.rs`, `encrypt_stream`). It is `null` for any other file, and missing
+written `"YYYY-MM-DDTHH:MM:SS"` in the camera's local time, with no time zone (`core/src/exif.rs`,
+`date_taken`; `core/src/vault.rs`, `encrypt_stream`). It is `null` for any other file, and missing
 (read as `null`) in version 1 indexes. `hash` is unkeyed BLAKE3 with 32 bytes of output,
 computed while the file is encrypted (`encrypt_stream`); files imported before version 2, or
 recovered from a blob, have none. An import compares it with the hashes of the files outside the
 Trash to find content the vault already holds, and asks whether to skip those files
-(`src/index.rs`, `Index::content_hashes`; `src/importer.rs`, `import_files`).
+(`core/src/index.rs`, `Index::content_hashes`; `core/src/importer.rs`, `import_files`).
 
-A file node's `id` is also the name of its blob (`src/vault.rs`, `blob_path`). A folder has no
+A file node's `id` is also the name of its blob (`core/src/vault.rs`, `blob_path`). A folder has no
 blob. For a file, `modified` is the original file's last change, or the import time when unknown
-(`src/vault.rs`, `modified_secs`); a new folder gets the time it was made (`Vault::create_folder`).
+(`core/src/vault.rs`, `modified_secs`); a new folder gets the time it was made (`Vault::create_folder`).
 Names are unique among the items outside the Trash in one folder, compared by their lowercase
-form (`src/index.rs`, `name_key`, `Children`). They may not be `.` or `..`, hold `/`, `\` or
+form (`core/src/index.rs`, `name_key`, `Children`). They may not be `.` or `..`, hold `/`, `\` or
 control characters, or start or end with whitespace (`validate_name`). Other names Windows cannot
 hold, such as `a:b` or `CON`, are allowed (section 18).
 
 ### Trash
 
-`trashed` is `{"at": <seconds>, "fromParent": <id or null>}` (`src/index.rs`, `Trashed`). Moving
+`trashed` is `{"at": <seconds>, "fromParent": <id or null>}` (`core/src/index.rs`, `Trashed`). Moving
 an item to the Trash sets `trashed` on that item only, moves its `parent` into `fromParent` and
 leaves `parent` `null` (`Index::trash`). Items inside a trashed folder keep their `parent` and
 have no `trashed` field; an item is in the Trash when it or any ancestor has `trashed`
@@ -478,30 +478,30 @@ folder is gone or itself in the Trash; a taken name gets a number (`Index::resto
 
 ### Tombstones
 
-`purged` lists ids of files deleted for good whose blob may still be on disk (`src/index.rs`,
+`purged` lists ids of files deleted for good whose blob may still be on disk (`core/src/index.rs`,
 `Index`). Deleting for good removes the nodes (a folder with everything under it) and adds their
 **file** ids to `purged` (`Index::purge`); the vault then overwrites the blob, sidecar and
-thumbnail with zeros and removes them (`src/vault.rs`, `Vault::purge`, `wipe_item_files`;
-`src/repair.rs`, `wipe_file`). Unlock drops a tombstone once neither `blobs/<id>` nor
-`blobs/<id>.meta` exists (`src/vault/repair.rs`, `Vault::repair`).
+thumbnail with zeros and removes them (`core/src/vault.rs`, `Vault::purge`, `wipe_item_files`;
+`core/src/repair.rs`, `wipe_file`). Unlock drops a tombstone once neither `blobs/<id>` nor
+`blobs/<id>.meta` exists (`core/src/vault/repair.rs`, `Vault::repair`).
 
 ### How it is saved: `index.tmp`, `index.bin.bak`
 
-Every save (`src/vault.rs`, `save_index`, `write_keeping_backup`):
+Every save (`core/src/vault.rs`, `save_index`, `write_keeping_backup`):
 
 1. writes the new container to `index.tmp` and flushes it to disk;
 2. copies the current `index.bin` to `index.bin.bak` (skipped when there is none);
 3. renames `index.tmp` to `index.bin`.
 
 So `index.bin.bak` is the save before the last one. The index is saved after every change
-(`src/vault.rs`, `mutate`), and again when unlock repairs it (`src/vault/repair.rs`,
+(`core/src/vault.rs`, `mutate`), and again when unlock repairs it (`core/src/vault/repair.rs`,
 `Vault::repair`).
 
 ### How it is read
 
 At unlock, Fortress tries `index.bin`, then `index.tmp`, then `index.bin.bak`, and takes the
 first that is present and decrypts and parses. A missing or damaged file is skipped
-(`src/vault.rs`, `read_index`, `load_index`). Two cases stop the unlock instead: a `version` newer
+(`core/src/vault.rs`, `read_index`, `load_index`). Two cases stop the unlock instead: a `version` newer
 than the build knows, because an older copy would lose its latest changes, and a file that exists
 but cannot be read from disk. When a fallback is used, its bytes are written back to `index.bin`
 (`read_index`).
@@ -509,19 +509,19 @@ but cannot be read from disk. When a fallback is used, its bytes are written bac
 ## 7. File blobs: `blobs/<id>`
 
 A file's content is one FTB1 container at `blobs/<id>`, where `<id>` is the file node's id
-(`src/vault.rs`, `blob_path`). Its plain size is the node's `size` (`src/vault.rs`, `open_file`).
-It is written chunk by chunk with no compression or padding (`src/vault.rs`, `encrypt_stream`).
+(`core/src/vault.rs`, `blob_path`). Its plain size is the node's `size` (`core/src/vault.rs`, `open_file`).
+It is written chunk by chunk with no compression or padding (`core/src/vault.rs`, `encrypt_stream`).
 
 While it is being written and until the index lists it, the blob is named `blobs/<id>.part`
-(`src/vault.rs`, `STAGING_EXTENSION`, `stage_stream`). The order of an import commit is
-(`src/vault.rs`, `commit_files`):
+(`core/src/vault.rs`, `STAGING_EXTENSION`, `stage_stream`). The order of an import commit is
+(`core/src/vault.rs`, `commit_files`):
 
 1. the sidecar `blobs/<id>.meta` is written (`write_sidecars`);
 2. the index is saved with the new node (`list_files`);
 3. `blobs/<id>.part` is renamed to `blobs/<id>` (`promote`).
 
-If step 3 fails, the node is taken out of the index again (`src/vault.rs`, `unlist`); if that
-save fails too, the next unlock finishes the rename (`src/vault/repair.rs`,
+If step 3 fails, the node is taken out of the index again (`core/src/vault.rs`, `unlist`); if that
+save fails too, the next unlock finishes the rename (`core/src/vault/repair.rs`,
 `promote_listed_staging`).
 
 A decryptor that finds a listed id with only `blobs/<id>.part` can decrypt the `.part` file the
@@ -529,7 +529,7 @@ same way: it is the same format under another name.
 
 ## 8. Sidecars: `blobs/<id>.meta`
 
-An FTB1 container holding compact JSON (`src/blob_meta.rs`, `encode`, `Sealed`, `BlobMeta`):
+An FTB1 container holding compact JSON (`core/src/blob_meta.rs`, `encode`, `Sealed`, `BlobMeta`):
 
 ```json
 {
@@ -539,33 +539,33 @@ An FTB1 container holding compact JSON (`src/blob_meta.rs`, `encode`, `Sealed`, 
 }
 ```
 
-| Field           | Meaning                                 | Source                                   |
-| --------------- | --------------------------------------- | ---------------------------------------- |
-| `kind`          | must be `fortress-blob-meta`            | `src/blob_meta.rs` (`KIND`, `decode`)    |
-| `version`       | must be `1`                             | `src/blob_meta.rs` (`VERSION`, `decode`) |
-| `meta.name`     | the file's name at import               | `src/vault.rs` (`write_sidecars`)        |
-| `meta.mime`     | media type guessed from that name       | `src/vault.rs` (`mime_of`)               |
-| `meta.modified` | seconds since the epoch, as in the node | `src/vault.rs` (`modified_secs`)         |
-| `meta.size`     | plaintext size                          | `src/vault.rs` (`write_sidecars`)        |
+| Field           | Meaning                                 | Source                                        |
+| --------------- | --------------------------------------- | --------------------------------------------- |
+| `kind`          | must be `fortress-blob-meta`            | `core/src/blob_meta.rs` (`KIND`, `decode`)    |
+| `version`       | must be `1`                             | `core/src/blob_meta.rs` (`VERSION`, `decode`) |
+| `meta.name`     | the file's name at import               | `core/src/vault.rs` (`write_sidecars`)        |
+| `meta.mime`     | media type guessed from that name       | `core/src/vault.rs` (`mime_of`)               |
+| `meta.modified` | seconds since the epoch, as in the node | `core/src/vault.rs` (`modified_secs`)         |
+| `meta.size`     | plaintext size                          | `core/src/vault.rs` (`write_sidecars`)        |
 
 It is written before the index save that lists the file. Only unlock repair uses its content, to
-name a blob the index lost (`src/vault/repair.rs`, `recovered_entry`). It is not updated when a
+name a blob the index lost (`core/src/vault/repair.rs`, `recovered_entry`). It is not updated when a
 file is renamed or moved. A re-key replaces a damaged one with the item's name, type, date and
-size in the index (`src/vault/rekey.rs`, `sidecar_of`). The index is authoritative.
+size in the index (`core/src/vault/rekey.rs`, `sidecar_of`). The index is authoritative.
 
 ## 9. Thumbnails: `thumbs/<id>`
 
-An FTB1 container whose plaintext is a JPEG (`src/vault.rs`, `write_thumbnail`). The JPEG fits in
-480 x 480 pixels, quality 82, RGB, with the EXIF rotation already applied (`src/thumbnail.rs`,
-`MAX_EDGE`, `JPEG_QUALITY`, `from_image_bytes`). `<id>` is the file node's id (`src/vault.rs`,
+An FTB1 container whose plaintext is a JPEG (`core/src/vault.rs`, `write_thumbnail`). The JPEG fits in
+480 x 480 pixels, quality 82, RGB, with the EXIF rotation already applied (`core/src/thumbnail.rs`,
+`MAX_EDGE`, `JPEG_QUALITY`, `from_image_bytes`). `<id>` is the file node's id (`core/src/vault.rs`,
 `thumbnail_path`). It is made on first request from images of type JPEG, PNG, GIF, WebP or BMP up
-to 96 MiB (`src/vault.rs`, `THUMBNAIL_SOURCE_TYPES`, `MAX_THUMBNAIL_SOURCE_BYTES`, `thumbnail`),
-or from a frame the page sends (`src/vault.rs`, `store_thumbnail`). A thumbnail is optional: a
+to 96 MiB (`core/src/vault.rs`, `THUMBNAIL_SOURCE_TYPES`, `MAX_THUMBNAIL_SOURCE_BYTES`, `thumbnail`),
+or from a frame the page sends (`core/src/vault.rs`, `store_thumbnail`). A thumbnail is optional: a
 decryptor can ignore `thumbs/`.
 
 ## 10. Exports in progress: `exports.bin`
 
-Optional. An FTB1 container holding compact JSON (`src/export_list.rs`, `encode`, `ExportList`,
+Optional. An FTB1 container holding compact JSON (`core/src/export_list.rs`, `encode`, `ExportList`,
 `PendingExport`):
 
 ```json
@@ -576,15 +576,15 @@ Optional. An FTB1 container holding compact JSON (`src/export_list.rs`, `encode`
 }
 ```
 
-| Field                   | Meaning                                                                    | Source                                        |
-| ----------------------- | -------------------------------------------------------------------------- | --------------------------------------------- |
-| `kind`                  | must be `fortress-exports`                                                 | `src/export_list.rs` (`KIND`, `decode`)       |
-| `version`               | must be `1`                                                                | `src/export_list.rs` (`VERSION`, `decode`)    |
-| `entries[].part`        | path of a partial plaintext copy outside the vault, named `.<32 hex>.part` | `src/export_list.rs` (`PendingExport::start`) |
-| `entries[].placeholder` | path of the empty file that reserves the final name, in the same folder    | `src/export_list.rs` (`PendingExport::start`) |
+| Field                   | Meaning                                                                    | Source                                             |
+| ----------------------- | -------------------------------------------------------------------------- | -------------------------------------------------- |
+| `kind`                  | must be `fortress-exports`                                                 | `core/src/export_list.rs` (`KIND`, `decode`)       |
+| `version`               | must be `1`                                                                | `core/src/export_list.rs` (`VERSION`, `decode`)    |
+| `entries[].part`        | path of a partial plaintext copy outside the vault, named `.<32 hex>.part` | `core/src/export_list.rs` (`PendingExport::start`) |
+| `entries[].placeholder` | path of the empty file that reserves the final name, in the same folder    | `core/src/export_list.rs` (`PendingExport::start`) |
 
 Entries that do not match that pattern are ignored when read (`PendingExport::is_valid`). The
-list is rewritten with every change (`src/vault/pending_exports.rs`, `change_pending_exports`). At
+list is rewritten with every change (`core/src/vault/pending_exports.rs`, `change_pending_exports`). At
 unlock, listed leftovers are wiped and the list is saved again with only the entries that could
 not be cleaned (`clean_interrupted_exports`); a list that does not decrypt or parse is renamed
 `exports.bin.bad` (`load_pending_exports`, `set_aside`). It holds no file content; a decryptor
@@ -593,25 +593,25 @@ does not need it.
 ## 11. The writer lock: `vault.lock`
 
 An empty file in the vault folder. It is created if missing and never truncated, written to
-or deleted (`src/vault.rs`, `acquire_writer_lock`). A window that unlocks or creates the vault
+or deleted (`core/src/vault.rs`, `acquire_writer_lock`). A window that unlocks or creates the vault
 takes an exclusive lock on it with Rust's `File::try_lock` and holds it until it locks the vault
-(`src/vault.rs`, `Session`, `Vault::lock`). Setting a new password with the recovery key while the
-vault is locked takes it for that one change (`src/vault/header.rs`, `writer_lock_while_locked`).
-If the lock is held elsewhere, the open is refused (`src/vault.rs`, `OPEN_ELSEWHERE`). A backup
-run locks the backup folder's `vault.lock` the same way (`src/vault/backup.rs`, `BackupTarget`,
+(`core/src/vault.rs`, `Session`, `Vault::lock`). Setting a new password with the recovery key while the
+vault is locked takes it for that one change (`core/src/vault/header.rs`, `writer_lock_while_locked`).
+If the lock is held elsewhere, the open is refused (`core/src/vault.rs`, `OPEN_ELSEWHERE`). A backup
+run locks the backup folder's `vault.lock` the same way (`core/src/vault/backup.rs`, `BackupTarget`,
 `backup_target`). The file's content means nothing. A read-only decryptor does not need the lock,
 but should not run while Fortress has the vault open, because files may be mid-rename.
 
 ## 12. Temporary and backup files
 
-| File              | Written by                                                                                      | Meaning                                                                               |
-| ----------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `<stem>.tmp`      | `src/vault.rs` (`write_atomic`, `write_keeping_backup`), `src/vault/backup.rs` (`copy_checked`) | an interrupted write: the file is written here, flushed, then renamed over the target |
-| `<stem>.rekey`    | `src/vault/rekey.rs` (`rekey_file`)                                                             | a re-encrypted copy not yet checked and renamed; unlock removes it                    |
-| `blobs/<id>.part` | `src/vault.rs` (`stage_stream`)                                                                 | a blob not yet committed, or committed but not yet renamed (section 7)                |
-| `index.bin.bak`   | `src/vault.rs` (`write_keeping_backup`)                                                         | the previous index                                                                    |
-| `vault.json.bak`  | `src/vault/header.rs` (`write_header`)                                                          | a byte copy of the header                                                             |
-| `exports.bin.bad` | `src/vault/pending_exports.rs` (`set_aside`)                                                    | a damaged export list set aside                                                       |
+| File              | Written by                                                                                                | Meaning                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `<stem>.tmp`      | `core/src/vault.rs` (`write_atomic`, `write_keeping_backup`), `core/src/vault/backup.rs` (`copy_checked`) | an interrupted write: the file is written here, flushed, then renamed over the target |
+| `<stem>.rekey`    | `core/src/vault/rekey.rs` (`rekey_file`)                                                                  | a re-encrypted copy not yet checked and renamed; unlock removes it                    |
+| `blobs/<id>.part` | `core/src/vault.rs` (`stage_stream`)                                                                      | a blob not yet committed, or committed but not yet renamed (section 7)                |
+| `index.bin.bak`   | `core/src/vault.rs` (`write_keeping_backup`)                                                              | the previous index                                                                    |
+| `vault.json.bak`  | `core/src/vault/header.rs` (`write_header`)                                                               | a byte copy of the header                                                             |
+| `exports.bin.bad` | `core/src/vault/pending_exports.rs` (`set_aside`)                                                         | a damaged export list set aside                                                       |
 
 `.tmp` and `.rekey` **replace** the last extension (`std::path::Path::with_extension`):
 `vault.json` uses `vault.tmp`, `vault.json.bak` uses `vault.json.tmp`, `index.bin` uses
@@ -620,18 +620,18 @@ but should not run while Fortress has the vault open, because files may be mid-r
 `blobs/<id>`, `blobs/<id>.part` and `blobs/<id>.meta` all use `blobs/<id>.rekey`.
 
 An `index.tmp` left by a crash may be complete or cut short. Unlock still tries it before
-`index.bin.bak`, and skips it when it does not decrypt (`src/vault.rs`, `read_index`).
+`index.bin.bak`, and skips it when it does not decrypt (`core/src/vault.rs`, `read_index`).
 
 ## 13. What unlock repairs
 
 Unlock opens the password slot, takes the lock, heals `vault.json.bak`, reads the index, then
-repairs (`src/vault.rs`, `Vault::unlock`; `src/vault/repair.rs`, `Vault::repair`). The repair
-never blocks unlocking. In order (functions in `src/vault/repair.rs`):
+repairs (`core/src/vault.rs`, `Vault::unlock`; `core/src/vault/repair.rs`, `Vault::repair`). The repair
+never blocks unlocking. In order (functions in `core/src/vault/repair.rs`):
 
 1. **Committed staging blobs.** A `blobs/<id>.part` whose id the index lists is renamed to
    `blobs/<id>` (`promote_listed_staging`).
 2. **Interrupted writes.** Every other `*.part`, `*.tmp` and `*.rekey` file in the vault folder,
-   `blobs/` and `thumbs/` is removed (`remove_interrupted_writes`; `src/repair.rs`,
+   `blobs/` and `thumbs/` is removed (`remove_interrupted_writes`; `core/src/repair.rs`,
    `TEMP_EXTENSIONS`, `remove_temp_files`).
 3. **Unlisted blobs.** For each `blobs/<id>` the index does not list (`settle_unlisted_blobs`):
    - if `purged` holds the id, its blob, sidecar and thumbnail are overwritten with zeros and
@@ -646,7 +646,7 @@ never blocks unlocking. In order (functions in `src/vault/repair.rs`):
 
 4. **Orphan sidecars.** A `blobs/<id>.meta` with no listed node and no `blobs/<id>` is wiped
    (`wipe_orphan_sidecars`).
-5. **Tombstones.** Ids whose blob and sidecar are both gone leave `purged` (`src/index.rs`,
+5. **Tombstones.** Ids whose blob and sidecar are both gone leave `purged` (`core/src/index.rs`,
    `Index::forget_purged`).
 6. The index is saved if any of this changed it.
 
@@ -655,7 +655,7 @@ Then interrupted exports are cleaned (section 10).
 ## 14. Backup folders
 
 "Back up vault" writes a mirror that has **the same format** and opens with the same password
-and recovery key (`src/vault/backup.rs`). It goes into the chosen folder if that holds a
+and recovery key (`core/src/vault/backup.rs`). It goes into the chosen folder if that holds a
 `vault.json`, else into a `Fortress Vault` folder inside it (`backup_target`). A folder that
 already exists is accepted only when its `index.bin` or `index.bin.bak` opens with the vault key
 or, when it has neither, when every blob, sidecar and thumbnail in it does (`require_same_vault`).
@@ -674,18 +674,18 @@ finished, replaces every file that only the old key opens.
 
 ## 15. Versioning
 
-| Item              | Version marker                                                | Source                                            |
-| ----------------- | ------------------------------------------------------------- | ------------------------------------------------- |
-| Vault             | `vault.json` `version`, must equal 1                          | `src/vault.rs` (`FORMAT_VERSION`)                 |
-| FTB1 container    | the magic `FTB1`                                              | `src/crypto.rs` (`BLOB_MAGIC`)                    |
-| Key wrap          | the AAD string `fortress/master-key/v1`                       | `src/crypto.rs` (`KEY_WRAP_AAD`)                  |
-| Sidecar           | `kind` + `version` 1                                          | `src/blob_meta.rs` (`KIND`, `VERSION`)            |
-| Export list       | `kind` + `version` 1                                          | `src/export_list.rs` (`KIND`, `VERSION`)          |
-| Share package     | the magic `FTSP` + `version` 1                                | `src/share.rs` (`MAGIC`, `VERSION`)               |
-| Index             | `version`, at most 2; missing means 1 (and the bare array)    | `src/index.rs` (`INDEX_VERSION`, `check_version`) |
-| Recovery slot     | optional; older vaults lack it                                | `src/vault/header.rs` (`Header`)                  |
-| Re-key            | optional `rekey` object, present only while one is unfinished | `src/vault/header.rs` (`Rekey`)                   |
-| Trash, tombstones | optional fields; older indexes lack them                      | `src/index.rs` (`Node`, `StoredIndex`)            |
+| Item              | Version marker                                                | Source                                                 |
+| ----------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
+| Vault             | `vault.json` `version`, must equal 1                          | `core/src/vault.rs` (`FORMAT_VERSION`)                 |
+| FTB1 container    | the magic `FTB1`                                              | `core/src/crypto.rs` (`BLOB_MAGIC`)                    |
+| Key wrap          | the AAD string `fortress/master-key/v1`                       | `core/src/crypto.rs` (`KEY_WRAP_AAD`)                  |
+| Sidecar           | `kind` + `version` 1                                          | `core/src/blob_meta.rs` (`KIND`, `VERSION`)            |
+| Export list       | `kind` + `version` 1                                          | `core/src/export_list.rs` (`KIND`, `VERSION`)          |
+| Share package     | the magic `FTSP` + `version` 1                                | `core/src/share.rs` (`MAGIC`, `VERSION`)               |
+| Index             | `version`, at most 2; missing means 1 (and the bare array)    | `core/src/index.rs` (`INDEX_VERSION`, `check_version`) |
+| Recovery slot     | optional; older vaults lack it                                | `core/src/vault/header.rs` (`Header`)                  |
+| Re-key            | optional `rekey` object, present only while one is unfinished | `core/src/vault/header.rs` (`Rekey`)                   |
+| Trash, tombstones | optional fields; older indexes lack them                      | `core/src/index.rs` (`Node`, `StoredIndex`)            |
 
 ## 16. Decrypting a file, step by step
 
@@ -846,19 +846,19 @@ def export_all(vault_dir, out_dir, secret, use_recovery=False):
 
 - **AEAD tag position.** The repository relies on the `chacha20poly1305` crate (0.11) to append
   the 16-byte tag after the ciphertext; no repository line spells this out. The size formulas
-  (`src/crypto.rs`, `encrypted_size`) only fix the tag's length.
+  (`core/src/crypto.rs`, `encrypted_size`) only fix the tag's length.
 - **Lock semantics.** `vault.lock` uses Rust's `File::try_lock`; what kind of OS lock that is
   is the standard library's choice, not the code's.
 - **Index consistency.** Loading the index checks only the JSON shape, the version and the id
-  format (`src/index.rs`, `check_version`, `StoredIndex`, `NodeId`). Nothing checks names, that
+  format (`core/src/index.rs`, `check_version`, `StoredIndex`, `NodeId`). Nothing checks names, that
   every `parent` exists, that there is no cycle, or that ids are unique; with a repeated id the
   later node wins (`From<Vec<Node>>` for `Index`). How Fortress shows such an index is not
   defined. A decryptor should guard against a missing parent, cycles, and names that would leave
   its output folder.
 - **Names on disk.** A name may hold characters or be a word that Windows treats specially in a
   path (`a:b`, `CON`, a trailing dot). Fortress changes such names when it exports, and never
-  overwrites a file (`src/exporter.rs`, `safe_name`, `reserve`). A decryptor must do the same.
-- **Large integers.** `size`, `modified` and `at` are unsigned 64-bit integers (`src/index.rs`,
+  overwrites a file (`core/src/exporter.rs`, `safe_name`, `reserve`). A decryptor must do the same.
+- **Large integers.** `size`, `modified` and `at` are unsigned 64-bit integers (`core/src/index.rs`,
   `Node`, `NodeKind`, `Trashed`). JSON readers that use doubles lose precision above 2^53.
 - **Paths in `exports.bin`.** The paths are serialized as JSON strings by `serde`'s `PathBuf`
   support; how a path that is not valid Unicode would be handled is up to `serde`, not this
@@ -866,7 +866,7 @@ def export_all(vault_dir, out_dir, secret, use_recovery=False):
 - **Header backup selection.** No code chooses between `vault.json` and `vault.json.bak`
   automatically. If `vault.json` is damaged, the `.bak` is the only other copy. It normally
   holds the same bytes. It differs only when the last header write could neither update nor
-  remove it, and it then opens with the earlier secrets (`src/vault/header.rs`,
+  remove it, and it then opens with the earlier secrets (`core/src/vault/header.rs`,
   `update_header_copy`, `stale_header_copy`).
 - **Sidecar freshness.** The sidecar keeps the name at import; whether it should follow
   renames is not handled (section 8).
@@ -874,11 +874,11 @@ def export_all(vault_dir, out_dir, secret, use_recovery=False):
 ## 19. Share packages: `.fortress-share`
 
 A share package is not part of a vault. It is one file holding a selection of a vault, sealed
-with a passphrase Fortress generates and shows once (`src/share.rs`, `SealJob`,
+with a passphrase Fortress generates and shows once (`core/src/share.rs`, `SealJob`,
 `new_passphrase`). The passphrase has the shape of a recovery key: 32 random bytes in Crockford
 base32, 13 groups of 4 (section 4). Fortress reads it back the same way, ignoring case, spaces
 and dashes, and derives the key from its **canonical text** (`canonical`). Every name cited in
-this section without a file is in `src/share.rs`.
+this section without a file is in `core/src/share.rs`.
 
 ### Layout
 
@@ -928,7 +928,7 @@ this order.
 ```
 
 - `path`: the names from the top of the package, 1 to 64 of them (`MAX_DEPTH`). Each must be a
-  name the vault accepts (`src/index.rs`, `validate_name`): not empty, at most 255 bytes, not `.`
+  name the vault accepts (`core/src/index.rs`, `validate_name`): not empty, at most 255 bytes, not `.`
   or `..`, no leading or trailing whitespace, no `/`, `\` or control character. So no entry can
   point outside the folder it is opened into. A decryptor that writes to disk also needs the care
   of section 18, "Names on disk".

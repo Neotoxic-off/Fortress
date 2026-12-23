@@ -7,10 +7,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use super::{ApiError, AppState, blocking, internal};
-use crate::crypto::BlobReader;
-use crate::index::NodeId;
 use crate::range::{self, RangeRequest};
-use crate::vault::FileInfo;
+use fortress_core::crypto::BlobReader;
+use fortress_core::index::NodeId;
+use fortress_core::vault::FileInfo;
 
 const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
 const PDF: &str = "application/pdf";

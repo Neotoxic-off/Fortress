@@ -314,11 +314,10 @@ mod tests {
 
     use super::*;
     use crate::crypto::{CHUNK_SIZE, decrypt_bytes, encrypt_bytes};
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
     use crate::vault::HEADER_FILE;
     use crate::vault::backup::OTHER_VAULT;
-    use crate::vault::tests::{
-        FAST_KDF, PASSWORD, ScratchDir, TestResult, import, read_back, reopened,
-    };
+    use crate::vault::tests::{read_back, reopened};
 
     const NEW_PASSWORD: &str = "a different long passphrase";
 

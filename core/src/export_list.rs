@@ -97,7 +97,7 @@ pub fn decode(key: &MasterKey, bytes: &[u8]) -> Result<Vec<PendingExport>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::tests::TestResult;
+    use crate::testing::TestResult;
 
     fn entry(part: &str, placeholder: &str) -> PendingExport {
         PendingExport {

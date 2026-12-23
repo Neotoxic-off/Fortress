@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use super::{Server, VaultState};
-use crate::vault::tests::TestResult;
+use fortress_core::testing::TestResult;
 
 #[tokio::test]
 async fn trash_restore_purge_and_export_without_a_cookie_are_unauthorized() -> TestResult {

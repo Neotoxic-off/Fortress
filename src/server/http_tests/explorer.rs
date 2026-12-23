@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Call, Fallible, Reply, Server, VaultState};
-use crate::handoff::{Item, plain_path};
-use crate::index::Node;
-use crate::vault::tests::{PASSWORD, TestResult};
+use crate::handoff::Item;
+use fortress_core::index::Node;
+use fortress_core::path_text::plain_path;
+use fortress_core::testing::{PASSWORD, TestResult};
 
 impl Server {
     /// What the watcher does once a selection is complete.

@@ -26,6 +26,7 @@ pub struct Task {
 }
 
 impl Task {
+    #[must_use]
     pub fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -48,7 +49,7 @@ impl Task {
     }
 
     /// Holds the task busy, as a long job would, without a worker.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn mark_running(&self) -> Result<()> {
         self.state()?.running = true;
         Ok(())
@@ -139,7 +140,7 @@ impl Task {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::vault::tests::TestResult;
+    use crate::testing::TestResult;
     use std::time::Duration;
 
     const POLL: Duration = Duration::from_millis(10);

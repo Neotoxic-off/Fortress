@@ -157,7 +157,7 @@ mod tests {
     use crate::importer::ImportProgress;
     use crate::index::NodeId;
     use crate::task::tests::wait;
-    use crate::vault::tests::{ScratchDir, TestResult, import, new_vault};
+    use crate::testing::{ScratchDir, TestResult, import, new_vault};
 
     fn checked(
         vault: &std::sync::Arc<Vault>,

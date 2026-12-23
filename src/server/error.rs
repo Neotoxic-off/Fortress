@@ -6,9 +6,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
-use crate::index::IndexError;
-use crate::journal;
-use crate::vault::VaultError;
+use fortress_core::index::IndexError;
+use fortress_core::journal;
+use fortress_core::vault::VaultError;
 
 pub(super) fn internal(message: &str) -> ApiError {
     ApiError(VaultError::Internal(anyhow!(message.to_owned())))

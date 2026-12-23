@@ -384,12 +384,11 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::OPEN_ELSEWHERE;
-    use crate::vault::tests::{
-        FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault, read_back, reopened,
-    };
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
     #[cfg(windows)]
-    use crate::vault::tests::{SHARE_NOTHING, SHARE_READ, hold_open};
+    use crate::testing::{SHARE_NOTHING, SHARE_READ, hold_open};
+    use crate::vault::OPEN_ELSEWHERE;
+    use crate::vault::tests::{read_back, reopened};
 
     #[test]
     fn create_with_a_short_password_fails() -> TestResult {

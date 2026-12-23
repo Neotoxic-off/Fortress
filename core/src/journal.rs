@@ -23,6 +23,7 @@ pub fn init(path: PathBuf) -> io::Result<()> {
 
 /// Why `error` happened, without its words: they may name a file of the vault or where it came
 /// from, and this log is not encrypted. An I/O error keeps its kind and system code.
+#[must_use]
 pub fn reason(error: &anyhow::Error) -> String {
     let io = error
         .chain()
@@ -90,7 +91,7 @@ fn timestamp() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::tests::{ScratchDir, TestResult};
+    use crate::testing::{ScratchDir, TestResult};
 
     #[test]
     fn reason_keeps_the_io_kind_and_drops_every_name() {

@@ -1,7 +1,7 @@
 //! Serving stored files and refusing malformed ids.
 
 use super::{Call, Server, VaultState};
-use crate::vault::tests::TestResult;
+use fortress_core::testing::TestResult;
 
 #[tokio::test]
 async fn file_with_a_range_returns_exactly_those_bytes() -> TestResult {

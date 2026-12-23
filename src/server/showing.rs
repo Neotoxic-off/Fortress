@@ -6,8 +6,8 @@ use axum::http::{Method, StatusCode};
 use serde::Deserialize;
 
 use super::{ApiError, AppState, blocking, internal};
-use crate::index::{IndexError, Node, NodeId, NodeKind, split_extension};
-use crate::vault::{Vault, VaultError};
+use fortress_core::index::{IndexError, Node, NodeId, NodeKind, split_extension};
+use fortress_core::vault::{Vault, VaultError};
 
 #[derive(Deserialize)]
 pub(super) struct ShowRequest {

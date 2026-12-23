@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::config::ConfigStore;
 use crate::handoff::ADD_ARGUMENT;
+use fortress_core::config::ConfigStore;
 
 const LABEL: &str = "Add to Fortress";
 const KEYS: [&str; 2] = [
@@ -184,7 +184,7 @@ pub mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::vault::tests::{ScratchDir, TestResult};
+    use fortress_core::testing::{ScratchDir, TestResult};
 
     pub const EXE: &str = r"C:\Program Files\O'Brien & Co\fortress.exe";
 

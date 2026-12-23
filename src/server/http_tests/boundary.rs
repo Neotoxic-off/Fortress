@@ -2,7 +2,7 @@
 
 use super::super::STYLES;
 use super::{Call, Server, TOKEN, VaultState};
-use crate::vault::tests::TestResult;
+use fortress_core::testing::TestResult;
 
 #[tokio::test]
 async fn request_without_a_cookie_is_unauthorized() -> TestResult {

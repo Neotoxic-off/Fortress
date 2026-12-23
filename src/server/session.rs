@@ -12,11 +12,11 @@ use zeroize::Zeroizing;
 use std::sync::Arc;
 
 use super::{ApiError, AppState, SESSION_COOKIE, blocking, constant_time_eq};
-use crate::config::vault_root;
 use crate::grants::GrantKind;
-use crate::importer::ImportProgress;
-use crate::share;
-use crate::vault::{MIN_PASSWORD_CHARS, Vault, VaultError};
+use fortress_core::config::vault_root;
+use fortress_core::importer::ImportProgress;
+use fortress_core::share;
+use fortress_core::vault::{MIN_PASSWORD_CHARS, Vault, VaultError};
 
 #[derive(Deserialize)]
 pub(super) struct LaunchQuery {

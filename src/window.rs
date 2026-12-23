@@ -14,7 +14,7 @@ use tao::window::{Fullscreen, Icon, Theme, WindowBuilder};
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
-use crate::journal;
+use fortress_core::journal;
 
 const BACKGROUND: (u8, u8, u8, u8) = (10, 10, 11, 255);
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
@@ -301,7 +301,7 @@ fn update_page(webview: &WebView, event: &PageEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::tests::{ScratchDir, TestResult};
+    use fortress_core::testing::{ScratchDir, TestResult};
 
     macro_rules! own_page_tests {
         ($($name:ident: $url:expr => $expected:expr,)*) => {$(

@@ -34,6 +34,7 @@ fn symbol_at(bytes: &[u8; KEY_BYTES], index: usize) -> char {
 }
 
 /// The key as Fortress shows it, and the text its key slot is derived from.
+#[must_use]
 pub fn format(bytes: &[u8; KEY_BYTES]) -> Zeroizing<String> {
     let mut text = Zeroizing::new(String::with_capacity(
         KEY_SYMBOLS + KEY_SYMBOLS / GROUP_SIZE,

@@ -42,7 +42,7 @@ export function staleBackupMessage(path: string): string {
   return `Fortress couldn't update vault.json.bak. It still opens with your old password or recovery key. Delete it by hand: ${path}.`;
 }
 
-/** Crockford base32, as src/recovery.rs writes the key. */
+/** Crockford base32, as core/src/recovery.rs writes the key. */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SUBSTITUTES: Readonly<Record<string, string>> = { O: "0", I: "1", L: "1" };
 const SEPARATOR = /^[\s-]$/u;

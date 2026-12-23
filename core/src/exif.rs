@@ -18,6 +18,7 @@ const DATE_LENGTH: usize = 19;
 
 /// The Exif date the photo was taken, as "YYYY-MM-DDTHH:MM:SS" in the camera's local time;
 /// `None` when `bytes` is not a JPEG or holds no valid date.
+#[must_use]
 pub fn date_taken(bytes: &[u8]) -> Option<String> {
     if !bytes.starts_with(&START_OF_IMAGE) {
         return None;
@@ -231,6 +232,7 @@ pub mod tests {
     }
 
     /// A small JPEG header taken on 2021-07-04 at 09:30:15.
+    #[must_use]
     pub fn photo() -> Vec<u8> {
         jpeg(&tiff(true, Some(ORIGINAL)))
     }

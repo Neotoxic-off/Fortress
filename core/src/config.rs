@@ -36,6 +36,7 @@ pub enum Theme {
 }
 
 impl Theme {
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Graphite => "graphite",
@@ -86,6 +87,7 @@ pub struct Sort {
 pub struct AutoLockMinutes(u8);
 
 impl AutoLockMinutes {
+    #[must_use]
     pub fn delay(self) -> Duration {
         Duration::from_mins(u64::from(self.0))
     }
@@ -193,6 +195,7 @@ pub struct ConfigStore {
 }
 
 impl ConfigStore {
+    #[must_use]
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -311,6 +314,7 @@ pub fn default_vault_parent() -> Result<PathBuf> {
     Ok(if documents.is_dir() { documents } else { home })
 }
 
+#[must_use]
 pub fn vault_root(parent: &Path) -> PathBuf {
     parent.join(VAULT_FOLDER_NAME)
 }
@@ -318,7 +322,7 @@ pub fn vault_root(parent: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::tests::{ScratchDir, TestResult};
+    use crate::testing::{ScratchDir, TestResult};
 
     #[test]
     fn last_backup_and_its_folder_are_recorded_for_that_vault_only() -> TestResult {

@@ -15,8 +15,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::crypto::{random_bytes, to_hex};
-use crate::journal;
+use fortress_core::crypto::{random_bytes, to_hex};
+use fortress_core::journal;
+use fortress_core::path_text::plain_path;
 
 pub const ADD_ARGUMENT: &str = "--add";
 const ENTRY_EXTENSION: &str = "path";
@@ -59,16 +60,6 @@ fn is_importable(path: &Path) -> bool {
             Component::ParentDir => false,
             _ => true,
         })
-}
-
-/// `\\?\C:\a` as `C:\a` and `\\?\UNC\server\share` as `\\server\share`: a canonical path the way
-/// people write it. `None` when it is not valid Unicode.
-pub fn plain_path(canonical: &Path) -> Option<String> {
-    let text = canonical.to_str()?;
-    Some(match text.strip_prefix(r"\\?\UNC\") {
-        Some(share) => format!(r"\\{share}"),
-        None => text.strip_prefix(r"\\?\").unwrap_or(text).to_owned(),
-    })
 }
 
 /// Where an item really is, links in its path followed.
@@ -427,7 +418,7 @@ impl Watcher {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::vault::tests::{ScratchDir, TestResult};
+    use fortress_core::testing::{ScratchDir, TestResult};
 
     const ENTRY: &str = "0123456789abcdef0123456789abcdef";
 
@@ -536,16 +527,6 @@ pub mod tests {
         assert_eq!(
             refused.map(|path| is_importable(Path::new(path))),
             [false; 11]
-        );
-    }
-
-    #[test]
-    fn plain_path_drops_the_canonical_prefix() {
-        let plain = [r"\\?\C:\a b", r"\\?\UNC\server\share\c", r"D:\d"]
-            .map(|path| plain_path(Path::new(path)));
-        assert_eq!(
-            plain,
-            [r"C:\a b", r"\\server\share\c", r"D:\d"].map(|path| Some(path.to_owned()))
         );
     }
 

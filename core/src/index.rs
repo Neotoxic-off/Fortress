@@ -23,6 +23,7 @@ impl NodeId {
         Ok(Self(to_hex(&random_bytes::<16>()?)))
     }
 
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -157,6 +158,7 @@ fn name_key(name: &str) -> String {
 }
 
 /// Splits "photo.jpg" into ("photo", ".jpg"); a leading dot is part of the stem.
+#[must_use]
 pub fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(position) if position > 0 => name.split_at(position),
@@ -341,6 +343,7 @@ impl Index {
     }
 
     /// Content hashes of the files outside the Trash.
+    #[must_use]
     pub fn content_hashes(&self) -> HashSet<String> {
         self.nodes
             .values()
@@ -624,6 +627,7 @@ impl Index {
         self.remove(ids).map(drop)
     }
 
+    #[must_use]
     pub fn is_purged(&self, id: &NodeId) -> bool {
         self.purged.contains(id)
     }

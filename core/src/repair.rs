@@ -16,6 +16,7 @@ const BLOB_HEADER_BYTES: u64 = 20;
 const TAG_BYTES: u64 = 16;
 
 /// Plain size of a blob of `encrypted` bytes, derived as `crypto::decrypt_bytes` does.
+#[must_use]
 pub fn plain_size(encrypted: u64) -> Option<u64> {
     let body = encrypted.checked_sub(BLOB_HEADER_BYTES)?;
     let chunks = body.div_ceil(CHUNK_SIZE as u64 + TAG_BYTES).max(1);
@@ -165,7 +166,7 @@ pub fn wipe_file(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::crypto::{MasterKey, encrypt_bytes};
-    use crate::vault::tests::{ScratchDir, TestResult};
+    use crate::testing::{ScratchDir, TestResult};
 
     #[test]
     fn plain_size_inverts_the_encrypted_size_at_every_chunk_boundary() -> TestResult {

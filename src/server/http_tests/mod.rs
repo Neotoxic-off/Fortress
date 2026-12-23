@@ -14,13 +14,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{AppState, SESSION_COOKIE, Settings, router};
-use crate::config::{ConfigStore, Preferences};
 use crate::explorer::tests::{EXE, FakeRegistry};
 use crate::grants::{GrantKind, Grants};
 use crate::handoff::Handoffs;
-use crate::index::Node;
-use crate::vault::Vault;
-use crate::vault::tests::{FAST_KDF, PASSWORD, ScratchDir};
+use fortress_core::config::{ConfigStore, Preferences};
+use fortress_core::index::Node;
+use fortress_core::testing::{FAST_KDF, PASSWORD, ScratchDir};
+use fortress_core::vault::Vault;
 
 mod auto_lock;
 mod boundary;
@@ -206,7 +206,7 @@ impl Server {
             range,
             json,
         } = call;
-        let body = json.as_ref().map(Value::to_string).unwrap_or_default();
+        let body = json.as_ref().map_or_default(Value::to_string);
         let headers: String = [
             Some(format!("Host: {host}")),
             cookie.map(|token| format!("Cookie: {SESSION_COOKIE}={token}")),
