@@ -2,17 +2,22 @@
 //! index is what `merge` rebuilds from every log, the same on each device whatever order the
 //! entries arrived in. An entry states the value a field took, not the action that set it.
 
+mod frame;
 mod hlc;
 mod merge;
 
 use std::fmt;
 
+use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
+
+pub use frame::{Frame, FrameError, Position, open_frame, seal_frame};
 
 pub use hlc::{ClockError, Hlc, MAX_DRIFT_MILLIS};
 pub use merge::merge;
 
-use crate::index::{NodeId, NodeKind};
+use crate::crypto::{from_hex, random_bytes, to_hex};
+use crate::index::{NodeId, NodeKind, validate_name};
 
 /// Hex of a device's 32-byte Ed25519 public key.
 const DEVICE_ID_LENGTH: usize = 64;
@@ -55,6 +60,65 @@ impl From<DeviceId> for String {
     }
 }
 
+impl DeviceId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn of(key: &VerifyingKey) -> Self {
+        Self(to_hex(key.as_bytes()))
+    }
+
+    /// The key that signs this device's log; `None` when the id is no Ed25519 key.
+    #[must_use]
+    pub fn verifying_key(&self) -> Option<VerifyingKey> {
+        from_hex(&self.0).and_then(|bytes| VerifyingKey::from_bytes(&bytes).ok())
+    }
+}
+
+/// Names one vault among all, so a log can never be read as part of another vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct VaultId([u8; 32]);
+
+impl VaultId {
+    pub fn generate() -> anyhow::Result<Self> {
+        Ok(Self(random_bytes()?))
+    }
+
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidVaultId;
+
+impl fmt::Display for InvalidVaultId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("That vault id is not valid.")
+    }
+}
+
+impl std::error::Error for InvalidVaultId {}
+
+impl TryFrom<String> for VaultId {
+    type Error = InvalidVaultId;
+
+    fn try_from(value: String) -> Result<Self, InvalidVaultId> {
+        from_hex(&value).map(Self).ok_or(InvalidVaultId)
+    }
+}
+
+impl From<VaultId> for String {
+    fn from(id: VaultId) -> Self {
+        to_hex(&id.0)
+    }
+}
+
 /// Where an item is: in a folder (`None` is the vault root), or in the Trash with the folder Put
 /// Back returns it to. One field, so a move and a trash made at once cannot both win.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -94,6 +158,27 @@ pub enum Op {
     },
 }
 
+/// Most items one purge may name; a larger purge is split, so no frame grows past its limit.
+pub const MAX_PURGE_IDS: usize = 10_000;
+
+impl Op {
+    /// False for a name the index would refuse, or a purge too large for one frame.
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Create { name, .. } | Self::Rename { name, .. } => validate_name(name).is_ok(),
+            Self::Purge { ids } => ids.len() <= MAX_PURGE_IDS,
+            Self::Place { .. } => true,
+        }
+    }
+}
+
+/// One change as a device's log keeps it; the device and position come from the frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub hlc: Hlc,
+    pub op: Op,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
@@ -124,6 +209,23 @@ impl Entry {
 mod tests {
     use super::*;
     use crate::testing::TestResult;
+
+    #[test]
+    fn device_id_of_a_key_gives_back_that_key() -> TestResult {
+        let key = ed25519_dalek::SigningKey::from_bytes(&random_bytes()?).verifying_key();
+        assert_eq!(DeviceId::of(&key).verifying_key(), Some(key));
+        Ok(())
+    }
+
+    #[test]
+    fn vault_id_reads_back_what_it_writes_and_refuses_another_length() -> TestResult {
+        let id = VaultId::generate()?;
+        let json = serde_json::to_string(&id)?;
+        assert_eq!(json.len(), 66);
+        assert_eq!(serde_json::from_str::<VaultId>(&json)?, id);
+        assert!(serde_json::from_str::<VaultId>("\"00\"").is_err());
+        Ok(())
+    }
 
     #[test]
     fn device_id_accepts_only_64_lowercase_hex_digits() {

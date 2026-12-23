@@ -34,6 +34,28 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     <[u8; N]>::try_generate().map_err(|error| anyhow!("system random generator failed: {error}"))
 }
 
+/// The bytes `to_hex` wrote; `None` unless `text` is exactly `2 * N` lowercase hex digits.
+#[must_use]
+pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let digits = text.as_bytes();
+    if digits.len() != 2 * N {
+        return None;
+    }
+    let mut bytes = [0_u8; N];
+    for (byte, pair) in bytes.iter_mut().zip(digits.as_chunks::<2>().0) {
+        *byte = hex_digit(pair[0])? << 4 | hex_digit(pair[1])?;
+    }
+    Some(bytes)
+}
+
+fn hex_digit(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    }
+}
+
 pub fn to_hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     bytes
@@ -91,6 +113,30 @@ impl MasterKey {
 
     pub fn previous(&self) -> Option<Self> {
         self.previous.clone().map(Self::from_bytes)
+    }
+
+    /// A key for one use only, derived from this one, so the two never encrypt the same data.
+    #[must_use]
+    pub fn derive(&self, context: &str) -> Self {
+        Self::from_bytes(Zeroizing::new(blake3::derive_key(
+            context,
+            self.bytes.as_slice(),
+        )))
+    }
+
+    /// Encrypts a small message whole, authenticating `aad` with it.
+    pub fn seal(&self, nonce: &[u8; 24], aad: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
+        self.cipher()
+            .encrypt(&XNonce::from(*nonce), Payload { msg: plain, aad })
+            .map_err(|_| anyhow!("message encryption failed"))
+    }
+
+    /// Fails when the key, the nonce or `aad` differ from the sealing ones, or the bytes changed.
+    pub fn open(&self, nonce: &[u8; 24], aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+        self.cipher()
+            .decrypt(&XNonce::from(*nonce), Payload { msg: sealed, aad })
+            .map(Zeroizing::new)
+            .map_err(|_| anyhow!("message authentication failed"))
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
@@ -445,6 +491,39 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    #[test]
+    fn from_hex_reads_what_to_hex_wrote_and_refuses_anything_else() {
+        assert_eq!(from_hex::<2>(&to_hex(&[0x0f, 0xa9])), Some([0x0f, 0xa9]));
+        let refused = ["0fa", "0fa9aa", "0FA9", "0fg9", ""].map(from_hex::<2>);
+        assert_eq!(refused, [None; 5]);
+    }
+
+    #[test]
+    fn open_reads_what_seal_wrote_only_with_the_same_key_nonce_and_aad() -> TestResult {
+        let key = MasterKey::generate()?.derive("test");
+        let nonce = [1; 24];
+        let sealed = key.seal(&nonce, b"aad", b"secret")?;
+        assert_eq!(key.open(&nonce, b"aad", &sealed)?.as_slice(), b"secret");
+        assert!(key.open(&[2; 24], b"aad", &sealed).is_err());
+        assert!(key.open(&nonce, b"other", &sealed).is_err());
+        assert!(
+            MasterKey::generate()?
+                .open(&nonce, b"aad", &sealed)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn keys_derived_for_other_uses_differ_from_each_other_and_from_the_key() -> TestResult {
+        let key = MasterKey::generate()?;
+        let first = key.derive("one");
+        assert!(first.is_same(&key.derive("one")));
+        assert!(!first.is_same(&key.derive("two")));
+        assert!(!first.is_same(&key));
+        Ok(())
+    }
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
