@@ -930,11 +930,12 @@ def export_all(vault_dir, out_dir, secret, use_recovery=False):
 - **Lock semantics.** `vault.lock` uses Rust's `File::try_lock`; what kind of OS lock that is
   is the standard library's choice, not the code's.
 - **Index consistency.** Loading the index checks only the JSON shape, the version and the id
-  format (`core/src/index.rs`, `check_version`, `StoredIndex`, `NodeId`). Nothing checks names, that
-  every `parent` exists, that there is no cycle, or that ids are unique; with a repeated id the
-  later node wins (`From<Vec<Node>>` for `Index`). How Fortress shows such an index is not
-  defined. A decryptor should guard against a missing parent, cycles, and names that would leave
-  its output folder.
+  format (`core/src/index.rs`, `check_version`, `StoredIndex`, `NodeId`). Folders inside each
+  other are the one thing repaired: walking up from each item in id order, the item where the walk
+  comes back is moved to the root (`cut_loops`). Nothing checks names, that every `parent` exists,
+  or that ids are unique; with a repeated id the later node wins (`From<Vec<Node>>` for `Index`).
+  How Fortress shows such an index is not defined. A decryptor should guard against a missing
+  parent, cycles, and names that would leave its output folder.
 - **Names on disk.** A name may hold characters or be a word that Windows treats specially in a
   path (`a:b`, `CON`, a trailing dot). Fortress changes such names when it exports, and never
   overwrites a file (`core/src/exporter.rs`, `safe_name`, `reserve`). A decryptor must do the same.

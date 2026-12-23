@@ -315,12 +315,36 @@ impl PartialEq for Index {
     }
 }
 
+/// Fortress never saves folders inside each other, but a crafted or damaged index may hold them:
+/// each loop is cut by moving the item where the walk up came back to the root, so no walk up
+/// the folders runs forever.
+fn cut_loops(nodes: &mut BTreeMap<NodeId, Node>) {
+    let ids: Vec<NodeId> = nodes.keys().cloned().collect();
+    let mut rooted: BTreeSet<NodeId> = BTreeSet::new();
+    for start in ids {
+        let mut walked: BTreeSet<NodeId> = BTreeSet::new();
+        let mut current: Option<NodeId> = Some(start);
+        while let Some(id) = current.filter(|id| !rooted.contains(id)) {
+            if walked.contains(&id) {
+                if let Some(node) = nodes.get_mut(&id) {
+                    node.parent = None;
+                }
+                break;
+            }
+            current = nodes.get(&id).and_then(|node| node.parent.clone());
+            walked.insert(id);
+        }
+        rooted.extend(walked);
+    }
+}
+
 impl From<Vec<Node>> for Index {
     fn from(nodes: Vec<Node>) -> Self {
-        let nodes: BTreeMap<NodeId, Node> = nodes
+        let mut nodes: BTreeMap<NodeId, Node> = nodes
             .into_iter()
             .map(|node| (node.id.clone(), node))
             .collect();
+        cut_loops(&mut nodes);
         let mut children: Children = Children::default();
         for node in nodes.values() {
             children.link(node);
@@ -1311,6 +1335,31 @@ mod tests {
         let index: Index = serde_json::from_str(json)?;
         let trashed: Vec<&Option<Trashed>> = index.nodes().map(|node| &node.trashed).collect();
         assert_eq!(trashed, [&None]);
+        Ok(())
+    }
+
+    /// A crafted index (a vault folder opened with "Open Existing Vault") puts two folders
+    /// inside each other: every walk up the folders, such as "is it in the Trash?", would spin.
+    #[test]
+    fn index_read_with_folders_inside_each_other_moves_one_to_the_root() -> TestResult {
+        let json: &str = r#"[
+            {"id":"0123456789abcdef0123456789abcdef","parent":"fedcba9876543210fedcba9876543210","name":"A","modified":1,"kind":"folder"},
+            {"id":"fedcba9876543210fedcba9876543210","parent":"0123456789abcdef0123456789abcdef","name":"B","modified":1,"kind":"folder"},
+            {"id":"00000000000000000000000000000000","parent":"0123456789abcdef0123456789abcdef","name":"c.txt","modified":1,"kind":"file","size":1,"mime":"text/plain"}
+        ]"#;
+        let index: Index = serde_json::from_str(json)?;
+        let parents: Vec<Option<&str>> = index
+            .nodes()
+            .map(|node| node.parent.as_ref().map(NodeId::as_str))
+            .collect();
+        assert_eq!(
+            parents,
+            [
+                Some("0123456789abcdef0123456789abcdef"),
+                None,
+                Some("0123456789abcdef0123456789abcdef"),
+            ]
+        );
         Ok(())
     }
 
