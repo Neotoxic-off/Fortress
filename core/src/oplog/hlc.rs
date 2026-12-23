@@ -44,7 +44,7 @@ impl Hlc {
                 counter: 0,
             });
         }
-        let counter = self.counter.checked_add(1).ok_or(ClockError::Exhausted)?;
+        let counter: u32 = self.counter.checked_add(1).ok_or(ClockError::Exhausted)?;
         Ok(Self {
             millis: self.millis,
             counter,
@@ -86,15 +86,15 @@ mod tests {
 
     #[test]
     fn observe_keeps_the_later_stamp_so_the_next_tick_comes_after_it() {
-        let seen = at(100, 0).observe(at(200, 3), 150);
+        let seen: Result<Hlc, ClockError> = at(100, 0).observe(at(200, 3), 150);
         assert_eq!(seen, Ok(at(200, 3)));
         assert_eq!(seen.and_then(|clock| clock.tick(150)), Ok(at(200, 4)));
     }
 
     #[test]
     fn observe_accepts_a_stamp_exactly_at_the_drift_limit_and_refuses_one_past_it() {
-        let now = 1_000;
-        let limit = now + MAX_DRIFT_MILLIS;
+        let now: u64 = 1_000;
+        let limit: u64 = now + MAX_DRIFT_MILLIS;
         assert_eq!(at(0, 0).observe(at(limit, 0), now), Ok(at(limit, 0)));
         assert_eq!(
             at(0, 0).observe(at(limit + 1, 0), now),

@@ -50,7 +50,7 @@ impl TryFrom<String> for DeviceId {
 
     /// Device ids name log files on disk, so only lowercase hex of the exact length is accepted.
     fn try_from(value: String) -> Result<Self, InvalidDeviceId> {
-        let valid = value.len() == DEVICE_ID_LENGTH
+        let valid: bool = value.len() == DEVICE_ID_LENGTH
             && value
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
@@ -220,15 +220,16 @@ mod tests {
 
     #[test]
     fn device_id_of_a_key_gives_back_that_key() -> TestResult {
-        let key = ed25519_dalek::SigningKey::from_bytes(&random_bytes()?).verifying_key();
+        let key: VerifyingKey =
+            ed25519_dalek::SigningKey::from_bytes(&random_bytes()?).verifying_key();
         assert_eq!(DeviceId::of(&key).verifying_key(), Some(key));
         Ok(())
     }
 
     #[test]
     fn vault_id_reads_back_what_it_writes_and_refuses_another_length() -> TestResult {
-        let id = VaultId::generate()?;
-        let json = serde_json::to_string(&id)?;
+        let id: VaultId = VaultId::generate()?;
+        let json: String = serde_json::to_string(&id)?;
         assert_eq!(json.len(), 66);
         assert_eq!(serde_json::from_str::<VaultId>(&json)?, id);
         assert!(serde_json::from_str::<VaultId>("\"00\"").is_err());
@@ -237,7 +238,7 @@ mod tests {
 
     #[test]
     fn device_id_accepts_only_64_lowercase_hex_digits() {
-        let checks = [
+        let checks: [bool; 5] = [
             "a".repeat(64),
             "a".repeat(63),
             "A".repeat(64),
@@ -250,7 +251,7 @@ mod tests {
 
     #[test]
     fn entry_reads_back_what_it_writes() -> TestResult {
-        let entry = Entry {
+        let entry: Entry = Entry {
             device: DeviceId::try_from("0".repeat(64))?,
             seq: 1,
             hlc: Hlc {
@@ -265,7 +266,7 @@ mod tests {
                 },
             },
         };
-        let json = serde_json::to_string(&entry)?;
+        let json: String = serde_json::to_string(&entry)?;
         assert_eq!(
             json,
             r#"{"device":"0000000000000000000000000000000000000000000000000000000000000000","seq":1,"hlc":{"millis":5,"counter":0},"op":{"op":"place","id":"11111111111111111111111111111111","place":{"in":"trash","at":9,"fromParent":null}}}"#

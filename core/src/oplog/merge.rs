@@ -31,20 +31,20 @@ pub fn merge(entries: &[Entry]) -> Index {
         (left.stamp(), left.seq, &left.op).cmp(&(right.stamp(), right.seq, &right.op))
     });
     ordered.dedup();
-    let (mut drafts, purged) = replay(&ordered);
+    let (mut drafts, purged): (BTreeMap<NodeId, Draft<'_>>, BTreeSet<NodeId>) = replay(&ordered);
     drafts.retain(|id, _| !purged.contains(id));
     rehome_orphans(&mut drafts);
     cut_loops(&mut drafts);
-    let names = settled_names(&drafts);
+    let names: BTreeMap<NodeId, String> = settled_names(&drafts);
     Index::from_parts(into_nodes(drafts, &names), purged)
 }
 
 /// Applies the entries oldest first, so each field ends with its latest value.
 fn replay<'a>(ordered: &[&'a Entry]) -> (Drafts<'a>, BTreeSet<NodeId>) {
-    let mut drafts = Drafts::new();
-    let mut purged = BTreeSet::new();
+    let mut drafts: BTreeMap<NodeId, Draft<'_>> = Drafts::new();
+    let mut purged: BTreeSet<NodeId> = BTreeSet::new();
     for entry in ordered {
-        let stamp = entry.stamp();
+        let stamp: Stamp<'_> = entry.stamp();
         match &entry.op {
             Op::Create {
                 id,
@@ -122,7 +122,7 @@ fn latest_move_in_a_loop(drafts: &Drafts<'_>) -> Option<NodeId> {
     let mut rooted: BTreeSet<&NodeId> = BTreeSet::new();
     for start in drafts.keys() {
         let mut path: Vec<&NodeId> = Vec::new();
-        let mut current = Some(start);
+        let mut current: Option<&NodeId> = Some(start);
         while let Some(id) = current.filter(|id| !rooted.contains(id)) {
             if let Some(position) = path.iter().position(|seen| *seen == id) {
                 return path[position..]
@@ -150,7 +150,7 @@ fn settled_names(drafts: &Drafts<'_>) -> BTreeMap<NodeId, String> {
                 .push((id, draft));
         }
     }
-    let mut names = BTreeMap::new();
+    let mut names: BTreeMap<NodeId, String> = BTreeMap::new();
     for mut items in by_folder.into_values() {
         items.sort_by_key(|(id, draft)| (draft.name_stamp, *id));
         let mut taken: BTreeSet<String> = items
@@ -159,7 +159,7 @@ fn settled_names(drafts: &Drafts<'_>) -> BTreeMap<NodeId, String> {
             .collect();
         let mut kept: BTreeSet<String> = BTreeSet::new();
         for (id, draft) in items {
-            let name = if kept.insert(name_key(&draft.name)) {
+            let name: String = if kept.insert(name_key(&draft.name)) {
                 draft.name.clone()
             } else {
                 free_name(&draft.name, &mut taken)
@@ -172,9 +172,9 @@ fn settled_names(drafts: &Drafts<'_>) -> BTreeMap<NodeId, String> {
 }
 
 fn free_name(name: &str, taken: &mut BTreeSet<String>) -> String {
-    let mut counter = 2_u64;
+    let mut counter: u64 = 2_u64;
     loop {
-        let candidate = numbered_name(name, counter);
+        let candidate: String = numbered_name(name, counter);
         if taken.insert(name_key(&candidate)) {
             return candidate;
         }
@@ -186,7 +186,7 @@ fn into_nodes(drafts: Drafts<'_>, names: &BTreeMap<NodeId, String>) -> Vec<Node>
     drafts
         .into_iter()
         .map(|(id, draft)| {
-            let (parent, trashed) = match draft.place {
+            let (parent, trashed): (Option<NodeId>, Option<Trashed>) = match draft.place {
                 Place::Folder { parent } => (parent, None),
                 Place::Trash { at, from_parent } => (None, Some(Trashed { at, from_parent })),
             };
@@ -286,14 +286,14 @@ mod tests {
 
     #[test]
     fn the_later_of_two_renames_wins_and_equal_clocks_go_to_the_higher_device() -> TestResult {
-        let base = entry(1, 1, 10, file(1, "a.txt", None));
-        let later = merge(&[
+        let base: Entry = entry(1, 1, 10, file(1, "a.txt", None));
+        let later: Index = merge(&[
             base.clone(),
             entry(2, 1, 30, rename(1, "late")),
             entry(1, 2, 20, rename(1, "early")),
         ]);
         assert_eq!(node(&later, 1)?.name, "late");
-        let tied = merge(&[
+        let tied: Index = merge(&[
             base,
             entry(2, 1, 20, rename(1, "two")),
             entry(1, 2, 20, rename(1, "one")),
@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn a_purge_beats_a_later_rename_and_leaves_a_tombstone() {
-        let index = merge(&[
+        let index: Index = merge(&[
             entry(1, 1, 10, file(1, "a.txt", None)),
             entry(1, 2, 20, Op::Purge { ids: vec![id(1)] }),
             entry(2, 1, 30, rename(1, "renamed")),
@@ -315,12 +315,12 @@ mod tests {
 
     #[test]
     fn an_item_added_to_a_folder_purged_meanwhile_goes_to_the_trash() -> TestResult {
-        let index = merge(&[
+        let index: Index = merge(&[
             entry(1, 1, 10, folder(1, "F", None)),
             entry(1, 2, 20, Op::Purge { ids: vec![id(1)] }),
             entry(2, 1, 21, file(2, "new.txt", Some(1))),
         ]);
-        let orphan = node(&index, 2)?;
+        let orphan: &Node = node(&index, 2)?;
         assert_eq!(orphan.parent, None);
         assert_eq!(
             orphan.trashed,
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn two_moves_that_make_a_loop_put_the_later_mover_at_the_root() -> TestResult {
-        let index = merge(&[
+        let index: Index = merge(&[
             entry(1, 1, 10, folder(1, "A", None)),
             entry(1, 2, 11, folder(2, "B", None)),
             entry(1, 3, 20, move_to(1, Some(2))),
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn items_named_alike_in_one_folder_keep_the_earliest_and_number_the_others() -> TestResult {
-        let index = merge(&[
+        let index: Index = merge(&[
             entry(1, 1, 10, file(1, "a.txt", None)),
             entry(2, 1, 11, file(2, "A.TXT", None)),
             entry(3, 1, 12, file(3, "a (2).txt", None)),
@@ -360,14 +360,14 @@ mod tests {
 
     #[test]
     fn a_trashed_item_keeps_its_name_beside_a_live_one() -> TestResult {
-        let trash = Op::Place {
+        let trash: Op = Op::Place {
             id: id(1),
             place: Place::Trash {
                 at: 5,
                 from_parent: None,
             },
         };
-        let index = merge(&[
+        let index: Index = merge(&[
             entry(1, 1, 10, file(1, "a.txt", None)),
             entry(1, 2, 20, trash),
             entry(2, 1, 30, file(2, "a.txt", None)),
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn changes_to_an_item_never_created_are_ignored() {
-        let index = merge(&[
+        let index: Index = merge(&[
             entry(1, 1, 10, rename(1, "ghost")),
             entry(1, 2, 11, move_to(1, None)),
         ]);
@@ -387,7 +387,8 @@ mod tests {
     }
 
     fn arbitrary_place() -> impl Strategy<Value = Place> {
-        let id_or_root = proptest::option::of(0..IDS);
+        let id_or_root: proptest::option::OptionStrategy<std::ops::Range<u8>> =
+            proptest::option::of(0..IDS);
         prop_oneof![
             id_or_root.clone().prop_map(|parent| Place::Folder {
                 parent: parent.map(id)
@@ -404,7 +405,7 @@ mod tests {
         prop_oneof![
             (0..IDS, name.clone(), arbitrary_place(), any::<bool>()).prop_map(
                 |(number, name, place, is_folder)| {
-                    let kind = if is_folder {
+                    let kind: NodeKind = if is_folder {
                         NodeKind::Folder
                     } else {
                         text_file()
@@ -441,7 +442,7 @@ mod tests {
     /// than case among the items of one folder outside the Trash.
     fn assert_whole(index: &Index) -> Result<(), TestCaseError> {
         let nodes: Vec<&Node> = index.nodes().collect();
-        let mut names = BTreeSet::new();
+        let mut names: BTreeSet<(Option<NodeId>, String)> = BTreeSet::new();
         for node in &nodes {
             prop_assert!(!index.is_purged(&node.id));
             if let Some(parent) = &node.parent {
@@ -453,7 +454,7 @@ mod tests {
             if node.trashed.is_none() {
                 prop_assert!(names.insert((node.parent.clone(), name_key(&node.name))));
             }
-            let mut current = node.parent.clone();
+            let mut current: Option<NodeId> = node.parent.clone();
             for _ in 0..=nodes.len() {
                 current = current.and_then(|parent| {
                     index
@@ -475,7 +476,7 @@ mod tests {
 
         #[test]
         fn merge_ignores_entries_received_twice(entries in arbitrary_entries(), repeated in 0..40_usize) {
-            let mut twice = entries.clone();
+            let mut twice: Vec<Entry> = entries.clone();
             twice.extend(entries.iter().take(repeated).cloned());
             prop_assert_eq!(merge(&entries), merge(&twice));
         }

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::{MAX_PURGE_IDS, Op, Place};
-use crate::index::{Index, Node, NodeId};
+use crate::index::{Index, IndexError, Node, NodeId};
 
 /// A file's kind or modified date changed, which no op can state: they are set once, at creation.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,11 +26,11 @@ impl std::error::Error for ImmutableChange {}
 /// deletions for good. An item gone without a tombstone, as an unfinished import leaves it, is
 /// purged too: the log cannot forget an item, only delete it.
 pub fn diff(old: &Index, new: &Index) -> Result<Vec<Op>, ImmutableChange> {
-    let mut created = Vec::new();
-    let mut renamed = Vec::new();
-    let mut placed = Vec::new();
+    let mut created: Vec<Op> = Vec::new();
+    let mut renamed: Vec<Op> = Vec::new();
+    let mut placed: Vec<Op> = Vec::new();
     for node in new.nodes() {
-        let Ok(before) = old.get(&node.id) else {
+        let Ok(before): Result<&Node, IndexError> = old.get(&node.id) else {
             created.push(Op::Create {
                 id: node.id.clone(),
                 name: node.name.clone(),
@@ -49,7 +49,7 @@ pub fn diff(old: &Index, new: &Index) -> Result<Vec<Op>, ImmutableChange> {
                 name: node.name.clone(),
             });
         }
-        let place = place_of(node);
+        let place: Place = place_of(node);
         if place_of(before) != place {
             placed.push(Op::Place {
                 id: node.id.clone(),
@@ -57,7 +57,7 @@ pub fn diff(old: &Index, new: &Index) -> Result<Vec<Op>, ImmutableChange> {
             });
         }
     }
-    let mut ops = created;
+    let mut ops: Vec<Op> = created;
     ops.append(&mut renamed);
     ops.append(&mut placed);
     ops.extend(purges(old, new));
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn diff_of_an_unchanged_index_is_empty() -> TestResult {
-        let mut index = Index::default();
+        let mut index: Index = Index::default();
         index.create_folder(id(1), None, "A", 1)?;
         assert_eq!(diff(&index, &index.clone())?, Vec::new());
         Ok(())
@@ -153,12 +153,12 @@ mod tests {
 
     #[test]
     fn diff_states_a_new_item_then_its_rename_and_move() -> TestResult {
-        let mut before = Index::default();
+        let mut before: Index = Index::default();
         before.create_folder(id(1), None, "A", 1)?;
-        let mut after = before.clone();
+        let mut after: Index = before.clone();
         after.add_file(id(2), None, "new.txt", text_file(), 2)?;
         after.rename(&id(1), "B")?;
-        let mut moved = after.clone();
+        let mut moved: Index = after.clone();
         moved.move_node(&id(2), Some(&id(1)))?;
         let kinds: Vec<&str> = diff(&before, &after)?
             .iter()
@@ -176,11 +176,11 @@ mod tests {
 
     #[test]
     fn diff_purges_a_folder_with_everything_inside_it() -> TestResult {
-        let mut before = Index::default();
+        let mut before: Index = Index::default();
         before.create_folder(id(1), None, "A", 1)?;
         before.add_file(id(2), Some(&id(1)), "in.txt", text_file(), 1)?;
         before.trash(&[id(1)], 5)?;
-        let mut after = before.clone();
+        let mut after: Index = before.clone();
         after.purge(&[id(1)])?;
         assert_eq!(
             diff(&before, &after)?,
@@ -193,9 +193,9 @@ mod tests {
 
     #[test]
     fn diff_purges_an_item_unlisted_without_a_tombstone() -> TestResult {
-        let mut before = Index::default();
+        let mut before: Index = Index::default();
         before.add_file(id(1), None, "staged.txt", text_file(), 1)?;
-        let mut after = before.clone();
+        let mut after: Index = before.clone();
         after.unlist(&[id(1)])?;
         assert_eq!(diff(&before, &after)?, [Op::Purge { ids: vec![id(1)] }]);
         Ok(())
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn diff_splits_a_large_purge() -> TestResult {
-        let mut before = Index::default();
+        let mut before: Index = Index::default();
         for number in 0..=u64::try_from(MAX_PURGE_IDS)? {
             before.add_file(id(number), None, &format!("{number}.txt"), text_file(), 1)?;
         }
@@ -220,9 +220,9 @@ mod tests {
 
     #[test]
     fn diff_refuses_a_changed_kind() -> TestResult {
-        let mut before = Index::default();
+        let mut before: Index = Index::default();
         before.add_file(id(1), None, "a.txt", text_file(), 1)?;
-        let mut after = Index::default();
+        let mut after: Index = Index::default();
         after.create_folder(id(1), None, "a.txt", 1)?;
         assert_eq!(diff(&before, &after), Err(ImmutableChange(id(1))));
         Ok(())
@@ -243,7 +243,7 @@ mod tests {
     const NAMES: [&str; 3] = ["a", "A", "b.txt"];
 
     fn arbitrary_action() -> impl Strategy<Value = Action> {
-        let pick = 0..16_usize;
+        let pick: std::ops::Range<usize> = 0..16_usize;
         prop_oneof![
             (pick.clone(), 0..NAMES.len()).prop_map(|(at, name)| Action::Folder(at, name)),
             (pick.clone(), 0..NAMES.len()).prop_map(|(at, name)| Action::File(at, name)),
@@ -261,7 +261,7 @@ mod tests {
         let ids: Vec<NodeId> = index.nodes().map(|node| node.id.clone()).collect();
         let pick = |at: usize| ids.get(at % ids.len().max(1)).cloned();
         let parent = |at: usize| pick(at).filter(|_| !at.is_multiple_of(3));
-        let outcome = match action {
+        let outcome: Result<(), IndexError> = match action {
             Action::Folder(at, name) => index
                 .create_folder(id(fresh), parent(*at).as_ref(), NAMES[*name], fresh)
                 .map(drop),
@@ -293,15 +293,15 @@ mod tests {
     proptest! {
         #[test]
         fn merging_the_logged_diffs_gives_back_the_index(actions in proptest::collection::vec(arbitrary_action(), 0..40)) {
-            let mut index = Index::default();
-            let mut log = Log::default();
+            let mut index: Index = Index::default();
+            let mut log: Log = Log::default();
             for (step, action) in (1_u64..).zip(&actions) {
-                let mut next = index.clone();
+                let mut next: Index = index.clone();
                 apply(&mut next, action, step);
                 log.record(&index, &next).map_err(|error| TestCaseError::fail(error.to_string()))?;
                 index = next;
             }
-            let merged = merge(&log.entries);
+            let merged: Index = merge(&log.entries);
             let nodes: Vec<&Node> = index.nodes().collect();
             prop_assert_eq!(merged.nodes().collect::<Vec<_>>(), nodes);
             prop_assert!(index.purged().all(|id| merged.is_purged(id)));

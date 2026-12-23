@@ -8,7 +8,8 @@
 //! signature covers the same and the sealed bytes, so only the device's key could have made it.
 //! `prev` is the hash of the device's previous frame, which chains each log.
 
-use ed25519_dalek::{Signature, Signer, SigningKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use zeroize::Zeroizing;
 
 use super::{Change, DeviceId, VaultId};
 use crate::crypto::{MasterKey, random_bytes};
@@ -88,7 +89,7 @@ pub fn seal_frame(
     position: &Position,
     changes: &[Change],
 ) -> Result<Vec<u8>, FrameError> {
-    let json = serde_json::to_vec(changes).map_err(|_| FrameError::TooLarge)?;
+    let json: Vec<u8> = serde_json::to_vec(changes).map_err(|_| FrameError::TooLarge)?;
     seal_body(VERSION, vault, key, signer, position, &padded(&json)?)
 }
 
@@ -100,18 +101,18 @@ fn seal_body(
     position: &Position,
     body: &[u8],
 ) -> Result<Vec<u8>, FrameError> {
-    let device = DeviceId::of(&signer.verifying_key());
+    let device: DeviceId = DeviceId::of(&signer.verifying_key());
     let nonce: [u8; NONCE_BYTES] = random_bytes().map_err(|_| FrameError::NoRandom)?;
-    let mut header = position_bytes(version, position);
-    let sealed = key
+    let mut header: Vec<u8> = position_bytes(version, position);
+    let sealed: Vec<u8> = key
         .derive(KEY_CONTEXT)
         .seal(&nonce, &bound(vault, &device, &header), body)
         .map_err(|_| FrameError::TooLarge)?;
     header.extend_from_slice(&nonce);
-    let signature = signer.sign(&signed(vault, &device, &header, &sealed));
-    let length = u32::try_from(header.len() + sealed.len() + SIGNATURE_BYTES)
+    let signature: Signature = signer.sign(&signed(vault, &device, &header, &sealed));
+    let length: u32 = u32::try_from(header.len() + sealed.len() + SIGNATURE_BYTES)
         .map_err(|_| FrameError::TooLarge)?;
-    let mut frame = length.to_le_bytes().to_vec();
+    let mut frame: Vec<u8> = length.to_le_bytes().to_vec();
     frame.extend_from_slice(&header);
     frame.extend_from_slice(&sealed);
     frame.extend_from_slice(&signature.to_bytes());
@@ -130,23 +131,23 @@ pub fn open_frame(
         .get(..LENGTH_BYTES)
         .and_then(|slice| slice.try_into().ok())
         .ok_or(FrameError::Torn)?;
-    let length = usize::try_from(u32::from_le_bytes(length_bytes))
+    let length: usize = usize::try_from(u32::from_le_bytes(length_bytes))
         .map_err(|_| FrameError::Damaged("length"))?;
     if !(MIN_FRAME_BYTES..=MAX_FRAME_BYTES).contains(&length) {
         return Err(FrameError::Damaged("length"));
     }
-    let whole = bytes.get(..LENGTH_BYTES + length).ok_or(FrameError::Torn)?;
-    let (header, rest) = whole[LENGTH_BYTES..].split_at(HEADER_BYTES);
-    let (sealed, signature) = rest.split_at(rest.len() - SIGNATURE_BYTES);
-    let verifying = device
+    let whole: &[u8] = bytes.get(..LENGTH_BYTES + length).ok_or(FrameError::Torn)?;
+    let (header, rest): (&[u8], &[u8]) = whole[LENGTH_BYTES..].split_at(HEADER_BYTES);
+    let (sealed, signature): (&[u8], &[u8]) = rest.split_at(rest.len() - SIGNATURE_BYTES);
+    let verifying: VerifyingKey = device
         .verifying_key()
         .ok_or(FrameError::Damaged("device id"))?;
-    let signature =
+    let signature: Signature =
         Signature::from_slice(signature).map_err(|_| FrameError::Damaged("signature"))?;
     verifying
         .verify_strict(&signed(vault, device, header, sealed), &signature)
         .map_err(|_| FrameError::Damaged("signature"))?;
-    let (position_part, nonce) = header.split_at(POSITION_BYTES);
+    let (position_part, nonce): (&[u8], &[u8]) = header.split_at(POSITION_BYTES);
     if position_part[0] != VERSION {
         return Err(if position_part[0] > VERSION {
             FrameError::Newer
@@ -155,7 +156,7 @@ pub fn open_frame(
         });
     }
     let nonce: [u8; NONCE_BYTES] = nonce.try_into().map_err(|_| FrameError::Damaged("nonce"))?;
-    let body = key
+    let body: Zeroizing<Vec<u8>> = key
         .derive(KEY_CONTEXT)
         .open(&nonce, &bound(vault, device, position_part), sealed)
         .map_err(|_| FrameError::Damaged("seal"))?;
@@ -168,7 +169,7 @@ pub fn open_frame(
 }
 
 fn position_bytes(version: u8, position: &Position) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(HEADER_BYTES);
+    let mut bytes: Vec<u8> = Vec::with_capacity(HEADER_BYTES);
     bytes.push(version);
     bytes.extend_from_slice(&position.epoch.to_le_bytes());
     bytes.extend_from_slice(&position.seq.to_le_bytes());
@@ -187,7 +188,7 @@ fn read_position(bytes: &[u8]) -> Result<Position, FrameError> {
 
 /// What the seal authenticates beside the body.
 fn bound(vault: &VaultId, device: &DeviceId, position: &[u8]) -> Vec<u8> {
-    let mut bytes = DOMAIN.to_vec();
+    let mut bytes: Vec<u8> = DOMAIN.to_vec();
     bytes.extend_from_slice(vault.as_bytes());
     bytes.extend_from_slice(device.as_str().as_bytes());
     bytes.extend_from_slice(position);
@@ -196,19 +197,19 @@ fn bound(vault: &VaultId, device: &DeviceId, position: &[u8]) -> Vec<u8> {
 
 /// What the device signs.
 fn signed(vault: &VaultId, device: &DeviceId, header: &[u8], sealed: &[u8]) -> Vec<u8> {
-    let mut bytes = bound(vault, device, header);
+    let mut bytes: Vec<u8> = bound(vault, device, header);
     bytes.extend_from_slice(sealed);
     bytes
 }
 
 /// `json` behind its length, then zeros up to the next multiple of `PADDING_BUCKET`.
 fn padded(json: &[u8]) -> Result<Vec<u8>, FrameError> {
-    let length = u32::try_from(json.len()).map_err(|_| FrameError::TooLarge)?;
-    let size = (LENGTH_BYTES + json.len()).next_multiple_of(PADDING_BUCKET);
+    let length: u32 = u32::try_from(json.len()).map_err(|_| FrameError::TooLarge)?;
+    let size: usize = (LENGTH_BYTES + json.len()).next_multiple_of(PADDING_BUCKET);
     if size > MAX_BODY_BYTES {
         return Err(FrameError::TooLarge);
     }
-    let mut body = Vec::with_capacity(size);
+    let mut body: Vec<u8> = Vec::with_capacity(size);
     body.extend_from_slice(&length.to_le_bytes());
     body.extend_from_slice(json);
     body.resize(size, 0);
@@ -222,9 +223,9 @@ fn read_changes(body: &[u8]) -> Result<Vec<Change>, FrameError> {
         .get(..LENGTH_BYTES)
         .and_then(|slice| slice.try_into().ok())
         .ok_or(FrameError::Damaged("padding"))?;
-    let length = usize::try_from(u32::from_le_bytes(length_bytes))
+    let length: usize = usize::try_from(u32::from_le_bytes(length_bytes))
         .map_err(|_| FrameError::Damaged("padding"))?;
-    let json = body
+    let json: &[u8] = body
         .get(LENGTH_BYTES..LENGTH_BYTES + length)
         .ok_or(FrameError::Damaged("padding"))?;
     let changes: Vec<Change> = serde_json::from_slice(json).map_err(|_| FrameError::Newer)?;
@@ -293,12 +294,12 @@ mod tests {
 
     #[test]
     fn open_reads_back_the_sealed_frame_and_ignores_what_follows_it() -> TestResult {
-        let fixture = Fixture::new()?;
-        let changes = vec![rename("a.txt")?, rename("b.txt")?];
-        let bytes = fixture.seal(&changes)?;
-        let mut followed = bytes.clone();
+        let fixture: Fixture = Fixture::new()?;
+        let changes: Vec<Change> = vec![rename("a.txt")?, rename("b.txt")?];
+        let bytes: Vec<u8> = fixture.seal(&changes)?;
+        let mut followed: Vec<u8> = bytes.clone();
         followed.extend_from_slice(b"next frame");
-        let frame = fixture.open(&followed)?;
+        let frame: Frame = fixture.open(&followed)?;
         assert_eq!(frame.position, POSITION);
         assert_eq!(frame.changes, changes);
         assert_eq!(frame.length, bytes.len());
@@ -308,19 +309,19 @@ mod tests {
 
     #[test]
     fn frames_with_names_of_different_lengths_have_the_same_size() -> TestResult {
-        let fixture = Fixture::new()?;
-        let short = fixture.seal(&[rename("a")?])?;
-        let long = fixture.seal(&[rename(&"a".repeat(100))?])?;
+        let fixture: Fixture = Fixture::new()?;
+        let short: Vec<u8> = fixture.seal(&[rename("a")?])?;
+        let long: Vec<u8> = fixture.seal(&[rename(&"a".repeat(100))?])?;
         assert_eq!(short.len(), long.len());
         Ok(())
     }
 
     #[test]
     fn a_frame_read_as_another_vault_or_device_or_with_another_key_is_damaged() -> TestResult {
-        let fixture = Fixture::new()?;
-        let other = Fixture::new()?;
-        let bytes = fixture.seal(&[rename("a.txt")?])?;
-        let results = [
+        let fixture: Fixture = Fixture::new()?;
+        let other: Fixture = Fixture::new()?;
+        let bytes: Vec<u8> = fixture.seal(&[rename("a.txt")?])?;
+        let results: [Result<Frame, FrameError>; 3] = [
             open_frame(&other.vault, &fixture.device(), &fixture.key, &bytes),
             open_frame(&fixture.vault, &other.device(), &fixture.key, &bytes),
             open_frame(&fixture.vault, &fixture.device(), &other.key, &bytes),
@@ -338,9 +339,9 @@ mod tests {
 
     #[test]
     fn a_frame_signed_by_a_newer_fortress_is_newer() -> TestResult {
-        let fixture = Fixture::new()?;
-        let body = padded(b"[]")?;
-        let bytes = seal_body(
+        let fixture: Fixture = Fixture::new()?;
+        let body: Vec<u8> = padded(b"[]")?;
+        let bytes: Vec<u8> = seal_body(
             VERSION + 1,
             &fixture.vault,
             &fixture.key,
@@ -354,9 +355,10 @@ mod tests {
 
     #[test]
     fn a_body_with_an_unknown_change_is_newer() -> TestResult {
-        let fixture = Fixture::new()?;
-        let body = padded(br#"[{"hlc":{"millis":1,"counter":0},"op":{"op":"tag","id":"x"}}]"#)?;
-        let bytes = seal_body(
+        let fixture: Fixture = Fixture::new()?;
+        let body: Vec<u8> =
+            padded(br#"[{"hlc":{"millis":1,"counter":0},"op":{"op":"tag","id":"x"}}]"#)?;
+        let bytes: Vec<u8> = seal_body(
             VERSION,
             &fixture.vault,
             &fixture.key,
@@ -370,40 +372,40 @@ mod tests {
 
     #[test]
     fn a_change_with_an_invalid_name_is_damaged() -> TestResult {
-        let fixture = Fixture::new()?;
-        let bytes = fixture.seal(&[rename("../escape")?])?;
+        let fixture: Fixture = Fixture::new()?;
+        let bytes: Vec<u8> = fixture.seal(&[rename("../escape")?])?;
         assert_eq!(fixture.open(&bytes), Err(FrameError::Damaged("change")));
         Ok(())
     }
 
     #[test]
     fn a_purge_of_too_many_items_is_damaged() -> TestResult {
-        let fixture = Fixture::new()?;
-        let id = NodeId::try_from("2".repeat(32))?;
-        let purge = Change {
+        let fixture: Fixture = Fixture::new()?;
+        let id: NodeId = NodeId::try_from("2".repeat(32))?;
+        let purge: Change = Change {
             hlc: Hlc::default(),
             op: Op::Purge {
                 ids: vec![id; MAX_PURGE_IDS + 1],
             },
         };
-        let bytes = fixture.seal(&[purge])?;
+        let bytes: Vec<u8> = fixture.seal(&[purge])?;
         assert_eq!(fixture.open(&bytes), Err(FrameError::Damaged("change")));
         Ok(())
     }
 
     #[test]
     fn changes_past_the_body_limit_are_too_large() -> TestResult {
-        let fixture = Fixture::new()?;
-        let changes = vec![rename(&"a".repeat(200))?; MAX_BODY_BYTES / 200];
+        let fixture: Fixture = Fixture::new()?;
+        let changes: Vec<Change> = vec![rename(&"a".repeat(200))?; MAX_BODY_BYTES / 200];
         assert_eq!(fixture.seal(&changes), Err(FrameError::TooLarge));
         Ok(())
     }
 
     #[test]
     fn a_length_outside_the_frame_limits_is_damaged_before_any_read() -> TestResult {
-        let fixture = Fixture::new()?;
-        let too_long = u32::try_from(MAX_FRAME_BYTES + 1)?.to_le_bytes();
-        let too_short = u32::try_from(MIN_FRAME_BYTES - 1)?.to_le_bytes();
+        let fixture: Fixture = Fixture::new()?;
+        let too_long: [u8; 4] = u32::try_from(MAX_FRAME_BYTES + 1)?.to_le_bytes();
+        let too_short: [u8; 4] = u32::try_from(MIN_FRAME_BYTES - 1)?.to_le_bytes();
         assert_eq!(fixture.open(&too_long), Err(FrameError::Damaged("length")));
         assert_eq!(fixture.open(&too_short), Err(FrameError::Damaged("length")));
         Ok(())
@@ -412,17 +414,17 @@ mod tests {
     proptest! {
         #[test]
         fn a_frame_cut_anywhere_is_torn(cut in 0..1_usize << 16) {
-            let fixture = Fixture::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
-            let bytes = fixture.seal(&[]).map_err(|error| TestCaseError::fail(error.to_string()))?;
-            let cut = cut % bytes.len();
+            let fixture: Fixture = Fixture::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+            let bytes: Vec<u8> = fixture.seal(&[]).map_err(|error| TestCaseError::fail(error.to_string()))?;
+            let cut: usize = cut % bytes.len();
             prop_assert_eq!(fixture.open(&bytes[..cut]), Err(FrameError::Torn));
         }
 
         #[test]
         fn a_frame_with_any_byte_changed_after_its_length_is_damaged(at in 0..1_usize << 16, flip in 1..=255_u8) {
-            let fixture = Fixture::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
-            let mut bytes = fixture.seal(&[]).map_err(|error| TestCaseError::fail(error.to_string()))?;
-            let at = LENGTH_BYTES + at % (bytes.len() - LENGTH_BYTES);
+            let fixture: Fixture = Fixture::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+            let mut bytes: Vec<u8> = fixture.seal(&[]).map_err(|error| TestCaseError::fail(error.to_string()))?;
+            let at: usize = LENGTH_BYTES + at % (bytes.len() - LENGTH_BYTES);
             bytes[at] ^= flip;
             prop_assert!(matches!(fixture.open(&bytes), Err(FrameError::Damaged(_))));
         }
