@@ -148,9 +148,10 @@ change it.
 
 **KDF parameters.** New slots use `memoryKib` 65536 (64 MiB), `iterations` 3, `parallelism` 1
 (`core/src/crypto.rs`, `KdfParams::RECOMMENDED`). Each slot stores its own parameters and is opened
-with them (`core/src/vault/header.rs`, `KeySlot::open`). Fortress refuses parameters above
-`memoryKib` 1048576, `iterations` 32 or `parallelism` 16 (`core/src/crypto.rs`,
-`MAX_KDF_MEMORY_KIB`, `MAX_KDF_ITERATIONS`, `MAX_KDF_PARALLELISM`, `derive_key`).
+with them (`core/src/vault/header.rs`, `KeySlot::open`). Fortress refuses, before running Argon2,
+parameters above four times those: `memoryKib` 262144, `iterations` 12 or `parallelism` 4
+(`core/src/crypto.rs`, `MAX_KDF_FACTOR`, `KdfParams::is_within_limits`, `derive_key`). Every
+release of Fortress wrote `KdfParams::RECOMMENDED`, so no vault it made is refused.
 
 **Unknown fields.** `Header`, `Rekey` and `KeySlot` do not set `deny_unknown_fields`, so
 `serde` ignores extra fields when reading. The next header write drops them.
@@ -733,7 +734,7 @@ WRAP_AAD = b"fortress/master-key/v1"
 
 def argon2id(secret: bytes, salt: bytes, kdf) -> bytes:
     # Argon2id, version 0x13, 32-byte output, no secret key, no associated data.
-    assert kdf["memoryKib"] <= 1048576 and kdf["iterations"] <= 32 and kdf["parallelism"] <= 16
+    assert kdf["memoryKib"] <= 262144 and kdf["iterations"] <= 12 and kdf["parallelism"] <= 4
     return argon2_hash_raw(secret, salt, t=kdf["iterations"], m_kib=kdf["memoryKib"],
                            p=kdf["parallelism"], out_len=32, type="id", version=0x13)
 

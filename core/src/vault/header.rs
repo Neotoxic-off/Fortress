@@ -21,6 +21,8 @@ use crate::journal;
 use crate::password;
 use crate::recovery;
 
+const KDF_TOO_COSTLY: &str = "vault.json asks for a far costlier key derivation than Fortress ever writes, so it was not run: the file may have been altered.";
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Header {
@@ -96,6 +98,9 @@ impl KeySlot {
     }
 
     fn open(&self, secret: &str) -> Result<MasterKey, VaultError> {
+        if !self.kdf.is_within_limits() {
+            return Err(VaultError::Rejected(KDF_TOO_COSTLY.to_owned()));
+        }
         let secret_key = derive_key(secret, &self.salt, self.kdf)?;
         unwrap_key(&self.wrapped_key, &secret_key).map_err(|_| VaultError::WrongPassword)
     }
@@ -399,6 +404,37 @@ mod tests {
         let mut header: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
         header["version"] = version.into();
         fs::write(&path, serde_json::to_vec(&header)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_of_a_header_asking_more_than_the_kdf_cap_is_refused_before_argon2() -> TestResult {
+        let most = KdfParams::RECOMMENDED;
+        let cases = [
+            ("memoryKib", most.memory_kib * 4 + 1),
+            ("iterations", most.iterations * 4 + 1),
+            ("parallelism", most.parallelism * 4 + 1),
+        ];
+        let dir = ScratchDir::new()?;
+        let vault = new_vault(&dir)?;
+        vault.lock()?;
+        let path = vault.root().join(HEADER_FILE);
+        let original: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let refusals = cases
+            .iter()
+            .map(
+                |(field, value)| -> Result<String, Box<dyn std::error::Error>> {
+                    let mut header = original.clone();
+                    header["kdf"][field] = (*value).into();
+                    fs::write(&path, serde_json::to_vec(&header)?)?;
+                    Ok(match vault.unlock(PASSWORD) {
+                        Err(VaultError::Rejected(reason)) => reason,
+                        other => format!("{:?}", other.err()),
+                    })
+                },
+            )
+            .collect::<Result<Vec<String>, _>>()?;
+        assert_eq!(refusals, vec![KDF_TOO_COSTLY.to_owned(); 3]);
         Ok(())
     }
 

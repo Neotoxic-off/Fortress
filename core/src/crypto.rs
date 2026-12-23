@@ -24,11 +24,12 @@ const BLOB_MAGIC: &[u8; 4] = b"FTB1";
 const BLOB_HEADER_SIZE: u64 = (BLOB_MAGIC.len() + NONCE_PREFIX_SIZE) as u64;
 const KEY_WRAP_AAD: &[u8] = b"fortress/master-key/v1";
 
-// Upper bounds for parameters read back from a vault header, so a tampered
-// header cannot make the app allocate unbounded memory.
-const MAX_KDF_MEMORY_KIB: u32 = 1024 * 1024;
-const MAX_KDF_ITERATIONS: u32 = 32;
-const MAX_KDF_PARALLELISM: u32 = 16;
+/// Fortress only ever writes `KdfParams::RECOMMENDED`, so a header asking for more than this
+/// multiple of it was altered, and would only make each unlock take memory and minutes.
+const MAX_KDF_FACTOR: u32 = 4;
+const MAX_KDF_MEMORY_KIB: u32 = KdfParams::RECOMMENDED.memory_kib * MAX_KDF_FACTOR;
+const MAX_KDF_ITERATIONS: u32 = KdfParams::RECOMMENDED.iterations * MAX_KDF_FACTOR;
+const MAX_KDF_PARALLELISM: u32 = KdfParams::RECOMMENDED.parallelism * MAX_KDF_FACTOR;
 
 pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     <[u8; N]>::try_generate().map_err(|error| anyhow!("system random generator failed: {error}"))
@@ -164,13 +165,18 @@ impl KdfParams {
         iterations: 3,
         parallelism: 1,
     };
+
+    /// False when deriving a key with these parameters would cost more than any vault needs.
+    #[must_use]
+    pub fn is_within_limits(self) -> bool {
+        self.memory_kib <= MAX_KDF_MEMORY_KIB
+            && self.iterations <= MAX_KDF_ITERATIONS
+            && self.parallelism <= MAX_KDF_PARALLELISM
+    }
 }
 
 pub fn derive_key(password: &str, salt: &[u8], params: KdfParams) -> Result<Zeroizing<[u8; 32]>> {
-    let too_costly = params.memory_kib > MAX_KDF_MEMORY_KIB
-        || params.iterations > MAX_KDF_ITERATIONS
-        || params.parallelism > MAX_KDF_PARALLELISM;
-    if too_costly {
+    if !params.is_within_limits() {
         bail!("key derivation parameters {params:?} exceed the allowed maximum");
     }
     let argon_params = Params::new(
@@ -713,6 +719,34 @@ mod tests {
             ..FAST_KDF
         };
         assert!(derive_key("password", b"0123456789abcdef", params).is_err());
+    }
+
+    #[test]
+    fn is_within_limits_accepts_four_times_the_recommended_cost_and_no_more() {
+        let most = KdfParams {
+            memory_kib: 256 * 1024,
+            iterations: 12,
+            parallelism: 4,
+        };
+        let results = [
+            FAST_KDF,
+            KdfParams::RECOMMENDED,
+            most,
+            KdfParams {
+                memory_kib: most.memory_kib + 1,
+                ..most
+            },
+            KdfParams {
+                iterations: most.iterations + 1,
+                ..most
+            },
+            KdfParams {
+                parallelism: most.parallelism + 1,
+                ..most
+            },
+        ]
+        .map(KdfParams::is_within_limits);
+        assert_eq!(results, [true, true, true, false, false, false]);
     }
 
     #[test]
