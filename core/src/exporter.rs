@@ -1102,6 +1102,7 @@ mod tests {
             items: vault.export_plan(&[first.id, other.id])?,
             destination: target.clone(),
             clean_photos,
+            listing: Mutex::default(),
         })?;
         let reasons: Vec<String> = exporter
             .progress()?
