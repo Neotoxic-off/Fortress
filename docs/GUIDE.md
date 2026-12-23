@@ -38,6 +38,15 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
   the server locks the vault on its own a minute after the delay. It cancels a running import or
   export first; a check, repair, re-key or share package keeps the vault open until it ends.
+  The server also locks on its own when Windows has seen no keyboard, mouse or touch input for
+  the delay, in any program (media playing in Fortress counts as input), and at once when you
+  lock Windows (Win+L), switch user, log off or the PC goes to sleep or hibernates. A job that
+  keeps the vault open then delays that lock until it ends.
+- **Confirm it's you** before Fortress lets files out or weakens its protection: export, download
+  or save an unencrypted copy, seal a share package, delete for good or empty the Trash, and in
+  Settings a longer auto-lock, screen capture allowed or update checks off. Fortress asks for
+  Windows Hello (face, fingerprint or PIN) when it is set up, or for the password. A confirmation
+  holds for one minute and ends when the vault locks. Windows Hello is asked by Fortress itself,
 - **Password rules:** at least 15 characters, at least 6 different ones, not one chunk repeated
   (`horse!horse!`), and at least 10 characters left once runs of 4 or more (`abcd`, `4321`,
   `aaaa`, keyboard rows like `qwer` or `azer`), years from 1900 to 2099 and common words like
@@ -158,6 +167,15 @@ independent decryptor.
   add switches, and the message names the variable to remove. The same settings can come from
   the `Software\Policies\Microsoft\Edge\WebView2` registry policies; Fortress does not check
   those, since only an administrator can write them, and an administrator controls the PC anyway.
+- **Process hardening:** at start, Fortress sets an access list on its own process so other
+  programs running as you can only see it, wait for it and end it: they cannot read its memory,
+  inject code or take a dump. An administrator with the debug privilege still can. It also asks
+  Windows Error Reporting not to collect a crash dump of `fortress.exe` (a setting kept for your
+  account in the registry), and keeps the unlocked vault key in RAM (`VirtualLock`), out of the
+  page file. The device key of a format 2 vault, in `%LOCALAPPDATA%\Fortress\devices`, is sealed
+  with DPAPI for your Windows account; a key written in plain hex by an earlier version is sealed
+  the next time it is read. All the Windows calls that need `unsafe` code live in one small crate,
+  `win/` (fortress-win), behind a safe API; every other crate forbids `unsafe`.
 - **Items from Explorer:** each selected item starts `fortress.exe --add "<path>"`, which leaves the
   path in `%LOCALAPPDATA%\Fortress\handoff` for the open window, or becomes the window when none is
   open. The path is in plain text there until the window reads it and deletes the file, normally

@@ -97,7 +97,9 @@ video.</sub>
 - **Share as Package:** one encrypted file opened with a passphrase.
 - **Trash**, then delete for good: the only way to destroy an item.
 - **Back Up, Check and Repair** the vault; **Re-key** so old passwords and copies stop working.
-- **Auto-lock**, hidden from screen capture, and **Show Only These** to hand the PC to someone.
+- **Auto-lock**, also when Windows locks or sleeps, hidden from screen capture, and **Show Only
+  These** to hand the PC to someone.
+- **Confirm it's you** (Windows Hello or password) before files leave the vault or protection drops.
 - **Add to Fortress** in the Explorer menu (off by default).
 
 Every detail is in the **[user guide](docs/GUIDE.md)**. What changed in each version is in the **[changelog](CHANGELOG.md)**.
