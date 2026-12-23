@@ -44,28 +44,8 @@ body:has(> .center-stage:not([hidden])) .wallpaper-glow {
   background-image: radial-gradient(circle, var(--stage-dot-lit) 1px, transparent 1.5px);
 }
 
-/* The fortress fades toward the bottom and the sides. */
-.stage-fortress {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  mask-image:
-    radial-gradient(60% 60% at 50% 75%, #000 55%, transparent),
-    linear-gradient(#000, rgb(0 0 0 / 15%));
-  mask-composite: intersect;
-}
-
-.stage-fortress-dot {
-  fill: var(--stage-dot-lit);
-}
-
-.stage-fortress-dim {
-  opacity: var(--stage-fortress-opacity);
-}
-
-/* A band of light crosses the grid and the fortress; its inner layer moves back the same
-   distance, so the lit dots stay on the grid's dots while the band passes over them. */
+/* A band of light crosses the grid; its inner layer moves back the same distance, so the lit
+   dots stay on the grid's dots while the band passes over them. */
 .stage-lit {
   position: absolute;
   inset: 0 auto 0 0;
