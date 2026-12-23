@@ -4,17 +4,19 @@
 //! time through a checked copy, so a run that stops anywhere leaves a vault that opens with the
 //! password and the recovery key, and the next run takes up where it stopped.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 
 use anyhow::{Context, Result, bail};
 use zeroize::Zeroizing;
 
 use super::pending_exports::{EXPORTS_FILE, set_aside};
 use super::{
-    BLOBS_DIR, INDEX_FILE, META_EXTENSION, STAGING_EXTENSION, THUMBS_DIR, Vault, VaultError,
-    backup_of, create_replacing, load_index, remove_leftover, save_index, write_atomic,
+    BLOBS_DIR, INDEX_FILE, META_EXTENSION, STAGING_EXTENSION, Session, THUMBS_DIR, Vault,
+    VaultError, backup_of, create_replacing, load_index, remove_leftover, save_index, write_atomic,
 };
 use crate::blob_meta::{self, BlobMeta};
 use crate::crypto::{BlobReader, BlobWriter, MasterKey};
@@ -49,7 +51,7 @@ struct EncryptedFile {
 impl EncryptedFile {
     /// The item the file is named after; none for the export list.
     fn id(&self) -> Option<NodeId> {
-        let stem = self.path.file_stem()?.to_str()?;
+        let stem: &str = self.path.file_stem()?.to_str()?;
         NodeId::try_from(stem.to_owned()).ok()
     }
 }
@@ -73,13 +75,15 @@ fn open_reader(key: &MasterKey, path: &Path, size: u64) -> Result<BlobReader<Fil
 
 /// True when `key` alone opens the first chunk: the file was written with it.
 fn opens_with(key: &MasterKey, path: &Path, size: u64) -> Result<bool> {
-    let first = open_reader(key, path, size).and_then(|mut reader| reader.read_chunk(0));
+    let first: Result<Vec<u8>> =
+        open_reader(key, path, size).and_then(|mut reader| reader.read_chunk(0));
     Ok(unless_damaged(first)?.is_some())
 }
 
 /// True when `key` alone opens any chunk, so dropping it would lose something.
 fn opens_a_part(key: &MasterKey, path: &Path, size: u64) -> Result<bool> {
-    let Some(mut reader) = unless_damaged(open_reader(key, path, size))? else {
+    let Some(mut reader): Option<BlobReader<File>> = unless_damaged(open_reader(key, path, size))?
+    else {
         return Ok(false);
     };
     for index in 0..reader.chunk_count() {
@@ -92,13 +96,14 @@ fn opens_a_part(key: &MasterKey, path: &Path, size: u64) -> Result<bool> {
 
 /// Copies `reader` into `target` under `key`, flushed to disk.
 fn reencrypt(mut reader: BlobReader<File>, key: &MasterKey, target: &Path) -> Result<()> {
-    let mut writer = BlobWriter::new(BufWriter::new(create_replacing(target)?), key)?;
-    let last = reader.chunk_count() - 1;
+    let mut writer: BlobWriter<BufWriter<File>> =
+        BlobWriter::new(BufWriter::new(create_replacing(target)?), key)?;
+    let last: u64 = reader.chunk_count() - 1;
     for index in 0..=last {
-        let plain = unless_damaged(reader.read_chunk(index))?.context(PARTLY_DAMAGED)?;
+        let plain: Vec<u8> = unless_damaged(reader.read_chunk(index))?.context(PARTLY_DAMAGED)?;
         writer.write_chunk(&Zeroizing::new(plain), index == last)?;
     }
-    let (buffered, _) = writer.finish()?;
+    let (buffered, _): (BufWriter<File>, u64) = writer.finish()?;
     buffered
         .into_inner()
         .map_err(io::IntoInnerError::into_error)?
@@ -110,13 +115,13 @@ fn reencrypt(mut reader: BlobReader<File>, key: &MasterKey, target: &Path) -> Re
 /// The file is only ever replaced, by a rename, with a copy flushed to disk that decrypts whole.
 /// False, with the file untouched, when neither key opens any of it.
 fn rekey_file(key: &MasterKey, path: &Path) -> Result<bool> {
-    let current = key.current();
-    let previous = key.previous().context(NOT_PENDING)?;
-    let length = match fs::metadata(path) {
+    let current: MasterKey = key.current();
+    let previous: MasterKey = key.previous().context(NOT_PENDING)?;
+    let length: u64 = match fs::metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
         other => other?.len(),
     };
-    let Some(size) = repair::plain_size(length) else {
+    let Some(size): Option<u64> = repair::plain_size(length) else {
         return Ok(false);
     };
     if opens_with(&current, path, size)? {
@@ -125,8 +130,8 @@ fn rekey_file(key: &MasterKey, path: &Path) -> Result<bool> {
     if !opens_a_part(&previous, path, size)? {
         return Ok(false);
     }
-    let temp = path.with_extension(REKEY_EXTENSION);
-    let rewritten = open_reader(&previous, path, size)
+    let temp: PathBuf = path.with_extension(REKEY_EXTENSION);
+    let rewritten: Result<()> = open_reader(&previous, path, size)
         .and_then(|reader| reencrypt(reader, &current, &temp))
         .and_then(|()| open_reader(&current, &temp, size)?.verify_all())
         .and_then(|()| Ok(fs::rename(&temp, path)?));
@@ -141,7 +146,7 @@ fn label(index: &Index, file: &EncryptedFile) -> String {
     file.id()
         .and_then(|id| index.get(&id).ok().map(|node| node.name.clone()))
         .unwrap_or_else(|| {
-            let name = file.path.file_name().unwrap_or_default();
+            let name: &OsStr = file.path.file_name().unwrap_or_default();
             name.to_string_lossy().into_owned()
         })
 }
@@ -156,7 +161,7 @@ fn rekey_or_settle(
     if rekey_file(key, &file.path)? {
         return Ok(None);
     }
-    let node = file.id().and_then(|id| index.get(&id).ok());
+    let node: Option<&Node> = file.id().and_then(|id| index.get(&id).ok());
     match (file.role, node) {
         // The next view of the item makes a new one.
         (Role::Thumbnail, _) => fs::remove_file(&file.path)?,
@@ -171,10 +176,10 @@ fn rekey_or_settle(
 
 /// The sidecar an import would write for a listed file.
 fn sidecar_of(key: &MasterKey, node: &Node) -> Result<Vec<u8>> {
-    let NodeKind::File { size, mime, .. } = &node.kind else {
+    let NodeKind::File { size, mime, .. }: &NodeKind = &node.kind else {
         bail!("a folder has no sidecar");
     };
-    let meta = BlobMeta {
+    let meta: BlobMeta = BlobMeta {
         name: node.name.clone(),
         mime: mime.clone(),
         modified: node.modified,
@@ -188,7 +193,7 @@ impl Vault {
     /// new key. The current recovery key keeps working until `rekey` finishes.
     pub fn begin_rekey(&self, password: &str) -> Result<(), VaultError> {
         self.require_unlocked()?;
-        let key = self.start_rekey_header(password)?;
+        let key: MasterKey = self.start_rekey_header(password)?;
         self.set_key(key)
     }
 
@@ -196,7 +201,7 @@ impl Vault {
     /// from the header and returns the new recovery key. A file that fails is listed in `task`;
     /// the old key stays if it could still open any of it.
     pub fn rekey(&self, task: &Task) -> Result<Zeroizing<String>> {
-        let key = self.key()?;
+        let key: MasterKey = self.key()?;
         if key.previous().is_none() {
             bail!(NOT_PENDING);
         }
@@ -211,21 +216,21 @@ impl Vault {
     /// old key while the run went on is re-encrypted first, and both copies of the index are read
     /// back. Anything else keeps the old key in the header.
     fn finish_rekey(&self, key: &MasterKey) -> Result<Zeroizing<String>> {
-        let (_, index) = self.snapshot()?;
+        let (_, index): (MasterKey, Index) = self.snapshot()?;
         for file in self.encrypted_files()? {
             // What no key opens was reported by the first pass.
             rekey_or_settle(key, &index, &file).context(INCOMPLETE)?;
         }
         self.require_index_opens(&key.current())?;
-        let recovery_key = self.finish_rekey_header(key)?;
+        let recovery_key: Zeroizing<String> = self.finish_rekey_header(key)?;
         self.set_key(key.current())?;
         Ok(recovery_key)
     }
 
     /// Under the session lock, so no save is halfway through writing a copy.
     fn require_index_opens(&self, key: &MasterKey) -> Result<()> {
-        let _saving = self.session()?;
-        let index = self.root.join(INDEX_FILE);
+        let _saving: MutexGuard<'_, Option<Session>> = self.session()?;
+        let index: PathBuf = self.root.join(INDEX_FILE);
         for path in [backup_of(&index), index] {
             if load_index(key, &path)?.is_none() {
                 bail!(INCOMPLETE);
@@ -237,15 +242,15 @@ impl Vault {
     /// False when a file still needs the old key; each is listed in `task`, as is each damaged
     /// file, which no key can help and which therefore does not stop the re-key.
     fn rekey_files(&self, key: &MasterKey, task: &Task) -> Result<bool> {
-        let files = self.encrypted_files()?;
-        let (_, index) = self.snapshot()?;
+        let files: Vec<EncryptedFile> = self.encrypted_files()?;
+        let (_, index): (MasterKey, Index) = self.snapshot()?;
         task.update(|progress| {
             progress.total_files = files.len() as u64;
             progress.total_bytes = files.iter().map(|file| file.size).sum();
         })?;
-        let mut complete = true;
+        let mut complete: bool = true;
         for file in &files {
-            let name = label(&index, file);
+            let name: String = label(&index, file);
             task.update(|progress| progress.current = Some(name.clone()))?;
             match rekey_or_settle(key, &index, file) {
                 Ok(None) => {}
@@ -265,9 +270,10 @@ impl Vault {
 
     /// Every file of the vault folder encrypted with the vault key, but the index and header.
     fn encrypted_files(&self) -> io::Result<Vec<EncryptedFile>> {
-        let blobs = self.root.join(BLOBS_DIR);
-        let thumbs = self.root.join(THUMBS_DIR);
-        let mut paths = vec![(Role::ExportList, self.root.join(EXPORTS_FILE))];
+        let blobs: PathBuf = self.root.join(BLOBS_DIR);
+        let thumbs: PathBuf = self.root.join(THUMBS_DIR);
+        let mut paths: Vec<(Role, PathBuf)> =
+            vec![(Role::ExportList, self.root.join(EXPORTS_FILE))];
         for (role, directory, extension) in [
             (Role::Blob, &blobs, ""),
             (Role::Blob, &blobs, STAGING_EXTENSION),
@@ -275,11 +281,11 @@ impl Vault {
             (Role::Thumbnail, &thumbs, ""),
         ] {
             paths.extend(repair::ids_named(directory, extension)?.iter().map(|id| {
-                let path = directory.join(id.as_str()).with_extension(extension);
+                let path: PathBuf = directory.join(id.as_str()).with_extension(extension);
                 (role, path)
             }));
         }
-        let mut files = Vec::new();
+        let mut files: Vec<EncryptedFile> = Vec::new();
         for (role, path) in paths {
             match fs::metadata(&path) {
                 Ok(metadata) => files.push(EncryptedFile {
@@ -296,8 +302,8 @@ impl Vault {
 
     /// Saves the index with the session's key twice, so `index.bin.bak` opens with it too.
     fn save_index_with_session_key(&self) -> Result<(), VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         save_index(&self.root, &session.key, &session.index)?;
         save_index(&self.root, &session.key, &session.index)
     }
@@ -314,10 +320,11 @@ mod tests {
 
     use super::*;
     use crate::crypto::{CHUNK_SIZE, decrypt_bytes, encrypt_bytes};
+    use crate::importer::ImportFailure;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
-    use crate::vault::HEADER_FILE;
     use crate::vault::backup::OTHER_VAULT;
     use crate::vault::tests::{read_back, reopened};
+    use crate::vault::{BackupTarget, HEADER_FILE};
 
     const NEW_PASSWORD: &str = "a different long passphrase";
 
@@ -331,14 +338,14 @@ mod tests {
 
     impl Fixture {
         fn new() -> Result<Self, Box<dyn std::error::Error>> {
-            let scratch = ScratchDir::new()?;
-            let vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
-            let recovery_key = vault.create(PASSWORD)?;
-            let nodes = [
+            let scratch: ScratchDir = ScratchDir::new()?;
+            let vault: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+            let recovery_key: Zeroizing<String> = vault.create(PASSWORD)?;
+            let nodes: [Node; 2] = [
                 import(&vault, &scratch, "alpha.txt", b"alpha")?,
                 import(&vault, &scratch, "beta.txt", b"beta")?,
             ];
-            let thumbnail = encrypt_bytes(&vault.key()?, b"thumbnail")?;
+            let thumbnail: Vec<u8> = encrypt_bytes(&vault.key()?, b"thumbnail")?;
             fs::write(vault.thumbnail_path(&nodes[0].id), thumbnail)?;
             Ok(Self {
                 scratch,
@@ -350,7 +357,7 @@ mod tests {
 
         /// Both files read back from a fresh window unlocked with `password`.
         fn contents(&self, password: &str) -> Result<Vec<Vec<u8>>, Box<dyn std::error::Error>> {
-            let window = reopened(&self.scratch);
+            let window: Vault = reopened(&self.scratch);
             window.unlock(password)?;
             Ok(vec![
                 read_back(&window, &self.nodes[0])?,
@@ -361,8 +368,8 @@ mod tests {
         /// Starts a re-key and rewrites only the first `done` files, as a crash would leave it.
         fn crash_after(&self, done: usize) -> TestResult {
             self.vault.begin_rekey(PASSWORD)?;
-            let key = self.vault.key()?;
-            let files = self.vault.encrypted_files()?;
+            let key: MasterKey = self.vault.key()?;
+            let files: Vec<EncryptedFile> = self.vault.encrypted_files()?;
             files
                 .iter()
                 .take(done)
@@ -373,10 +380,10 @@ mod tests {
 
         /// A full run in a fresh window, as Re-key Vault after a restart does.
         fn resume(&self) -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
-            let window = reopened(&self.scratch);
+            let window: Vault = reopened(&self.scratch);
             window.unlock(PASSWORD)?;
             window.begin_rekey(PASSWORD)?;
-            let recovery_key = window.rekey(&Task::new("rekey"))?;
+            let recovery_key: Zeroizing<String> = window.rekey(&Task::new("rekey"))?;
             window.lock()?;
             Ok(recovery_key)
         }
@@ -390,9 +397,9 @@ mod tests {
         ($($name:ident: $done:expr,)*) => {$(
             #[test]
             fn $name() -> TestResult {
-                let fixture = Fixture::new()?;
+                let fixture: Fixture = Fixture::new()?;
                 fixture.crash_after($done)?;
-                let during = fixture.contents(PASSWORD)?;
+                let during: Vec<Vec<u8>> = fixture.contents(PASSWORD)?;
                 fixture.resume()?;
                 assert_eq!(during, expected());
                 assert_eq!(fixture.contents(PASSWORD)?, expected());
@@ -410,13 +417,13 @@ mod tests {
 
     #[test]
     fn rekey_writes_every_encrypted_file_with_a_key_the_old_header_cannot_open() -> TestResult {
-        let fixture = Fixture::new()?;
-        let old_key = fixture.vault.key()?;
-        let old_header = fs::read(fixture.vault.root().join(HEADER_FILE))?;
+        let fixture: Fixture = Fixture::new()?;
+        let old_key: MasterKey = fixture.vault.key()?;
+        let old_header: Vec<u8> = fs::read(fixture.vault.root().join(HEADER_FILE))?;
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&Task::new("rekey"))?;
-        let files = fixture.vault.encrypted_files()?;
-        let readable = files
+        let files: Vec<EncryptedFile> = fixture.vault.encrypted_files()?;
+        let readable: usize = files
             .iter()
             .filter(|file| {
                 fs::read(&file.path).is_ok_and(|bytes| decrypt_bytes(&old_key, &bytes).is_ok())
@@ -424,7 +431,7 @@ mod tests {
             .count();
         fixture.vault.lock()?;
         fs::write(fixture.vault.root().join(HEADER_FILE), old_header)?;
-        let old_header_unlocks = reopened(&fixture.scratch).unlock(PASSWORD).is_ok();
+        let old_header_unlocks: bool = reopened(&fixture.scratch).unlock(PASSWORD).is_ok();
         assert_eq!(files.len(), 5);
         assert_eq!(readable, 0);
         assert!(!old_header_unlocks);
@@ -433,11 +440,11 @@ mod tests {
 
     #[test]
     fn rekey_leaves_an_index_backup_that_opens_with_the_new_key() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&Task::new("rekey"))?;
-        let key = fixture.vault.key()?;
-        let backup = backup_of(&fixture.vault.root().join(INDEX_FILE));
+        let key: MasterKey = fixture.vault.key()?;
+        let backup: PathBuf = backup_of(&fixture.vault.root().join(INDEX_FILE));
         assert!(key.previous().is_none());
         assert!(load_index(&key, &backup)?.is_some());
         Ok(())
@@ -445,11 +452,11 @@ mod tests {
 
     #[test]
     fn recovery_key_given_by_the_rekey_opens_the_vault_once_it_finished() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let recovery_key = fixture.vault.rekey(&Task::new("rekey"))?;
+        let recovery_key: Zeroizing<String> = fixture.vault.rekey(&Task::new("rekey"))?;
         fixture.vault.lock()?;
-        let old_key_refused = reopened(&fixture.scratch)
+        let old_key_refused: bool = reopened(&fixture.scratch)
             .recover_password(&fixture.recovery_key, NEW_PASSWORD)
             .is_err();
         reopened(&fixture.scratch).recover_password(&recovery_key, NEW_PASSWORD)?;
@@ -460,11 +467,11 @@ mod tests {
 
     #[test]
     fn recovery_key_held_before_an_unfinished_rekey_still_opens_the_vault() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.crash_after(1)?;
-        let window = reopened(&fixture.scratch);
+        let window: Vault = reopened(&fixture.scratch);
         window.unlock(PASSWORD)?;
-        let unconfirmed = window.recovery_key_unconfirmed()?;
+        let unconfirmed: bool = window.recovery_key_unconfirmed()?;
         window.lock()?;
         reopened(&fixture.scratch).recover_password(&fixture.recovery_key, NEW_PASSWORD)?;
         assert!(!unconfirmed);
@@ -474,20 +481,21 @@ mod tests {
 
     #[test]
     fn rekey_that_ends_before_its_key_is_confirmed_leaves_it_unconfirmed() -> TestResult {
-        let fixture = Fixture::new()?;
-        let before = fixture.vault.recovery_key_unconfirmed()?;
+        let fixture: Fixture = Fixture::new()?;
+        let before: bool = fixture.vault.recovery_key_unconfirmed()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let during = fixture.vault.recovery_key_unconfirmed()?;
+        let during: bool = fixture.vault.recovery_key_unconfirmed()?;
         fixture.vault.rekey(&Task::new("rekey"))?;
         // The window closes, or crashes, before the page showed the key.
         fixture.vault.lock()?;
-        let window = reopened(&fixture.scratch);
+        let window: Vault = reopened(&fixture.scratch);
         window.unlock(PASSWORD)?;
-        let after_restart = window.recovery_key_unconfirmed()?;
-        let (fresh_key, _) = window.replace_recovery_key(PASSWORD)?;
-        let after_replace = window.recovery_key_unconfirmed()?;
+        let after_restart: bool = window.recovery_key_unconfirmed()?;
+        let (fresh_key, _): (Zeroizing<String>, Option<PathBuf>) =
+            window.replace_recovery_key(PASSWORD)?;
+        let after_replace: bool = window.recovery_key_unconfirmed()?;
         window.confirm_recovery_key()?;
-        let after_confirm = window.recovery_key_unconfirmed()?;
+        let after_confirm: bool = window.recovery_key_unconfirmed()?;
         window.lock()?;
         reopened(&fixture.scratch).recover_password(&fresh_key, NEW_PASSWORD)?;
         assert_eq!(
@@ -500,11 +508,11 @@ mod tests {
     #[test]
     fn file_written_with_the_old_key_after_the_pass_is_rewritten_before_the_old_key_goes()
     -> TestResult {
-        let fixture = Fixture::new()?;
-        let blob = fixture.vault.blob_path(&fixture.nodes[0].id);
-        let under_old_key = fs::read(&blob)?;
+        let fixture: Fixture = Fixture::new()?;
+        let blob: PathBuf = fixture.vault.blob_path(&fixture.nodes[0].id);
+        let under_old_key: Vec<u8> = fs::read(&blob)?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let key = fixture.vault.key()?;
+        let key: MasterKey = fixture.vault.key()?;
         fixture.vault.save_index_with_session_key()?;
         fixture.vault.rekey_files(&key, &Task::new("rekey"))?;
         // A job that staged it with the old key promotes it now.
@@ -517,12 +525,12 @@ mod tests {
 
     #[test]
     fn file_that_does_not_open_after_the_pass_keeps_the_old_key() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let key = fixture.vault.key()?;
+        let key: MasterKey = fixture.vault.key()?;
         fixture.vault.rekey_files(&key, &Task::new("rekey"))?;
-        let holder = hold(&fixture.vault.blob_path(&fixture.nodes[1].id))?;
-        let finished = fixture.vault.finish_rekey(&key);
+        let holder: File = hold(&fixture.vault.blob_path(&fixture.nodes[1].id))?;
+        let finished: Result<Zeroizing<String>> = fixture.vault.finish_rekey(&key);
         drop(holder);
         assert!(finished.is_err());
         assert!(fixture.vault.rekey_pending()?);
@@ -533,14 +541,14 @@ mod tests {
 
     #[test]
     fn backup_folder_from_before_a_rekey_is_refused_with_what_to_do_instead() -> TestResult {
-        let fixture = Fixture::new()?;
-        let drive = fixture.scratch.0.join("Drive");
+        let fixture: Fixture = Fixture::new()?;
+        let drive: PathBuf = fixture.scratch.0.join("Drive");
         fs::create_dir_all(&drive)?;
-        let target = fixture.vault.backup_target(&drive)?;
+        let target: BackupTarget = fixture.vault.backup_target(&drive)?;
         fixture.vault.back_up(&target, &Task::new("backup"))?;
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&Task::new("rekey"))?;
-        let refused = fixture.vault.backup_target(&drive);
+        let refused: Result<BackupTarget, VaultError> = fixture.vault.backup_target(&drive);
         assert!(matches!(refused, Err(VaultError::Rejected(message)) if message == OTHER_VAULT));
         assert!(OTHER_VAULT.contains("new, empty folder"));
         assert!(OTHER_VAULT.contains("delete the old backup folder yourself"));
@@ -549,22 +557,22 @@ mod tests {
 
     #[test]
     fn thumbnail_written_during_a_rekey_opens_once_it_finished() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture
             .vault
             .write_thumbnail(&fixture.nodes[1].id, b"thumbnail")?;
         fixture.vault.rekey(&Task::new("rekey"))?;
-        let thumbnail = fixture.vault.thumbnail(&fixture.nodes[1].id)?;
+        let thumbnail: Option<Vec<u8>> = fixture.vault.thumbnail(&fixture.nodes[1].id)?;
         assert_eq!(thumbnail.as_deref(), Some(&b"thumbnail"[..]));
         Ok(())
     }
 
     #[test]
     fn password_changed_during_an_unfinished_rekey_opens_the_vault_after_it() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.crash_after(1)?;
-        let window = reopened(&fixture.scratch);
+        let window: Vault = reopened(&fixture.scratch);
         window.unlock(PASSWORD)?;
         window.change_password(PASSWORD, NEW_PASSWORD)?;
         window.begin_rekey(NEW_PASSWORD)?;
@@ -577,9 +585,9 @@ mod tests {
 
     #[test]
     fn rekey_with_a_leftover_partial_copy_replaces_it() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let blob = fixture.vault.blob_path(&fixture.nodes[1].id);
+        let blob: PathBuf = fixture.vault.blob_path(&fixture.nodes[1].id);
         fs::write(blob.with_extension(REKEY_EXTENSION), b"half written")?;
         fixture.vault.rekey(&Task::new("rekey"))?;
         fixture.vault.lock()?;
@@ -590,11 +598,11 @@ mod tests {
 
     #[test]
     fn rekey_never_writes_through_a_hard_link_planted_at_its_temp_name() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let victim = fixture.scratch.0.join("thesis.docx");
+        let victim: PathBuf = fixture.scratch.0.join("thesis.docx");
         fs::write(&victim, b"years of work")?;
-        let blob = fixture.vault.blob_path(&fixture.nodes[1].id);
+        let blob: PathBuf = fixture.vault.blob_path(&fixture.nodes[1].id);
         fs::hard_link(&victim, blob.with_extension(REKEY_EXTENSION))?;
         fixture.vault.rekey(&Task::new("rekey"))?;
         fixture.vault.lock()?;
@@ -605,14 +613,14 @@ mod tests {
 
     /// Flips the last byte, so the last chunk no longer authenticates.
     fn damage(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        let mut bytes = fs::read(path)?;
+        let mut bytes: Vec<u8> = fs::read(path)?;
         *bytes.last_mut().ok_or("empty file")? ^= 1;
         fs::write(path, &bytes)?;
         Ok(bytes)
     }
 
     fn failed(task: &Task) -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
-        let failures = task.progress()?.failures.into_iter();
+        let failures: std::vec::IntoIter<ImportFailure> = task.progress()?.failures.into_iter();
         Ok(failures
             .map(|failure| (failure.path, failure.reason))
             .collect())
@@ -625,10 +633,10 @@ mod tests {
 
     #[test]
     fn rekey_drops_a_thumbnail_no_key_opens() -> TestResult {
-        let fixture = Fixture::new()?;
-        let thumbnail = fixture.vault.thumbnail_path(&fixture.nodes[0].id);
+        let fixture: Fixture = Fixture::new()?;
+        let thumbnail: PathBuf = fixture.vault.thumbnail_path(&fixture.nodes[0].id);
         damage(&thumbnail)?;
-        let task = Task::new("rekey");
+        let task: Task = Task::new("rekey");
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&task)?;
         assert_eq!(failed(&task)?, []);
@@ -638,15 +646,15 @@ mod tests {
 
     #[test]
     fn rekey_rebuilds_a_sidecar_no_key_opens_from_the_index() -> TestResult {
-        let fixture = Fixture::new()?;
-        let node = &fixture.nodes[0];
-        let sidecar = fixture.vault.meta_path(&node.id);
-        let before = blob_meta::decode(&fixture.vault.key()?, &fs::read(&sidecar)?)?;
+        let fixture: Fixture = Fixture::new()?;
+        let node: &Node = &fixture.nodes[0];
+        let sidecar: PathBuf = fixture.vault.meta_path(&node.id);
+        let before: BlobMeta = blob_meta::decode(&fixture.vault.key()?, &fs::read(&sidecar)?)?;
         damage(&sidecar)?;
-        let task = Task::new("rekey");
+        let task: Task = Task::new("rekey");
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&task)?;
-        let after = blob_meta::decode(&fixture.vault.key()?, &fs::read(&sidecar)?)?;
+        let after: BlobMeta = blob_meta::decode(&fixture.vault.key()?, &fs::read(&sidecar)?)?;
         assert_eq!(failed(&task)?, []);
         assert_eq!(after, before);
         Ok(())
@@ -654,12 +662,12 @@ mod tests {
 
     #[test]
     fn rekey_leaves_an_unlisted_blob_no_key_opens_and_reports_it() -> TestResult {
-        let fixture = Fixture::new()?;
-        let id = NodeId::generate()?;
-        let blob = fixture.vault.blob_path(&id);
-        let bytes = encrypt_bytes(&MasterKey::generate()?, b"another vault's")?;
+        let fixture: Fixture = Fixture::new()?;
+        let id: NodeId = NodeId::generate()?;
+        let blob: PathBuf = fixture.vault.blob_path(&id);
+        let bytes: Vec<u8> = encrypt_bytes(&MasterKey::generate()?, b"another vault's")?;
         fs::write(&blob, &bytes)?;
-        let task = Task::new("rekey");
+        let task: Task = Task::new("rekey");
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&task)?;
         assert_eq!(
@@ -672,10 +680,10 @@ mod tests {
 
     #[test]
     fn rekey_finishes_past_a_file_no_key_opens_and_names_it() -> TestResult {
-        let fixture = Fixture::new()?;
-        let blob = fixture.vault.blob_path(&fixture.nodes[1].id);
-        let bytes = damage(&blob)?;
-        let task = Task::new("rekey");
+        let fixture: Fixture = Fixture::new()?;
+        let blob: PathBuf = fixture.vault.blob_path(&fixture.nodes[1].id);
+        let bytes: Vec<u8> = damage(&blob)?;
+        let task: Task = Task::new("rekey");
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&task)?;
         assert_eq!(
@@ -690,8 +698,8 @@ mod tests {
 
     #[test]
     fn rekey_sets_aside_an_export_list_no_key_opens() -> TestResult {
-        let fixture = Fixture::new()?;
-        let list = fixture.vault.root().join(EXPORTS_FILE);
+        let fixture: Fixture = Fixture::new()?;
+        let list: PathBuf = fixture.vault.root().join(EXPORTS_FILE);
         fs::write(&list, b"damaged")?;
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture.vault.rekey(&Task::new("rekey"))?;
@@ -701,14 +709,14 @@ mod tests {
 
     #[test]
     fn rekey_keeps_the_old_key_while_it_still_opens_part_of_a_damaged_file() -> TestResult {
-        let fixture = Fixture::new()?;
-        let large = vec![7; CHUNK_SIZE + 5];
-        let node = import(&fixture.vault, &fixture.scratch, "film.mp4", &large)?;
+        let fixture: Fixture = Fixture::new()?;
+        let large: Vec<u8> = vec![7; CHUNK_SIZE + 5];
+        let node: Node = import(&fixture.vault, &fixture.scratch, "film.mp4", &large)?;
         damage(&fixture.vault.blob_path(&node.id))?;
-        let task = Task::new("rekey");
+        let task: Task = Task::new("rekey");
         fixture.vault.begin_rekey(PASSWORD)?;
-        let outcome = fixture.vault.rekey(&task);
-        let failures = failed(&task)?;
+        let outcome: Result<Zeroizing<String>> = fixture.vault.rekey(&task);
+        let failures: Vec<(String, String)> = failed(&task)?;
         assert!(outcome.is_err());
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].0, "film.mp4");
@@ -721,11 +729,11 @@ mod tests {
         ($($name:ident: $path:ident,)*) => {$(
             #[test]
             fn $name() -> TestResult {
-                let fixture = Fixture::new()?;
-                let path = fixture.vault.$path(&fixture.nodes[0].id);
+                let fixture: Fixture = Fixture::new()?;
+                let path: PathBuf = fixture.vault.$path(&fixture.nodes[0].id);
                 fixture.vault.begin_rekey(PASSWORD)?;
-                let holder = hold(&path)?;
-                let outcome = fixture.vault.rekey(&Task::new("rekey"));
+                let holder: File = hold(&path)?;
+                let outcome: Result<Zeroizing<String>> = fixture.vault.rekey(&Task::new("rekey"));
                 drop(holder);
                 assert!(outcome.is_err());
                 assert!(path.exists());
@@ -746,9 +754,9 @@ mod tests {
 
     #[test]
     fn index_copy_that_does_not_open_with_the_new_key_keeps_the_old_key() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let key = fixture.vault.key()?;
+        let key: MasterKey = fixture.vault.key()?;
         fixture.vault.save_index_with_session_key()?;
         fixture.vault.rekey_files(&key, &Task::new("rekey"))?;
         damage(&backup_of(&fixture.vault.root().join(INDEX_FILE)))?;
@@ -759,16 +767,16 @@ mod tests {
 
     #[test]
     fn rekey_without_a_started_rekey_is_refused() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         assert!(fixture.vault.rekey(&Task::new("rekey")).is_err());
         Ok(())
     }
 
     #[test]
     fn begin_rekey_with_a_wrong_password_changes_nothing() -> TestResult {
-        let fixture = Fixture::new()?;
-        let header = fs::read(fixture.vault.root().join(HEADER_FILE))?;
-        let result = fixture.vault.begin_rekey("not the password at all");
+        let fixture: Fixture = Fixture::new()?;
+        let header: Vec<u8> = fs::read(fixture.vault.root().join(HEADER_FILE))?;
+        let result: Result<(), VaultError> = fixture.vault.begin_rekey("not the password at all");
         assert!(matches!(result, Err(VaultError::WrongPassword)));
         assert_eq!(fs::read(fixture.vault.root().join(HEADER_FILE))?, header);
         Ok(())
@@ -776,9 +784,9 @@ mod tests {
 
     #[test]
     fn files_imported_during_a_rekey_open_once_it_finished() -> TestResult {
-        let fixture = Fixture::new()?;
+        let fixture: Fixture = Fixture::new()?;
         fixture.vault.begin_rekey(PASSWORD)?;
-        let added = import(&fixture.vault, &fixture.scratch, "gamma.txt", b"gamma")?;
+        let added: Node = import(&fixture.vault, &fixture.scratch, "gamma.txt", b"gamma")?;
         fixture.vault.rekey(&Task::new("rekey"))?;
         assert_eq!(read_back(&fixture.vault, &added)?, b"gamma");
         Ok(())
@@ -786,13 +794,13 @@ mod tests {
 
     #[test]
     fn label_of_a_sidecar_is_the_name_of_its_item() -> TestResult {
-        let fixture = Fixture::new()?;
-        let (_, index) = fixture.vault.snapshot()?;
+        let fixture: Fixture = Fixture::new()?;
+        let (_, index): (MasterKey, Index) = fixture.vault.snapshot()?;
         let named = |path: PathBuf| {
-            let (role, size) = (Role::Sidecar, 0);
+            let (role, size): (Role, u64) = (Role::Sidecar, 0);
             label(&index, &EncryptedFile { role, path, size })
         };
-        let sidecar = fixture.vault.meta_path(&fixture.nodes[0].id);
+        let sidecar: PathBuf = fixture.vault.meta_path(&fixture.nodes[0].id);
         assert_eq!(named(sidecar), "alpha.txt");
         assert_eq!(named(PathBuf::from("exports.bin")), "exports.bin");
         Ok(())

@@ -231,27 +231,27 @@ pub(super) fn create_replacing(path: &Path) -> io::Result<File> {
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = create_replacing(path)?;
+    let mut file: File = create_replacing(path)?;
     file.write_all(bytes)?;
     file.sync_all()
 }
 
 /// Copies `source` into a new file at `target`, as `create_replacing` makes it, flushed to disk.
 fn copy_synced(source: &Path, target: &Path) -> io::Result<()> {
-    let mut original = File::open(source)?;
-    let mut copy = create_replacing(target)?;
+    let mut original: File = File::open(source)?;
+    let mut copy: File = create_replacing(target)?;
     io::copy(&mut original, &mut copy)?;
     copy.sync_all()
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = path.with_extension("tmp");
+    let temp: PathBuf = path.with_extension("tmp");
     write_synced(&temp, bytes)?;
     fs::rename(&temp, path)
 }
 
 fn backup_of(path: &Path) -> PathBuf {
-    let mut name = OsString::from(path.as_os_str());
+    let mut name: OsString = OsString::from(path.as_os_str());
     name.push(".bak");
     PathBuf::from(name)
 }
@@ -259,7 +259,7 @@ fn backup_of(path: &Path) -> PathBuf {
 /// Like `write_atomic`, but a copy of the replaced file is kept as `<name>.bak`;
 /// `path` itself never goes missing.
 fn write_keeping_backup(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = path.with_extension("tmp");
+    let temp: PathBuf = path.with_extension("tmp");
     write_synced(&temp, bytes)?;
     match copy_synced(path, &backup_of(path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -270,7 +270,7 @@ fn write_keeping_backup(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// One writer per vault: two windows would each save their own index over the other's.
 fn acquire_writer_lock(root: &Path) -> Result<File, VaultError> {
-    let file = File::options()
+    let file: File = File::options()
         .create(true)
         .truncate(false)
         .write(true)
@@ -284,14 +284,14 @@ fn acquire_writer_lock(root: &Path) -> Result<File, VaultError> {
 
 /// Saves the index encrypted into `root`, keeping the previous save as `index.bin.bak`.
 fn save_index(root: &Path, key: &MasterKey, index: &Index) -> Result<(), VaultError> {
-    let plain = Zeroizing::new(serde_json::to_vec(index)?);
-    let blob = encrypt_bytes(key, &plain)?;
+    let plain: Zeroizing<Vec<u8>> = Zeroizing::new(serde_json::to_vec(index)?);
+    let blob: Vec<u8> = encrypt_bytes(key, &plain)?;
     Ok(write_keeping_backup(&root.join(INDEX_FILE), &blob)?)
 }
 
 /// The inner result is the damage check; an index from a newer build fails the outer one.
 fn decode_index(key: &MasterKey, bytes: &[u8]) -> Result<anyhow::Result<Index>, IndexError> {
-    let plain = match decrypt_bytes(key, bytes) {
+    let plain: Zeroizing<Vec<u8>> = match decrypt_bytes(key, bytes) {
         Ok(plain) => Zeroizing::new(plain),
         Err(error) => return Ok(Err(error)),
     };
@@ -303,7 +303,7 @@ fn decode_index(key: &MasterKey, bytes: &[u8]) -> Result<anyhow::Result<Index>, 
 /// Any other read error is returned: it says nothing about the file's content. So is an index
 /// saved by a newer build: falling back to an older copy would lose its latest changes.
 fn load_index(key: &MasterKey, path: &Path) -> Result<Option<(Index, Vec<u8>)>, VaultError> {
-    let bytes = match fs::read(path) {
+    let bytes: Vec<u8> = match fs::read(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
@@ -338,7 +338,7 @@ fn wipe_leftover(path: &Path) {
 }
 
 fn read_up_to_chunk(input: &mut impl Read) -> io::Result<Vec<u8>> {
-    let mut buffer = Vec::with_capacity(CHUNK_SIZE);
+    let mut buffer: Vec<u8> = Vec::with_capacity(CHUNK_SIZE);
     input
         .by_ref()
         .take(CHUNK_SIZE as u64)
@@ -352,18 +352,19 @@ fn encrypt_stream(
     target: &Path,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> anyhow::Result<Content> {
-    let mut writer = BlobWriter::new(BufWriter::new(create_replacing(target)?), key)?;
-    let mut current = read_up_to_chunk(input)?;
-    let taken = exif::date_taken(&current);
-    let mut hasher = blake3::Hasher::new();
+    let mut writer: BlobWriter<BufWriter<File>> =
+        BlobWriter::new(BufWriter::new(create_replacing(target)?), key)?;
+    let mut current: Vec<u8> = read_up_to_chunk(input)?;
+    let taken: Option<String> = exif::date_taken(&current);
+    let mut hasher: blake3::Hasher = blake3::Hasher::new();
     loop {
         hasher.update(&current);
-        let next = if current.len() == CHUNK_SIZE {
+        let next: Vec<u8> = if current.len() == CHUNK_SIZE {
             read_up_to_chunk(input)?
         } else {
             Vec::new()
         };
-        let last = next.is_empty();
+        let last: bool = next.is_empty();
         writer.write_chunk(&current, last)?;
         progress(current.len() as u64)?;
         if last {
@@ -371,7 +372,7 @@ fn encrypt_stream(
         }
         current = next;
     }
-    let (buffered, size) = writer.finish()?;
+    let (buffered, size): (BufWriter<File>, u64) = writer.finish()?;
     buffered
         .into_inner()
         .map_err(io::IntoInnerError::into_error)?
@@ -439,7 +440,7 @@ impl Vault {
 
     /// Loads `index.bin`, else an unfinished save, else the previous save.
     fn read_index(&self, key: &MasterKey) -> Result<Index, VaultError> {
-        let path = self.root.join(INDEX_FILE);
+        let path: PathBuf = self.root.join(INDEX_FILE);
         if let Some((index, _)) = load_index(key, &path)? {
             return Ok(index);
         }
@@ -479,14 +480,14 @@ impl Vault {
         fs::create_dir_all(self.root.join(BLOBS_DIR))?;
         fs::create_dir_all(self.root.join(THUMBS_DIR))?;
         // Lock first: two windows must not both find the folder empty and create a vault in it.
-        let writer_lock = acquire_writer_lock(&self.root)?;
+        let writer_lock: File = acquire_writer_lock(&self.root)?;
         if self.is_initialized() {
             return Err(VaultError::AlreadyInitialized);
         }
-        let key = MasterKey::generate()?;
-        let index = Index::default();
+        let key: MasterKey = MasterKey::generate()?;
+        let index: Index = Index::default();
         self.write_index(&key, &index)?;
-        let recovery_key = self.write_new_header(password, &key)?;
+        let recovery_key: Zeroizing<String> = self.write_new_header(password, &key)?;
         *self.session()? = Some(Session {
             key,
             index,
@@ -498,17 +499,17 @@ impl Vault {
 
     /// Unlocking an unlocked vault changes nothing: an import may be running in it.
     pub fn unlock(&self, password: &str) -> Result<(), VaultError> {
-        let key = self.open_with_password(password)?;
+        let key: MasterKey = self.open_with_password(password)?;
         if self.is_unlocked()? {
             return Ok(());
         }
-        let writer_lock = acquire_writer_lock(&self.root)?;
-        let changing = self.header_change()?;
+        let writer_lock: File = acquire_writer_lock(&self.root)?;
+        let changing: MutexGuard<'_, ()> = self.header_change()?;
         self.heal_header_copy();
         drop(changing);
-        let loaded = self.read_index(&key)?;
-        let index = self.repair(&key, loaded);
-        let pending_exports = self.clean_interrupted_exports(&key);
+        let loaded: Index = self.read_index(&key)?;
+        let index: Index = self.repair(&key, loaded);
+        let pending_exports: Option<Vec<PendingExport>> = self.clean_interrupted_exports(&key);
         *self.session()? = Some(Session {
             key,
             index,
@@ -526,7 +527,7 @@ impl Vault {
 
     /// Ids of `blobs/<id>[.<extension>]` files the index does not list.
     fn unlisted(&self, extension: &str, index: &Index) -> io::Result<Vec<NodeId>> {
-        let named = crate::repair::ids_named(&self.root.join(BLOBS_DIR), extension)?;
+        let named: Vec<NodeId> = crate::repair::ids_named(&self.root.join(BLOBS_DIR), extension)?;
         Ok(named
             .into_iter()
             .filter(|id| index.get(id).is_err())
@@ -552,15 +553,15 @@ impl Vault {
 
     /// The vault key and a copy of the index, for a job that reads the vault on its own thread.
     fn snapshot(&self) -> Result<(MasterKey, Index), VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         Ok((session.key.clone(), session.index.clone()))
     }
 
     /// True when the index lists at least one file, trashed or not.
     pub fn holds_files(&self) -> Result<bool, VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         Ok(session
             .index
             .nodes()
@@ -569,21 +570,21 @@ impl Vault {
 
     /// Content hashes of the files outside the Trash, to spot an import the vault already holds.
     pub fn content_hashes(&self) -> Result<HashSet<String>, VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         Ok(session.index.content_hashes())
     }
 
     pub fn nodes(&self) -> Result<Vec<Node>, VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         Ok(session.index.nodes().cloned().collect())
     }
 
     /// What exporting `ids` writes; a trashed item is not found.
     pub fn export_plan(&self, ids: &[NodeId]) -> Result<Vec<ExportItem>, VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         Ok(session.index.export_plan(ids)?)
     }
 
@@ -592,10 +593,10 @@ impl Vault {
         &self,
         change: impl FnOnce(&mut Index) -> Result<T, IndexError>,
     ) -> Result<T, VaultError> {
-        let mut guard = self.session()?;
-        let session = guard.as_mut().ok_or(VaultError::Locked)?;
-        let mut next = session.index.clone();
-        let result = change(&mut next)?;
+        let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
+        let mut next: Index = session.index.clone();
+        let result: T = change(&mut next)?;
         if next != session.index {
             self.write_index(&session.key, &next)?;
             session.index = next;
@@ -604,7 +605,7 @@ impl Vault {
     }
 
     pub fn create_folder(&self, parent: Option<&NodeId>, name: &str) -> Result<Node, VaultError> {
-        let (id, time) = (NodeId::generate()?, now()?);
+        let (id, time): (NodeId, u64) = (NodeId::generate()?, now()?);
         self.mutate(|index| index.create_folder(id, parent, name, time))
     }
 
@@ -614,8 +615,8 @@ impl Vault {
         parent: Option<&NodeId>,
         paths: &[Vec<String>],
     ) -> Result<Vec<Result<Option<NodeId>, IndexError>>, VaultError> {
-        let time = now()?;
-        let fresh_ids = paths
+        let time: u64 = now()?;
+        let fresh_ids: Vec<Vec<NodeId>> = paths
             .iter()
             .map(|segments| segments.iter().map(|_| NodeId::generate()).collect())
             .collect::<anyhow::Result<Vec<Vec<NodeId>>>>()?;
@@ -637,7 +638,7 @@ impl Vault {
     }
 
     pub fn trash(&self, ids: &[NodeId]) -> Result<(), VaultError> {
-        let time = now()?;
+        let time: u64 = now()?;
         self.mutate(|index| index.trash(ids, time))
     }
 
@@ -664,9 +665,9 @@ impl Vault {
     }
 
     fn key_and_file(&self, id: &NodeId) -> Result<(MasterKey, FileInfo), VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
-        let node = session.index.get(id)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let node: &Node = session.index.get(id)?;
         match &node.kind {
             NodeKind::File { size, mime, .. } => Ok((
                 session.key.clone(),
@@ -689,7 +690,7 @@ impl Vault {
         source: &Path,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<StagedFile, VaultError> {
-        let mut input =
+        let mut input: File =
             File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
         self.stage_stream(&mut input, progress)
     }
@@ -700,13 +701,14 @@ impl Vault {
         input: &mut impl Read,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<StagedFile, VaultError> {
-        let key = self.key()?;
-        let id = NodeId::generate()?;
-        let staging = self.staging_path(&id);
-        let sealed = encrypt_stream(&key, input, &staging, progress).and_then(|content| {
-            BlobReader::open(File::open(&staging)?, &key, content.size)?.verify_all()?;
-            Ok(content)
-        });
+        let key: MasterKey = self.key()?;
+        let id: NodeId = NodeId::generate()?;
+        let staging: PathBuf = self.staging_path(&id);
+        let sealed: anyhow::Result<Content> = encrypt_stream(&key, input, &staging, progress)
+            .and_then(|content| {
+                BlobReader::open(File::open(&staging)?, &key, content.size)?.verify_all()?;
+                Ok(content)
+            });
         match sealed {
             Ok(content) => Ok(StagedFile { id, content }),
             Err(error) => {
@@ -724,11 +726,11 @@ impl Vault {
         files: Vec<NewFile>,
     ) -> Result<Vec<Result<Node, VaultError>>, VaultError> {
         let ids: Vec<NodeId> = files.iter().map(|file| file.staged.id.clone()).collect();
-        let committed = now().and_then(|time| {
+        let committed: Result<Vec<Result<Node, IndexError>>, VaultError> = now().and_then(|time| {
             self.write_sidecars(&files, time)?;
             self.list_files(files, time)
         });
-        let results = match committed {
+        let results: Vec<Result<Node, IndexError>> = match committed {
             Ok(results) => results,
             Err(error) => {
                 for id in &ids {
@@ -737,12 +739,12 @@ impl Vault {
                 return Err(error);
             }
         };
-        let mut unrenamed = Vec::new();
-        let outcomes = ids
+        let mut unrenamed: Vec<NodeId> = Vec::new();
+        let outcomes: Vec<Result<Node, VaultError>> = ids
             .iter()
             .zip(results)
             .map(|(id, listed)| {
-                let outcome = self.settle_commit(id, listed);
+                let outcome: Result<Node, VaultError> = self.settle_commit(id, listed);
                 if matches!(outcome, Err(VaultError::Rejected(_))) {
                     unrenamed.push(id.clone());
                 }
@@ -769,7 +771,7 @@ impl Vault {
         id: &NodeId,
         listed: Result<Node, IndexError>,
     ) -> Result<Node, VaultError> {
-        let node = listed.inspect_err(|_| self.discard_staged(id))?;
+        let node: Node = listed.inspect_err(|_| self.discard_staged(id))?;
         self.promote(id).map_err(|error| {
             journal::error(&format!(
                 "blob {} kept its staging name: {error}",
@@ -794,9 +796,9 @@ impl Vault {
 
     /// Written before the index save, so a listed blob always has its name next to it.
     fn write_sidecars(&self, files: &[NewFile], time: u64) -> Result<(), VaultError> {
-        let key = self.key()?;
+        let key: MasterKey = self.key()?;
         for file in files {
-            let meta = BlobMeta {
+            let meta: BlobMeta = BlobMeta {
                 name: file.name.clone(),
                 mime: mime_of(&file.name),
                 modified: modified_secs(file, time),
@@ -817,9 +819,9 @@ impl Vault {
     ) -> Result<Vec<Result<Node, IndexError>>, VaultError> {
         self.mutate(|index| {
             let added = files.into_iter().map(|file| {
-                let modified = modified_secs(&file, time);
-                let kind = staged_kind(&file.name, file.staged.content);
-                let parent = file.parent.as_ref();
+                let modified: u64 = modified_secs(&file, time);
+                let kind: NodeKind = staged_kind(&file.name, file.staged.content);
+                let parent: Option<&NodeId> = file.parent.as_ref();
                 index.add_file(file.staged.id, parent, &file.name, kind, modified)
             });
             Ok(added.collect::<Vec<_>>())
@@ -827,14 +829,15 @@ impl Vault {
     }
 
     pub fn open_file(&self, id: &NodeId) -> Result<(BlobReader<File>, FileInfo), VaultError> {
-        let (key, info) = self.key_and_file(id)?;
-        let reader = BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?;
+        let (key, info): (MasterKey, FileInfo) = self.key_and_file(id)?;
+        let reader: BlobReader<File> =
+            BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?;
         Ok((reader, info))
     }
 
     /// The thumbnail made earlier, `None` when there is none yet; cheap, it decodes no image.
     pub fn cached_thumbnail(&self, id: &NodeId) -> Result<Option<Vec<u8>>, VaultError> {
-        let (key, _) = self.key_and_file(id)?;
+        let (key, _): (MasterKey, FileInfo) = self.key_and_file(id)?;
         match fs::read(self.thumbnail_path(id)) {
             Ok(blob) => Ok(Some(decrypt_bytes(&key, &blob)?)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -847,14 +850,14 @@ impl Vault {
         if let Some(jpeg) = self.cached_thumbnail(id)? {
             return Ok(Some(jpeg));
         }
-        let (key, info) = self.key_and_file(id)?;
-        let can_render = THUMBNAIL_SOURCE_TYPES.contains(&info.mime.as_str())
+        let (key, info): (MasterKey, FileInfo) = self.key_and_file(id)?;
+        let can_render: bool = THUMBNAIL_SOURCE_TYPES.contains(&info.mime.as_str())
             && info.size > 0
             && info.size <= MAX_THUMBNAIL_SOURCE_BYTES;
         if !can_render {
             return Ok(None);
         }
-        let source = Zeroizing::new(
+        let source: Zeroizing<Vec<u8>> = Zeroizing::new(
             BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?
                 .read_range(0, info.size - 1)?,
         );
@@ -872,18 +875,19 @@ impl Vault {
 
     pub fn store_thumbnail(&self, id: &NodeId, image: &[u8]) -> Result<(), VaultError> {
         self.key_and_file(id)?;
-        let jpeg = Zeroizing::new(thumbnail::from_image_bytes(image).map_err(|error| {
-            VaultError::Rejected(format!("The thumbnail is not a valid image: {error}"))
-        })?);
+        let jpeg: Zeroizing<Vec<u8>> =
+            Zeroizing::new(thumbnail::from_image_bytes(image).map_err(|error| {
+                VaultError::Rejected(format!("The thumbnail is not a valid image: {error}"))
+            })?);
         self.write_thumbnail(id, &jpeg)
     }
 
     /// Encrypts and writes under the session lock, so a re-key cannot switch keys in between and
     /// leave a thumbnail under a key it is about to drop.
     fn write_thumbnail(&self, id: &NodeId, jpeg: &[u8]) -> Result<(), VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
-        let sealed = encrypt_bytes(&session.key, jpeg)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let sealed: Vec<u8> = encrypt_bytes(&session.key, jpeg)?;
         Ok(write_atomic(&self.thumbnail_path(id), &sealed)?)
     }
 }
@@ -895,14 +899,14 @@ pub mod tests {
 
     #[test]
     fn unlock_of_an_index_saved_by_a_newer_build_is_refused_and_keeps_it() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let key = vault.key()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let key: MasterKey = vault.key()?;
         vault.lock()?;
-        let index = vault.root.join(INDEX_FILE);
-        let newer = encrypt_bytes(&key, br#"{"version":99,"nodes":[],"albums":[]}"#)?;
+        let index: PathBuf = vault.root.join(INDEX_FILE);
+        let newer: Vec<u8> = encrypt_bytes(&key, br#"{"version":99,"nodes":[],"albums":[]}"#)?;
         fs::write(&index, &newer)?;
-        let unlocked = vault.unlock(PASSWORD);
+        let unlocked: Result<(), VaultError> = vault.unlock(PASSWORD);
         assert!(matches!(
             unlocked,
             Err(VaultError::Index(IndexError::NewerFormat))
@@ -914,18 +918,18 @@ pub mod tests {
     #[test]
     fn unlock_with_a_damaged_index_and_a_newer_unfinished_save_is_refused_without_the_backup()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         // A second save leaves an older copy that unlock must not fall back to.
         import(&vault, &scratch, "notes.txt", b"notes")?;
-        let key = vault.key()?;
+        let key: MasterKey = vault.key()?;
         vault.lock()?;
-        let index = vault.root.join(INDEX_FILE);
+        let index: PathBuf = vault.root.join(INDEX_FILE);
         assert!(backup_of(&index).exists());
         fs::write(&index, b"damaged")?;
-        let newer = encrypt_bytes(&key, br#"{"version":99,"nodes":[],"albums":[]}"#)?;
+        let newer: Vec<u8> = encrypt_bytes(&key, br#"{"version":99,"nodes":[],"albums":[]}"#)?;
         fs::write(index.with_extension("tmp"), &newer)?;
-        let unlocked = vault.unlock(PASSWORD);
+        let unlocked: Result<(), VaultError> = vault.unlock(PASSWORD);
         assert!(matches!(
             unlocked,
             Err(VaultError::Index(IndexError::NewerFormat))
@@ -936,11 +940,11 @@ pub mod tests {
 
     #[test]
     fn import_records_when_a_photo_was_taken_and_its_content_hash() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let photo = crate::exif::tests::photo();
-        let node = import(&vault, &scratch, "photo.jpg", &photo)?;
-        let expected = NodeKind::File {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let photo: Vec<u8> = crate::exif::tests::photo();
+        let node: Node = import(&vault, &scratch, "photo.jpg", &photo)?;
+        let expected: NodeKind = NodeKind::File {
             size: photo.len() as u64,
             mime: "image/jpeg".to_owned(),
             taken: Some("2021-07-04T09:30:15".to_owned()),
@@ -953,8 +957,8 @@ pub mod tests {
 
     #[test]
     fn create_twice_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         assert!(matches!(
             vault.create(PASSWORD),
             Err(VaultError::AlreadyInitialized)
@@ -964,9 +968,9 @@ pub mod tests {
 
     #[test]
     fn unlock_with_a_wrong_password_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
         new_vault(&scratch)?;
-        let reopened = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        let reopened: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
         assert!(matches!(
             reopened.unlock("not the right password at all"),
             Err(VaultError::WrongPassword)
@@ -976,8 +980,8 @@ pub mod tests {
 
     #[test]
     fn unlock_without_a_vault_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Vault::new(scratch.0.join("missing"), FAST_KDF);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = Vault::new(scratch.0.join("missing"), FAST_KDF);
         assert!(matches!(
             vault.unlock(PASSWORD),
             Err(VaultError::NotInitialized)
@@ -987,8 +991,8 @@ pub mod tests {
 
     #[test]
     fn nodes_while_locked_fails() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         vault.lock()?;
         assert!(matches!(vault.nodes(), Err(VaultError::Locked)));
         Ok(())
@@ -996,13 +1000,13 @@ pub mod tests {
 
     #[test]
     fn import_file_then_reopen_returns_the_same_content() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"hello vault")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"hello vault")?;
         vault.lock()?;
-        let reopened = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        let reopened: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
         reopened.unlock(PASSWORD)?;
-        let (mut reader, info) = reopened.open_file(&node.id)?;
+        let (mut reader, info): (BlobReader<File>, FileInfo) = reopened.open_file(&node.id)?;
         assert_eq!(
             (info.name.as_str(), info.mime.as_str()),
             ("notes.txt", "text/plain")
@@ -1013,10 +1017,10 @@ pub mod tests {
 
     #[test]
     fn import_file_does_not_store_plaintext() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "secret.txt", b"plaintext marker 4242")?;
-        let stored = fs::read(vault.blob_path(&node.id))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "secret.txt", b"plaintext marker 4242")?;
+        let stored: Vec<u8> = fs::read(vault.blob_path(&node.id))?;
         assert!(
             !stored
                 .windows(21)
@@ -1027,8 +1031,8 @@ pub mod tests {
 
     #[test]
     fn stage_missing_source_fails_and_leaves_no_blob() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         assert!(
             vault
                 .stage_file(&scratch.0.join("ghost.txt"), &mut |_| Ok(()))
@@ -1043,14 +1047,14 @@ pub mod tests {
 
     #[test]
     fn commit_with_an_invalid_name_rejects_only_that_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let source = scratch.0.join("a.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let source: PathBuf = scratch.0.join("a.txt");
         fs::write(&source, b"a")?;
-        let good = vault.stage_file(&source, &mut |_| Ok(()))?;
-        let bad = vault.stage_file(&source, &mut |_| Ok(()))?;
-        let bad_blob = vault.staging_path(&bad.id);
-        let results = vault.commit_files(vec![
+        let good: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let bad: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let bad_blob: PathBuf = vault.staging_path(&bad.id);
+        let results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![
             NewFile {
                 parent: None,
                 name: "a.txt".to_owned(),
@@ -1071,13 +1075,13 @@ pub mod tests {
 
     #[test]
     fn trash_keeps_the_blob_listed_through_the_unlock_repair() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"later")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"later")?;
         vault.trash(std::slice::from_ref(&node.id))?;
         vault.lock()?;
         vault.unlock(PASSWORD)?;
-        let (mut reader, _) = vault.open_file(&node.id)?;
+        let (mut reader, _): (BlobReader<File>, FileInfo) = vault.open_file(&node.id)?;
         assert_eq!(reader.read_chunk(0)?, b"later");
         assert!(vault.nodes()?.iter().all(|listed| listed.trashed.is_some()));
         Ok(())
@@ -1085,9 +1089,9 @@ pub mod tests {
 
     #[test]
     fn purge_removes_the_blob_and_the_thumbnail() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"bye")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"bye")?;
         fs::write(vault.thumbnail_path(&node.id), b"thumbnail")?;
         vault.trash(std::slice::from_ref(&node.id))?;
         vault.purge(std::slice::from_ref(&node.id))?;
@@ -1099,9 +1103,9 @@ pub mod tests {
 
     #[test]
     fn purge_of_an_item_not_in_the_trash_is_refused_and_keeps_the_blob() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"stay")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"stay")?;
         assert!(matches!(
             vault.purge(std::slice::from_ref(&node.id)),
             Err(VaultError::Index(IndexError::NotFound))
@@ -1119,10 +1123,10 @@ pub mod tests {
     #[test]
     fn write_keeping_backup_never_writes_through_hard_links_at_its_temp_and_backup_names()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let index = scratch.0.join(INDEX_FILE);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let index: PathBuf = scratch.0.join(INDEX_FILE);
         fs::write(&index, b"old index")?;
-        let victims = [scratch.0.join("thesis.docx"), scratch.0.join("taxes.pdf")];
+        let victims: [PathBuf; 2] = [scratch.0.join("thesis.docx"), scratch.0.join("taxes.pdf")];
         for (victim, planted) in victims
             .iter()
             .zip([index.with_extension("tmp"), backup_of(&index)])
@@ -1144,18 +1148,18 @@ pub mod tests {
 
     #[test]
     fn thumbnail_of_a_text_file_is_none() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"text")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"text")?;
         assert_eq!(vault.thumbnail(&node.id)?, None);
         Ok(())
     }
 
     #[test]
     fn cached_thumbnail_is_none_until_one_is_made_then_gives_it() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "photo.png", b"png")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "photo.png", b"png")?;
         assert_eq!(vault.cached_thumbnail(&node.id)?, None);
         vault.write_thumbnail(&node.id, b"thumbnail")?;
         assert_eq!(
@@ -1171,9 +1175,9 @@ pub mod tests {
 
     #[test]
     fn store_thumbnail_with_garbage_is_rejected() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "clip.mp4", b"not really a video")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "clip.mp4", b"not really a video")?;
         assert!(matches!(
             vault.store_thumbnail(&node.id, b"garbage"),
             Err(VaultError::Rejected(_))
@@ -1187,10 +1191,10 @@ pub mod tests {
 
     #[test]
     fn unlock_while_another_vault_holds_the_lock_is_refused_until_it_locks() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let first = new_vault(&scratch)?;
-        let second = Vault::new(scratch.0.join("vault"), FAST_KDF);
-        let refused = second.unlock(PASSWORD);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let first: Vault = new_vault(&scratch)?;
+        let second: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        let refused: Result<(), VaultError> = second.unlock(PASSWORD);
         first.lock()?;
         second.unlock(PASSWORD)?;
         assert!(
@@ -1202,15 +1206,15 @@ pub mod tests {
 
     #[test]
     fn unlock_of_an_unlocked_vault_leaves_a_running_import_alone() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let source = scratch.0.join("a.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let source: PathBuf = scratch.0.join("a.txt");
         fs::write(&source, b"a")?;
-        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
-        let staging = vault.blob_path(&NodeId::generate()?).with_extension("part");
+        let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let staging: PathBuf = vault.blob_path(&NodeId::generate()?).with_extension("part");
         fs::write(&staging, b"being encrypted")?;
         vault.unlock(PASSWORD)?;
-        let committed = vault.commit_files(vec![NewFile {
+        let committed: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
             parent: None,
             name: "a.txt".to_owned(),
             staged,
@@ -1223,9 +1227,9 @@ pub mod tests {
 
     #[test]
     fn create_while_another_vault_holds_the_lock_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let _first = new_vault(&scratch)?;
-        let second = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let _first: Vault = new_vault(&scratch)?;
+        let second: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
         assert!(matches!(
             second.create(PASSWORD),
             Err(VaultError::Rejected(ref reason)) if reason == OPEN_ELSEWHERE
@@ -1235,11 +1239,11 @@ pub mod tests {
 
     #[test]
     fn save_keeps_the_previous_index_as_backup_and_no_temp_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         import(&vault, &scratch, "notes.txt", b"kept")?;
-        let index = vault.root().join(INDEX_FILE);
-        let previous = fs::read(&index)?;
+        let index: PathBuf = vault.root().join(INDEX_FILE);
+        let previous: Vec<u8> = fs::read(&index)?;
         vault.create_folder(None, "Photos")?;
         assert_eq!(fs::read(backup_of(&index))?, previous);
         assert!(!index.with_extension("tmp").exists());
@@ -1248,11 +1252,11 @@ pub mod tests {
 
     #[test]
     fn unlock_with_a_missing_index_uses_the_unfinished_save() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         import(&vault, &scratch, "notes.txt", b"newest")?;
         vault.lock()?;
-        let index = vault.root().join(INDEX_FILE);
+        let index: PathBuf = vault.root().join(INDEX_FILE);
         fs::rename(&index, index.with_extension("tmp"))?;
         vault.unlock(PASSWORD)?;
         assert_eq!(names(&vault)?, ["notes.txt"]);
@@ -1262,11 +1266,11 @@ pub mod tests {
 
     #[test]
     fn unlock_with_an_index_that_cannot_be_read_fails_without_using_the_backup() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         import(&vault, &scratch, "notes.txt", b"kept")?;
         vault.lock()?;
-        let index = vault.root().join(INDEX_FILE);
+        let index: PathBuf = vault.root().join(INDEX_FILE);
         fs::remove_file(&index)?;
         fs::create_dir(&index)?;
         assert!(matches!(
@@ -1279,12 +1283,12 @@ pub mod tests {
 
     #[test]
     fn unlock_with_a_corrupt_index_uses_and_restores_the_backup() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         import(&vault, &scratch, "notes.txt", b"kept")?;
         vault.create_folder(None, "Lost in the damage")?;
         vault.lock()?;
-        let index = vault.root().join(INDEX_FILE);
+        let index: PathBuf = vault.root().join(INDEX_FILE);
         fs::write(&index, b"damaged")?;
         vault.unlock(PASSWORD)?;
         assert_eq!(names(&vault)?, ["notes.txt"]);
@@ -1294,8 +1298,8 @@ pub mod tests {
 
     #[test]
     fn unlock_with_a_corrupt_index_and_no_backup_fails_and_stays_locked() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         vault.lock()?;
         fs::write(vault.root().join(INDEX_FILE), b"damaged")?;
         assert!(matches!(
@@ -1308,8 +1312,8 @@ pub mod tests {
 
     #[test]
     fn unlock_with_a_wrong_password_and_a_corrupt_index_fails_as_wrong_password() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         vault.lock()?;
         fs::write(vault.root().join(INDEX_FILE), b"damaged")?;
         assert!(matches!(
@@ -1321,21 +1325,21 @@ pub mod tests {
 
     #[test]
     fn commit_whose_rename_fails_fails_cleanly_and_leaves_nothing_behind() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let source = scratch.0.join("notes.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let source: PathBuf = scratch.0.join("notes.txt");
         fs::write(&source, b"original")?;
-        let staged = vault.stage_file(&source, &mut |_| Ok(()))?;
-        let id = staged.id.clone();
+        let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let id: NodeId = staged.id.clone();
         // A folder under the final name makes every rename onto it fail.
         fs::create_dir(vault.blob_path(&id))?;
-        let results = vault.commit_files(vec![NewFile {
+        let results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
             parent: None,
             name: "notes.txt".to_owned(),
             staged,
             modified: None,
         }])?;
-        let listed = names(&vault)?;
+        let listed: Vec<String> = names(&vault)?;
         relock(&vault)?;
         assert!(
             matches!(results[0], Err(VaultError::Rejected(ref reason)) if reason.starts_with(NOT_SAVED))
@@ -1349,13 +1353,13 @@ pub mod tests {
 
     #[test]
     fn purge_wipes_the_sidecar_and_keeps_a_tombstone_until_the_next_unlock() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"bye")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"bye")?;
         assert!(vault.meta_path(&node.id).exists());
         vault.trash(std::slice::from_ref(&node.id))?;
         vault.purge(std::slice::from_ref(&node.id))?;
-        let (_, index) = vault.snapshot()?;
+        let (_, index): (MasterKey, Index) = vault.snapshot()?;
         assert!(!vault.meta_path(&node.id).exists());
         assert!(index.is_purged(&node.id));
         Ok(())
@@ -1363,11 +1367,11 @@ pub mod tests {
 
     #[test]
     fn import_writes_an_encrypted_sidecar_with_the_name() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "Secret plan.txt", b"x")?;
-        let sidecar = fs::read(vault.meta_path(&node.id))?;
-        let meta = blob_meta::decode(&vault.key()?, &sidecar)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "Secret plan.txt", b"x")?;
+        let sidecar: Vec<u8> = fs::read(vault.meta_path(&node.id))?;
+        let meta: BlobMeta = blob_meta::decode(&vault.key()?, &sidecar)?;
         assert_eq!(
             (meta.name.as_str(), meta.mime.as_str(), meta.size),
             ("Secret plan.txt", "text/plain", 1)
@@ -1381,7 +1385,7 @@ pub mod tests {
     }
 
     pub fn read_back(vault: &Vault, node: &Node) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        let (mut reader, info) = vault.open_file(&node.id)?;
+        let (mut reader, info): (BlobReader<File>, FileInfo) = vault.open_file(&node.id)?;
         Ok(reader.read_range(0, info.size - 1)?)
     }
 }

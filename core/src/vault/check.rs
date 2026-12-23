@@ -11,7 +11,7 @@ use anyhow::{Result, bail};
 
 use super::{BLOBS_DIR, Vault};
 use crate::crypto::{BlobReader, MasterKey, OtherContent};
-use crate::index::{Index, Node, NodeKind};
+use crate::index::{Index, Node, NodeId, NodeKind};
 use crate::journal;
 use crate::task::Task;
 
@@ -68,12 +68,12 @@ pub(super) fn blob_problem(
     path: &Path,
     file: &ListedFile<'_>,
 ) -> Option<BlobProblem> {
-    let verified = File::open(path)
+    let verified: Result<()> = File::open(path)
         .map_err(anyhow::Error::from)
         .and_then(|blob| BlobReader::open(blob, key, file.size)?.verify_content(file.hash));
     verified.err().map(|error| {
-        let detail = format!("blob {} failed its check: {error:#}", file.node.id.as_str());
-        let problem = BlobProblem::from(error);
+        let detail: String = format!("blob {} failed its check: {error:#}", file.node.id.as_str());
+        let problem: BlobProblem = BlobProblem::from(error);
         if !matches!(problem, BlobProblem::Missing) {
             journal::error(&detail);
         }
@@ -127,8 +127,8 @@ pub(super) fn count_done(task: &Task, size: u64) -> Result<()> {
 impl Vault {
     /// Lists every damaged, missing or unlisted file as a failure of `task`.
     pub fn check(&self, task: &Task) -> Result<()> {
-        let (key, index) = self.snapshot()?;
-        let files = file_nodes(&index);
+        let (key, index): (MasterKey, Index) = self.snapshot()?;
+        let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
         for file in files {
             task.update(|progress| progress.current = Some(file.node.name.clone()))?;
@@ -140,8 +140,8 @@ impl Vault {
         }
         // Imports and deletions made during the check changed the blob folder: compare it with
         // the index as it is now.
-        let (_, current) = self.snapshot()?;
-        let unlisted = self.unlisted("", &current)?;
+        let (_, current): (MasterKey, Index) = self.snapshot()?;
+        let unlisted: Vec<NodeId> = self.unlisted("", &current)?;
         for id in unlisted.iter().filter(|id| !current.is_purged(id)) {
             task.fail(id.as_str(), UNLISTED)?;
         }
@@ -152,6 +152,8 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Arc;
 
     use super::*;
     use crate::importer::ImportProgress;
@@ -162,8 +164,8 @@ mod tests {
     fn checked(
         vault: &std::sync::Arc<Vault>,
     ) -> Result<ImportProgress, Box<dyn std::error::Error>> {
-        let task = Task::new("check");
-        let job = std::sync::Arc::clone(vault);
+        let task: Task = Task::new("check");
+        let job: Arc<Vault> = std::sync::Arc::clone(vault);
         task.start(move |task| job.check(task))?;
         wait(&task)
     }
@@ -178,11 +180,11 @@ mod tests {
 
     #[test]
     fn check_of_a_healthy_vault_finds_nothing_and_counts_every_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = std::sync::Arc::new(new_vault(&scratch)?);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = std::sync::Arc::new(new_vault(&scratch)?);
         import(&vault, &scratch, "a.txt", b"first")?;
         import(&vault, &scratch, "b.txt", b"second")?;
-        let progress = checked(&vault)?;
+        let progress: ImportProgress = checked(&vault)?;
         assert_eq!(
             (
                 progress.done_files,
@@ -196,17 +198,17 @@ mod tests {
 
     #[test]
     fn check_reports_damaged_and_missing_files_without_deleting_anything() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = std::sync::Arc::new(new_vault(&scratch)?);
-        let damaged = import(&vault, &scratch, "damaged.jpg", b"picture bytes")?;
-        let missing = import(&vault, &scratch, "missing.txt", b"gone")?;
-        let mut bytes = fs::read(vault.blob_path(&damaged.id))?;
-        let last = bytes.len() - 1;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = std::sync::Arc::new(new_vault(&scratch)?);
+        let damaged: Node = import(&vault, &scratch, "damaged.jpg", b"picture bytes")?;
+        let missing: Node = import(&vault, &scratch, "missing.txt", b"gone")?;
+        let mut bytes: Vec<u8> = fs::read(vault.blob_path(&damaged.id))?;
+        let last: usize = bytes.len() - 1;
         bytes[last] ^= 1;
         fs::write(vault.blob_path(&damaged.id), &bytes)?;
         fs::remove_file(vault.blob_path(&missing.id))?;
-        let progress = checked(&vault)?;
-        let mut found = reasons(&progress);
+        let progress: ImportProgress = checked(&vault)?;
+        let mut found: Vec<(&str, &str)> = reasons(&progress);
         found.sort_unstable();
         assert_eq!(found, [("damaged.jpg", DAMAGED), ("missing.txt", MISSING)]);
         assert_eq!(fs::read(vault.blob_path(&damaged.id))?, bytes);
@@ -216,16 +218,17 @@ mod tests {
 
     #[test]
     fn check_reports_two_blobs_of_one_size_swapped_on_disk() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = std::sync::Arc::new(new_vault(&scratch)?);
-        let first = import(&vault, &scratch, "a.txt", b"first")?;
-        let second = import(&vault, &scratch, "b.txt", b"other")?;
-        let (one, two) = (vault.blob_path(&first.id), vault.blob_path(&second.id));
-        let (first_blob, second_blob) = (fs::read(&one)?, fs::read(&two)?);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = std::sync::Arc::new(new_vault(&scratch)?);
+        let first: Node = import(&vault, &scratch, "a.txt", b"first")?;
+        let second: Node = import(&vault, &scratch, "b.txt", b"other")?;
+        let (one, two): (PathBuf, PathBuf) =
+            (vault.blob_path(&first.id), vault.blob_path(&second.id));
+        let (first_blob, second_blob): (Vec<u8>, Vec<u8>) = (fs::read(&one)?, fs::read(&two)?);
         fs::write(&one, second_blob)?;
         fs::write(&two, first_blob)?;
-        let progress = checked(&vault)?;
-        let mut found = reasons(&progress);
+        let progress: ImportProgress = checked(&vault)?;
+        let mut found: Vec<(&str, &str)> = reasons(&progress);
         found.sort_unstable();
         assert_eq!(found, [("a.txt", OTHER_CONTENT), ("b.txt", OTHER_CONTENT)]);
         Ok(())
@@ -233,18 +236,18 @@ mod tests {
 
     #[test]
     fn blob_that_cannot_be_read_is_not_called_damaged() {
-        let refused = io::Error::from(io::ErrorKind::PermissionDenied);
-        let problem = BlobProblem::from(anyhow::Error::from(refused));
+        let refused: io::Error = io::Error::from(io::ErrorKind::PermissionDenied);
+        let problem: BlobProblem = BlobProblem::from(anyhow::Error::from(refused));
         assert!(matches!(problem, BlobProblem::Unreadable(_)));
     }
 
     #[test]
     fn check_reports_an_unlisted_blob_and_leaves_it_in_place() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = std::sync::Arc::new(new_vault(&scratch)?);
-        let stranger = NodeId::generate()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = std::sync::Arc::new(new_vault(&scratch)?);
+        let stranger: NodeId = NodeId::generate()?;
         fs::write(vault.blob_path(&stranger), b"unlisted")?;
-        let progress = checked(&vault)?;
+        let progress: ImportProgress = checked(&vault)?;
         assert_eq!(reasons(&progress), [(stranger.as_str(), UNLISTED)]);
         assert!(vault.blob_path(&stranger).exists());
         Ok(())

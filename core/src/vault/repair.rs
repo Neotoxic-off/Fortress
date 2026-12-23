@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
@@ -29,13 +29,15 @@ struct UnlistedBlob {
 
 /// Plain size of a blob that opens and authenticates with this key.
 fn readable_size(key: &MasterKey, path: &Path) -> Option<u64> {
-    let opened = File::open(path)
-        .map_err(anyhow::Error::from)
-        .and_then(|file| {
-            let size = repair::plain_size(file.metadata()?.len()).context("blob is too short")?;
-            BlobReader::open(file, key, size)?.read_chunk(0)?;
-            Ok(size)
-        });
+    let opened: anyhow::Result<u64> =
+        File::open(path)
+            .map_err(anyhow::Error::from)
+            .and_then(|file| {
+                let size: u64 =
+                    repair::plain_size(file.metadata()?.len()).context("blob is too short")?;
+                BlobReader::open(file, key, size)?.read_chunk(0)?;
+                Ok(size)
+            });
     match opened {
         Ok(size) => Some(size),
         Err(error) => {
@@ -52,7 +54,7 @@ impl Vault {
     pub(super) fn repair(&self, key: &MasterKey, index: Index) -> Index {
         self.promote_listed_staging(&index);
         self.remove_interrupted_writes(&index);
-        let mut repaired = index.clone();
+        let mut repaired: Index = index.clone();
         if let Err(error) = self.settle_unlisted_blobs(key, &mut repaired) {
             journal::error(&format!("could not settle unlisted blobs: {error}"));
         }
@@ -102,7 +104,7 @@ impl Vault {
                 purged.len()
             ));
         }
-        let recovered = self.recover_unlisted_blobs(key, index, lost)?;
+        let recovered: usize = self.recover_unlisted_blobs(key, index, lost)?;
         if recovered > 0 {
             journal::error(&format!(
                 "listed {recovered} unlisted files under \u{201c}{RECOVERED_FOLDER}\u{201d}"
@@ -160,13 +162,14 @@ impl Vault {
         if readable.is_empty() {
             return Ok(0);
         }
-        let time = now()?;
-        let folder_path = [RECOVERED_FOLDER.to_owned()];
-        let folder =
+        let time: u64 = now()?;
+        let folder_path: [String; 1] = [RECOVERED_FOLDER.to_owned()];
+        let folder: Option<NodeId> =
             index.ensure_folder_path(None, &folder_path, vec![NodeId::generate()?], time)?;
         for blob in &readable {
-            let (name, kind, modified) = self.recovered_entry(key, blob, time);
-            let id = blob.id.clone();
+            let (name, kind, modified): (String, NodeKind, u64) =
+                self.recovered_entry(key, blob, time);
+            let id: NodeId = blob.id.clone();
             index
                 .add_file(id.clone(), folder.as_ref(), &name, kind.clone(), modified)
                 .or_else(|_| {
@@ -204,8 +207,8 @@ impl Vault {
 
     /// The sidecar of `id`; `None` when it is missing, or unreadable, which is logged.
     fn read_meta(&self, key: &MasterKey, id: &NodeId) -> Option<BlobMeta> {
-        let path = self.meta_path(id);
-        let bytes = match fs::read(&path) {
+        let path: PathBuf = self.meta_path(id);
+        let bytes: Vec<u8> = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
             Err(error) => {
@@ -242,12 +245,12 @@ mod tests {
         vault: &Vault,
         id: &NodeId,
     ) -> Result<(Node, String), Box<dyn std::error::Error>> {
-        let nodes = vault.nodes()?;
-        let node = nodes
+        let nodes: Vec<Node> = vault.nodes()?;
+        let node: &Node = nodes
             .iter()
             .find(|node| node.id == *id)
             .ok_or("not listed")?;
-        let folder = nodes
+        let folder: &Node = nodes
             .iter()
             .find(|folder| Some(&folder.id) == node.parent.as_ref())
             .ok_or("not in a folder")?;
@@ -257,17 +260,17 @@ mod tests {
     #[test]
     fn unlock_from_an_older_index_keeps_later_imports_under_recovered_with_their_names()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         import(&vault, &scratch, "before.txt", b"in the backup")?;
-        let index = vault.root().join(INDEX_FILE);
-        let older = fs::read(&index)?;
-        let later = import(&vault, &scratch, "after.txt", b"imported after the backup")?;
+        let index: PathBuf = vault.root().join(INDEX_FILE);
+        let older: Vec<u8> = fs::read(&index)?;
+        let later: Node = import(&vault, &scratch, "after.txt", b"imported after the backup")?;
         vault.lock()?;
         fs::write(&index, &older)?;
         fs::write(backup_of(&index), &older)?;
         vault.unlock(PASSWORD)?;
-        let (node, folder) = listed_with_folder(&vault, &later.id)?;
+        let (node, folder): (Node, String) = listed_with_folder(&vault, &later.id)?;
         assert_eq!(
             (node.name.as_str(), folder.as_str(), node.modified),
             ("after.txt", RECOVERED_FOLDER, later.modified)
@@ -278,14 +281,14 @@ mod tests {
 
     #[test]
     fn unlock_names_a_recovered_blob_without_a_sidecar_after_its_id() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let source = scratch.0.join("lost.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let source: PathBuf = scratch.0.join("lost.txt");
         fs::write(&source, b"lost bytes")?;
-        let id = vault.stage_file(&source, &mut |_| Ok(()))?.id;
+        let id: NodeId = vault.stage_file(&source, &mut |_| Ok(()))?.id;
         fs::rename(vault.staging_path(&id), vault.blob_path(&id))?;
         relock(&vault)?;
-        let (node, folder) = listed_with_folder(&vault, &id)?;
+        let (node, folder): (Node, String) = listed_with_folder(&vault, &id)?;
         assert_eq!(
             (node.name.as_str(), folder.as_str()),
             (id.as_str(), RECOVERED_FOLDER)
@@ -296,9 +299,9 @@ mod tests {
 
     #[test]
     fn unlock_from_the_backup_keeps_an_unreadable_unlisted_blob_unlisted() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let stranger = vault.blob_path(&NodeId::generate()?);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let stranger: PathBuf = vault.blob_path(&NodeId::generate()?);
         fs::write(&stranger, b"not a blob of this vault")?;
         lose_newest_index(&vault)?;
         vault.unlock(PASSWORD)?;
@@ -309,11 +312,11 @@ mod tests {
 
     #[test]
     fn unlock_wipes_a_staged_blob_that_was_never_committed_and_its_sidecar() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let source = scratch.0.join("pending.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let source: PathBuf = scratch.0.join("pending.txt");
         fs::write(&source, b"original still on disk")?;
-        let id = vault.stage_file(&source, &mut |_| Ok(()))?.id;
+        let id: NodeId = vault.stage_file(&source, &mut |_| Ok(()))?.id;
         fs::write(vault.meta_path(&id), b"sidecar")?;
         relock(&vault)?;
         assert_eq!(
@@ -330,9 +333,9 @@ mod tests {
 
     #[test]
     fn unlock_finishes_a_commit_whose_blob_kept_its_staging_name() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"committed")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"committed")?;
         fs::rename(vault.blob_path(&node.id), vault.staging_path(&node.id))?;
         relock(&vault)?;
         assert_eq!(read_back(&vault, &node)?, b"committed");
@@ -341,13 +344,13 @@ mod tests {
 
     #[test]
     fn unlock_keeps_a_listed_staged_blob_it_cannot_rename_and_finishes_it_later() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"committed")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"committed")?;
         fs::rename(vault.blob_path(&node.id), vault.staging_path(&node.id))?;
         fs::create_dir(vault.blob_path(&node.id))?;
         relock(&vault)?;
-        let survived = vault.staging_path(&node.id).exists();
+        let survived: bool = vault.staging_path(&node.id).exists();
         fs::remove_dir(vault.blob_path(&node.id))?;
         relock(&vault)?;
         assert!(survived);
@@ -357,15 +360,15 @@ mod tests {
 
     #[test]
     fn unlock_wipes_a_blob_left_by_a_purge_and_then_forgets_its_tombstone() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "deleted.txt", b"must not come back")?;
-        let blob = fs::read(vault.blob_path(&node.id))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "deleted.txt", b"must not come back")?;
+        let blob: Vec<u8> = fs::read(vault.blob_path(&node.id))?;
         vault.trash(std::slice::from_ref(&node.id))?;
         vault.purge(std::slice::from_ref(&node.id))?;
         fs::write(vault.blob_path(&node.id), blob)?;
         relock(&vault)?;
-        let (_, index) = vault.snapshot()?;
+        let (_, index): (MasterKey, Index) = vault.snapshot()?;
         assert!(!vault.blob_path(&node.id).exists());
         assert_eq!(names(&vault)?, Vec::<String>::new());
         assert!(!index.is_purged(&node.id));
@@ -374,11 +377,11 @@ mod tests {
 
     #[test]
     fn unlock_removes_interrupted_writes() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let id = NodeId::generate()?;
-        let staging = vault.blob_path(&id).with_extension("part");
-        let thumbnail = vault.thumbnail_path(&id).with_extension("tmp");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let id: NodeId = NodeId::generate()?;
+        let staging: PathBuf = vault.blob_path(&id).with_extension("part");
+        let thumbnail: PathBuf = vault.thumbnail_path(&id).with_extension("tmp");
         fs::write(&staging, b"half a blob")?;
         fs::write(&thumbnail, b"half a thumbnail")?;
         vault.lock()?;

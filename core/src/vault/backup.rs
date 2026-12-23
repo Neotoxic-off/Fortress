@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 
 use anyhow::{Context, Result, bail};
 
@@ -19,7 +20,7 @@ use super::{
 use crate::blob_meta;
 use crate::config::vault_root;
 use crate::crypto::{BlobReader, MasterKey, decrypt_bytes};
-use crate::index::Index;
+use crate::index::{Index, NodeId};
 use crate::repair;
 use crate::task::Task;
 
@@ -63,8 +64,8 @@ pub(super) fn copy_checked(
     target: &Path,
     check: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
-    let temp = target.with_extension("tmp");
-    let copied = copy_synced(source, &temp)
+    let temp: PathBuf = target.with_extension("tmp");
+    let copied: Result<()> = copy_synced(source, &temp)
         .context(COPY_FAILED)
         .and_then(|()| check(File::open(&temp)?))
         .and_then(|()| Ok(fs::rename(&temp, target)?));
@@ -82,7 +83,7 @@ fn copy_unless_open(
     target: &Path,
     opens: impl Fn(&Path) -> io::Result<bool>,
 ) -> Result<()> {
-    let held = target.try_exists().context(COPY_UNREADABLE)?;
+    let held: bool = target.try_exists().context(COPY_UNREADABLE)?;
     if held && opens(target).context(COPY_UNREADABLE)? {
         return Ok(());
     }
@@ -98,10 +99,10 @@ fn copy_unless_open(
 /// True when every chunk of the blob at `path` decrypts with `key`, its size taken from the file's
 /// length.
 fn blob_decrypts(key: &MasterKey, path: &Path) -> bool {
-    let verified = File::open(path)
+    let verified: Result<()> = File::open(path)
         .map_err(anyhow::Error::from)
         .and_then(|file| {
-            let size = repair::plain_size(file.metadata()?.len()).context("too short")?;
+            let size: u64 = repair::plain_size(file.metadata()?.len()).context("too short")?;
             BlobReader::open(file, key, size)?.verify_all()
         });
     verified.is_ok()
@@ -135,8 +136,8 @@ fn all_open(
 /// A folder without an index (a first backup that stopped halfway, or a lost one) is this
 /// vault's only when every blob, sidecar and thumbnail in it opens with `key`.
 fn files_open(key: &MasterKey, root: &Path) -> io::Result<bool> {
-    let blobs = root.join(BLOBS_DIR);
-    let thumbs = root.join(THUMBS_DIR);
+    let blobs: PathBuf = root.join(BLOBS_DIR);
+    let thumbs: PathBuf = root.join(THUMBS_DIR);
     Ok(all_open(&blobs, "", |path| Ok(blob_decrypts(key, path)))?
         && all_open(&blobs, META_EXTENSION, |path| sidecar_opens(key, path))?
         && all_open(&thumbs, "", |path| thumbnail_opens(key, path))?)
@@ -152,25 +153,25 @@ fn any_index_opens(key: &MasterKey, paths: &[PathBuf]) -> Result<bool, VaultErro
 }
 
 fn index_mark(root: &Path) -> io::Result<String> {
-    let index = fs::read(root.join(INDEX_FILE))?;
+    let index: Vec<u8> = fs::read(root.join(INDEX_FILE))?;
     Ok(blake3::hash(&index).to_hex().to_string())
 }
 
 /// True when the index in `root` is the one the last backup wrote there. A backup made before
 /// marks existed has none, and nothing tells what happened to it.
 fn index_is_marked(root: &Path) -> io::Result<bool> {
-    let mark = root.join(MARK_FILE);
+    let mark: PathBuf = root.join(MARK_FILE);
     if !mark.try_exists()? {
         return Ok(true);
     }
-    let marked = fs::read_to_string(mark)?;
+    let marked: String = fs::read_to_string(mark)?;
     Ok(root.join(INDEX_FILE).try_exists()? && marked == index_mark(root)?)
 }
 
 /// Mirror: what the vault no longer lists leaves the backup too, overwritten with zeros first.
 fn remove_unlisted(root: &Path, index: &Index) -> io::Result<()> {
-    let blobs = root.join(BLOBS_DIR);
-    let thumbs = root.join(THUMBS_DIR);
+    let blobs: PathBuf = root.join(BLOBS_DIR);
+    let thumbs: PathBuf = root.join(THUMBS_DIR);
     for (directory, extension) in [(&blobs, ""), (&blobs, META_EXTENSION), (&thumbs, "")] {
         for id in repair::ids_named(directory, extension)? {
             if index.get(&id).is_err() {
@@ -185,7 +186,7 @@ fn remove_unlisted(root: &Path, index: &Index) -> io::Result<()> {
 
 impl BackupTarget {
     pub(super) fn lock(root: PathBuf) -> Result<Self, VaultError> {
-        let writer_lock = acquire_writer_lock(&root)?;
+        let writer_lock: File = acquire_writer_lock(&root)?;
         Ok(Self {
             root,
             _writer_lock: writer_lock,
@@ -221,7 +222,7 @@ impl Vault {
     /// Checks the folder the user picked: the backup goes into it when it already holds this
     /// vault's backup, else into a "Fortress Vault" folder inside it, which is created.
     pub fn backup_target(&self, picked: &Path) -> Result<BackupTarget, VaultError> {
-        let root = Self::held_backup(picked).unwrap_or_else(|| vault_root(picked));
+        let root: PathBuf = Self::held_backup(picked).unwrap_or_else(|| vault_root(picked));
         self.refuse_overlap(&root)?;
         if root.exists() && !self.holds_same_vault(&root)? {
             return Err(VaultError::Rejected(OTHER_VAULT.to_owned()));
@@ -229,7 +230,7 @@ impl Vault {
         for folder in [BLOBS_DIR, THUMBS_DIR] {
             fs::create_dir_all(root.join(folder)).map_err(|error| unusable(&error))?;
         }
-        let target = BackupTarget::lock(root)?;
+        let target: BackupTarget = BackupTarget::lock(root)?;
         if self.holds_more(&target.root)? {
             return Err(VaultError::Rejected(HOLDS_MORE.to_owned()));
         }
@@ -242,9 +243,9 @@ impl Vault {
         if index_is_marked(root)? {
             return Ok(false);
         }
-        let (key, ours) = self.snapshot()?;
-        let index = root.join(INDEX_FILE);
-        let held = match load_index(&key, &index)? {
+        let (key, ours): (MasterKey, Index) = self.snapshot()?;
+        let index: PathBuf = root.join(INDEX_FILE);
+        let held: Option<(Index, Vec<u8>)> = match load_index(&key, &index)? {
             None => load_index(&key, &backup_of(&index))?,
             opened => opened,
         };
@@ -256,8 +257,8 @@ impl Vault {
     }
 
     pub(super) fn refuse_overlap(&self, target: &Path) -> Result<(), VaultError> {
-        let vault = self.root.canonicalize()?;
-        let target = canonical(target).map_err(|error| unusable(&error))?;
+        let vault: PathBuf = self.root.canonicalize()?;
+        let target: PathBuf = canonical(target).map_err(|error| unusable(&error))?;
         if target.starts_with(&vault) {
             return Err(VaultError::Rejected(INSIDE_VAULT.to_owned()));
         }
@@ -270,9 +271,9 @@ impl Vault {
     /// Mirroring removes whatever this vault does not list, so the folder must hold this vault's
     /// files only: an index there must open with this key, or with no index every file must.
     pub(super) fn holds_same_vault(&self, root: &Path) -> Result<bool, VaultError> {
-        let key = self.key()?;
-        let index = root.join(INDEX_FILE);
-        let indexes = [index.clone(), backup_of(&index)];
+        let key: MasterKey = self.key()?;
+        let index: PathBuf = root.join(INDEX_FILE);
+        let indexes: [PathBuf; 2] = [index.clone(), backup_of(&index)];
         if indexes.iter().any(|path| path.exists()) {
             any_index_opens(&key, &indexes)
         } else {
@@ -281,18 +282,18 @@ impl Vault {
     }
 
     fn header_bytes(&self) -> Result<Vec<u8>, VaultError> {
-        let _changing = self.header_change()?;
+        let _changing: MutexGuard<'_, ()> = self.header_change()?;
         Ok(fs::read(self.root.join(HEADER_FILE))?)
     }
 
     /// Mirrors the vault into `target`; a file that could not be copied is listed as a failure
     /// of `task`, and the backup then stays as it was before this run.
     pub fn back_up(&self, target: &BackupTarget, task: &Task) -> Result<()> {
-        let (key, index) = self.snapshot()?;
-        let header = self.header_bytes()?;
-        let files = file_nodes(&index);
+        let (key, index): (MasterKey, Index) = self.snapshot()?;
+        let header: Vec<u8> = self.header_bytes()?;
+        let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
-        let mut complete = true;
+        let mut complete: bool = true;
         for file in &files {
             task.update(|progress| progress.current = Some(file.node.name.clone()))?;
             if let Err(error) = self.copy_item(&key, &target.root, file) {
@@ -305,9 +306,9 @@ impl Vault {
             bail!(INCOMPLETE);
         }
         save_index(&target.root, &key, &index)?;
-        let mark = index_mark(&target.root)?;
+        let mark: String = index_mark(&target.root)?;
         write_atomic(&target.root.join(MARK_FILE), mark.as_bytes())?;
-        let header_path = target.root.join(HEADER_FILE);
+        let header_path: PathBuf = target.root.join(HEADER_FILE);
         write_atomic(&header_path, &header)?;
         write_atomic(&backup_of(&header_path), &header)?;
         remove_unlisted(&target.root, &index)?;
@@ -316,8 +317,8 @@ impl Vault {
 
     /// Copies a file's blob, sidecar and thumbnail, each unless the backup's copy is good.
     fn copy_item(&self, key: &MasterKey, target: &Path, file: &ListedFile<'_>) -> Result<()> {
-        let id = &file.node.id;
-        let blob = target.join(BLOBS_DIR).join(id.as_str());
+        let id: &NodeId = &file.node.id;
+        let blob: PathBuf = target.join(BLOBS_DIR).join(id.as_str());
         if blob_problem(key, &blob, file).is_some() {
             copy_checked(&self.blob_path(id), &blob, |copy| {
                 BlobReader::open(copy, key, file.size)?
@@ -344,7 +345,7 @@ mod tests {
 
     use super::*;
     use crate::config::VAULT_FOLDER_NAME;
-    use crate::importer::ImportProgress;
+    use crate::importer::{ImportFailure, ImportProgress};
     use crate::index::{Node, NodeId};
     use crate::task::tests::wait;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
@@ -354,15 +355,15 @@ mod tests {
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
     fn backed_up(vault: &Arc<Vault>, picked: &Path) -> Fallible<ImportProgress> {
-        let target = vault.backup_target(picked)?;
-        let task = Task::new("backup");
-        let job = Arc::clone(vault);
+        let target: BackupTarget = vault.backup_target(picked)?;
+        let task: Task = Task::new("backup");
+        let job: Arc<Vault> = Arc::clone(vault);
         task.start(move |task| job.back_up(&target, task))?;
         wait(&task)
     }
 
     fn drive(scratch: &ScratchDir) -> Fallible<PathBuf> {
-        let drive = scratch.0.join("Backup drive");
+        let drive: PathBuf = scratch.0.join("Backup drive");
         fs::create_dir_all(&drive)?;
         Ok(drive)
     }
@@ -382,12 +383,12 @@ mod tests {
 
     #[test]
     fn back_up_writes_a_vault_that_opens_with_the_same_password() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let node = import(&vault, &scratch, "notes.txt", b"backed up")?;
-        let drive = drive(&scratch)?;
-        let progress = backed_up(&vault, &drive)?;
-        let copy = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let node: Node = import(&vault, &scratch, "notes.txt", b"backed up")?;
+        let drive: PathBuf = drive(&scratch)?;
+        let progress: ImportProgress = backed_up(&vault, &drive)?;
+        let copy: Vault = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
         copy.unlock(PASSWORD)?;
         assert_eq!(progress.failures.len(), 0);
         assert_eq!(read_back(&copy, &node)?, b"backed up");
@@ -396,15 +397,15 @@ mod tests {
 
     #[test]
     fn back_up_again_removes_files_deleted_for_good_and_adds_new_ones() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let deleted = import(&vault, &scratch, "old.txt", b"old")?;
-        let drive = drive(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let deleted: Node = import(&vault, &scratch, "old.txt", b"old")?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
         trashed_and_purged(&vault, &deleted)?;
-        let added = import(&vault, &scratch, "new.txt", b"new")?;
+        let added: Node = import(&vault, &scratch, "new.txt", b"new")?;
         backed_up(&vault, &drive)?;
-        let blobs = drive.join(VAULT_FOLDER_NAME).join(BLOBS_DIR);
+        let blobs: PathBuf = drive.join(VAULT_FOLDER_NAME).join(BLOBS_DIR);
         assert_eq!(
             (
                 blobs.join(deleted.id.as_str()).exists(),
@@ -421,16 +422,16 @@ mod tests {
 
     #[test]
     fn back_up_with_a_hard_link_planted_as_an_unlisted_sidecar_keeps_its_target() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
         import(&vault, &scratch, "notes.txt", b"notes")?;
-        let drive = drive(&scratch)?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let victim = scratch.0.join("thesis.docx");
+        let victim: PathBuf = scratch.0.join("thesis.docx");
         fs::write(&victim, b"years of work")?;
-        let (planted, _) = copies_of(&drive, &NodeId::generate()?);
+        let (planted, _): (PathBuf, PathBuf) = copies_of(&drive, &NodeId::generate()?);
         fs::hard_link(&victim, &planted)?;
-        let progress = backed_up(&vault, &drive)?;
+        let progress: ImportProgress = backed_up(&vault, &drive)?;
         assert_eq!(progress.failures.len(), 0);
         assert!(!planted.exists());
         assert_eq!(fs::read(&victim)?, b"years of work");
@@ -439,12 +440,12 @@ mod tests {
 
     #[test]
     fn copy_checked_never_writes_through_a_hard_link_at_its_temp_name() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let source = scratch.0.join("blob");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let source: PathBuf = scratch.0.join("blob");
         fs::write(&source, b"encrypted")?;
-        let victim = scratch.0.join("thesis.docx");
+        let victim: PathBuf = scratch.0.join("thesis.docx");
         fs::write(&victim, b"years of work")?;
-        let target = scratch.0.join("copy");
+        let target: PathBuf = scratch.0.join("copy");
         fs::hard_link(&victim, target.with_extension("tmp"))?;
         copy_checked(&source, &target, |_| Ok(()))?;
         assert_eq!(fs::read(&target)?, b"encrypted");
@@ -454,13 +455,13 @@ mod tests {
 
     #[test]
     fn known_backup_target_takes_only_a_folder_that_still_holds_the_backup() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let drive = drive(&scratch)?;
-        let away = refusal(vault.known_backup_target(&drive));
-        let created = fs::read_dir(&drive)?.count();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let drive: PathBuf = drive(&scratch)?;
+        let away: Option<String> = refusal(vault.known_backup_target(&drive));
+        let created: usize = fs::read_dir(&drive)?.count();
         backed_up(&vault, &drive)?;
-        let folder = drive.join(VAULT_FOLDER_NAME);
+        let folder: PathBuf = drive.join(VAULT_FOLDER_NAME);
         assert!(away.is_some_and(|reason| reason.starts_with("Your last backup is not at")));
         assert_eq!(created, 0);
         assert_eq!(vault.known_backup_target(&folder)?.root(), folder);
@@ -469,19 +470,19 @@ mod tests {
 
     #[test]
     fn back_up_over_a_backup_that_got_files_of_its_own_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
         import(&vault, &scratch, "both.txt", b"both")?;
-        let drive = drive(&scratch)?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let folder = drive.join(VAULT_FOLDER_NAME);
-        let copy = Vault::new(folder.clone(), FAST_KDF);
+        let folder: PathBuf = drive.join(VAULT_FOLDER_NAME);
+        let copy: Vault = Vault::new(folder.clone(), FAST_KDF);
         copy.unlock(PASSWORD)?;
-        let only_there = import(&copy, &scratch, "only there.txt", b"added while away")?;
+        let only_there: Node = import(&copy, &scratch, "only there.txt", b"added while away")?;
         copy.lock()?;
         drop(copy);
-        let one_click = refusal(vault.known_backup_target(&folder));
-        let picked = refusal(vault.backup_target(&drive));
+        let one_click: Option<String> = refusal(vault.known_backup_target(&folder));
+        let picked: Option<String> = refusal(vault.backup_target(&drive));
         assert_eq!(one_click.as_deref(), Some(HOLDS_MORE));
         assert_eq!(picked.as_deref(), Some(HOLDS_MORE));
         assert!(folder.join(BLOBS_DIR).join(only_there.id.as_str()).exists());
@@ -490,12 +491,12 @@ mod tests {
 
     #[test]
     fn back_up_over_a_backup_that_was_only_reorganized_updates_it() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let node = import(&vault, &scratch, "both.txt", b"both")?;
-        let drive = drive(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let node: Node = import(&vault, &scratch, "both.txt", b"both")?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let copy = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
+        let copy: Vault = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
         copy.unlock(PASSWORD)?;
         copy.trash(std::slice::from_ref(&node.id))?;
         drop(copy);
@@ -505,26 +506,26 @@ mod tests {
 
     #[test]
     fn back_up_into_the_backup_folder_itself_updates_it() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let drive = drive(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let target = vault.backup_target(&drive.join(VAULT_FOLDER_NAME))?;
+        let target: BackupTarget = vault.backup_target(&drive.join(VAULT_FOLDER_NAME))?;
         assert_eq!(target.root, drive.join(VAULT_FOLDER_NAME));
         Ok(())
     }
 
     #[test]
     fn back_up_of_a_damaged_blob_lists_it_and_writes_no_vault() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let node = import(&vault, &scratch, "photo.jpg", b"picture")?;
-        let mut bytes = fs::read(vault.blob_path(&node.id))?;
-        let last = bytes.len() - 1;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let node: Node = import(&vault, &scratch, "photo.jpg", b"picture")?;
+        let mut bytes: Vec<u8> = fs::read(vault.blob_path(&node.id))?;
+        let last: usize = bytes.len() - 1;
         bytes[last] ^= 1;
         fs::write(vault.blob_path(&node.id), bytes)?;
-        let drive = drive(&scratch)?;
-        let progress = backed_up(&vault, &drive)?;
+        let drive: PathBuf = drive(&scratch)?;
+        let progress: ImportProgress = backed_up(&vault, &drive)?;
         let paths: Vec<&str> = progress
             .failures
             .iter()
@@ -537,17 +538,17 @@ mod tests {
 
     #[test]
     fn back_up_again_replaces_a_damaged_copy_of_the_same_size() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let node = import(&vault, &scratch, "photo.jpg", b"picture")?;
-        let drive = drive(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let node: Node = import(&vault, &scratch, "photo.jpg", b"picture")?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let copy = drive
+        let copy: PathBuf = drive
             .join(VAULT_FOLDER_NAME)
             .join(BLOBS_DIR)
             .join(node.id.as_str());
-        let mut bytes = fs::read(&copy)?;
-        let last = bytes.len() - 1;
+        let mut bytes: Vec<u8> = fs::read(&copy)?;
+        let last: usize = bytes.len() - 1;
         bytes[last] ^= 1;
         fs::write(&copy, bytes)?;
         backed_up(&vault, &drive)?;
@@ -557,8 +558,8 @@ mod tests {
 
     /// Sidecar and thumbnail paths of `id` in the backup on `drive`.
     fn copies_of(drive: &Path, id: &NodeId) -> (PathBuf, PathBuf) {
-        let root = drive.join(VAULT_FOLDER_NAME);
-        let blob = root.join(BLOBS_DIR).join(id.as_str());
+        let root: PathBuf = drive.join(VAULT_FOLDER_NAME);
+        let blob: PathBuf = root.join(BLOBS_DIR).join(id.as_str());
         (
             blob.with_extension(META_EXTENSION),
             root.join(THUMBS_DIR).join(id.as_str()),
@@ -568,10 +569,10 @@ mod tests {
     /// A vault holding one file with a thumbnail, backed up while its re-key is unfinished, then
     /// re-keyed. Those copies open with the old key only.
     fn backed_up_during_a_rekey(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, Node, PathBuf)> {
-        let vault = Arc::new(new_vault(scratch)?);
-        let node = import(&vault, scratch, "photo.jpg", b"picture")?;
+        let vault: Arc<Vault> = Arc::new(new_vault(scratch)?);
+        let node: Node = import(&vault, scratch, "photo.jpg", b"picture")?;
         vault.write_thumbnail(&node.id, b"thumbnail")?;
-        let drive = drive(scratch)?;
+        let drive: PathBuf = drive(scratch)?;
         vault.begin_rekey(PASSWORD)?;
         backed_up(&vault, &drive)?;
         vault.rekey(&Task::new("rekey"))?;
@@ -581,10 +582,10 @@ mod tests {
     #[test]
     fn back_up_after_a_rekey_replaces_sidecars_and_thumbnails_only_the_old_key_opens() -> TestResult
     {
-        let scratch = ScratchDir::new()?;
-        let (vault, node, drive) = backed_up_during_a_rekey(&scratch)?;
-        let progress = backed_up(&vault, &drive)?;
-        let (sidecar, thumbnail) = copies_of(&drive, &node.id);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, node, drive): (Arc<Vault>, Node, PathBuf) = backed_up_during_a_rekey(&scratch)?;
+        let progress: ImportProgress = backed_up(&vault, &drive)?;
+        let (sidecar, thumbnail): (PathBuf, PathBuf) = copies_of(&drive, &node.id);
         assert_eq!(progress.failures.len(), 0);
         assert_eq!(fs::read(sidecar)?, fs::read(vault.meta_path(&node.id))?);
         assert_eq!(
@@ -596,10 +597,10 @@ mod tests {
 
     #[test]
     fn back_up_after_a_rekey_removes_an_old_thumbnail_the_vault_no_longer_has() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (vault, node, drive) = backed_up_during_a_rekey(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, node, drive): (Arc<Vault>, Node, PathBuf) = backed_up_during_a_rekey(&scratch)?;
         fs::remove_file(vault.thumbnail_path(&node.id))?;
-        let progress = backed_up(&vault, &drive)?;
+        let progress: ImportProgress = backed_up(&vault, &drive)?;
         assert_eq!(progress.failures.len(), 0);
         assert!(!copies_of(&drive, &node.id).1.exists());
         Ok(())
@@ -607,13 +608,13 @@ mod tests {
 
     #[test]
     fn back_up_again_leaves_a_sidecar_that_opens_as_it_is() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let node = import(&vault, &scratch, "notes.txt", b"notes")?;
-        let drive = drive(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let node: Node = import(&vault, &scratch, "notes.txt", b"notes")?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let (sidecar, _) = copies_of(&drive, &node.id);
-        let kept = fs::read(&sidecar)?;
+        let (sidecar, _): (PathBuf, PathBuf) = copies_of(&drive, &node.id);
+        let kept: Vec<u8> = fs::read(&sidecar)?;
         fs::write(vault.meta_path(&node.id), b"damaged")?;
         backed_up(&vault, &drive)?;
         assert_eq!(fs::read(sidecar)?, kept);
@@ -625,14 +626,14 @@ mod tests {
     fn back_up_with_a_sidecar_copy_it_cannot_read_lists_the_file_and_keeps_the_copy() -> TestResult
     {
         use crate::testing::{SHARE_NOTHING, hold_open};
-        let scratch = ScratchDir::new()?;
-        let (vault, node, drive) = backed_up_during_a_rekey(&scratch)?;
-        let (sidecar, _) = copies_of(&drive, &node.id);
-        let before = fs::read(&sidecar)?;
-        let held = hold_open(&sidecar, SHARE_NOTHING)?;
-        let progress = backed_up(&vault, &drive)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, node, drive): (Arc<Vault>, Node, PathBuf) = backed_up_during_a_rekey(&scratch)?;
+        let (sidecar, _): (PathBuf, PathBuf) = copies_of(&drive, &node.id);
+        let before: Vec<u8> = fs::read(&sidecar)?;
+        let held: File = hold_open(&sidecar, SHARE_NOTHING)?;
+        let progress: ImportProgress = backed_up(&vault, &drive)?;
         drop(held);
-        let failure = progress.failures.first().ok_or("no failure listed")?;
+        let failure: &ImportFailure = progress.failures.first().ok_or("no failure listed")?;
         assert_eq!(failure.path, "photo.jpg");
         assert!(failure.reason.starts_with(COPY_UNREADABLE));
         assert_eq!(fs::read(sidecar)?, before);
@@ -643,13 +644,14 @@ mod tests {
     #[test]
     fn backup_target_with_a_sidecar_it_cannot_read_is_not_taken_for_another_vault() -> TestResult {
         use crate::testing::{SHARE_NOTHING, hold_open};
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let node = import(&vault, &scratch, "notes.txt", b"ours")?;
-        let sidecar = vault.meta_path(&node.id);
-        let drive = prepared_target(&scratch, |root| copy_into(&sidecar, &root.join(BLOBS_DIR)))?;
-        let held = hold_open(&copies_of(&drive, &node.id).0, SHARE_NOTHING)?;
-        let reason = refusal(vault.backup_target(&drive)).ok_or("not refused")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.txt", b"ours")?;
+        let sidecar: PathBuf = vault.meta_path(&node.id);
+        let drive: PathBuf =
+            prepared_target(&scratch, |root| copy_into(&sidecar, &root.join(BLOBS_DIR)))?;
+        let held: File = hold_open(&copies_of(&drive, &node.id).0, SHARE_NOTHING)?;
+        let reason: String = refusal(vault.backup_target(&drive)).ok_or("not refused")?;
         drop(held);
         assert!(reason.starts_with("The backup folder can't be used"));
         Ok(())
@@ -660,18 +662,18 @@ mod tests {
     #[test]
     fn back_up_saves_the_new_index_before_removing_deleted_files() -> TestResult {
         use crate::testing::{SHARE_READ, hold_open};
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let deleted = import(&vault, &scratch, "old.txt", b"old")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let deleted: Node = import(&vault, &scratch, "old.txt", b"old")?;
         import(&vault, &scratch, "kept.txt", b"kept")?;
-        let drive = drive(&scratch)?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
         trashed_and_purged(&vault, &deleted)?;
-        let root = drive.join(VAULT_FOLDER_NAME);
-        let held = hold_open(&root.join(BLOBS_DIR).join(deleted.id.as_str()), SHARE_READ)?;
-        let progress = backed_up(&vault, &drive)?;
+        let root: PathBuf = drive.join(VAULT_FOLDER_NAME);
+        let held: File = hold_open(&root.join(BLOBS_DIR).join(deleted.id.as_str()), SHARE_READ)?;
+        let progress: ImportProgress = backed_up(&vault, &drive)?;
         drop(held);
-        let copy = Vault::new(root, FAST_KDF);
+        let copy: Vault = Vault::new(root, FAST_KDF);
         copy.unlock(PASSWORD)?;
         let names: Vec<String> = copy.nodes()?.into_iter().map(|node| node.name).collect();
         assert_eq!(progress.failures.len(), 1);
@@ -681,9 +683,9 @@ mod tests {
 
     #[test]
     fn backup_target_inside_the_vault_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let inside = vault.root().join(BLOBS_DIR);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let inside: PathBuf = vault.root().join(BLOBS_DIR);
         assert_eq!(
             refusal(vault.backup_target(&inside)).as_deref(),
             Some(INSIDE_VAULT)
@@ -693,8 +695,8 @@ mod tests {
 
     #[test]
     fn backup_target_holding_the_vault_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Vault::new(scratch.0.join(VAULT_FOLDER_NAME).join("inner"), FAST_KDF);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = Vault::new(scratch.0.join(VAULT_FOLDER_NAME).join("inner"), FAST_KDF);
         vault.create(PASSWORD)?;
         assert_eq!(
             refusal(vault.backup_target(&scratch.0)).as_deref(),
@@ -705,10 +707,10 @@ mod tests {
 
     #[test]
     fn backup_target_holding_another_vault_is_refused_and_left_alone() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let drive = drive(&scratch)?;
-        let other = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let drive: PathBuf = drive(&scratch)?;
+        let other: Vault = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
         other.create(PASSWORD)?;
         other.lock()?;
         assert_eq!(
@@ -723,8 +725,8 @@ mod tests {
         scratch: &ScratchDir,
         place: impl Fn(&Path) -> TestResult,
     ) -> Fallible<PathBuf> {
-        let drive = drive(scratch)?;
-        let root = drive.join(VAULT_FOLDER_NAME);
+        let drive: PathBuf = drive(scratch)?;
+        let root: PathBuf = drive.join(VAULT_FOLDER_NAME);
         fs::create_dir_all(root.join(BLOBS_DIR))?;
         place(&root)?;
         Ok(drive)
@@ -732,9 +734,9 @@ mod tests {
 
     /// A blob, its sidecar and the index of a vault with another key.
     fn foreign_files(scratch: &ScratchDir) -> Fallible<(PathBuf, PathBuf, PathBuf)> {
-        let other = Vault::new(scratch.0.join("Other"), FAST_KDF);
+        let other: Vault = Vault::new(scratch.0.join("Other"), FAST_KDF);
         other.create(PASSWORD)?;
-        let node = import(&other, scratch, "theirs.txt", b"not ours")?;
+        let node: Node = import(&other, scratch, "theirs.txt", b"not ours")?;
         Ok((
             other.blob_path(&node.id),
             other.meta_path(&node.id),
@@ -750,11 +752,12 @@ mod tests {
     #[test]
     fn backup_target_with_another_vaults_blobs_and_no_header_is_refused_and_left_alone()
     -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let (blob, _, _) = foreign_files(&scratch)?;
-        let drive = prepared_target(&scratch, |root| copy_into(&blob, &root.join(BLOBS_DIR)))?;
-        let kept = drive
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let (blob, _, _): (PathBuf, PathBuf, PathBuf) = foreign_files(&scratch)?;
+        let drive: PathBuf =
+            prepared_target(&scratch, |root| copy_into(&blob, &root.join(BLOBS_DIR)))?;
+        let kept: PathBuf = drive
             .join(VAULT_FOLDER_NAME)
             .join(BLOBS_DIR)
             .join(blob.file_name().ok_or("no name")?);
@@ -768,10 +771,11 @@ mod tests {
 
     #[test]
     fn backup_target_with_another_vaults_sidecar_only_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let (_, sidecar, _) = foreign_files(&scratch)?;
-        let drive = prepared_target(&scratch, |root| copy_into(&sidecar, &root.join(BLOBS_DIR)))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let (_, sidecar, _): (PathBuf, PathBuf, PathBuf) = foreign_files(&scratch)?;
+        let drive: PathBuf =
+            prepared_target(&scratch, |root| copy_into(&sidecar, &root.join(BLOBS_DIR)))?;
         assert_eq!(
             refusal(vault.backup_target(&drive)).as_deref(),
             Some(OTHER_VAULT)
@@ -781,10 +785,10 @@ mod tests {
 
     #[test]
     fn backup_target_with_another_vaults_index_and_no_header_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let (_, _, index) = foreign_files(&scratch)?;
-        let drive = prepared_target(&scratch, |root| copy_into(&index, root))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let (_, _, index): (PathBuf, PathBuf, PathBuf) = foreign_files(&scratch)?;
+        let drive: PathBuf = prepared_target(&scratch, |root| copy_into(&index, root))?;
         assert_eq!(
             refusal(vault.backup_target(&drive)).as_deref(),
             Some(OTHER_VAULT)
@@ -794,12 +798,12 @@ mod tests {
 
     #[test]
     fn backup_target_with_this_vaults_blobs_and_no_index_is_used() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
         import(&vault, &scratch, "notes.txt", b"ours")?;
-        let drive = drive(&scratch)?;
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let root = drive.join(VAULT_FOLDER_NAME);
+        let root: PathBuf = drive.join(VAULT_FOLDER_NAME);
         for name in ["index.bin", "index.bin.bak", "vault.json", "vault.json.bak"] {
             remove_leftover(&root.join(name));
         }
@@ -809,11 +813,11 @@ mod tests {
 
     #[test]
     fn backup_target_open_in_another_window_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = Arc::new(new_vault(&scratch)?);
-        let drive = drive(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+        let drive: PathBuf = drive(&scratch)?;
         backed_up(&vault, &drive)?;
-        let copy = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
+        let copy: Vault = Vault::new(drive.join(VAULT_FOLDER_NAME), FAST_KDF);
         copy.unlock(PASSWORD)?;
         assert_eq!(
             refusal(vault.backup_target(&drive)).as_deref(),

@@ -5,8 +5,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 
-use super::{Vault, VaultError, write_atomic};
+use super::{Session, Vault, VaultError, write_atomic};
 use crate::crypto::MasterKey;
 use crate::export_list::{self, PendingExport};
 use crate::journal;
@@ -18,7 +19,7 @@ const EXPORTS_PAUSED: &str = "Fortress could not read its list of unfinished exp
 
 /// Moves a damaged file to `<name>.bad`; false, logged, when that fails.
 pub(super) fn set_aside(path: &Path) -> bool {
-    let mut aside = OsString::from(path.as_os_str());
+    let mut aside: OsString = OsString::from(path.as_os_str());
     aside.push(".bad");
     match fs::rename(path, PathBuf::from(aside)) {
         Ok(()) => true,
@@ -50,15 +51,15 @@ impl Vault {
         key: &MasterKey,
         pending: &[PendingExport],
     ) -> Result<(), VaultError> {
-        let bytes = export_list::encode(key, pending)?;
+        let bytes: Vec<u8> = export_list::encode(key, pending)?;
         Ok(write_atomic(&self.root.join(EXPORTS_FILE), &bytes)?)
     }
 
     /// The saved list; `None` when it cannot be read, so exports pause rather than lose it.
     /// A damaged list is set aside as `exports.bin.bad` and a fresh one starts.
     fn load_pending_exports(&self, key: &MasterKey) -> Option<Vec<PendingExport>> {
-        let path = self.root.join(EXPORTS_FILE);
-        let bytes = match fs::read(&path) {
+        let path: PathBuf = self.root.join(EXPORTS_FILE);
+        let bytes: Vec<u8> = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
             Err(error) => {
@@ -78,7 +79,7 @@ impl Vault {
     /// Unlock-time cleanup of exports a crash interrupted; an entry that cannot be cleaned
     /// stays listed for the next unlock, and a failure never blocks unlocking.
     pub(super) fn clean_interrupted_exports(&self, key: &MasterKey) -> Option<Vec<PendingExport>> {
-        let pending = self.load_pending_exports(key)?;
+        let pending: Vec<PendingExport> = self.load_pending_exports(key)?;
         if pending.is_empty() {
             return Some(pending);
         }
@@ -94,9 +95,9 @@ impl Vault {
         &self,
         change: impl FnOnce(&mut Vec<PendingExport>),
     ) -> Result<(), VaultError> {
-        let mut guard = self.session()?;
-        let session = guard.as_mut().ok_or(VaultError::Locked)?;
-        let mut next = session
+        let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
+        let mut next: Vec<PendingExport> = session
             .pending_exports
             .clone()
             .ok_or_else(|| VaultError::Rejected(EXPORTS_PAUSED.to_owned()))?;
@@ -126,8 +127,8 @@ impl Vault {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn pending_exports(&self) -> Result<Vec<PendingExport>, VaultError> {
-        let guard = self.session()?;
-        let session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         Ok(session.pending_exports.clone().unwrap_or_default())
     }
 }
@@ -147,19 +148,19 @@ mod tests {
         vault: &Vault,
         scratch: &ScratchDir,
     ) -> Result<PendingExport, Box<dyn std::error::Error>> {
-        let folder = scratch.0.join("SecretDestination");
+        let folder: PathBuf = scratch.0.join("SecretDestination");
         fs::create_dir_all(&folder)?;
-        let entry = PendingExport::start(&folder, "notes.txt")?;
+        let entry: PendingExport = PendingExport::start(&folder, "notes.txt")?;
         vault.begin_export(&entry)?;
         Ok(entry)
     }
 
     #[test]
     fn begin_export_lists_the_files_encrypted_and_end_export_forgets_them() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let entry = begun_export(&vault, &scratch)?;
-        let saved = fs::read(vault.root().join(EXPORTS_FILE))?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let entry: PendingExport = begun_export(&vault, &scratch)?;
+        let saved: Vec<u8> = fs::read(vault.root().join(EXPORTS_FILE))?;
         assert_eq!(vault.pending_exports()?, std::slice::from_ref(&entry));
         assert!(
             !saved
@@ -174,9 +175,9 @@ mod tests {
 
     #[test]
     fn unlock_after_an_interrupted_export_wipes_the_part_and_the_empty_placeholder() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let entry = begun_export(&vault, &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let entry: PendingExport = begun_export(&vault, &scratch)?;
         fs::write(&entry.part, b"plaintext")?;
         fs::write(&entry.placeholder, b"")?;
         relock(&vault)?;
@@ -188,9 +189,9 @@ mod tests {
 
     #[test]
     fn unlock_after_an_interrupted_export_keeps_a_placeholder_with_content() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let entry = begun_export(&vault, &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let entry: PendingExport = begun_export(&vault, &scratch)?;
         fs::write(&entry.part, b"plaintext")?;
         fs::write(&entry.placeholder, b"the user's own file")?;
         relock(&vault)?;
@@ -201,9 +202,9 @@ mod tests {
 
     #[test]
     fn unlock_after_a_finished_empty_export_keeps_the_exported_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let entry = begun_export(&vault, &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let entry: PendingExport = begun_export(&vault, &scratch)?;
         fs::write(&entry.placeholder, b"")?;
         relock(&vault)?;
         assert!(entry.placeholder.exists());
@@ -216,11 +217,11 @@ mod tests {
     fn unlock_keeps_listing_an_interrupted_export_it_could_not_clean() -> TestResult {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ: u32 = 0x1;
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let entry = begun_export(&vault, &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let entry: PendingExport = begun_export(&vault, &scratch)?;
         fs::write(&entry.part, b"plaintext")?;
-        let held = File::options()
+        let held: File = File::options()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(&entry.part)?;
@@ -233,8 +234,8 @@ mod tests {
 
     #[test]
     fn unlock_with_a_damaged_export_list_sets_it_aside_and_starts_fresh() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         vault.lock()?;
         fs::write(vault.root().join(EXPORTS_FILE), b"damaged")?;
         vault.unlock(PASSWORD)?;
@@ -246,11 +247,11 @@ mod tests {
 
     #[test]
     fn unlock_with_a_list_of_another_kind_sets_it_aside_and_touches_no_file() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let entry = PendingExport::start(&scratch.0, "victim.txt")?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let entry: PendingExport = PendingExport::start(&scratch.0, "victim.txt")?;
         fs::write(&entry.part, b"not an export")?;
-        let plain = serde_json::to_vec(&serde_json::json!({
+        let plain: Vec<u8> = serde_json::to_vec(&serde_json::json!({
             "kind": "photo", "version": 1, "entries": [entry.clone()]
         }))?;
         fs::write(
@@ -265,13 +266,14 @@ mod tests {
 
     #[test]
     fn unlock_with_an_export_list_it_cannot_read_unlocks_and_pauses_exports() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
         vault.lock()?;
         fs::create_dir(vault.root().join(EXPORTS_FILE))?;
         vault.unlock(PASSWORD)?;
-        let folder = scratch.0.join("Out");
-        let refused = vault.begin_export(&PendingExport::start(&folder, "a.txt")?);
+        let folder: PathBuf = scratch.0.join("Out");
+        let refused: Result<(), VaultError> =
+            vault.begin_export(&PendingExport::start(&folder, "a.txt")?);
         assert!(matches!(refused, Err(VaultError::Rejected(_))));
         assert!(vault.root().join(EXPORTS_FILE).is_dir());
         Ok(())
@@ -279,9 +281,9 @@ mod tests {
 
     #[test]
     fn unlock_whose_list_cannot_be_saved_still_unlocks_and_cleans() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let vault = new_vault(&scratch)?;
-        let entry = begun_export(&vault, &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let entry: PendingExport = begun_export(&vault, &scratch)?;
         fs::write(&entry.part, b"plaintext")?;
         vault.lock()?;
         fs::create_dir(vault.root().join("exports.tmp"))?;

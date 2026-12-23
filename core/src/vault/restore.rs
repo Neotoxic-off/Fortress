@@ -2,7 +2,7 @@
 //! copy back. The backup is only read, and a file in the vault is only replaced once its new copy
 //! is written, decrypts and holds the listed content.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 
@@ -12,6 +12,7 @@ use super::check::{
 };
 use super::{BLOBS_DIR, META_EXTENSION, Vault, VaultError};
 use crate::crypto::{BlobReader, MasterKey};
+use crate::index::{Index, NodeId};
 use crate::journal;
 use crate::task::Task;
 
@@ -24,7 +25,7 @@ const DAMAGED_TOO: &str = "Its copy in the backup is damaged too.";
 impl Vault {
     /// Checks the folder the user picked: this vault's backup, or the folder that holds it.
     pub fn repair_source(&self, picked: &Path) -> Result<BackupTarget, VaultError> {
-        let root =
+        let root: PathBuf =
             Self::held_backup(picked).ok_or_else(|| VaultError::Rejected(NO_VAULT.to_owned()))?;
         self.refuse_overlap(&root)?;
         if !self.holds_same_vault(&root)? {
@@ -35,8 +36,8 @@ impl Vault {
 
     /// Counts what `source` repaired; what it could not is listed as a failure of `task`.
     pub fn repair_from(&self, source: &BackupTarget, task: &Task) -> Result<()> {
-        let (key, index) = self.snapshot()?;
-        let files = file_nodes(&index);
+        let (key, index): (MasterKey, Index) = self.snapshot()?;
+        let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
         for file in &files {
             task.update(|progress| progress.current = Some(file.node.name.clone()))?;
@@ -66,8 +67,8 @@ impl Vault {
         if file.hash.is_none() && matches!(problem, BlobProblem::Unreadable(_)) {
             bail!(MAY_BE_SOUND);
         }
-        let id = &file.node.id;
-        let held = source.root().join(BLOBS_DIR).join(id.as_str());
+        let id: &NodeId = &file.node.id;
+        let held: PathBuf = source.root().join(BLOBS_DIR).join(id.as_str());
         copy_checked(&held, &self.blob_path(id), |copy| {
             BlobReader::open(copy, key, file.size)?.verify_content(file.hash)
         })
@@ -89,7 +90,7 @@ impl Vault {
 
 /// The file is back without it: a sidecar only names a blob the index has lost.
 fn restore_sidecar(key: &MasterKey, held_blob: &Path, sidecar: &Path) {
-    let held = held_blob.with_extension(META_EXTENSION);
+    let held: PathBuf = held_blob.with_extension(META_EXTENSION);
     let opens = |path: &Path| sidecar_opens(key, path).is_ok_and(|opens| opens);
     if opens(sidecar) || !opens(&held) {
         return;
@@ -126,15 +127,15 @@ mod tests {
 
     impl Saved {
         fn new() -> Fallible<Self> {
-            let scratch = ScratchDir::new()?;
-            let vault = Arc::new(new_vault(&scratch)?);
-            let first = import(&vault, &scratch, "a.txt", b"first")?;
-            let second = import(&vault, &scratch, "b.txt", b"other")?;
-            let drive = scratch.0.join("Backup drive");
+            let scratch: ScratchDir = ScratchDir::new()?;
+            let vault: Arc<Vault> = Arc::new(new_vault(&scratch)?);
+            let first: Node = import(&vault, &scratch, "a.txt", b"first")?;
+            let second: Node = import(&vault, &scratch, "b.txt", b"other")?;
+            let drive: PathBuf = scratch.0.join("Backup drive");
             fs::create_dir_all(&drive)?;
-            let target = vault.backup_target(&drive)?;
-            let job = Arc::clone(&vault);
-            let task = Task::new("backup");
+            let target: BackupTarget = vault.backup_target(&drive)?;
+            let job: Arc<Vault> = Arc::clone(&vault);
+            let task: Task = Task::new("backup");
             task.start(move |task| job.back_up(&target, task))?;
             wait(&task)?;
             Ok(Self {
@@ -147,9 +148,9 @@ mod tests {
         }
 
         fn repaired(&self) -> Fallible<ImportProgress> {
-            let source = self.vault.repair_source(&self.drive)?;
-            let job = Arc::clone(&self.vault);
-            let task = Task::new("repair");
+            let source: BackupTarget = self.vault.repair_source(&self.drive)?;
+            let job: Arc<Vault> = Arc::clone(&self.vault);
+            let task: Task = Task::new("repair");
             task.start(move |task| job.repair_from(&source, task))?;
             wait(&task)
         }
@@ -163,7 +164,7 @@ mod tests {
     }
 
     fn flip_last_byte(path: &Path) -> TestResult {
-        let mut bytes = fs::read(path)?;
+        let mut bytes: Vec<u8> = fs::read(path)?;
         *bytes.last_mut().ok_or("empty file")? ^= 1;
         fs::write(path, bytes)?;
         Ok(())
@@ -178,12 +179,12 @@ mod tests {
 
     #[test]
     fn repair_restores_a_damaged_and_a_missing_file_with_its_sidecar() -> TestResult {
-        let saved = Saved::new()?;
-        let vault = &saved.vault;
+        let saved: Saved = Saved::new()?;
+        let vault: &Arc<Vault> = &saved.vault;
         flip_last_byte(&vault.blob_path(&saved.first.id))?;
         fs::remove_file(vault.blob_path(&saved.second.id))?;
         fs::remove_file(vault.meta_path(&saved.second.id))?;
-        let progress = saved.repaired()?;
+        let progress: ImportProgress = saved.repaired()?;
         assert_eq!((progress.repaired, progress.failures.len()), (2, 0));
         assert_eq!(read_back(vault, &saved.first)?, b"first");
         assert_eq!(read_back(vault, &saved.second)?, b"other");
@@ -193,13 +194,13 @@ mod tests {
 
     #[test]
     fn repair_restores_two_blobs_swapped_on_disk() -> TestResult {
-        let saved = Saved::new()?;
-        let one = saved.vault.blob_path(&saved.first.id);
-        let two = saved.vault.blob_path(&saved.second.id);
-        let (first, second) = (fs::read(&one)?, fs::read(&two)?);
+        let saved: Saved = Saved::new()?;
+        let one: PathBuf = saved.vault.blob_path(&saved.first.id);
+        let two: PathBuf = saved.vault.blob_path(&saved.second.id);
+        let (first, second): (Vec<u8>, Vec<u8>) = (fs::read(&one)?, fs::read(&two)?);
         fs::write(&one, second)?;
         fs::write(&two, first)?;
-        let progress = saved.repaired()?;
+        let progress: ImportProgress = saved.repaired()?;
         assert_eq!(progress.repaired, 2);
         assert_eq!(read_back(&saved.vault, &saved.first)?, b"first");
         Ok(())
@@ -207,7 +208,7 @@ mod tests {
 
     #[test]
     fn repair_of_a_healthy_vault_repairs_nothing() -> TestResult {
-        let progress = Saved::new()?.repaired()?;
+        let progress: ImportProgress = Saved::new()?.repaired()?;
         assert_eq!(
             (
                 progress.done_files,
@@ -221,14 +222,14 @@ mod tests {
 
     #[test]
     fn repair_keeps_a_damaged_file_whose_backup_copy_is_damaged_or_missing() -> TestResult {
-        let saved = Saved::new()?;
-        let blob = saved.vault.blob_path(&saved.first.id);
+        let saved: Saved = Saved::new()?;
+        let blob: PathBuf = saved.vault.blob_path(&saved.first.id);
         flip_last_byte(&blob)?;
         flip_last_byte(&saved.vault.blob_path(&saved.second.id))?;
-        let damaged = fs::read(&blob)?;
+        let damaged: Vec<u8> = fs::read(&blob)?;
         flip_last_byte(&saved.held(&saved.first))?;
         fs::remove_file(saved.held(&saved.second))?;
-        let progress = saved.repaired()?;
+        let progress: ImportProgress = saved.repaired()?;
         let mut found: Vec<(&str, bool, bool)> = progress
             .failures
             .iter()
@@ -249,15 +250,15 @@ mod tests {
 
     #[test]
     fn repair_stops_when_the_backup_or_the_vault_goes_away() -> TestResult {
-        let saved = Saved::new()?;
+        let saved: Saved = Saved::new()?;
         fs::remove_file(saved.vault.blob_path(&saved.first.id))?;
-        let held = saved.drive.join(VAULT_FOLDER_NAME).join(BLOBS_DIR);
-        let away = saved.scratch.0.join("Unplugged");
+        let held: PathBuf = saved.drive.join(VAULT_FOLDER_NAME).join(BLOBS_DIR);
+        let away: PathBuf = saved.scratch.0.join("Unplugged");
         fs::rename(&held, &away)?;
-        let without_backup = saved.repaired()?;
+        let without_backup: ImportProgress = saved.repaired()?;
         fs::rename(&away, &held)?;
         fs::rename(saved.vault.root().join(BLOBS_DIR), &away)?;
-        let without_vault = saved.repaired()?;
+        let without_vault: ImportProgress = saved.repaired()?;
         for progress in [without_backup, without_vault] {
             let reasons: Vec<&str> = progress
                 .failures
@@ -272,20 +273,20 @@ mod tests {
 
     #[test]
     fn repair_of_an_unreadable_file_needs_a_hash_to_check_its_copy() -> TestResult {
-        let saved = Saved::new()?;
-        let source = saved.vault.repair_source(&saved.drive)?;
-        let key = saved.vault.key()?;
-        let unreadable = BlobProblem::Unreadable("a bad sector".to_owned());
+        let saved: Saved = Saved::new()?;
+        let source: BackupTarget = saved.vault.repair_source(&saved.drive)?;
+        let key: MasterKey = saved.vault.key()?;
+        let unreadable: BlobProblem = BlobProblem::Unreadable("a bad sector".to_owned());
         let hash = blake3::hash(b"first").to_hex();
         let restore = |hash: Option<&str>| {
-            let file = ListedFile {
+            let file: ListedFile<'_> = ListedFile {
                 node: &saved.first,
                 size: 5,
                 hash,
             };
             saved.vault.restore_blob(&key, &source, &file, &unreadable)
         };
-        let refused = restore(None).err().map(|error| error.to_string());
+        let refused: Option<String> = restore(None).err().map(|error| error.to_string());
         restore(Some(hash.as_str()))?;
         assert_eq!(refused.as_deref(), Some(MAY_BE_SOUND));
         Ok(())
@@ -293,14 +294,14 @@ mod tests {
 
     #[test]
     fn repair_from_a_folder_without_this_vaults_backup_is_refused() -> TestResult {
-        let saved = Saved::new()?;
-        let empty = saved.scratch.0.join("Empty");
+        let saved: Saved = Saved::new()?;
+        let empty: PathBuf = saved.scratch.0.join("Empty");
         fs::create_dir_all(&empty)?;
-        let other = saved.scratch.0.join("Other");
+        let other: PathBuf = saved.scratch.0.join("Other");
         Vault::new(other.clone(), FAST_KDF).create(PASSWORD)?;
-        let from_empty = refusal(saved.vault.repair_source(&empty));
-        let from_other = refusal(saved.vault.repair_source(&other));
-        let from_itself = refusal(saved.vault.repair_source(saved.vault.root()));
+        let from_empty: Option<String> = refusal(saved.vault.repair_source(&empty));
+        let from_other: Option<String> = refusal(saved.vault.repair_source(&other));
+        let from_itself: Option<String> = refusal(saved.vault.repair_source(saved.vault.root()));
         assert_eq!(from_empty.as_deref(), Some(NO_VAULT));
         assert_eq!(fs::read_dir(&empty)?.count(), 0);
         assert_eq!(from_other.as_deref(), Some(NOT_ITS_BACKUP));
