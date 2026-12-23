@@ -1,13 +1,14 @@
 //! Serving stored files and refusing malformed ids.
 
-use super::{Call, Server, VaultState};
+use super::{Call, Reply, Server, VaultState};
+use fortress_core::index::Node;
 use fortress_core::testing::TestResult;
 
 #[tokio::test]
 async fn file_with_a_range_returns_exactly_those_bytes() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let node = server.store("notes.txt", b"hello world").await?;
-    let reply = server
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let node: Node = server.store("notes.txt", b"hello world").await?;
+    let reply: Reply = server
         .send(Call {
             range: Some("bytes=0-3"),
             ..server.call("GET", &format!("/api/files/{}", node.id.as_str()))
@@ -21,14 +22,14 @@ async fn file_with_a_range_returns_exactly_those_bytes() -> TestResult {
 
 #[tokio::test]
 async fn stored_html_is_served_as_sandboxed_plain_text() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let node = server
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let node: Node = server
         .store("page.html", b"<script>alert(1)</script>")
         .await?;
-    let reply = server
+    let reply: Reply = server
         .get(&format!("/api/files/{}", node.id.as_str()))
         .await?;
-    let policy = reply.header("content-security-policy").unwrap_or_default();
+    let policy: &str = reply.header("content-security-policy").unwrap_or_default();
     assert_eq!(reply.status, 200);
     assert_eq!(
         reply.header("content-type"),
@@ -40,9 +41,9 @@ async fn stored_html_is_served_as_sandboxed_plain_text() -> TestResult {
 
 #[tokio::test]
 async fn stored_pdf_is_served_as_pdf_that_only_the_page_may_frame() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let node = server.store("report.pdf", b"%PDF-1.7").await?;
-    let reply = server
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let node: Node = server.store("report.pdf", b"%PDF-1.7").await?;
+    let reply: Reply = server
         .get(&format!("/api/files/{}", node.id.as_str()))
         .await?;
     assert_eq!(reply.status, 200);
@@ -58,11 +59,11 @@ async fn stored_pdf_is_served_as_pdf_that_only_the_page_may_frame() -> TestResul
 
 #[tokio::test]
 async fn malformed_node_ids_are_refused_without_a_server_error() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let uppercase = server
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let uppercase: Reply = server
         .get("/api/files/0123456789ABCDEF0123456789ABCDEF")
         .await?;
-    let climbing = server.get("/api/thumbs/..%2F..%2Fvault.json").await?;
+    let climbing: Reply = server.get("/api/thumbs/..%2F..%2Fvault.json").await?;
     assert!(
         matches!(uppercase.status, 400 | 404),
         "{}",

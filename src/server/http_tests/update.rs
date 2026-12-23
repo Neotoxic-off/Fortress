@@ -1,11 +1,13 @@
 //! Checking for a newer Fortress, then installing it in place of the program.
 
 use std::fs;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use super::{
-    Call, MAX_POLLS, NEWER_RELEASE, POLL_INTERVAL, PROGRAM, RUNNING_PROGRAM, Server, VaultState,
+    Call, MAX_POLLS, NEWER_RELEASE, POLL_INTERVAL, PROGRAM, RUNNING_PROGRAM, Reply, Server,
+    VaultState,
 };
 use crate::update::tests::EXECUTABLE;
 use fortress_core::testing::TestResult;
@@ -26,8 +28,8 @@ impl Server {
 
 #[tokio::test]
 async fn update_status_before_any_check_is_idle() -> TestResult {
-    let server = Server::start(VaultState::Missing).await?;
-    let reply = server.get("/api/update").await?;
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let reply: Reply = server.get("/api/update").await?;
     assert_eq!(reply.status, 200);
     assert_eq!(reply.json::<Value>()?, json!({ "state": "idle" }));
     Ok(())
@@ -35,11 +37,11 @@ async fn update_status_before_any_check_is_idle() -> TestResult {
 
 #[tokio::test]
 async fn update_check_offers_the_newer_release_with_its_notes() -> TestResult {
-    let server = Server::start(VaultState::Locked).await?;
-    let reply = server.post("/api/update/check", json!({})).await?;
+    let server: Server = Server::start(VaultState::Locked).await?;
+    let reply: Reply = server.post("/api/update/check", json!({})).await?;
     assert_eq!(reply.status, 200);
-    let status = server.update_status_after("checking").await?;
-    let version = NEWER_RELEASE.trim_start_matches('v');
+    let status: Value = server.update_status_after("checking").await?;
+    let version: &str = NEWER_RELEASE.trim_start_matches('v');
     assert_eq!(
         status,
         json!({ "state": "available", "version": version, "notes": "- Faster import" })
@@ -49,14 +51,14 @@ async fn update_check_offers_the_newer_release_with_its_notes() -> TestResult {
 
 #[tokio::test]
 async fn update_install_replaces_the_program_and_keeps_the_old_one() -> TestResult {
-    let server = Server::start(VaultState::Locked).await?;
+    let server: Server = Server::start(VaultState::Locked).await?;
     server.post("/api/update/check", json!({})).await?;
     server.update_status_after("checking").await?;
-    let reply = server.post("/api/update/install", json!({})).await?;
+    let reply: Reply = server.post("/api/update/install", json!({})).await?;
     assert_eq!(reply.status, 200);
-    let status = server.update_status_after("installing").await?;
+    let status: Value = server.update_status_after("installing").await?;
     assert_eq!(status["state"], "installed");
-    let program = server.scratch.0.join(PROGRAM);
+    let program: PathBuf = server.scratch.0.join(PROGRAM);
     assert_eq!(fs::read(&program)?, EXECUTABLE);
     assert_eq!(
         fs::read(program.with_extension("exe.old"))?,
@@ -67,8 +69,8 @@ async fn update_install_replaces_the_program_and_keeps_the_old_one() -> TestResu
 
 #[tokio::test]
 async fn update_install_without_an_offer_is_refused() -> TestResult {
-    let server = Server::start(VaultState::Locked).await?;
-    let reply = server.post("/api/update/install", json!({})).await?;
+    let server: Server = Server::start(VaultState::Locked).await?;
+    let reply: Reply = server.post("/api/update/install", json!({})).await?;
     assert_eq!(reply.status, 400);
     assert_eq!(fs::read(server.scratch.0.join(PROGRAM))?, RUNNING_PROGRAM);
     Ok(())
@@ -76,14 +78,14 @@ async fn update_install_without_an_offer_is_refused() -> TestResult {
 
 #[tokio::test]
 async fn update_routes_without_the_session_cookie_are_refused() -> TestResult {
-    let server = Server::start(VaultState::Locked).await?;
-    let mut statuses = Vec::new();
+    let server: Server = Server::start(VaultState::Locked).await?;
+    let mut statuses: Vec<u16> = Vec::new();
     for (method, path) in [
         ("GET", "/api/update"),
         ("POST", "/api/update/check"),
         ("POST", "/api/update/install"),
     ] {
-        let call = Call {
+        let call: Call = Call {
             cookie: None,
             ..server.call(method, path)
         };

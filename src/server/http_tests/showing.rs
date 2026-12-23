@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Call, Fallible, PASSWORD, Server, VaultState};
+use super::{Call, Fallible, PASSWORD, Reply, Server, VaultState};
 use fortress_core::index::Node;
 use fortress_core::testing::TestResult;
 
@@ -16,9 +16,9 @@ impl Server {
 
     /// The statuses the page gets for these requests, in order.
     async fn answers(&self, calls: &[(&'static str, String)]) -> Fallible<Vec<u16>> {
-        let mut statuses = Vec::new();
+        let mut statuses: Vec<u16> = Vec::new();
         for (method, path) in calls {
-            let call = Call {
+            let call: Call = Call {
                 json: (*method != "GET").then(|| json!({})),
                 ..self.call(method, path)
             };
@@ -30,12 +30,12 @@ impl Server {
 
 #[tokio::test]
 async fn show_only_lists_the_chosen_files_in_order_without_their_names() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let first = server.store("Lisbon.jpg", b"one").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let first: Node = server.store("Lisbon.jpg", b"one").await?;
     server.store("private.txt", b"two").await?;
-    let last = server.store("Porto.md", b"three").await?;
-    let status = server.show_only(&[&last, &first]).await?;
-    let nodes = server.nodes().await?;
+    let last: Node = server.store("Porto.md", b"three").await?;
+    let status: u16 = server.show_only(&[&last, &first]).await?;
+    let nodes: Vec<Node> = server.nodes().await?;
     let reply: Value = server.get("/api/status").await?.json()?;
     let listed: Vec<_> = nodes.iter().map(|node| (&node.id, &*node.name)).collect();
     assert_eq!(status, 204);
@@ -49,12 +49,12 @@ async fn show_only_lists_the_chosen_files_in_order_without_their_names() -> Test
 
 #[tokio::test]
 async fn show_only_serves_the_chosen_file_and_refuses_the_rest() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let shown = server.store("Lisbon.jpg", b"one").await?;
-    let hidden = server.store("private.txt", b"two").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let shown: Node = server.store("Lisbon.jpg", b"one").await?;
+    let hidden: Node = server.store("private.txt", b"two").await?;
     server.show_only(&[&shown]).await?;
-    let (shown, hidden) = (shown.id.as_str(), hidden.id.as_str());
-    let allowed = server
+    let (shown, hidden): (&str, &str) = (shown.id.as_str(), hidden.id.as_str());
+    let allowed: Vec<u16> = server
         .answers(&[
             ("GET", "/".to_owned()),
             ("GET", "/js/main.js".to_owned()),
@@ -62,7 +62,7 @@ async fn show_only_serves_the_chosen_file_and_refuses_the_rest() -> TestResult {
             ("GET", format!("/api/files/{shown}")),
         ])
         .await?;
-    let refused = server
+    let refused: Vec<u16> = server
         .answers(&[
             ("GET", format!("/api/files/{hidden}")),
             ("GET", format!("/api/thumbs/{hidden}")),
@@ -86,11 +86,11 @@ async fn show_only_serves_the_chosen_file_and_refuses_the_rest() -> TestResult {
 
 #[tokio::test]
 async fn show_only_forbids_saving_until_the_vault_locks() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let shown = server.store("Lisbon.pdf", b"%PDF").await?;
-    let before = server.state.may_save();
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let shown: Node = server.store("Lisbon.pdf", b"%PDF").await?;
+    let before: bool = server.state.may_save();
     server.show_only(&[&shown]).await?;
-    let during = server.state.may_save();
+    let during: bool = server.state.may_save();
     server.post("/api/lock", json!({})).await?;
     assert_eq!(
         (before, during, server.state.may_save()),
@@ -101,8 +101,8 @@ async fn show_only_forbids_saving_until_the_vault_locks() -> TestResult {
 
 #[tokio::test]
 async fn show_only_refuses_a_job_whose_request_came_just_before() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let shown = server.store("Lisbon.jpg", b"one").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let shown: Node = server.store("Lisbon.jpg", b"one").await?;
     server.show_only(&[&shown]).await?;
     assert!(server.state.start_job(|| Ok(())).is_err());
     Ok(())
@@ -110,12 +110,12 @@ async fn show_only_refuses_a_job_whose_request_came_just_before() -> TestResult 
 
 #[tokio::test]
 async fn show_only_ends_with_a_lock_and_the_password() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let shown = server.store("Lisbon.jpg", b"one").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let shown: Node = server.store("Lisbon.jpg", b"one").await?;
     server.store("private.txt", b"two").await?;
     server.show_only(&[&shown]).await?;
-    let locked = server.post("/api/lock", json!({})).await?;
-    let while_locked = server.get("/api/nodes").await?;
+    let locked: Reply = server.post("/api/lock", json!({})).await?;
+    let while_locked: Reply = server.get("/api/nodes").await?;
     server
         .post("/api/unlock", json!({ "password": PASSWORD }))
         .await?;
@@ -126,15 +126,15 @@ async fn show_only_ends_with_a_lock_and_the_password() -> TestResult {
 
 #[tokio::test]
 async fn show_only_ends_when_an_abandoned_vault_locks() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let shown = server.store("Lisbon.jpg", b"one").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let shown: Node = server.store("Lisbon.jpg", b"one").await?;
     server.show_only(&[&shown]).await?;
-    let later = Instant::now() + Duration::from_hours(1);
-    let locked = server
+    let later: Instant = Instant::now() + Duration::from_hours(1);
+    let locked: bool = server
         .state
         .lock_if_abandoned(later)
         .map_err(|error| error.0)?;
-    let unlocked = server
+    let unlocked: Reply = server
         .post("/api/unlock", json!({ "password": PASSWORD }))
         .await?;
     assert!(locked);
@@ -144,18 +144,18 @@ async fn show_only_ends_when_an_abandoned_vault_locks() -> TestResult {
 
 #[tokio::test]
 async fn show_only_of_nothing_a_folder_or_a_locked_vault_is_refused() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
     let folder: Node = server
         .post("/api/folders", json!({ "parent": null, "name": "Trips" }))
         .await?
         .json()?;
-    let statuses = [
+    let statuses: [u16; 2] = [
         server.show_only(&[]).await?,
         server.show_only(&[&folder]).await?,
     ];
-    let still_open = server.nodes().await?.len();
+    let still_open: usize = server.nodes().await?.len();
     server.post("/api/lock", json!({})).await?;
-    let while_locked = server.show_only(&[&folder]).await?;
+    let while_locked: u16 = server.show_only(&[&folder]).await?;
     assert_eq!(statuses, [400, 404]);
     assert_eq!((still_open, while_locked), (1, 423));
     Ok(())
@@ -163,8 +163,8 @@ async fn show_only_of_nothing_a_folder_or_a_locked_vault_is_refused() -> TestRes
 
 #[tokio::test]
 async fn show_only_during_a_backup_is_refused() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let shown = server.store("Lisbon.jpg", b"one").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let shown: Node = server.store("Lisbon.jpg", b"one").await?;
     server.state.0.backup.mark_running()?;
     assert_eq!(server.show_only(&[&shown]).await?, 400);
     Ok(())

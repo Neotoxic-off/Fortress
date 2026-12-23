@@ -2,14 +2,14 @@
 
 use serde_json::{Value, json};
 
-use super::{Call, Server, VaultState};
-use fortress_core::config::{ConfigStore, Theme};
+use super::{Call, Reply, Server, VaultState};
+use fortress_core::config::{Config, ConfigStore, Theme};
 use fortress_core::testing::{PASSWORD, TestResult};
 
 #[tokio::test]
 async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
-    let server = Server::start(VaultState::Missing).await?;
-    let reply = server.get("/api/preferences").await?;
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let reply: Reply = server.get("/api/preferences").await?;
     assert_eq!(reply.status, 200);
     assert_eq!(
         reply.json::<Value>()?,
@@ -27,8 +27,8 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
 
 #[tokio::test]
 async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestResult {
-    let server = Server::start(VaultState::Locked).await?;
-    let wanted = json!({
+    let server: Server = Server::start(VaultState::Locked).await?;
+    let wanted: Value = json!({
         "theme": "midnight",
         "viewMode": "list",
         "contentProtection": false,
@@ -36,8 +36,8 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
         "autoLockMinutes": 15,
         "checkUpdates": true
     });
-    let reply = server.put("/api/preferences", wanted.clone()).await?;
-    let saved = ConfigStore::new(server.scratch.0.join("config.json"))
+    let reply: Reply = server.put("/api/preferences", wanted.clone()).await?;
+    let saved: Config = ConfigStore::new(server.scratch.0.join("config.json"))
         .load()?
         .ok_or("no config")?;
     assert_eq!(reply.status, 200);
@@ -52,8 +52,8 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
 
 #[tokio::test]
 async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> TestResult {
-    let server = Server::start(VaultState::Missing).await?;
-    let bad = json!({
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let bad: Value = json!({
         "theme": "neon",
         "viewMode": "grid",
         "contentProtection": true,
@@ -61,7 +61,7 @@ async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> T
         "autoLockMinutes": 5,
         "checkUpdates": true
     });
-    let reply = server.put("/api/preferences", bad).await?;
+    let reply: Reply = server.put("/api/preferences", bad).await?;
     assert_eq!(reply.status, 400);
     assert_eq!(
         server.get("/api/preferences").await?.json::<Value>()?["theme"],
@@ -73,8 +73,8 @@ async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> T
 
 #[tokio::test]
 async fn preferences_with_a_missing_field_are_refused() -> TestResult {
-    let server = Server::start(VaultState::Missing).await?;
-    let reply = server
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let reply: Reply = server
         .put("/api/preferences", json!({ "theme": "rose" }))
         .await?;
     assert_eq!(reply.status, 400);
@@ -83,14 +83,14 @@ async fn preferences_with_a_missing_field_are_refused() -> TestResult {
 
 #[tokio::test]
 async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
-    let server = Server::start(VaultState::Missing).await?;
-    let read = server
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let read: Reply = server
         .send(Call {
             cookie: None,
             ..server.call("GET", "/api/preferences")
         })
         .await?;
-    let write = server
+    let write: Reply = server
         .send(Call {
             cookie: None,
             json: Some(json!({
@@ -112,9 +112,9 @@ async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
 
 #[tokio::test]
 async fn index_page_carries_the_saved_theme() -> TestResult {
-    let server = Server::start(VaultState::Missing).await?;
-    let before = String::from_utf8(server.get("/").await?.body)?;
-    let wanted = json!({
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let before: String = String::from_utf8(server.get("/").await?.body)?;
+    let wanted: Value = json!({
         "theme": "sage",
         "viewMode": "grid",
         "contentProtection": true,
@@ -123,7 +123,7 @@ async fn index_page_carries_the_saved_theme() -> TestResult {
         "checkUpdates": true
     });
     server.put("/api/preferences", wanted).await?;
-    let after = String::from_utf8(server.get("/").await?.body)?;
+    let after: String = String::from_utf8(server.get("/").await?.body)?;
     assert!(before.contains("<html lang=\"en\" data-theme=\"graphite\" "));
     assert!(after.contains("<html lang=\"en\" data-theme=\"sage\" "));
     Ok(())
@@ -131,8 +131,8 @@ async fn index_page_carries_the_saved_theme() -> TestResult {
 
 #[tokio::test]
 async fn setup_keeps_the_saved_preferences() -> TestResult {
-    let server = Server::start(VaultState::Missing).await?;
-    let wanted = json!({
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let wanted: Value = json!({
         "theme": "rose",
         "viewMode": "list",
         "contentProtection": true,
@@ -150,7 +150,7 @@ async fn setup_keeps_the_saved_preferences() -> TestResult {
             }),
         )
         .await?;
-    let saved = ConfigStore::new(server.scratch.0.join("config.json"))
+    let saved: Config = ConfigStore::new(server.scratch.0.join("config.json"))
         .load()?
         .ok_or("no config")?;
     assert_eq!(saved.preferences.theme, Theme::Rose);

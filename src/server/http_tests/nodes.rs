@@ -2,13 +2,14 @@
 
 use serde_json::json;
 
-use super::{Server, VaultState};
+use super::{Reply, Server, VaultState};
+use fortress_core::index::Node;
 use fortress_core::testing::TestResult;
 
 #[tokio::test]
 async fn trash_restore_purge_and_export_without_a_cookie_are_unauthorized() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let statuses = [
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let statuses: [u16; 4] = [
         server
             .send(server.anonymous_post("/api/trash"))
             .await?
@@ -32,10 +33,10 @@ async fn trash_restore_purge_and_export_without_a_cookie_are_unauthorized() -> T
 
 #[tokio::test]
 async fn trash_keeps_the_item_listed_as_trashed() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let node = server.store("notes.txt", b"later").await?;
-    let reply = server.trash(&node).await?;
-    let listed = server.nodes().await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let node: Node = server.store("notes.txt", b"later").await?;
+    let reply: Reply = server.trash(&node).await?;
+    let listed: Vec<Node> = server.nodes().await?;
     assert_eq!(reply.status, 204);
     assert!(listed.iter().all(|item| item.trashed.is_some()));
     assert_eq!(listed.len(), 1);
@@ -44,10 +45,10 @@ async fn trash_keeps_the_item_listed_as_trashed() -> TestResult {
 
 #[tokio::test]
 async fn restore_of_a_trashed_item_puts_it_back() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let node = server.store("notes.txt", b"back").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let node: Node = server.store("notes.txt", b"back").await?;
     server.trash(&node).await?;
-    let reply = server
+    let reply: Reply = server
         .post("/api/restore", json!({ "ids": [node.id.as_str()] }))
         .await?;
     assert_eq!(reply.status, 204);
@@ -63,10 +64,10 @@ async fn restore_of_a_trashed_item_puts_it_back() -> TestResult {
 
 #[tokio::test]
 async fn purge_of_a_trashed_item_deletes_it() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let node = server.store("notes.txt", b"gone").await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let node: Node = server.store("notes.txt", b"gone").await?;
     server.trash(&node).await?;
-    let reply = server
+    let reply: Reply = server
         .post("/api/purge", json!({ "ids": [node.id.as_str()] }))
         .await?;
     assert_eq!(reply.status, 204);
@@ -76,9 +77,9 @@ async fn purge_of_a_trashed_item_deletes_it() -> TestResult {
 
 #[tokio::test]
 async fn purge_of_an_item_not_in_the_trash_is_refused_and_keeps_it() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let node = server.store("notes.txt", b"stay").await?;
-    let reply = server
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let node: Node = server.store("notes.txt", b"stay").await?;
+    let reply: Reply = server
         .post("/api/purge", json!({ "ids": [node.id.as_str()] }))
         .await?;
     assert_eq!(reply.status, 404);

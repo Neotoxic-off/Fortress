@@ -68,18 +68,18 @@ struct Reply {
 
 impl Reply {
     fn parse(raw: &[u8]) -> Fallible<Self> {
-        let end = raw
+        let end: usize = raw
             .windows(4)
             .position(|window| window == b"\r\n\r\n")
             .ok_or("the response has no header end")?;
-        let head = std::str::from_utf8(&raw[..end])?;
-        let mut lines = head.split("\r\n");
-        let status = lines
+        let head: &str = std::str::from_utf8(&raw[..end])?;
+        let mut lines: std::str::Split<'_, &str> = head.split("\r\n");
+        let status: u16 = lines
             .next()
             .and_then(|line| line.split(' ').nth(1))
             .ok_or("the response has no status line")?
             .parse()?;
-        let headers = lines
+        let headers: Vec<(String, String)> = lines
             .filter_map(|line| line.split_once(':'))
             .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
             .collect();
@@ -130,25 +130,27 @@ impl Server {
     }
 
     async fn start_with(vault: VaultState, menu_is_off: bool) -> Fallible<Self> {
-        let scratch = ScratchDir::new()?;
-        let default_location = scratch.0.join("Documents");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let default_location: PathBuf = scratch.0.join("Documents");
         fs::create_dir_all(&default_location)?;
-        let vault_path = match vault {
+        let vault_path: Option<PathBuf> = match vault {
             VaultState::Missing => None,
             VaultState::Locked | VaultState::Unlocked => {
-                let path = scratch.0.join("vault");
+                let path: PathBuf = scratch.0.join("vault");
                 Vault::new(path.clone(), FAST_KDF).create(PASSWORD)?;
                 Some(path)
             }
         };
         fs::write(scratch.0.join(PROGRAM), RUNNING_PROGRAM)?;
-        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let addr = listener.local_addr()?;
-        let grants = Grants::default();
-        let (handoffs, registry) = (Handoffs::default(), FakeRegistry::default());
-        let protections = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&protections);
-        let state = AppState::new(Settings {
+        let listener: tokio::net::TcpListener =
+            tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let addr: SocketAddr = listener.local_addr()?;
+        let grants: Grants = Grants::default();
+        let (handoffs, registry): (Handoffs, FakeRegistry) =
+            (Handoffs::default(), FakeRegistry::default());
+        let protections: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded: Arc<Mutex<Vec<bool>>> = Arc::clone(&protections);
+        let state: AppState = AppState::new(Settings {
             token: TOKEN.to_owned(),
             host: addr.to_string(),
             config: ConfigStore::new(scratch.0.join("config.json")),
@@ -178,7 +180,7 @@ impl Server {
             ),
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
-        let server = Self {
+        let server: Server = Self {
             addr,
             protections,
             grants,
@@ -189,7 +191,7 @@ impl Server {
             state,
         };
         if matches!(vault, VaultState::Unlocked) {
-            let reply = server
+            let reply: Reply = server
                 .post("/api/unlock", json!({ "password": PASSWORD }))
                 .await?;
             if reply.status != 204 {
@@ -219,8 +221,8 @@ impl Server {
             cookie,
             range,
             json,
-        } = call;
-        let body = json.as_ref().map_or_default(Value::to_string);
+        }: Call = call;
+        let body: String = json.as_ref().map_or_default(Value::to_string);
         let headers: String = [
             Some(format!("Host: {host}")),
             cookie.map(|token| format!("Cookie: {SESSION_COOKIE}={token}")),
@@ -233,14 +235,14 @@ impl Server {
         .flatten()
         .map(|line| line + "\r\n")
         .collect();
-        let request = format!("{method} {path} HTTP/1.1\r\n{headers}\r\n{body}");
-        let addr = self.addr;
+        let request: String = format!("{method} {path} HTTP/1.1\r\n{headers}\r\n{body}");
+        let addr: SocketAddr = self.addr;
         // A blocking socket on a worker thread leaves the runtime free to serve it.
-        let raw = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-            let mut stream = TcpStream::connect(addr)?;
+        let raw: Vec<u8> = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+            let mut stream: TcpStream = TcpStream::connect(addr)?;
             stream.set_read_timeout(Some(SOCKET_TIMEOUT))?;
             stream.write_all(request.as_bytes())?;
-            let mut raw = Vec::new();
+            let mut raw: Vec<u8> = Vec::new();
             stream.read_to_end(&mut raw)?;
             Ok(raw)
         })
@@ -258,9 +260,9 @@ impl Server {
 
     /// A crash dump as `WebView2` writes it into this server's user data folder.
     fn crash_dump(&self) -> Fallible<PathBuf> {
-        let reports = self.scratch.0.join(r"WebView2\EBWebView\Crashpad\reports");
+        let reports: PathBuf = self.scratch.0.join(r"WebView2\EBWebView\Crashpad\reports");
         fs::create_dir_all(&reports)?;
-        let dump = reports.join("page.dmp");
+        let dump: PathBuf = reports.join("page.dmp");
         fs::write(&dump, b"decrypted pixels")?;
         Ok(dump)
     }
@@ -287,9 +289,9 @@ impl Server {
 
     /// A file outside the vault, as the user would have on disk.
     fn original(&self, name: &str, content: &[u8]) -> Fallible<PathBuf> {
-        let folder = self.scratch.0.join("outside");
+        let folder: PathBuf = self.scratch.0.join("outside");
         fs::create_dir_all(&folder)?;
-        let path = folder.join(name);
+        let path: PathBuf = folder.join(name);
         fs::write(&path, content)?;
         Ok(path)
     }
@@ -320,13 +322,13 @@ impl Server {
 
     /// An empty folder outside the vault, as the user would pick to export to.
     fn export_folder(&self) -> Fallible<PathBuf> {
-        let folder = self.scratch.0.join("Desktop");
+        let folder: PathBuf = self.scratch.0.join("Desktop");
         fs::create_dir_all(&folder)?;
         Ok(folder)
     }
 
     async fn export(&self, node: &Node, destination: &Path) -> Fallible<Reply> {
-        let body = json!({ "ids": [node.id.as_str()], "destination": destination.display().to_string(), "cleanPhotos": true });
+        let body: Value = json!({ "ids": [node.id.as_str()], "destination": destination.display().to_string(), "cleanPhotos": true });
         self.post("/api/export", body).await
     }
 
@@ -350,9 +352,9 @@ impl Server {
 
     /// Imports a file the way a drop on the window does and returns its node.
     async fn store(&self, name: &str, content: &[u8]) -> Fallible<Node> {
-        let path = self.original(name, content)?;
+        let path: PathBuf = self.original(name, content)?;
         self.grants.allow(GrantKind::Import, [path.clone()])?;
-        let reply = self.import(&path).await?;
+        let reply: Reply = self.import(&path).await?;
         if reply.status != 200 {
             return Err(format!("import answered {}", reply.status).into());
         }

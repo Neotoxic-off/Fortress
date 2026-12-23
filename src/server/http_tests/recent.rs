@@ -1,6 +1,7 @@
 //! Removing Windows Recent shortcuts to originals an import erased.
 
 use std::fs;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
@@ -11,16 +12,16 @@ use fortress_core::vault::Vault;
 
 #[tokio::test]
 async fn opening_another_vault_forgets_what_imports_took() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let original = server.original("photo.jpg", b"pixels")?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let original: PathBuf = server.original("photo.jpg", b"pixels")?;
     server
         .state
         .imported_sources()
         .map_err(|error| error.0)?
         .push(original);
-    let other = Vault::new(server.scratch.0.join("Other"), FAST_KDF);
+    let other: Vault = Vault::new(server.scratch.0.join("Other"), FAST_KDF);
     server.state.replace_vault(other).map_err(|error| error.0)?;
-    let forgotten = server
+    let forgotten: bool = server
         .state
         .imported_sources()
         .map_err(|error| error.0)?
@@ -31,11 +32,11 @@ async fn opening_another_vault_forgets_what_imports_took() -> TestResult {
 
 #[tokio::test]
 async fn shortcuts_to_imported_originals_are_counted_then_removed_once() -> TestResult {
-    let server = Server::start(VaultState::Unlocked).await?;
-    let recent = server.scratch.0.join("Recent");
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let recent: PathBuf = server.scratch.0.join("Recent");
     fs::create_dir_all(&recent)?;
-    let imported = server.original("photo.jpg", b"pixels")?;
-    let shortcut = recent.join("photo.jpg.lnk");
+    let imported: PathBuf = server.original("photo.jpg", b"pixels")?;
+    let shortcut: PathBuf = recent.join("photo.jpg.lnk");
     fs::write(
         &shortcut,
         shortcut_bytes(&imported.to_string_lossy(), true)?,
