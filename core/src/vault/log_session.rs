@@ -154,7 +154,8 @@ fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>, now: u64) -> Index {
 
 /// The latest stamp in `logs` this device stamps after at wall time `now`. A stamp further
 /// ahead than `MAX_DRIFT_MILLIS` moves no clock, so a bad or hostile one cannot pin or exhaust
-/// it; its change is left out of the merge too. Each log holding one is journaled once.
+/// it; the merge still applies its change, but ranks it first so it loses every conflict.
+/// Each log holding one is journaled once.
 fn clock_after(logs: &BTreeMap<DeviceId, Log>, now: u64) -> Hlc {
     let mut clock: Hlc = Hlc::default();
     for (device, log) in logs {
