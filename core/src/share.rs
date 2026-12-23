@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::crypto::{
-    BlobReader, BlobWriter, KdfParams, MasterKey, WrappedKey, decrypt_bytes, derive_key,
-    encrypt_bytes, encrypted_size, random_bytes, unwrap_key, wrap_key,
+    BlobReader, BlobWriter, CheckedReader, KdfParams, MasterKey, WrappedKey, decrypt_bytes,
+    derive_key, encrypt_bytes, encrypted_size, random_bytes, unwrap_key, wrap_key,
 };
 use crate::exporter::{reserve, safe_name};
 use crate::index::{ExportItem, IndexError, NodeId, NodeKind, validate_name};
@@ -262,8 +262,8 @@ impl SealJob {
             let Some(key): &Option<MasterKey> = key else {
                 continue;
             };
-            let (mut reader, _): (BlobReader<File>, FileInfo) =
-                self.vault.open_file(&item.node.id)?;
+            let (blob, info): (BlobReader<File>, FileInfo) = self.vault.open_blob(&item.node.id)?;
+            let mut reader: CheckedReader<File> = CheckedReader::new(blob, info.hash.as_deref());
             let mut writer = BlobWriter::new(&mut *output, key)?;
             let chunks: u64 = reader.chunk_count();
             for index in 0..chunks {
@@ -271,6 +271,8 @@ impl SealJob {
                 writer.write_chunk(&chunk, index + 1 == chunks)?;
                 progress(chunk.len() as u64)?;
             }
+            // A blob swapped with another file's fails the seal, which removes the package.
+            reader.finish()?;
             writer.finish()?;
             task.update(|progress| progress.done_files += 1)?;
         }

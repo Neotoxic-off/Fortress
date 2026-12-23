@@ -366,7 +366,7 @@ mod tests {
     use crate::config::Protection;
     use crate::crypto::{CHUNK_SIZE, decrypt_bytes, encrypt_bytes};
     use crate::importer::{ImportFailure, ImportProgress};
-    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, THUMBNAIL, TestResult, import};
     use crate::vault::backup::OTHER_VAULT;
     use crate::vault::tests::{read_back, reopened};
     use crate::vault::{BackupTarget, HEADER_FILE};
@@ -713,10 +713,12 @@ mod tests {
         fixture.vault.begin_rekey(PASSWORD)?;
         fixture
             .vault
-            .write_thumbnail(&fixture.nodes[1].id, b"thumbnail")?;
+            .write_thumbnail(&fixture.nodes[1].id, THUMBNAIL)?;
         fixture.vault.rekey(&Task::new("rekey"))?;
         let thumbnail: Option<Vec<u8>> = fixture.vault.thumbnail(&fixture.nodes[1].id)?;
-        assert_eq!(thumbnail.as_deref(), Some(&b"thumbnail"[..]));
+        let bound: Zeroizing<Vec<u8>> =
+            crate::thumbnail::bind(THUMBNAIL, fixture.nodes[1].id.as_str())?;
+        assert_eq!(thumbnail.as_deref(), Some(&bound[..]));
         Ok(())
     }
 

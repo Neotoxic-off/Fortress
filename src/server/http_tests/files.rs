@@ -72,3 +72,24 @@ async fn malformed_node_ids_are_refused_without_a_server_error() -> TestResult {
     assert!(matches!(climbing.status, 400 | 404), "{}", climbing.status);
     Ok(())
 }
+
+#[tokio::test]
+async fn file_whose_blob_was_swapped_with_one_of_the_same_size_is_refused() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let first: Node = server.store("first.txt", b"alpha").await?;
+    let other: Node = server.store("other.txt", b"bravo").await?;
+    let blobs: std::path::PathBuf = server.scratch.0.join("vault").join("blobs");
+    let held: std::path::PathBuf = blobs.join("held");
+    std::fs::rename(blobs.join(first.id.as_str()), &held)?;
+    std::fs::rename(blobs.join(other.id.as_str()), blobs.join(first.id.as_str()))?;
+    std::fs::rename(&held, blobs.join(other.id.as_str()))?;
+    let reply: Reply = server
+        .send(Call {
+            range: Some("bytes=0-3"),
+            ..server.call("GET", &format!("/api/files/{}", first.id.as_str()))
+        })
+        .await?;
+    assert_eq!(reply.status, 400);
+    assert!(!reply.body.windows(4).any(|bytes| bytes == b"brav"));
+    Ok(())
+}

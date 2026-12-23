@@ -14,7 +14,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Result, anyhow, bail};
 use zeroize::Zeroizing;
 
-use crate::crypto::{BlobReader, CHUNK_SIZE};
+use crate::crypto::{BlobReader, CHUNK_SIZE, CheckedReader};
 use crate::export_list::PendingExport;
 use crate::importer::{ImportFailure, ImportProgress, is_inside_vault};
 use crate::index::{ExportItem, Node, NodeId, NodeKind, split_extension};
@@ -213,7 +213,7 @@ pub fn reserve(
 
 /// Decrypts every chunk into `file`, a new file this export created.
 fn decrypt_into(
-    reader: &mut BlobReader<File>,
+    reader: &mut CheckedReader<File>,
     mut file: &File,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<()> {
@@ -253,7 +253,7 @@ fn cleaning(info: &FileInfo) -> Cleaning {
 /// Decrypts the photo into memory and writes it without its metadata; one that cannot be read
 /// to its end is written as it is.
 fn clean_into(
-    reader: &mut BlobReader<File>,
+    reader: &mut CheckedReader<File>,
     mut file: &File,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<Written> {
@@ -434,7 +434,8 @@ impl Job {
         export: &mut FileExport,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<Written> {
-        let (mut reader, info): (BlobReader<File>, FileInfo) = self.vault.open_file(&node.id)?;
+        let (blob, info): (BlobReader<File>, FileInfo) = self.vault.open_blob(&node.id)?;
+        let mut reader: CheckedReader<File> = CheckedReader::new(blob, info.hash.as_deref());
         let target: PathBuf = self.claim_name(export)?;
         let part: PathBuf = export.pending.part.clone();
         let file: File = File::create_new(&part)?;
@@ -450,6 +451,9 @@ impl Job {
                 Written::File
             }
         };
+        // A blob swapped with another file's is caught only once read whole: its copy is not
+        // renamed into place, and the failed write removes it.
+        reader.finish()?;
         file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
         file.sync_all()?;
         drop(file);
@@ -1001,6 +1005,56 @@ mod tests {
         Ok(())
     }
 
+    /// Exports two photos whose blobs were swapped on disk; returns what the destination holds
+    /// and the reasons listed.
+    fn export_swapped(clean_photos: bool) -> Fallible<(Vec<String>, Vec<String>)> {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        // The content is the name, so both blobs have one size.
+        let first: Node = store(&vault, None, "first.jpg")?;
+        let other: Node = store(&vault, None, "other.jpg")?;
+        let blobs: PathBuf = vault.root().join("blobs");
+        let held: PathBuf = blobs.join("held");
+        fs::rename(blobs.join(first.id.as_str()), &held)?;
+        fs::rename(blobs.join(other.id.as_str()), blobs.join(first.id.as_str()))?;
+        fs::rename(&held, blobs.join(other.id.as_str()))?;
+        let target: PathBuf = destination(&scratch)?;
+        let exporter: Exporter = Exporter::default();
+        exporter.process(&Job {
+            vault: Arc::clone(&vault),
+            items: vault.export_plan(&[first.id, other.id])?,
+            destination: target.clone(),
+            clean_photos,
+        })?;
+        let reasons: Vec<String> = exporter
+            .progress()?
+            .failures
+            .into_iter()
+            .map(|failure| failure.reason)
+            .collect();
+        assert_eq!(vault.pending_exports()?, []);
+        Ok((listing(&target)?, reasons))
+    }
+
+    #[test]
+    fn export_of_blobs_swapped_on_disk_writes_neither_and_lists_both() -> TestResult {
+        let other_content: String = crate::crypto::OtherContent.to_string();
+        let expected: (Vec<String>, Vec<String>) =
+            (Vec::new(), vec![other_content.clone(), other_content]);
+        assert_eq!(export_swapped(false)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn export_cleaning_photos_of_blobs_swapped_on_disk_writes_neither_and_lists_both() -> TestResult
+    {
+        let other_content: String = crate::crypto::OtherContent.to_string();
+        let expected: (Vec<String>, Vec<String>) =
+            (Vec::new(), vec![other_content.clone(), other_content]);
+        assert_eq!(export_swapped(true)?, expected);
+        Ok(())
+    }
+
     #[test]
     fn export_of_names_windows_reserves_writes_safe_names() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
@@ -1508,6 +1562,7 @@ mod tests {
                 name: String::new(),
                 size: *size,
                 mime: (*mime).to_owned(),
+                hash: None,
             })
         })
         .collect();

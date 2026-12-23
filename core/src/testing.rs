@@ -151,3 +151,6 @@ impl KeyMemory for RecordedMemory {
             .push(("release", region.clone()));
     }
 }
+
+/// Enough of a JPEG for a vault to keep as a thumbnail: its start marker.
+pub const THUMBNAIL: &[u8] = b"\xFF\xD8thumbnail";

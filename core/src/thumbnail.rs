@@ -2,6 +2,8 @@
 
 use std::io::Cursor;
 
+use anyhow::{Result, anyhow};
+
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops;
 use image::metadata::Orientation;
@@ -17,6 +19,12 @@ const JPEG_QUALITY: u8 = 82;
 const MAX_SOURCE_EDGE: u32 = 16_384;
 /// Most memory one decode may take, so a few hostile images at once cannot exhaust it.
 const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
+/// Start of every JPEG.
+const START_OF_IMAGE: [u8; 2] = [0xFF, 0xD8];
+/// A JPEG comment segment, which viewers skip.
+const COMMENT: [u8; 2] = [0xFF, 0xFE];
+/// What the comment that binds a thumbnail to its item says before the item id.
+const ITEM_MARK: &str = "fortress-item:";
 
 fn decode_limits() -> Limits {
     let mut limits: Limits = Limits::default();
@@ -56,6 +64,36 @@ pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
         ExtendedColorType::Rgb8,
     )?;
     Ok(output)
+}
+
+/// The start of a thumbnail bound to item `id`: the JPEG start and a comment naming the item.
+fn item_comment(id: &str) -> Result<Vec<u8>> {
+    let text: String = format!("{ITEM_MARK}{id}");
+    // The length counts its own two bytes.
+    let length: u16 = u16::try_from(text.len() + 2)?;
+    Ok([
+        &START_OF_IMAGE[..],
+        &COMMENT,
+        &length.to_be_bytes(),
+        text.as_bytes(),
+    ]
+    .concat())
+}
+
+/// `jpeg` with a comment naming item `id` right after its start. The thumbnail is encrypted, so
+/// the comment cannot be changed, and one moved to another item does not name it. Viewers, older
+/// Fortress versions included, skip the comment.
+pub fn bind(jpeg: &[u8], id: &str) -> Result<Zeroizing<Vec<u8>>> {
+    let rest: &[u8] = jpeg
+        .strip_prefix(&START_OF_IMAGE[..])
+        .ok_or_else(|| anyhow!("a thumbnail must be a JPEG"))?;
+    Ok(Zeroizing::new([&item_comment(id)?[..], rest].concat()))
+}
+
+/// True when `jpeg` is a thumbnail `bind` made for item `id`.
+#[must_use]
+pub fn is_bound(jpeg: &[u8], id: &str) -> bool {
+    item_comment(id).is_ok_and(|start| jpeg.starts_with(&start))
 }
 
 /// Applies the EXIF orientation. A quarter turn makes a new buffer, so the old one is wiped.
@@ -161,6 +199,31 @@ mod tests {
     #[test]
     fn from_image_bytes_with_garbage_fails() {
         assert!(from_image_bytes(b"not an image").is_err());
+    }
+
+    const ITEM: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn bind_names_the_item_in_a_comment_that_still_decodes_as_the_same_image()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut png: Vec<u8> = Vec::new();
+        DynamicImage::ImageRgb8(red_blue())
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)?;
+        let jpeg: Vec<u8> = from_image_bytes(&png)?;
+        let bound: Zeroizing<Vec<u8>> = bind(&jpeg, ITEM)?;
+        let decoded: DynamicImage = image::load_from_memory(&bound)?;
+        assert_eq!(decoded, image::load_from_memory(&jpeg)?);
+        assert_eq!(
+            (is_bound(&bound, ITEM), is_bound(&bound, &"f".repeat(32))),
+            (true, false)
+        );
+        assert!(!is_bound(&jpeg, ITEM));
+        Ok(())
+    }
+
+    #[test]
+    fn bind_refuses_what_is_not_a_jpeg() {
+        assert!(bind(b"GIF89a", ITEM).is_err());
     }
 
     /// A 2×1 image: red on the left, blue on the right.

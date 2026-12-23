@@ -419,7 +419,12 @@ chunk of a new blob before it deletes the original (`core/src/vault.rs`, `stage_
 A container does not say which file it is: two whole blobs of the same size swapped on disk both
 still decrypt. The index's `hash` (section 6) tells them apart, and Check Vault, Back Up Vault and
 Repair from Backup compare it (`core/src/crypto.rs`, `verify_content`); the `kind` field does the same for
-sidecars and the export list (sections 8 and 10).
+sidecars and the export list (sections 8 and 10). Viewing a file compares it before the first byte
+is served, once per unlock for each container, which its nonce prefix names (`core/src/vault.rs`,
+`open_file`); exporting and sealing a share package compare it while they copy, and a copy that
+differs is removed, never renamed into place (`core/src/crypto.rs`, `CheckedReader`;
+`core/src/exporter.rs`, `fill`; `core/src/share.rs`, `write_files`). A file without a `hash` is
+not compared.
 
 ## 6. The index: `index.bin`
 
@@ -597,6 +602,15 @@ An FTB1 container whose plaintext is a JPEG (`core/src/vault.rs`, `write_thumbna
 to 96 MiB (`core/src/vault.rs`, `THUMBNAIL_SOURCE_TYPES`, `MAX_THUMBNAIL_SOURCE_BYTES`, `thumbnail`),
 or from a frame the page sends (`core/src/vault.rs`, `store_thumbnail`). A thumbnail is optional: a
 decryptor can ignore `thumbs/`.
+
+**Bound to its item.** Right after its start marker (`FF D8`), the JPEG holds a comment segment
+(`FF FE`, then a big-endian 2-byte length that counts itself) whose text is the ASCII
+`fortress-item:` followed by the item's id (`core/src/thumbnail.rs`, `bind`, `ITEM_MARK`). It is
+inside the encrypted container, so it cannot be changed, and a thumbnail moved to another item
+names the wrong one. Fortress shows a thumbnail only when it names its own item, and otherwise
+makes it again (`is_bound`; `core/src/vault.rs`, `cached_thumbnail`). Image viewers skip comment
+segments, so older Fortress versions show a bound thumbnail as before; thumbnails they wrote have
+no comment and are made again once by a newer Fortress.
 
 ## 10. Exports in progress: `exports.bin`
 

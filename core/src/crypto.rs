@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 pub const CHUNK_SIZE: usize = 1 << 20;
 const CHUNK_SIZE_U64: u64 = CHUNK_SIZE as u64;
 const TAG_SIZE: u64 = 16;
-const NONCE_PREFIX_SIZE: usize = 16;
+pub const NONCE_PREFIX_SIZE: usize = 16;
 const BLOB_MAGIC: &[u8; 4] = b"FTB1";
 const BLOB_HEADER_SIZE: u64 = (BLOB_MAGIC.len() + NONCE_PREFIX_SIZE) as u64;
 const KEY_WRAP_AAD: &[u8] = b"fortress/master-key/v1";
@@ -357,7 +357,9 @@ pub struct OtherContent;
 
 impl fmt::Display for OtherContent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("the blob holds the content of another file")
+        formatter.write_str(
+            "Its encrypted file holds the content of another file: the vault folder was changed outside Fortress. Run Check Vault.",
+        )
     }
 }
 
@@ -408,6 +410,12 @@ impl<R: Read + Seek> BlobReader<R> {
 
     pub fn chunk_count(&self) -> u64 {
         self.chunk_count
+    }
+
+    /// The container's random nonce prefix: no other container shares it, and none can be made
+    /// to without the key, since every chunk is sealed under it.
+    pub fn prefix(&self) -> &[u8; NONCE_PREFIX_SIZE] {
+        &self.prefix
     }
 
     pub fn read_chunk(&mut self, index: u64) -> Result<Vec<u8>> {
@@ -466,17 +474,79 @@ impl<R: Read + Seek> BlobReader<R> {
     /// Like `verify_all`, and compares the plain content with `hash` (BLAKE3, as hex): two blobs
     /// of one size swapped on disk both authenticate. A file imported before hashes has none.
     pub fn verify_content(&mut self, hash: Option<&str>) -> Result<()> {
-        let Some(expected): Option<&str> = hash else {
+        if hash.is_none() {
             return self.verify_all();
-        };
-        let mut hasher: blake3::Hasher = blake3::Hasher::new();
-        for index in 0..self.chunk_count {
-            hasher.update(&Zeroizing::new(self.read_chunk(index)?));
         }
-        if hasher.finalize().to_hex().as_str() == expected {
-            Ok(())
-        } else {
-            Err(OtherContent.into())
+        let mut check: ContentCheck = ContentCheck::new(hash);
+        for index in 0..self.chunk_count {
+            check.update(&Zeroizing::new(self.read_chunk(index)?));
+        }
+        check.finish()
+    }
+}
+
+/// Reads a blob chunk after chunk, from the first, comparing its content with the hash the
+/// index holds once the last is read: what was read must not be let out before `finish` passes.
+pub struct CheckedReader<R: Read + Seek> {
+    reader: BlobReader<R>,
+    check: ContentCheck,
+}
+
+impl<R: Read + Seek> CheckedReader<R> {
+    pub fn new(reader: BlobReader<R>, hash: Option<&str>) -> Self {
+        Self {
+            reader,
+            check: ContentCheck::new(hash),
+        }
+    }
+
+    pub fn chunk_count(&self) -> u64 {
+        self.reader.chunk_count()
+    }
+
+    /// Chunk `index`; read each in turn from 0, or `finish` fails.
+    pub fn read_chunk(&mut self, index: u64) -> Result<Vec<u8>> {
+        let chunk: Vec<u8> = self.reader.read_chunk(index)?;
+        self.check.update(&chunk);
+        Ok(chunk)
+    }
+
+    /// Fails with `OtherContent` unless the chunks read are the content the hash names.
+    pub fn finish(&self) -> Result<()> {
+        self.check.finish()
+    }
+}
+
+/// Compares a file's plain content, fed in order as it is read, with the hash the index holds
+/// (BLAKE3, as hex), so a copy can be checked while it is written. Without a hash (a file
+/// imported before hashes) there is nothing to compare and it always passes.
+pub struct ContentCheck {
+    expected: Option<String>,
+    hasher: blake3::Hasher,
+}
+
+impl ContentCheck {
+    #[must_use]
+    pub fn new(expected: Option<&str>) -> Self {
+        Self {
+            expected: expected.map(str::to_owned),
+            hasher: blake3::Hasher::new(),
+        }
+    }
+
+    pub fn update(&mut self, plain: &[u8]) {
+        if self.expected.is_some() {
+            self.hasher.update(plain);
+        }
+    }
+
+    /// Fails with `OtherContent` when what was fed is not the content the hash names.
+    pub fn finish(&self) -> Result<()> {
+        match &self.expected {
+            Some(expected) if self.hasher.finalize().to_hex().as_str() != expected => {
+                Err(OtherContent.into())
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -636,6 +706,37 @@ mod tests {
             plain[CHUNK_SIZE - 3..=2 * CHUNK_SIZE + 2]
         );
         Ok(())
+    }
+
+    /// Reads every chunk of `plain`'s blob in turn, checked against `hash`.
+    fn read_checked(plain: &[u8], hash: Option<&str>) -> Result<()> {
+        let key: MasterKey = MasterKey::generate()?;
+        let blob: Vec<u8> = encrypt_bytes(&key, plain)?;
+        let opened: BlobReader<Cursor<Vec<u8>>> =
+            BlobReader::open(Cursor::new(blob), &key, plain.len() as u64)?;
+        let mut reader: CheckedReader<Cursor<Vec<u8>>> = CheckedReader::new(opened, hash);
+        for index in 0..reader.chunk_count() {
+            reader.read_chunk(index)?;
+        }
+        reader.finish()
+    }
+
+    #[test]
+    fn checked_reader_passes_the_content_its_hash_names_or_with_no_hash() -> TestResult {
+        let plain: Vec<u8> = pattern(CHUNK_SIZE + 10);
+        let hash: String = blake3::hash(&plain).to_hex().to_string();
+        read_checked(&plain, Some(&hash))?;
+        read_checked(&plain, None)?;
+        Ok(())
+    }
+
+    #[test]
+    fn checked_reader_of_another_content_fails_as_other_content() {
+        let hash: String = blake3::hash(b"the file the index lists")
+            .to_hex()
+            .to_string();
+        let checked: Result<()> = read_checked(b"another file of other size", Some(&hash));
+        assert!(checked.is_err_and(|error| error.is::<OtherContent>()));
     }
 
     #[test]

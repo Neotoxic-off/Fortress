@@ -351,7 +351,9 @@ mod tests {
     use crate::importer::{ImportFailure, ImportProgress};
     use crate::index::{Node, NodeId};
     use crate::task::tests::wait;
-    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
+    use crate::testing::{
+        FAST_KDF, PASSWORD, ScratchDir, THUMBNAIL, TestResult, import, new_vault,
+    };
     use crate::vault::OPEN_ELSEWHERE;
     use crate::vault::tests::read_back;
 
@@ -574,7 +576,7 @@ mod tests {
     fn backed_up_during_a_rekey(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, Node, PathBuf)> {
         let vault: Arc<Vault> = Arc::new(new_vault(scratch)?);
         let node: Node = import(&vault, scratch, "photo.jpg", b"picture")?;
-        vault.write_thumbnail(&node.id, b"thumbnail")?;
+        vault.write_thumbnail(&node.id, THUMBNAIL)?;
         let drive: PathBuf = drive(scratch)?;
         vault.begin_rekey(PASSWORD)?;
         backed_up(&vault, &drive)?;

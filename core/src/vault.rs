@@ -1,7 +1,7 @@
 //! A vault on disk: a header with the wrapped key, the encrypted index,
 //! one encrypted blob per file and encrypted thumbnails.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, TryLockError};
@@ -16,7 +16,8 @@ use zeroize::Zeroizing;
 
 use crate::blob_meta::{self, BlobMeta};
 use crate::crypto::{
-    BlobReader, BlobWriter, CHUNK_SIZE, KdfParams, MasterKey, decrypt_bytes, encrypt_bytes,
+    BlobReader, BlobWriter, CHUNK_SIZE, ContentCheck, KdfParams, MasterKey, NONCE_PREFIX_SIZE,
+    OtherContent, decrypt_bytes, encrypt_bytes,
 };
 use crate::export_list::PendingExport;
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
@@ -203,6 +204,8 @@ pub struct FileInfo {
     pub name: String,
     pub size: u64,
     pub mime: String,
+    /// BLAKE3 of the plain content, as hex; files imported before hashes have none.
+    pub hash: Option<String>,
 }
 
 struct Session {
@@ -212,6 +215,9 @@ struct Session {
     log: Option<LogSession>,
     /// `None` while the saved list cannot be read: exports then wait rather than lose it.
     pending_exports: Option<Vec<PendingExport>>,
+    /// The nonce prefix of each blob whose content matched its hash since unlock: a blob with
+    /// the same prefix is the same container, so it needs no second read.
+    checked: HashMap<NodeId, [u8; NONCE_PREFIX_SIZE]>,
     /// Exclusive lock on `vault.lock`, held while unlocked; closing the handle releases it.
     _writer_lock: File,
 }
@@ -571,6 +577,7 @@ impl Vault {
             index,
             log: None,
             pending_exports: Some(Vec::new()),
+            checked: HashMap::new(),
             _writer_lock: writer_lock,
         })?;
         Ok(recovery_key)
@@ -593,6 +600,7 @@ impl Vault {
             index,
             log,
             pending_exports,
+            checked: HashMap::new(),
             _writer_lock: writer_lock,
         })
     }
@@ -783,12 +791,15 @@ impl Vault {
         let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
         let node: &Node = session.index.get(id)?;
         match &node.kind {
-            NodeKind::File { size, mime, .. } => Ok((
+            NodeKind::File {
+                size, mime, hash, ..
+            } => Ok((
                 session.key.clone(),
                 FileInfo {
                     name: node.name.clone(),
                     size: *size,
                     mime: mime.clone(),
+                    hash: hash.clone(),
                 },
             )),
             NodeKind::Folder => Err(VaultError::Rejected(
@@ -938,21 +949,53 @@ impl Vault {
         })
     }
 
+    /// The file's content for viewing, once it was found to match its hash: a blob swapped with
+    /// another of the same size is refused. A container is read whole once per unlock; its nonce
+    /// prefix then marks it as checked, since no other container can share it.
     pub fn open_file(&self, id: &NodeId) -> Result<(BlobReader<File>, FileInfo), VaultError> {
+        let (mut reader, info): (BlobReader<File>, FileInfo) = self.open_blob(id)?;
+        if info.hash.is_none() || self.was_checked(id, reader.prefix())? {
+            return Ok((reader, info));
+        }
+        reader
+            .verify_content(info.hash.as_deref())
+            .map_err(content_error)?;
+        let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
+        session.checked.insert(id.clone(), *reader.prefix());
+        Ok((reader, info))
+    }
+
+    fn was_checked(
+        &self,
+        id: &NodeId,
+        prefix: &[u8; NONCE_PREFIX_SIZE],
+    ) -> Result<bool, VaultError> {
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        Ok(session.checked.get(id) == Some(prefix))
+    }
+
+    /// The file's content, not yet compared with its hash: the caller feeds what it reads to a
+    /// `ContentCheck` of `FileInfo::hash` and lets nothing out unless it passes.
+    pub fn open_blob(&self, id: &NodeId) -> Result<(BlobReader<File>, FileInfo), VaultError> {
         let (key, info): (MasterKey, FileInfo) = self.key_and_file(id)?;
         let reader: BlobReader<File> =
             BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?;
         Ok((reader, info))
     }
 
-    /// The thumbnail made earlier, `None` when there is none yet; cheap, it decodes no image.
+    /// The thumbnail made earlier, `None` when there is none yet, or when it is not bound to this
+    /// item (made by an older Fortress, or moved from another item): it is then made again. Cheap,
+    /// it decodes no image.
     pub fn cached_thumbnail(&self, id: &NodeId) -> Result<Option<Vec<u8>>, VaultError> {
         let (key, _): (MasterKey, FileInfo) = self.key_and_file(id)?;
-        match fs::read(self.thumbnail_path(id)) {
-            Ok(blob) => Ok(Some(decrypt_bytes(&key, &blob)?)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        let jpeg: Vec<u8> = match fs::read(self.thumbnail_path(id)) {
+            Ok(blob) => decrypt_bytes(&key, &blob)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(thumbnail::is_bound(&jpeg, id.as_str()).then_some(jpeg))
     }
 
     /// The thumbnail made earlier, else one made now from the image and kept.
@@ -971,11 +1014,11 @@ impl Vault {
             BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?
                 .read_range(0, info.size - 1)?,
         );
+        let mut check: ContentCheck = ContentCheck::new(info.hash.as_deref());
+        check.update(&source);
+        check.finish().map_err(content_error)?;
         match thumbnail::from_image_bytes(&source) {
-            Ok(jpeg) => {
-                self.write_thumbnail(id, &jpeg)?;
-                Ok(Some(jpeg))
-            }
+            Ok(jpeg) => Ok(Some(self.write_thumbnail(id, &jpeg)?.to_vec())),
             Err(error) => {
                 journal::error(&format!("no thumbnail for item {}: {error}", id.as_str()));
                 Ok(None)
@@ -989,16 +1032,30 @@ impl Vault {
             Zeroizing::new(thumbnail::from_image_bytes(image).map_err(|error| {
                 VaultError::Rejected(format!("The thumbnail is not a valid image: {error}"))
             })?);
-        self.write_thumbnail(id, &jpeg)
+        self.write_thumbnail(id, &jpeg)?;
+        Ok(())
     }
 
-    /// Encrypts and writes under the session lock, so a re-key cannot switch keys in between and
-    /// leave a thumbnail under a key it is about to drop.
-    fn write_thumbnail(&self, id: &NodeId, jpeg: &[u8]) -> Result<(), VaultError> {
+    /// Binds the thumbnail to its item, then encrypts and writes it under the session lock, so a
+    /// re-key cannot switch keys in between and leave it under a key it is about to drop.
+    /// Returns the JPEG as written.
+    fn write_thumbnail(&self, id: &NodeId, jpeg: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+        let bound: Zeroizing<Vec<u8>> = thumbnail::bind(jpeg, id.as_str())?;
         let guard: MutexGuard<'_, Option<Session>> = self.session()?;
         let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
-        let sealed: Vec<u8> = encrypt_bytes(&session.key, jpeg)?;
-        Ok(write_atomic(&self.thumbnail_path(id), &sealed)?)
+        let sealed: Vec<u8> = encrypt_bytes(&session.key, &bound)?;
+        write_atomic(&self.thumbnail_path(id), &sealed)?;
+        Ok(bound)
+    }
+}
+
+/// A content that is not the file's is refused with a message the page shows; any other failure
+/// stays internal.
+fn content_error(error: anyhow::Error) -> VaultError {
+    if error.is::<OtherContent>() {
+        VaultError::Rejected(error.to_string())
+    } else {
+        VaultError::Internal(error)
     }
 }
 
@@ -1006,7 +1063,7 @@ impl Vault {
 pub mod tests {
     use super::*;
     use crate::testing::{
-        FAST_KDF, PASSWORD, RecordedMemory, ScratchDir, TestResult, import, new_vault,
+        FAST_KDF, PASSWORD, RecordedMemory, ScratchDir, THUMBNAIL, TestResult, import, new_vault,
     };
 
     #[test]
@@ -1386,23 +1443,96 @@ pub mod tests {
     }
 
     #[test]
-    fn cached_thumbnail_is_none_until_one_is_made_then_gives_it() -> TestResult {
+    fn cached_thumbnail_is_none_until_one_is_made_then_gives_it_bound_to_its_item() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_vault(&scratch)?;
         let node: Node = import(&vault, &scratch, "photo.png", b"png")?;
         assert_eq!(vault.cached_thumbnail(&node.id)?, None);
-        vault.write_thumbnail(&node.id, b"thumbnail")?;
+        vault.write_thumbnail(&node.id, THUMBNAIL)?;
+        let bound: Zeroizing<Vec<u8>> = thumbnail::bind(THUMBNAIL, node.id.as_str())?;
         assert_eq!(
             vault.cached_thumbnail(&node.id)?.as_deref(),
-            Some(&b"thumbnail"[..])
+            Some(&bound[..])
         );
+        assert_eq!(vault.thumbnail(&node.id)?.as_deref(), Some(&bound[..]));
+        assert!(bound.ends_with(&THUMBNAIL[2..]));
+        Ok(())
+    }
+
+    #[test]
+    fn cached_thumbnail_moved_from_another_item_or_not_bound_is_not_given() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let first: Node = import(&vault, &scratch, "a.png", b"a")?;
+        let second: Node = import(&vault, &scratch, "b.png", b"b")?;
+        vault.write_thumbnail(&first.id, THUMBNAIL)?;
+        fs::copy(
+            vault.thumbnail_path(&first.id),
+            vault.thumbnail_path(&second.id),
+        )?;
+        let older: Vec<u8> = encrypt_bytes(&vault.key()?, THUMBNAIL)?;
+        fs::write(vault.thumbnail_path(&first.id), older)?;
         assert_eq!(
-            vault.thumbnail(&node.id)?.as_deref(),
-            Some(&b"thumbnail"[..])
+            (
+                vault.cached_thumbnail(&first.id)?,
+                vault.cached_thumbnail(&second.id)?
+            ),
+            (None, None)
         );
         Ok(())
     }
 
+    /// Two files of one size, whose blobs are then swapped on disk.
+    fn swapped(scratch: &ScratchDir) -> Result<(Vault, Node, Node), Box<dyn std::error::Error>> {
+        let vault: Vault = new_vault(scratch)?;
+        let first: Node = import(&vault, scratch, "first.png", b"first")?;
+        let second: Node = import(&vault, scratch, "other.png", b"other")?;
+        swap_blobs(&vault, &first, &second)?;
+        Ok((vault, first, second))
+    }
+
+    fn swap_blobs(vault: &Vault, first: &Node, second: &Node) -> TestResult {
+        let held: PathBuf = vault.blob_path(&first.id).with_extension("held");
+        fs::rename(vault.blob_path(&first.id), &held)?;
+        fs::rename(vault.blob_path(&second.id), vault.blob_path(&first.id))?;
+        fs::rename(&held, vault.blob_path(&second.id))?;
+        Ok(())
+    }
+
+    fn is_other_content<T>(result: &Result<T, VaultError>) -> bool {
+        matches!(result, Err(VaultError::Rejected(reason)) if *reason == OtherContent.to_string())
+    }
+
+    #[test]
+    fn open_file_of_a_blob_swapped_with_one_of_the_same_size_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, first, second): (Vault, Node, Node) = swapped(&scratch)?;
+        assert!(is_other_content(&vault.open_file(&first.id)));
+        assert!(is_other_content(&vault.open_file(&second.id)));
+        Ok(())
+    }
+
+    #[test]
+    fn open_file_checked_once_is_refused_after_a_swap() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let first: Node = import(&vault, &scratch, "first.png", b"first")?;
+        let second: Node = import(&vault, &scratch, "other.png", b"other")?;
+        let before: Vec<u8> = read_back(&vault, &first)?;
+        assert_eq!(read_back(&vault, &first)?, before);
+        swap_blobs(&vault, &first, &second)?;
+        assert!(is_other_content(&vault.open_file(&first.id)));
+        Ok(())
+    }
+
+    #[test]
+    fn thumbnail_of_a_swapped_blob_is_refused_and_none_is_kept() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, first, _): (Vault, Node, Node) = swapped(&scratch)?;
+        assert!(is_other_content(&vault.thumbnail(&first.id)));
+        assert!(!vault.thumbnail_path(&first.id).exists());
+        Ok(())
+    }
     #[test]
     fn store_thumbnail_with_garbage_is_rejected() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;

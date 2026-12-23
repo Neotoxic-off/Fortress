@@ -263,7 +263,8 @@ theme, the other preferences and the vault location are only remembered on each 
   closed, or plug in the backup drive. Start Fortress, choose **Open Existing Vault…** and pick
   that folder. Your password and recovery key work as before.
 - **Check Vault** (Settings, under Vault) reads and decrypts every file and lists any that is
-  damaged or missing, or holds the content of another file. It changes nothing. Files imported by
+  damaged or missing, or holds the content of another file. It changes nothing. Fortress also
+  refuses to show, export or share a file that holds the content of another file. Files imported by
   an older Fortress have no content hash, so for them the last case cannot be seen.
 - **The vault is on a drive that is not plugged in:** Fortress says where it looked. Plug the drive
   in and choose **Try Again**, or open the vault from its new place.
