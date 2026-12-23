@@ -100,7 +100,7 @@ Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 | `.rekey`          | `core/src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
 
 Upgrading a vault to format 2 (`core/src/vault/migrate.rs`, `Vault::upgrade`, prerelease) first
-removes any `log/` folder (format 1
+checks that `vault.json` on disk is still of format 1, then removes any `log/` folder (format 1
 never reads it) and writes this device's log in a new `log/`: `Genesis` in a batch of its own,
 then the ops that recreate the index in batches of at most 256 ops, so a damaged frame loses only
 the items after it. It copies `index.bin` to `index.bin.v1`, then rewrites `vault.json` (and its

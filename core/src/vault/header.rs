@@ -279,6 +279,11 @@ impl Vault {
         Ok(recovery_key)
     }
 
+    /// True when `vault.json`, read from disk now, is of format 1.
+    pub(super) fn header_is_format_1(&self) -> Result<bool, VaultError> {
+        Ok(self.read_header()?.version == FORMAT_VERSION)
+    }
+
     /// Turns the header of format 1 into one of format 2 naming `origin`, keeping the key slots,
     /// the recovery slot and the flags. The caller holds the header lock.
     pub(super) fn write_upgraded_header(&self, origin: &Origin) -> Result<(), VaultError> {

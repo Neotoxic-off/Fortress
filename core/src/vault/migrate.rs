@@ -21,6 +21,7 @@ use crate::oplog::{Devices, Origin, VaultId, log_folder};
 /// at it by hand.
 const FORMAT_1_INDEX: &str = "index.bin.v1";
 const ALREADY_UPGRADED: &str = "This vault is already upgraded.";
+const CHANGED_ON_DISK: &str = "vault.json in the vault folder is no longer of this format: lock the vault and unlock it again.";
 const REKEY_UNFINISHED: &str = "Finish the re-key before upgrading the vault.";
 const EXPORTS_UNFINISHED: &str =
     "Lock the vault and unlock it again to finish cleaning up an export, then upgrade.";
@@ -71,6 +72,10 @@ impl Vault {
         key: &MasterKey,
         index: &Index,
     ) -> Result<(Origin, LogSession), VaultError> {
+        // vault.json may have been replaced since unlock: a log/ of format 2 is then not ours.
+        if !self.header_is_format_1()? {
+            return Err(VaultError::Rejected(CHANGED_ON_DISK.to_owned()));
+        }
         // Nothing reads log/ in format 1: whatever it holds is left by an interrupted upgrade.
         remove_folder(&log_folder(&self.root))?;
         let vault: VaultId = VaultId::generate()?;
@@ -311,6 +316,27 @@ mod tests {
         let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
         vault.lock()?;
         assert!(matches!(vault.upgrade(), Err(VaultError::Locked)));
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_when_vault_json_on_disk_is_no_longer_of_format_1_is_refused_and_keeps_log()
+    -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        let other: Vault =
+            Vault::new(scratch.0.join("other"), FAST_KDF).with_devices(scratch.0.join("devices"));
+        other.create_log_vault(PASSWORD)?;
+        fs::copy(
+            other.root().join(HEADER_FILE),
+            vault.root().join(HEADER_FILE),
+        )?;
+        let kept: PathBuf = log_folder(vault.root()).join("kept.txt");
+        fs::create_dir(log_folder(vault.root()))?;
+        fs::write(&kept, b"not ours to remove")?;
+        let refused: Result<(), VaultError> = vault.upgrade();
+        assert!(is_rejected_as(&refused, CHANGED_ON_DISK));
+        assert!(kept.is_file());
         Ok(())
     }
 
