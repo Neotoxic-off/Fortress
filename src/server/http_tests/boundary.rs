@@ -57,6 +57,65 @@ async fn request_with_a_foreign_host_is_forbidden_even_with_the_cookie() -> Test
     Ok(())
 }
 
+/// DNS rebinding and other names for this server: only the exact `127.0.0.1:<port>` is served.
+#[tokio::test]
+async fn request_with_any_other_name_for_this_server_is_forbidden_even_with_the_cookie()
+-> TestResult {
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let port: u16 = server.addr.port();
+    let hosts: [String; 5] = [
+        format!("localhost:{port}"),
+        format!("127.0.0.1:{port}."),
+        format!("[::1]:{port}"),
+        "127.0.0.1".to_owned(),
+        String::new(),
+    ];
+    let replies: Vec<Reply> = futures_util::future::try_join_all(hosts.iter().map(|host| {
+        server.send(Call {
+            host: host.clone(),
+            ..server.call("GET", "/api/status")
+        })
+    }))
+    .await?;
+    let statuses: Vec<u16> = replies.iter().map(|reply| reply.status).collect();
+    assert_eq!(statuses, [403; 5]);
+    Ok(())
+}
+
+/// A web page in the user's browser posts a form here: no cookie reaches this server.
+#[tokio::test]
+async fn cross_site_form_post_without_the_cookie_is_unauthorized_and_locks_nothing() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let request: String = format!(
+        "POST /api/lock HTTP/1.1\r\nHost: {}\r\nOrigin: https://evil.example\r\n\
+         Sec-Fetch-Site: cross-site\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\
+         Connection: close\r\n\r\n{{}}",
+        server.addr
+    );
+    let reply: Reply = server.send_raw(request).await?;
+    assert_eq!(reply.status, 401);
+    assert_eq!(
+        server
+            .get("/api/status")
+            .await?
+            .json::<serde_json::Value>()?["unlocked"],
+        true
+    );
+    Ok(())
+}
+
+/// A body past the 2 MiB limit is refused, so no request makes the server hold more.
+#[tokio::test]
+async fn request_with_a_body_past_the_limit_is_refused() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let padding: String = "a".repeat(2 * 1024 * 1024);
+    let reply: Reply = server
+        .post("/api/trash", serde_json::json!({ "ids": [padding] }))
+        .await?;
+    assert_eq!(reply.status, 413);
+    Ok(())
+}
+
 #[tokio::test]
 async fn request_with_cookie_and_host_succeeds_and_is_never_cached_or_sniffed() -> TestResult {
     let server: Server = Server::start(VaultState::Missing).await?;

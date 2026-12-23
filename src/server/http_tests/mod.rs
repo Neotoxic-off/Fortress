@@ -315,7 +315,12 @@ impl Server {
         .flatten()
         .map(|line| line + "\r\n")
         .collect();
-        let request: String = format!("{method} {path} HTTP/1.1\r\n{headers}\r\n{body}");
+        self.send_raw(format!("{method} {path} HTTP/1.1\r\n{headers}\r\n{body}"))
+            .await
+    }
+
+    /// Sends `request` byte for byte, so a test can forge what `Call` cannot.
+    async fn send_raw(&self, request: String) -> Fallible<Reply> {
         let addr: SocketAddr = self.addr;
         // A blocking socket on a worker thread leaves the runtime free to serve it.
         let raw: Vec<u8> = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
