@@ -230,6 +230,16 @@ theme, the other preferences and the vault location are only remembered on each 
   throw away the files it finds without a place. It puts them in a folder named **Recovered**,
   with their original names. Move them where you want, or delete them. After updating from an older Fortress, a file deleted for good with the older version may come back there once if a piece of it was left behind; delete it again.
 
+### Prerelease: upgrading a vault
+
+Fortress is getting ready to sync a vault between devices, which needs a new vault format. To try
+it, start Fortress with the environment variable `FORTRESS_FORMAT2=1`: Settings, under Vault, then
+offers **Upgrade Vault…** while a vault is open. It is off otherwise, and an upgrade cannot be
+undone from the app. Back up first (the dialog offers it): older Fortress versions cannot open an
+upgraded vault, and Back Up Vault, Repair from Backup and Re-key Vault are not available for it
+yet. Files, folders and the Trash are kept, and the password and recovery key stay the same; the
+old list of files stays in the vault folder as `index.bin.v1`.
+
 ### Where do my originals go?
 
 When you import, Fortress encrypts each file, checks the encrypted copy, then overwrites the
