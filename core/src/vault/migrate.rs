@@ -115,6 +115,7 @@ mod tests {
     use crate::export_list::PendingExport;
     use crate::index::Node;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+    use crate::vault::log_session::UPGRADE_BATCH_OPS;
     use crate::vault::tests::read_back;
     use crate::vault::{HEADER_FILE, LOG_FORMAT_VERSION, NOT_IN_LOG_FORMAT};
 
@@ -310,6 +311,28 @@ mod tests {
         let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
         vault.lock()?;
         assert!(matches!(vault.upgrade(), Err(VaultError::Locked)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_frame_in_the_middle_of_the_upgrade_log_keeps_the_items_before_it() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = at(&scratch);
+        vault.create(PASSWORD)?;
+        let paths: Vec<Vec<String>> = (0..600).map(|number| vec![format!("{number}")]).collect();
+        vault.ensure_folder_paths(None, &paths)?;
+        vault.upgrade()?;
+        vault.lock()?;
+        let log: PathBuf = fs::read_dir(log_folder(vault.root()))?
+            .next()
+            .ok_or("no log")??
+            .path();
+        let mut bytes: Vec<u8> = fs::read(&log)?;
+        let middle: usize = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        fs::write(&log, bytes)?;
+        vault.unlock(PASSWORD)?;
+        assert_eq!(vault.nodes()?.len(), UPGRADE_BATCH_OPS);
         Ok(())
     }
 

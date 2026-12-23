@@ -100,11 +100,15 @@ Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 | `.rekey`          | `core/src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
 
 Upgrading a vault to format 2 (`core/src/vault/migrate.rs`, `Vault::upgrade`, prerelease) first
-removes any `log/` folder (format 1 never reads it), writes this device's log in a new `log/`
-opening with `Genesis` and the ops that recreate the index, copies `index.bin` to `index.bin.v1`,
-then rewrites `vault.json` (and its copy) as version 2 with a new `vaultId`: that write is the
-commit point. Only then are `index.bin`, `index.bin.bak` and `index.tmp` removed; `index.bin.v1`
-stays, unread.
+removes any `log/` folder (format 1
+never reads it) and writes this device's log in a new `log/`: `Genesis` in a batch of its own,
+then the ops that recreate the index in batches of at most 256 ops, so a damaged frame loses only
+the items after it. It copies `index.bin` to `index.bin.v1`, then rewrites `vault.json` (and its
+copy) as version 2 with a new `vaultId` and this device as `genesisDevice`: that write is the
+commit point. Only then are this device's key recorded and `index.bin`, `index.bin.bak` and
+`index.tmp` removed. `index.bin.v1` stays, unread: it is the way back to format 1 during the
+preview (put it back as `index.bin` and return `vault.json` to version 1 without `vaultId` and
+`genesisDevice`).
 
 A folder holds a vault when `vault.json` is a file (`core/src/vault.rs`, `Vault::exists_at`); an
 existing vault opens whatever its folder is called (`src/server/session.rs`, `open_existing`).

@@ -24,6 +24,9 @@ use crate::oplog::{
 const EPOCH: u32 = 0;
 
 const LOG_EXTENSION: &str = "log";
+/// Most ops in one batch of a log written from an index, so a damaged frame loses only the
+/// items after it.
+pub(super) const UPGRADE_BATCH_OPS: usize = 256;
 
 type AppendFrame = fn(&Path, u64, &[u8]) -> io::Result<()>;
 
@@ -349,8 +352,9 @@ impl Vault {
         Ok((merged(origin, &logs, now), session))
     }
 
-    /// Writes this device's first log in `vault` as one batch: `Genesis`, then the ops that
-    /// recreate `index`. Its key is not recorded yet (`LogSession::keep_device`).
+    /// Writes this device's first log in `vault`: `Genesis` in a batch of its own, then the ops
+    /// that recreate `index` in batches of at most `UPGRADE_BATCH_OPS`. Its key is not recorded
+    /// yet (`LogSession::keep_device`).
     pub(super) fn write_genesis_log(
         &self,
         key: &MasterKey,
@@ -360,9 +364,11 @@ impl Vault {
         create_log_folder(&self.root)?;
         let tail: Tail = Tail::fresh(&self.root, &vault, key)?;
         let mut session: LogSession = LogSession::new(&self.root, vault, None, tail);
-        let mut ops: Vec<Op> = vec![Op::Genesis { vault }];
-        ops.extend(diff(&Index::default(), index).map_err(internal)?);
-        session.append(key, ops)?;
+        session.append(key, vec![Op::Genesis { vault }])?;
+        let ops: Vec<Op> = diff(&Index::default(), index).map_err(internal)?;
+        for batch in ops.chunks(UPGRADE_BATCH_OPS) {
+            session.append(key, batch.to_vec())?;
+        }
         Ok(session)
     }
 
