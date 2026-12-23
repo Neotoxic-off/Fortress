@@ -309,7 +309,7 @@ mod tests {
                 vault: VAULT,
                 genesis: DeviceId::try_from("a".repeat(64)).map_err(|error| TestCaseError::fail(error.to_string()))?,
             };
-            let merged: Index = merge(&origin, &log.entries);
+            let merged: Index = merge(&origin, &log.entries, u64::MAX);
             let nodes: Vec<&Node> = index.nodes().collect();
             prop_assert_eq!(merged.nodes().collect::<Vec<_>>(), nodes);
             prop_assert!(index.purged().all(|id| merged.is_purged(id)));

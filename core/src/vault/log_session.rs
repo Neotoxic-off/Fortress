@@ -140,18 +140,18 @@ impl Tail {
     }
 }
 
-/// The index `logs` give.
-fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> Index {
+/// The index `logs` give on a device whose wall clock reads `now`.
+fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>, now: u64) -> Index {
     let entries: Vec<Entry> = logs
         .iter()
         .flat_map(|(device, log)| entries_of(device, log))
         .collect();
-    merge(origin, &entries)
+    merge(origin, &entries, now)
 }
 
 /// The latest stamp in `logs` this device stamps after at wall time `now`. A stamp further
 /// ahead than `MAX_DRIFT_MILLIS` moves no clock, so a bad or hostile one cannot pin or exhaust
-/// it; its change still merges. Each log holding one is journaled once.
+/// it; its change is left out of the merge too. Each log holding one is journaled once.
 fn clock_after(logs: &BTreeMap<DeviceId, Log>, now: u64) -> Hlc {
     let mut clock: Hlc = Hlc::default();
     for (device, log) in logs {
@@ -337,9 +337,16 @@ impl Vault {
                 "this device's log is damaged, a copy or put back: this device starts a new log",
             );
         }
+        let now: u64 = now_millis()?;
+        // Its own stamps must keep rising even when the wall clock went back further than the
+        // drift limit: the log is damaged from a change stamped no later than the one before.
+        let own_latest: Hlc = logs
+            .get(&tail.device.id())
+            .and_then(|log| log.frames.last()?.changes.last())
+            .map_or_else(Hlc::default, |change| change.hlc);
         let mut session: LogSession = LogSession::new(&self.root, vault, Some(devices), tail);
-        session.clock = clock_after(&logs, now_millis()?);
-        Ok((merged(origin, &logs), session))
+        session.clock = clock_after(&logs, now).max(own_latest);
+        Ok((merged(origin, &logs, now), session))
     }
 
     /// Writes this device's first log in `vault` as one batch: `Genesis`, then the ops that

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Entry, Op, Origin, Place, Stamp, roster};
+use super::{Entry, MAX_DRIFT_MILLIS, Op, Origin, Place, Stamp, roster};
 use crate::index::{Index, Node, NodeId, NodeKind, Trashed, name_key, numbered_name};
 
 const MILLIS_PER_SECOND: u64 = 1000;
@@ -21,11 +21,17 @@ struct Draft<'a> {
 
 type Drafts<'a> = BTreeMap<NodeId, Draft<'a>>;
 
-/// The index the entries of the vault `origin` describes. Any set of entries gives one, in any
-/// order, with repeats; only the entries of logs that count (`roster`) are applied.
+/// The index the entries of the vault `origin` describes, on a device whose wall clock reads
+/// `now`. Any set of entries gives one, in any order, with repeats; only the entries of logs that
+/// count (`roster`) are applied. An entry stamped further than `MAX_DRIFT_MILLIS` past `now` is
+/// left out until the clock reaches it, so a device whose clock is set ahead wins no conflict.
 #[must_use]
-pub fn merge(origin: &Origin, entries: &[Entry]) -> Index {
-    let mut ordered: Vec<&Entry> = entries.iter().collect();
+pub fn merge(origin: &Origin, entries: &[Entry], now: u64) -> Index {
+    let latest: u64 = now.saturating_add(MAX_DRIFT_MILLIS);
+    let mut ordered: Vec<&Entry> = entries
+        .iter()
+        .filter(|entry| entry.hlc.millis <= latest)
+        .collect();
     // The op settles ties, which only a device that forked its log can make, so no order of
     // arrival can change the result.
     ordered.sort_by(|left, right| {
@@ -233,6 +239,9 @@ mod tests {
         }
     }
 
+    /// The wall clock of the merging device in most tests: past every stamp they use.
+    const NOW: u64 = 1_000_000;
+
     /// Devices whose logs `merged` opens.
     const MEMBERS: u8 = 3;
 
@@ -256,10 +265,15 @@ mod tests {
     /// Merges `entries` after the openings of the logs of devices 1 to `MEMBERS`: the vault's
     /// `Genesis` for device 1, `DeviceJoin` for the others.
     fn merged(entries: &[Entry]) -> Index {
+        merged_at(entries, NOW)
+    }
+
+    /// Like `merged`, on a device whose wall clock reads `now`.
+    fn merged_at(entries: &[Entry], now: u64) -> Index {
         let mut all: Vec<Entry> = vec![opening(1, 0, Op::Genesis { vault: VAULT })];
         all.extend((2..=MEMBERS).map(|from| opening(from, 0, Op::DeviceJoin)));
         all.extend_from_slice(entries);
-        merge(&origin(), &all)
+        merge(&origin(), &all, now)
     }
 
     fn create(number: u8, name: &str, place: Place, kind: NodeKind) -> Op {
@@ -447,6 +461,7 @@ mod tests {
                 opening(1, 5, Op::Genesis { vault: VAULT }),
                 entry(1, 1, 10, file(1, "first.txt", None)),
             ],
+            NOW,
         );
         assert!(node(&index, 1).is_ok());
         assert!(node(&index, 2).is_err());
@@ -550,6 +565,28 @@ mod tests {
         ]);
         let kept: [bool; 4] = [1, 2, 3, 4].map(|number| node(&index, number).is_ok());
         assert_eq!(kept, [true, true, true, false]);
+    }
+
+    /// The name item 1 ends with when device 2 renames it at `future` and device 3 at 20, on a
+    /// device whose wall clock reads `now`.
+    fn renamed_from(future: u64, now: u64) -> String {
+        let index: Index = merged_at(
+            &[
+                entry(2, 1, 10, folder(1, "Start", None)),
+                entry(2, 2, future, rename(1, "From the future")),
+                entry(3, 1, 20, rename(1, "From now")),
+            ],
+            now,
+        );
+        node(&index, 1).map_or_else(|_| String::new(), |found| found.name.clone())
+    }
+
+    #[test]
+    fn a_change_dated_too_far_ahead_wins_no_conflict_and_one_at_the_limit_does() {
+        let now: u64 = 1_000;
+        let limit: u64 = now + crate::oplog::MAX_DRIFT_MILLIS;
+        let names: [String; 2] = [limit + 1, limit].map(|future| renamed_from(future, now));
+        assert_eq!(names, ["From now", "From the future"]);
     }
 
     #[test]
