@@ -384,12 +384,15 @@ impl Job {
         let settled = cleaned
             .map_err(VaultError::from)
             .and_then(|()| self.vault.end_export(&export.pending));
-        if let Err(error) = settled {
-            journal::error(&format!(
-                "{} stays listed for the next unlock: {error}",
-                export.pending.part.display()
-            ));
-        }
+        // The log is not encrypted: it names neither the export folder nor the file.
+        let reason = match settled {
+            Ok(()) => return,
+            Err(VaultError::Internal(cause)) => journal::reason(&cause),
+            Err(other) => journal::reason(&other.into()),
+        };
+        journal::error(&format!(
+            "an export stays listed for the next unlock: {reason}"
+        ));
     }
 }
 

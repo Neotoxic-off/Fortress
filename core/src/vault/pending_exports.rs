@@ -34,9 +34,10 @@ fn still_pending(entry: &PendingExport) -> bool {
     match repair::clean_export(&entry.part, &entry.placeholder) {
         Ok(()) => false,
         Err(error) => {
+            // The log is not encrypted: it names neither the export folder nor the file.
             journal::error(&format!(
-                "could not clean {}: {error}",
-                entry.part.display()
+                "could not clean an interrupted export: {}",
+                journal::reason(&error.into())
             ));
             true
         }
