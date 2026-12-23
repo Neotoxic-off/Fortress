@@ -13,7 +13,7 @@ pub fn folders(lookup: impl Fn(&'static str) -> Option<OsString>) -> Vec<String>
         let Some(folder) = value.to_str().map(str::trim) else {
             continue;
         };
-        let known = found.iter().any(|seen| seen.eq_ignore_ascii_case(folder));
+        let known: bool = found.iter().any(|seen| seen.eq_ignore_ascii_case(folder));
         if !folder.is_empty() && !known {
             found.push(folder.to_owned());
         }

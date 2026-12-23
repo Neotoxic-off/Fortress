@@ -12,25 +12,26 @@ mod window;
 
 use std::env;
 use std::fs::File;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::thread;
 
 use anyhow::Result;
 use tokio::net::TcpListener;
+use tokio::runtime::{EnterGuard, Runtime};
 
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
 use crate::handoff::{Handoffs, Spool, Watcher};
 use crate::server::{AppState, Settings, Updater};
-use crate::window::{Launch, NativeWindow};
-use fortress_core::config::{self, ConfigStore};
+use crate::window::{CaptureSwitch, Launch, NativeWindow};
+use fortress_core::config::{self, Config, ConfigStore};
 use fortress_core::crypto::{KdfParams, random_bytes, to_hex};
 use fortress_core::journal;
 
 fn main() -> Result<()> {
-    let config_path = config::config_file()?;
-    let log_path = config_path.with_file_name("fortress.log");
+    let config_path: PathBuf = config::config_file()?;
+    let log_path: PathBuf = config_path.with_file_name("fortress.log");
     journal::init(log_path.clone())?;
     // The release build has no console: a startup failure is shown in a message box and logged.
     launch(config_path).inspect_err(|error| {
@@ -75,12 +76,12 @@ fn spool() -> Result<Spool> {
 /// Explorer starts one process per selected item: each leaves its item, and only the one that gets
 /// the lock opens a window, which then takes them all.
 fn launch(config_path: PathBuf) -> Result<()> {
-    let config = ConfigStore::new(config_path);
+    let config: ConfigStore = ConfigStore::new(config_path);
     let Some(item) = handoff::added_item(env::args_os()) else {
         return start(config, Opening::default());
     };
-    let menu_is_off = !ExplorerMenu::is_shown(&config)?;
-    let lock = if menu_is_off {
+    let menu_is_off: bool = !ExplorerMenu::is_shown(&config)?;
+    let lock: Option<File> = if menu_is_off {
         spool()?.window_lock()?
     } else {
         spool()?.hand_over(&item, handoff::patience())?
@@ -101,29 +102,30 @@ fn watch_explorer(mut watcher: Watcher, state: &AppState, signal: impl Fn()) {
 }
 
 fn start(config: ConfigStore, opening: Opening) -> Result<()> {
-    let saved = config.load()?.unwrap_or_default();
-    let token = to_hex(&random_bytes::<32>()?);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let saved: Config = config.load()?.unwrap_or_default();
+    let token: String = to_hex(&random_bytes::<32>()?);
+    let runtime: Runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let listener = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
-    let address = listener.local_addr()?;
-    let native = NativeWindow::create();
-    let capture = native.capture_switch();
-    let grants = Grants::default();
-    let handoffs = Handoffs::default();
-    let exe = env::current_exe()?;
+    let listener: TcpListener = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
+    let address: SocketAddr = listener.local_addr()?;
+    let native: NativeWindow = NativeWindow::create();
+    let capture: CaptureSwitch = native.capture_switch();
+    let grants: Grants = Grants::default();
+    let handoffs: Handoffs = Handoffs::default();
+    let exe: PathBuf = env::current_exe()?;
     if let Err(error) = update::remove_leftovers(&exe) {
         journal::error(&format!("could not remove the previous version: {error}"));
     }
-    let explorer_menu = ExplorerMenu::new(
+    let explorer_menu: ExplorerMenu = ExplorerMenu::new(
         exe.clone(),
         Box::new(explorer::run_reg),
         saved.explorer_menu.is_some(),
     );
-    let mut handoff_watch = Watcher::new(spool()?, handoffs.clone(), explorer_menu.switch());
+    let mut handoff_watch: Watcher =
+        Watcher::new(spool()?, handoffs.clone(), explorer_menu.switch());
     handoff_watch.lock = opening.lock;
-    let state = AppState::new(Settings {
+    let state: AppState = AppState::new(Settings {
         token: token.clone(),
         host: address.to_string(),
         config,
@@ -143,15 +145,15 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     });
     let (menu_state, signal) = (state.clone(), native.handoff_signal());
     thread::spawn(move || watch_explorer(handoff_watch, &menu_state, signal));
-    let watched = state.clone();
+    let watched: AppState = state.clone();
     thread::spawn(move || server::watch_for_abandonment(&watched));
-    let may_save = state.clone();
+    let may_save: AppState = state.clone();
     if saved.preferences.check_updates {
-        let _entered = runtime.enter();
+        let _entered: EnterGuard<'_> = runtime.enter();
         state.check_for_update();
     }
     runtime.spawn(serve(listener, state));
-    let origin = format!("http://{address}");
+    let origin: String = format!("http://{address}");
     native.run(Launch {
         start_url: format!("{origin}/launch?token={token}"),
         origin,
@@ -183,8 +185,8 @@ mod tests {
 
     #[test]
     fn start_failure_message_gives_the_reason_and_the_log_path() {
-        let error = anyhow::anyhow!("WebView2 is not installed");
-        let message = start_failure_message(&error, Path::new(r"C:\Fortress\fortress.log"));
+        let error: anyhow::Error = anyhow::anyhow!("WebView2 is not installed");
+        let message: String = start_failure_message(&error, Path::new(r"C:\Fortress\fortress.log"));
         assert_eq!(
             message,
             "WebView2 is not installed\n\nThe details are also in the log file:\nC:\\Fortress\\fortress.log"

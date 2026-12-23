@@ -4,6 +4,7 @@
 //! this one. The release text, shown as the patch notes, is not signed: the page renders it as
 //! inert Markdown.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -63,8 +64,8 @@ impl FromStr for Version {
     type Err = anyhow::Error;
 
     fn from_str(text: &str) -> Result<Self> {
-        let bare = text.strip_prefix('v').unwrap_or(text);
-        let parts = bare
+        let bare: &str = text.strip_prefix('v').unwrap_or(text);
+        let parts: Vec<u64> = bare
             .split('.')
             .map(str::parse)
             .collect::<Result<Vec<u64>, _>>()
@@ -153,9 +154,9 @@ pub fn verify_manifest(
     keys: &[[u8; 32]],
     release: Version,
 ) -> Result<Manifest> {
-    let signature =
+    let signature: Signature =
         Signature::from_slice(signature).context("the update signature is malformed")?;
-    let signed = keys.iter().any(|key| {
+    let signed: bool = keys.iter().any(|key| {
         VerifyingKey::from_bytes(key)
             .is_ok_and(|key| key.verify_strict(manifest, &signature).is_ok())
     });
@@ -214,9 +215,10 @@ impl GitHub {
 impl Source for GitHub {
     fn get<'a>(&'a self, url: &'a str, limit: u64) -> BoxFuture<'a, Result<Vec<u8>>> {
         Box::pin(async move {
-            let mut response = Self::client()?.get(url).send().await?.error_for_status()?;
+            let mut response: reqwest::Response =
+                Self::client()?.get(url).send().await?.error_for_status()?;
             check_announced_length(response.content_length(), limit)?;
-            let mut body = Vec::new();
+            let mut body: Vec<u8> = Vec::new();
             while let Some(chunk) = response.chunk().await? {
                 append_within(&mut body, &chunk, limit)?;
             }
@@ -252,14 +254,14 @@ pub async fn download(
     release: &Release,
     keys: &[[u8; 32]],
 ) -> Result<Vec<u8>> {
-    let manifest = source
+    let manifest: Vec<u8> = source
         .get(&release.manifest_url, MAX_METADATA_BYTES)
         .await?;
-    let signature = source
+    let signature: Vec<u8> = source
         .get(&release.signature_url, MAX_METADATA_BYTES)
         .await?;
-    let manifest = verify_manifest(&manifest, &signature, keys, release.version)?;
-    let executable = source.get(&release.executable_url, manifest.size).await?;
+    let manifest: Manifest = verify_manifest(&manifest, &signature, keys, release.version)?;
+    let executable: Vec<u8> = source.get(&release.executable_url, manifest.size).await?;
     check_executable(&executable, &manifest)?;
     Ok(executable)
 }
@@ -267,8 +269,8 @@ pub async fn download(
 /// Puts `executable` in place of the program at `exe` and keeps the running one as `<exe>.old`
 /// for the next start to remove: Windows lets a running program be renamed, not overwritten.
 pub fn install(exe: &Path, executable: &[u8]) -> io::Result<()> {
-    let new = sibling(exe, NEW_SUFFIX);
-    let old = sibling(exe, OLD_SUFFIX);
+    let new: PathBuf = sibling(exe, NEW_SUFFIX);
+    let old: PathBuf = sibling(exe, OLD_SUFFIX);
     write_synced(&new, executable)?;
     remove_if_present(&old)?;
     fs::rename(exe, &old)?;
@@ -290,14 +292,14 @@ pub fn remove_leftovers(exe: &Path) -> io::Result<()> {
 }
 
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {
-    let mut name = exe.as_os_str().to_owned();
+    let mut name: OsString = exe.as_os_str().to_owned();
     name.push(".");
     name.push(suffix);
     PathBuf::from(name)
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create(path)?;
+    let mut file: File = File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -363,7 +365,7 @@ pub mod tests {
     impl FakeSource {
         /// A release `tag` whose manifest the release key signed for `executable`.
         pub fn offering(tag: &str, executable: &[u8]) -> Self {
-            let manifest = manifest_json(tag.trim_start_matches('v'), executable);
+            let manifest: Vec<u8> = manifest_json(tag.trim_start_matches('v'), executable);
             Self(HashMap::from([
                 (LATEST_RELEASE_URL.to_owned(), release_json(tag)),
                 (SIGNATURE_URL.to_owned(), sign(RELEASE_KEY, &manifest)),
@@ -376,7 +378,7 @@ pub mod tests {
     impl Source for FakeSource {
         fn get<'a>(&'a self, url: &'a str, limit: u64) -> BoxFuture<'a, Result<Vec<u8>>> {
             Box::pin(async move {
-                let body = self.0.get(url).ok_or_else(|| anyhow!("no {url}"))?;
+                let body: &Vec<u8> = self.0.get(url).ok_or_else(|| anyhow!("no {url}"))?;
                 ensure!(
                     u64::try_from(body.len())? <= limit,
                     "the download is larger than expected"
@@ -419,7 +421,7 @@ pub mod tests {
 
     #[test]
     fn parse_release_reads_the_version_notes_and_assets() -> TestResult {
-        let release = parse_release(&release_json("v0.2.0"))?;
+        let release: Release = parse_release(&release_json("v0.2.0"))?;
         assert_eq!(release.version, "0.2.0".parse()?);
         assert_eq!(release.notes, "- Faster import");
         assert_eq!(release.executable_url, EXECUTABLE_URL);
@@ -428,7 +430,7 @@ pub mod tests {
 
     #[test]
     fn parse_release_without_a_signature_is_refused() {
-        let json = br#"{"tag_name":"v0.2.0","assets":[
+        let json: &[u8; 212] = br#"{"tag_name":"v0.2.0","assets":[
             {"name":"fortress.exe","browser_download_url":"https://example.test/a"},
             {"name":"fortress.manifest.json","browser_download_url":"https://example.test/b"}]}"#;
         assert!(parse_release(json).is_err());
@@ -436,9 +438,9 @@ pub mod tests {
 
     #[test]
     fn verify_manifest_accepts_the_release_key_and_the_backup_key() -> TestResult {
-        let manifest = manifest_json("0.2.0", EXECUTABLE);
+        let manifest: Vec<u8> = manifest_json("0.2.0", EXECUTABLE);
         for secret in [RELEASE_KEY, BACKUP_KEY] {
-            let signature = sign(secret, &manifest);
+            let signature: Vec<u8> = sign(secret, &manifest);
             verify_manifest(&manifest, &signature, &public_keys(), "0.2.0".parse()?)?;
         }
         Ok(())
@@ -462,8 +464,9 @@ pub mod tests {
         let key: [u8; 32] = bytes_of_hex(OPENSSL_PUBLIC_KEY)?
             .try_into()
             .map_err(|_| "not 32 bytes")?;
-        let signature = bytes_of_hex(OPENSSL_SIGNATURE)?;
-        let manifest = verify_manifest(OPENSSL_MANIFEST, &signature, &[key], "0.2.0".parse()?)?;
+        let signature: Vec<u8> = bytes_of_hex(OPENSSL_SIGNATURE)?;
+        let manifest: Manifest =
+            verify_manifest(OPENSSL_MANIFEST, &signature, &[key], "0.2.0".parse()?)?;
         check_executable(EXECUTABLE, &manifest)?;
         Ok(())
     }
@@ -479,44 +482,45 @@ pub mod tests {
 
     #[test]
     fn verify_manifest_refuses_another_key() -> TestResult {
-        let manifest = manifest_json("0.2.0", EXECUTABLE);
-        let signature = sign([1; 32], &manifest);
+        let manifest: Vec<u8> = manifest_json("0.2.0", EXECUTABLE);
+        let signature: Vec<u8> = sign([1; 32], &manifest);
         assert!(verify_manifest(&manifest, &signature, &public_keys(), "0.2.0".parse()?).is_err());
         Ok(())
     }
 
     #[test]
     fn verify_manifest_refuses_a_changed_manifest() -> TestResult {
-        let signature = sign(RELEASE_KEY, &manifest_json("0.2.0", EXECUTABLE));
-        let changed = manifest_json("0.2.0", b"another program");
+        let signature: Vec<u8> = sign(RELEASE_KEY, &manifest_json("0.2.0", EXECUTABLE));
+        let changed: Vec<u8> = manifest_json("0.2.0", b"another program");
         assert!(verify_manifest(&changed, &signature, &public_keys(), "0.2.0".parse()?).is_err());
         Ok(())
     }
 
     #[test]
     fn verify_manifest_refuses_an_older_signed_manifest_under_a_newer_tag() -> TestResult {
-        let manifest = manifest_json("0.1.0", EXECUTABLE);
-        let signature = sign(RELEASE_KEY, &manifest);
+        let manifest: Vec<u8> = manifest_json("0.1.0", EXECUTABLE);
+        let signature: Vec<u8> = sign(RELEASE_KEY, &manifest);
         assert!(verify_manifest(&manifest, &signature, &public_keys(), "0.2.0".parse()?).is_err());
         Ok(())
     }
 
     #[test]
     fn verify_manifest_refuses_another_product() -> TestResult {
-        let manifest = br#"{"product":"other","version":"0.2.0","size":1,"sha256":"00"}"#;
-        let signature = sign(RELEASE_KEY, manifest);
+        let manifest: &[u8; 60] =
+            br#"{"product":"other","version":"0.2.0","size":1,"sha256":"00"}"#;
+        let signature: Vec<u8> = sign(RELEASE_KEY, manifest);
         assert!(verify_manifest(manifest, &signature, &public_keys(), "0.2.0".parse()?).is_err());
         Ok(())
     }
 
     #[test]
     fn verify_manifest_refuses_a_size_past_the_limit() -> TestResult {
-        let manifest = format!(
+        let manifest: String = format!(
             r#"{{"product":"fortress","version":"0.2.0","size":{},"sha256":"00"}}"#,
             MAX_EXECUTABLE_BYTES + 1
         );
-        let signature = sign(RELEASE_KEY, manifest.as_bytes());
-        let result = verify_manifest(
+        let signature: Vec<u8> = sign(RELEASE_KEY, manifest.as_bytes());
+        let result: Result<Manifest> = verify_manifest(
             manifest.as_bytes(),
             &signature,
             &public_keys(),
@@ -528,7 +532,7 @@ pub mod tests {
 
     #[test]
     fn verify_manifest_refuses_a_malformed_signature() -> TestResult {
-        let manifest = manifest_json("0.2.0", EXECUTABLE);
+        let manifest: Vec<u8> = manifest_json("0.2.0", EXECUTABLE);
         assert!(verify_manifest(&manifest, &[0; 10], &public_keys(), "0.2.0".parse()?).is_err());
         Ok(())
     }
@@ -537,7 +541,7 @@ pub mod tests {
     fn check_executable_refuses_other_bytes_of_the_same_size() -> TestResult {
         let manifest: Manifest = serde_json::from_slice(&manifest_json("0.2.0", EXECUTABLE))?;
         check_executable(EXECUTABLE, &manifest)?;
-        let altered = EXECUTABLE.iter().map(|byte| byte ^ 1).collect::<Vec<u8>>();
+        let altered: Vec<u8> = EXECUTABLE.iter().map(|byte| byte ^ 1).collect::<Vec<u8>>();
         assert!(check_executable(&altered, &manifest).is_err());
         assert!(check_executable(&EXECUTABLE[1..], &manifest).is_err());
         Ok(())
@@ -545,8 +549,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn download_returns_the_signed_executable() -> TestResult {
-        let source = FakeSource::offering("v0.2.0", EXECUTABLE);
-        let release = latest_release(&source).await?;
+        let source: FakeSource = FakeSource::offering("v0.2.0", EXECUTABLE);
+        let release: Release = latest_release(&source).await?;
         assert_eq!(
             download(&source, &release, &public_keys()).await?,
             EXECUTABLE
@@ -556,25 +560,25 @@ pub mod tests {
 
     #[tokio::test]
     async fn download_of_a_swapped_executable_fails() -> TestResult {
-        let mut source = FakeSource::offering("v0.2.0", EXECUTABLE);
+        let mut source: FakeSource = FakeSource::offering("v0.2.0", EXECUTABLE);
         source
             .0
             .insert(EXECUTABLE_URL.to_owned(), b"a swapped fortress.ex".to_vec());
-        let release = latest_release(&source).await?;
+        let release: Release = latest_release(&source).await?;
         assert!(download(&source, &release, &public_keys()).await.is_err());
         Ok(())
     }
 
     #[test]
     fn check_announced_length_refuses_only_a_length_past_the_limit() {
-        let checks = [None, Some(9), Some(10), Some(11)]
+        let checks: [bool; 4] = [None, Some(9), Some(10), Some(11)]
             .map(|length| check_announced_length(length, 10).is_ok());
         assert_eq!(checks, [true, true, true, false]);
     }
 
     #[test]
     fn append_within_takes_chunks_up_to_the_limit_and_refuses_the_one_past_it() -> TestResult {
-        let mut body = Vec::new();
+        let mut body: Vec<u8> = Vec::new();
         append_within(&mut body, b"12345", 10)?;
         append_within(&mut body, b"67890", 10)?;
         assert!(append_within(&mut body, b"x", 10).is_err());
@@ -584,8 +588,8 @@ pub mod tests {
 
     #[test]
     fn install_replaces_the_program_and_keeps_the_old_one() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let exe = scratch.0.join("fortress.exe");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let exe: PathBuf = scratch.0.join("fortress.exe");
         fs::write(&exe, b"old")?;
         install(&exe, b"new")?;
         assert_eq!(fs::read(&exe)?, b"new");
@@ -596,8 +600,8 @@ pub mod tests {
 
     #[test]
     fn install_twice_replaces_the_kept_old_program() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let exe = scratch.0.join("fortress.exe");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let exe: PathBuf = scratch.0.join("fortress.exe");
         fs::write(&exe, b"first")?;
         install(&exe, b"second")?;
         install(&exe, b"third")?;
@@ -608,8 +612,8 @@ pub mod tests {
 
     #[test]
     fn remove_leftovers_removes_old_and_new_and_accepts_none() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let exe = scratch.0.join("fortress.exe");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let exe: PathBuf = scratch.0.join("fortress.exe");
         remove_leftovers(&exe)?;
         fs::write(sibling(&exe, OLD_SUFFIX), b"old")?;
         fs::write(sibling(&exe, NEW_SUFFIX), b"half")?;

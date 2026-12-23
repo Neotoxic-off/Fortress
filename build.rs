@@ -4,7 +4,7 @@
 use std::env;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
@@ -31,11 +31,11 @@ fn main() -> io::Result<()> {
 /// The binary embeds web/dist, so a missing or stale build would ship an old UI.
 fn check_ui_build() -> io::Result<()> {
     for entry in fs::read_dir(UI_SOURCES)? {
-        let source = entry?.path();
+        let source: PathBuf = entry?.path();
         let Some(stem) = module_stem(&source) else {
             continue;
         };
-        let output = Path::new(UI_OUTPUT).join(format!("{stem}.js"));
+        let output: PathBuf = Path::new(UI_OUTPUT).join(format!("{stem}.js"));
         if !output.is_file() || modified(&output)? < modified(&source)? {
             return Err(io::Error::other(format!(
                 "{} is missing or older than {}: run `npm run build` first",
@@ -52,8 +52,8 @@ fn module_stem(path: &Path) -> Option<&str> {
     if path.extension()? != "ts" {
         return None;
     }
-    let stem = path.file_stem()?.to_str()?;
-    let is_test = Path::new(stem)
+    let stem: &str = path.file_stem()?.to_str()?;
+    let is_test: bool = Path::new(stem)
         .extension()
         .is_some_and(|inner| inner == "test");
     (!is_test).then_some(stem)

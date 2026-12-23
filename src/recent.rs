@@ -3,6 +3,7 @@
 //! them. Only those shortcut files are read: jump lists and the thumbnail cache are not.
 
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,7 +34,7 @@ const LINK_EXTENSION: &str = "lnk";
 
 /// `%APPDATA%\Microsoft\Windows\Recent`, when `APPDATA` is set.
 pub fn recent_folder() -> Option<PathBuf> {
-    let app_data = env::var_os("APPDATA")?;
+    let app_data: OsString = env::var_os("APPDATA")?;
     Some(
         PathBuf::from(app_data)
             .join("Microsoft")
@@ -43,12 +44,12 @@ pub fn recent_folder() -> Option<PathBuf> {
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> Option<usize> {
-    let field = bytes.get(offset..offset.checked_add(2)?)?;
+    let field: &[u8] = bytes.get(offset..offset.checked_add(2)?)?;
     Some(usize::from(u16::from_le_bytes(field.try_into().ok()?)))
 }
 
 fn u32_at(bytes: &[u8], offset: usize) -> Option<usize> {
-    let field = bytes.get(offset..offset.checked_add(4)?)?;
+    let field: &[u8] = bytes.get(offset..offset.checked_add(4)?)?;
     usize::try_from(u32::from_le_bytes(field.try_into().ok()?)).ok()
 }
 
@@ -78,7 +79,7 @@ fn local_path(info: &[u8]) -> Option<String> {
     if u32_at(info, INFO_FLAGS_OFFSET)? & VOLUME_ID_AND_LOCAL_BASE_PATH == 0 {
         return None;
     }
-    let path = if u32_at(info, INFO_HEADER_SIZE_OFFSET)? >= UNICODE_INFO_HEADER_SIZE {
+    let path: String = if u32_at(info, INFO_HEADER_SIZE_OFFSET)? >= UNICODE_INFO_HEADER_SIZE {
         utf16_at(info, u32_at(info, LOCAL_BASE_PATH_UNICODE_OFFSET)?)?
             + &utf16_at(info, u32_at(info, COMMON_PATH_SUFFIX_UNICODE_OFFSET)?)?
     } else {
@@ -90,22 +91,22 @@ fn local_path(info: &[u8]) -> Option<String> {
 
 /// The local path a shortcut points to; `None` when it names none or is malformed.
 pub fn link_target(bytes: &[u8]) -> Option<String> {
-    let is_link = u32_at(bytes, 0)? == LINK_HEADER_SIZE && bytes.get(4..20)? == LINK_CLSID;
-    let flags = u32_at(bytes, LINK_FLAGS_OFFSET)?;
+    let is_link: bool = u32_at(bytes, 0)? == LINK_HEADER_SIZE && bytes.get(4..20)? == LINK_CLSID;
+    let flags: usize = u32_at(bytes, LINK_FLAGS_OFFSET)?;
     if !is_link || flags & HAS_LINK_INFO == 0 {
         return None;
     }
-    let mut offset = LINK_HEADER_SIZE;
+    let mut offset: usize = LINK_HEADER_SIZE;
     if flags & HAS_LINK_TARGET_ID_LIST != 0 {
         offset = offset.checked_add(2 + u16_at(bytes, offset)?)?;
     }
-    let info = bytes.get(offset..)?;
+    let info: &[u8] = bytes.get(offset..)?;
     local_path(info.get(..u32_at(info, 0)?)?)
 }
 
 /// True when `target` is one of `sources` or inside one, compared without case as Windows does.
 fn is_inside(target: &str, sources: &[PathBuf]) -> bool {
-    let target = PathBuf::from(target.to_lowercase());
+    let target: PathBuf = PathBuf::from(target.to_lowercase());
     sources
         .iter()
         .any(|source| target.starts_with(source.to_string_lossy().to_lowercase()))
@@ -113,10 +114,10 @@ fn is_inside(target: &str, sources: &[PathBuf]) -> bool {
 
 /// True for a shortcut to one of `sources`, or into one, whose target is surely gone.
 fn names_erased_source(shortcut: &Path, sources: &[PathBuf]) -> bool {
-    let is_link = shortcut
+    let is_link: bool = shortcut
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(LINK_EXTENSION));
-    let small = fs::metadata(shortcut).is_ok_and(|metadata| metadata.len() <= MAX_LINK_BYTES);
+    let small: bool = fs::metadata(shortcut).is_ok_and(|metadata| metadata.len() <= MAX_LINK_BYTES);
     if !is_link || !small {
         return false;
     }
@@ -132,9 +133,9 @@ pub fn stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<Vec<Pat
     if sources.is_empty() || !recent.is_dir() {
         return Ok(Vec::new());
     }
-    let mut stale = Vec::new();
+    let mut stale: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(recent)? {
-        let path = entry?.path();
+        let path: PathBuf = entry?.path();
         if names_erased_source(&path, sources) {
             stale.push(path);
         }
@@ -146,7 +147,7 @@ pub fn stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<Vec<Pat
 /// one cannot be deleted, say held open by Windows. The log is not encrypted, so it only gets how
 /// many stayed and why: a shortcut is named after the imported file.
 pub fn remove_stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<usize> {
-    let stale = stale_shortcuts(recent, sources)?;
+    let stale: Vec<PathBuf> = stale_shortcuts(recent, sources)?;
     let failures: Vec<io::ErrorKind> = stale
         .iter()
         .filter_map(|shortcut| fs::remove_file(shortcut).err())
@@ -163,6 +164,7 @@ pub fn remove_stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<
 
 #[cfg(test)]
 pub mod tests {
+    use std::fs::File;
     use std::os::windows::fs::OpenOptionsExt;
 
     use super::*;
@@ -178,17 +180,17 @@ pub mod tests {
     /// A `LinkInfo` with a local base path, in ANSI and, when `unicode`, in UTF-16 too; the
     /// suffix is empty.
     fn link_info(path: &str, unicode: bool) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        let header_size = if unicode {
+        let header_size: usize = if unicode {
             UNICODE_INFO_HEADER_SIZE
         } else {
             usize::try_from(ANSI_INFO_HEADER_SIZE)?
         };
-        let ansi_base = header_size;
-        let ansi_suffix = ansi_base + path.len() + 1;
-        let unicode_base = ansi_suffix + 1;
+        let ansi_base: usize = header_size;
+        let ansi_suffix: usize = ansi_base + path.len() + 1;
+        let unicode_base: usize = ansi_suffix + 1;
         let wide: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        let unicode_suffix = unicode_base + wide.len() + 2;
-        let mut fields = vec![
+        let unicode_suffix: usize = unicode_base + wide.len() + 2;
+        let mut fields: Vec<usize> = vec![
             header_size,
             VOLUME_ID_AND_LOCAL_BASE_PATH,
             0,
@@ -210,7 +212,7 @@ pub mod tests {
             body.extend(&wide);
             body.extend([0, 0, 0, 0]);
         }
-        let mut info = little_endian(body.len() + 4)?.to_vec();
+        let mut info: Vec<u8> = little_endian(body.len() + 4)?.to_vec();
         info.extend(body);
         Ok(info)
     }
@@ -220,7 +222,7 @@ pub mod tests {
         path: &str,
         unicode: bool,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        let mut bytes = little_endian(LINK_HEADER_SIZE)?.to_vec();
+        let mut bytes: Vec<u8> = little_endian(LINK_HEADER_SIZE)?.to_vec();
         bytes.extend(LINK_CLSID);
         bytes.extend(little_endian(HAS_LINK_TARGET_ID_LIST | HAS_LINK_INFO)?);
         bytes.resize(LINK_HEADER_SIZE, 0);
@@ -232,7 +234,7 @@ pub mod tests {
 
     #[test]
     fn link_target_reads_the_ansi_and_the_unicode_local_path() -> TestResult {
-        let path = r"C:\Users\me\Pictures\holiday.jpg";
+        let path: &str = r"C:\Users\me\Pictures\holiday.jpg";
         assert_eq!(
             link_target(&shortcut_bytes(path, false)?).as_deref(),
             Some(path)
@@ -246,7 +248,7 @@ pub mod tests {
 
     #[test]
     fn link_target_of_a_non_ascii_path_reads_only_its_unicode_form() -> TestResult {
-        let path = r"C:\Users\me\Été\photo.jpg";
+        let path: &str = r"C:\Users\me\Été\photo.jpg";
         assert_eq!(link_target(&shortcut_bytes(path, false)?), None);
         assert_eq!(
             link_target(&shortcut_bytes(path, true)?).as_deref(),
@@ -257,8 +259,8 @@ pub mod tests {
 
     #[test]
     fn link_target_of_malformed_bytes_is_none() -> TestResult {
-        let whole = shortcut_bytes(r"C:\a.txt", true)?;
-        let mut wrong_class = whole.clone();
+        let whole: Vec<u8> = shortcut_bytes(r"C:\a.txt", true)?;
+        let mut wrong_class: Vec<u8> = whole.clone();
         wrong_class[4] ^= 1;
         let cases: [&[u8]; 4] = [
             &[],
@@ -272,8 +274,8 @@ pub mod tests {
 
     #[test]
     fn link_target_with_an_offset_past_the_link_info_is_none() -> TestResult {
-        let mut bytes = shortcut_bytes(r"C:\a.txt", false)?;
-        let base_offset = LINK_HEADER_SIZE + 5 + LOCAL_BASE_PATH_OFFSET;
+        let mut bytes: Vec<u8> = shortcut_bytes(r"C:\a.txt", false)?;
+        let base_offset: usize = LINK_HEADER_SIZE + 5 + LOCAL_BASE_PATH_OFFSET;
         bytes[base_offset..base_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(link_target(&bytes), None);
         Ok(())
@@ -284,10 +286,10 @@ pub mod tests {
         scratch: &ScratchDir,
         targets: &[&Path],
     ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let recent = scratch.0.join("Recent");
+        let recent: PathBuf = scratch.0.join("Recent");
         fs::create_dir_all(&recent)?;
         for (number, target) in targets.iter().enumerate() {
-            let bytes = shortcut_bytes(&target.to_string_lossy(), true)?;
+            let bytes: Vec<u8> = shortcut_bytes(&target.to_string_lossy(), true)?;
             fs::write(recent.join(format!("{number}.lnk")), bytes)?;
         }
         Ok(recent)
@@ -295,19 +297,19 @@ pub mod tests {
 
     #[test]
     fn remove_stale_shortcuts_removes_only_those_to_erased_imported_items() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let imported = scratch.0.join("Imported");
-        let kept = scratch.0.join("Imported").join("kept.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let imported: PathBuf = scratch.0.join("Imported");
+        let kept: PathBuf = scratch.0.join("Imported").join("kept.txt");
         fs::create_dir_all(&imported)?;
         fs::write(&kept, b"failed to import, so kept")?;
-        let erased_file = imported.join("Sub").join("gone.jpg");
-        let unrelated = scratch.0.join("Elsewhere").join("gone.jpg");
-        let recent = recent_with(
+        let erased_file: PathBuf = imported.join("Sub").join("gone.jpg");
+        let unrelated: PathBuf = scratch.0.join("Elsewhere").join("gone.jpg");
+        let recent: PathBuf = recent_with(
             &scratch,
             &[&erased_file, &kept, &unrelated, &imported.join("GONE.TXT")],
         )?;
         fs::write(recent.join("notes.txt"), b"not a shortcut")?;
-        let removed = remove_stale_shortcuts(&recent, &[imported])?;
+        let removed: usize = remove_stale_shortcuts(&recent, &[imported])?;
         let mut left: Vec<String> = fs::read_dir(&recent)?
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
             .collect::<io::Result<_>>()?;
@@ -320,9 +322,9 @@ pub mod tests {
     /// Windows refuses to delete a file another program holds open without sharing deletion.
     #[test]
     fn remove_stale_shortcuts_goes_on_past_one_it_cannot_delete() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let imported = scratch.0.join("Imported");
-        let recent = recent_with(
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let imported: PathBuf = scratch.0.join("Imported");
+        let recent: PathBuf = recent_with(
             &scratch,
             &[
                 &imported.join("a.jpg"),
@@ -330,17 +332,17 @@ pub mod tests {
                 &imported.join("c.jpg"),
             ],
         )?;
-        let held = recent.join("private-name.lnk");
+        let held: PathBuf = recent.join("private-name.lnk");
         fs::rename(recent.join("1.lnk"), &held)?;
-        let log = scratch.0.join("fortress.log");
+        let log: PathBuf = scratch.0.join("fortress.log");
         journal::init(log.clone())?;
-        let holder = fs::OpenOptions::new()
+        let holder: File = fs::OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(&held)?;
-        let removed = remove_stale_shortcuts(&recent, &[imported])?;
+        let removed: usize = remove_stale_shortcuts(&recent, &[imported])?;
         drop(holder);
-        let log = fs::read_to_string(log)?;
+        let log: String = fs::read_to_string(log)?;
         assert_eq!(removed, 2);
         assert!(log.contains("could not remove 1 Recent shortcuts"));
         assert!(!log.contains("private-name"));
@@ -351,9 +353,9 @@ pub mod tests {
 
     #[test]
     fn stale_shortcuts_without_sources_or_folder_is_empty() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let gone = scratch.0.join("gone.txt");
-        let recent = recent_with(&scratch, &[&gone])?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let gone: PathBuf = scratch.0.join("gone.txt");
+        let recent: PathBuf = recent_with(&scratch, &[&gone])?;
         assert!(stale_shortcuts(&recent, &[]).map(|found| found.is_empty())?);
         assert!(
             stale_shortcuts(&scratch.0.join("missing"), &[gone]).map(|found| found.is_empty())?

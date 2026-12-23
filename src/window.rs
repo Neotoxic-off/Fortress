@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::Result;
-use image::ImageFormat;
+use image::{ImageBuffer, ImageFormat, Rgba};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tao::window::{Fullscreen, Icon, Theme, UserAttentionType, WindowBuilder};
+use tao::window::{Fullscreen, Icon, Theme, UserAttentionType, Window, WindowBuilder};
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
@@ -104,7 +104,7 @@ fn on_drag_drop(proxy: &EventLoopProxy<NativeEvent>, grants: &Grants, event: Dra
                 .into_iter()
                 .filter(|path| path.to_str().is_some())
                 .collect();
-            let names = usable
+            let names: Vec<String> = usable
                 .iter()
                 .filter_map(|path| path.to_str().map(str::to_owned))
                 .collect();
@@ -123,7 +123,7 @@ fn on_drag_drop(proxy: &EventLoopProxy<NativeEvent>, grants: &Grants, event: Dra
 /// A download leaves the vault decrypted, so the user picks where each copy goes.
 /// `path` comes in as the browser's default (the Downloads folder).
 fn ask_where_to_save(path: &mut PathBuf) -> bool {
-    let mut dialog = rfd::FileDialog::new().set_title(SAVE_TITLE);
+    let mut dialog: rfd::FileDialog = rfd::FileDialog::new().set_title(SAVE_TITLE);
     if let Some(folder) = path.parent() {
         dialog = dialog.set_directory(folder);
     }
@@ -154,9 +154,9 @@ fn is_own_page(url: &str, origin: &str) -> bool {
 }
 
 fn window_icon() -> Result<Icon> {
-    let image =
+    let image: ImageBuffer<Rgba<u8>, Vec<u8>> =
         image::load_from_memory_with_format(WINDOW_ICON_PNG, ImageFormat::Png)?.into_rgba8();
-    let (width, height) = image.dimensions();
+    let (width, height): (u32, u32) = image.dimensions();
     Ok(Icon::from_rgba(image.into_raw(), width, height)?)
 }
 
@@ -201,13 +201,13 @@ impl NativeWindow {
 
     /// Called when items from Explorer wait: flashes the taskbar button and tells the page.
     pub fn handoff_signal(&self) -> impl Fn() + Send + use<> {
-        let proxy = self.event_loop.create_proxy();
+        let proxy: EventLoopProxy<NativeEvent> = self.event_loop.create_proxy();
         move || send(&proxy, NativeEvent::Page(PageEvent::Handoff))
     }
 
     pub fn run(self, launch: Launch) -> Result<()> {
-        let event_loop = self.event_loop;
-        let window = WindowBuilder::new()
+        let event_loop: EventLoop<NativeEvent> = self.event_loop;
+        let window: Window = WindowBuilder::new()
             .with_title("Fortress")
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(LogicalSize::new(760.0, 540.0))
@@ -215,11 +215,11 @@ impl NativeWindow {
             .with_window_icon(Some(window_icon()?))
             .with_content_protection(launch.content_protection)
             .build(&event_loop)?;
-        let webview_folder = launch.webview_folder.clone();
+        let webview_folder: PathBuf = launch.webview_folder.clone();
         remove_crash_reports(&webview_folder);
-        let mut context = WebContext::new(Some(webview_folder.clone()));
-        let builder = WebViewBuilder::new_with_web_context(&mut context);
-        let webview =
+        let mut context: WebContext = WebContext::new(Some(webview_folder.clone()));
+        let builder: WebViewBuilder<'_> = WebViewBuilder::new_with_web_context(&mut context);
+        let webview: WebView =
             configure_webview(builder, event_loop.create_proxy(), launch).build(&window)?;
         event_loop.run(move |event, _, control_flow| {
             *control_flow = ControlFlow::Wait;
@@ -258,8 +258,8 @@ fn configure_webview(
         grants,
         may_save,
         ..
-    } = launch;
-    let page_proxy = proxy.clone();
+    }: Launch = launch;
+    let page_proxy: EventLoopProxy<NativeEvent> = proxy.clone();
     without_browser_features(builder)
         .with_url(start_url)
         // InPrivate: WebView2 keeps no history, cache or download list on disk.
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn accept_choice_with_a_chosen_path_saves_there() {
-        let mut path = PathBuf::from("C:/Users/me/Downloads/report.pdf");
+        let mut path: PathBuf = PathBuf::from("C:/Users/me/Downloads/report.pdf");
         assert!(accept_choice(
             Some(PathBuf::from("D:/report.pdf")),
             &mut path
@@ -337,14 +337,14 @@ mod tests {
 
     #[test]
     fn accept_choice_without_a_choice_cancels_and_keeps_the_path() {
-        let mut path = PathBuf::from("C:/Users/me/Downloads/report.pdf");
+        let mut path: PathBuf = PathBuf::from("C:/Users/me/Downloads/report.pdf");
         assert!(!accept_choice(None, &mut path));
         assert_eq!(path, PathBuf::from("C:/Users/me/Downloads/report.pdf"));
     }
 
     #[test]
     fn page_event_drop_passes_the_paths_as_json() -> Result<()> {
-        let event = PageEvent::Drop(vec!["C:\\a \"b\".txt".to_owned()]);
+        let event: PageEvent = PageEvent::Drop(vec!["C:\\a \"b\".txt".to_owned()]);
         assert_eq!(
             event.script()?,
             r#"window.fortressNative?.drop(["C:\\a \"b\".txt"])"#
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn page_event_attention_flashes_only_for_a_handoff() {
-        let attention = [
+        let attention: [Option<UserAttentionType>; 3] = [
             PageEvent::Handoff.attention(),
             PageEvent::DragEnter.attention(),
             PageEvent::Drop(Vec::new()).attention(),
@@ -376,8 +376,8 @@ mod tests {
 
     #[test]
     fn remove_crash_reports_deletes_the_dumps_and_keeps_the_rest() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let crashpad = scratch.0.join("EBWebView").join("Crashpad");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let crashpad: PathBuf = scratch.0.join("EBWebView").join("Crashpad");
         fs::create_dir_all(crashpad.join("reports"))?;
         fs::write(crashpad.join("reports").join("dump.dmp"), b"page memory")?;
         fs::write(crashpad.join("settings.dat"), b"kept")?;
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn remove_crash_reports_without_any_does_nothing() -> TestResult {
-        let scratch = ScratchDir::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
         remove_crash_reports(&scratch.0);
         assert!(scratch.0.exists());
         Ok(())

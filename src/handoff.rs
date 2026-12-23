@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirEntry, File, TryLockError};
+use std::fs::{self, DirEntry, File, Metadata, TryLockError};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Error, Result, anyhow};
 
 use fortress_core::crypto::{random_bytes, to_hex};
 use fortress_core::journal;
@@ -78,7 +78,7 @@ pub struct Item {
 
 impl Item {
     pub fn resolve(path: String) -> Self {
-        let target = find_target(Path::new(&path));
+        let target: Result<Target, String> = find_target(Path::new(&path));
         Self { path, target }
     }
 }
@@ -88,8 +88,8 @@ fn find_target(path: &Path) -> Result<Target, String> {
     if fs::symlink_metadata(path).map_err(unreadable)?.is_symlink() {
         return Err(LINK.to_owned());
     }
-    let real = path.canonicalize().map_err(unreadable)?;
-    let folder = fs::metadata(&real).map_err(unreadable)?.is_dir();
+    let real: PathBuf = path.canonicalize().map_err(unreadable)?;
+    let folder: bool = fs::metadata(&real).map_err(unreadable)?.is_dir();
     plain_path(&real)
         .filter(|plain| is_importable(Path::new(plain)))
         .map(|path| Target { path, folder })
@@ -98,7 +98,7 @@ fn find_target(path: &Path) -> Result<Target, String> {
 
 /// Sleeps between looks at the spool; false once a sender has waited long enough.
 pub fn patience() -> impl FnMut() -> bool {
-    let start = Instant::now();
+    let start: Instant = Instant::now();
     move || {
         thread::sleep(HAND_OVER_CHECK);
         start.elapsed() < HAND_OVER_LIMIT
@@ -115,7 +115,7 @@ pub struct Spool {
 impl Spool {
     /// Through a link, taking entries would delete files of the folder it points to.
     fn check_folder(&self) -> io::Result<()> {
-        let parent = self.folder.parent();
+        let parent: Option<&Path> = self.folder.parent();
         for folder in parent.into_iter().chain([self.folder.as_path()]) {
             if !fs::symlink_metadata(folder)?.is_dir() {
                 return Err(io::Error::other(NOT_A_FOLDER));
@@ -126,15 +126,15 @@ impl Spool {
 
     /// Leaves `item`, renamed into place so a reader never sees half a path; returns its entry.
     fn leave(&self, item: &Path) -> Result<PathBuf> {
-        let text = item
+        let text: &str = item
             .to_str()
             .filter(|_| is_importable(item))
             .ok_or_else(|| anyhow!("This item can't be added to Fortress."))?;
         fs::create_dir_all(&self.folder)?;
         self.check_folder()?;
-        let entry = self.folder.join(to_hex(&random_bytes::<16>()?));
-        let temp = entry.with_extension(TEMP_EXTENSION);
-        let complete = entry.with_extension(ENTRY_EXTENSION);
+        let entry: PathBuf = self.folder.join(to_hex(&random_bytes::<16>()?));
+        let temp: PathBuf = entry.with_extension(TEMP_EXTENSION);
+        let complete: PathBuf = entry.with_extension(ENTRY_EXTENSION);
         fs::write(&temp, text)?;
         fs::rename(&temp, &complete)?;
         Ok(complete)
@@ -146,7 +146,7 @@ impl Spool {
         if let Some(folder) = self.lock_path.parent() {
             fs::create_dir_all(folder)?;
         }
-        let file = File::options()
+        let file: File = File::options()
             .create(true)
             .truncate(false)
             .write(true)
@@ -162,7 +162,7 @@ impl Spool {
     /// window may be closing, so the sender waits, as long as `pause` says, until the item is
     /// taken; one nobody took stays for the window to find.
     pub fn hand_over(&self, item: &Path, mut pause: impl FnMut() -> bool) -> Result<Option<File>> {
-        let entry = self.leave(item)?;
+        let entry: PathBuf = self.leave(item)?;
         loop {
             if let Some(lock) = self.window_lock()? {
                 // The window that took the item closed before it could ask about it.
@@ -178,7 +178,7 @@ impl Spool {
     }
 
     fn take_arrivals(&self, now: SystemTime) -> io::Result<Arrivals> {
-        let mut arrivals = Arrivals::default();
+        let mut arrivals: Arrivals = Arrivals::default();
         match self.check_folder() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(arrivals),
             checked => checked?,
@@ -198,8 +198,8 @@ impl Spool {
 
 /// Whether this names an entry, finished or not; `None` for any other file, which is not ours.
 fn finished_entry(name: &OsStr) -> Option<bool> {
-    let (digits, extension) = name.to_str()?.split_once('.')?;
-    let ours = digits.len() == ENTRY_NAME_DIGITS
+    let (digits, extension): (&str, &str) = name.to_str()?.split_once('.')?;
+    let ours: bool = digits.len() == ENTRY_NAME_DIGITS
         && digits
             .bytes()
             .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'));
@@ -212,7 +212,7 @@ fn finished_entry(name: &OsStr) -> Option<bool> {
 
 /// The text of an entry; `None` when it is too long or not UTF-8.
 fn read_entry(path: &Path) -> io::Result<Option<String>> {
-    let mut bytes = Vec::new();
+    let mut bytes: Vec<u8> = Vec::new();
     File::open(path)?
         .take(MAX_ENTRY_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
@@ -228,15 +228,15 @@ fn take_entry(entry: &DirEntry, now: SystemTime) -> io::Result<Option<String>> {
     let Some(finished) = finished_entry(&entry.file_name()) else {
         return Ok(None);
     };
-    let metadata = entry.metadata()?;
-    let stale = now
+    let metadata: Metadata = entry.metadata()?;
+    let stale: bool = now
         .duration_since(metadata.modified()?)
         .is_ok_and(|age| age > MAX_ENTRY_AGE);
     if !metadata.is_file() || !(finished || stale) {
         return Ok(None);
     }
-    let path = entry.path();
-    let text = if stale { None } else { read_entry(&path)? };
+    let path: PathBuf = entry.path();
+    let text: Option<String> = if stale { None } else { read_entry(&path)? };
     fs::remove_file(&path)?;
     Ok(text.filter(|text| is_importable(Path::new(text))))
 }
@@ -290,20 +290,20 @@ impl Handoffs {
     /// Adds what just arrived. Once nothing has for `QUIET`, everything gathered becomes one
     /// batch, and the answer is true.
     pub fn gather(&self, arrived: Vec<Item>, now: Instant) -> Result<bool> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if !arrived.is_empty() {
             queue.last_arrival = Some(now);
             queue.add(arrived);
         }
-        let complete = queue
+        let complete: bool = queue
             .last_arrival
             .is_some_and(|last| now.saturating_duration_since(last) >= QUIET);
         if !complete || queue.gathering.is_empty() {
             return Ok(false);
         }
-        let id = to_hex(&random_bytes::<16>()?);
+        let id: String = to_hex(&random_bytes::<16>()?);
         queue.last_arrival = None;
-        let items = std::mem::take(&mut queue.gathering);
+        let items: Vec<Item> = std::mem::take(&mut queue.gathering);
         queue.batches.push_back(Batch { id, items });
         Ok(true)
     }
@@ -315,7 +315,7 @@ impl Handoffs {
 
     /// Takes the batch off the queue; `None` unless `id` names the one being asked about.
     pub fn take(&self, id: &str) -> Result<Option<Batch>> {
-        let mut queue = self.queue()?;
+        let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         Ok(queue.batches.pop_front_if(|batch| batch.id == id))
     }
 
@@ -361,11 +361,11 @@ impl Watcher {
 
     /// While the menu is off the spool is not read, except once to delete what was left there.
     fn arrivals(&mut self, now: SystemTime) -> Result<Arrivals> {
-        let enabled = self.enabled.load(Ordering::Relaxed);
+        let enabled: bool = self.enabled.load(Ordering::Relaxed);
         if !enabled && self.swept {
             return Ok(Arrivals::default());
         }
-        let mut arrivals = self
+        let mut arrivals: Arrivals = self
             .spool
             .take_arrivals(now)
             .context("cannot read the items sent from Explorer")?;
@@ -378,17 +378,18 @@ impl Watcher {
 
     /// Runs for the life of the app on its own thread; `notify` is called for each new batch.
     pub fn run(mut self, notify: impl Fn()) {
-        let mut reported = String::new();
+        let mut reported: String = String::new();
         loop {
-            let (ready, problem) = match self.poll(SystemTime::now(), Instant::now()) {
-                Ok(polled) => polled,
-                Err(error) => (false, Some(error)),
-            };
+            let (ready, problem): (bool, Option<Error>) =
+                match self.poll(SystemTime::now(), Instant::now()) {
+                    Ok(polled) => polled,
+                    Err(error) => (false, Some(error)),
+                };
             if ready {
                 notify();
             }
             // The same trouble at every poll is logged once.
-            let described = problem
+            let described: Option<String> = problem
                 .map(|error| format!("Explorer hand-off failed: {}", journal::reason(&error)));
             if let Some(message) = described
                 && message != reported
@@ -405,10 +406,10 @@ impl Watcher {
         if !self.take_lock()? {
             return Ok((false, None));
         }
-        let arrivals = self.arrivals(now)?;
-        let items = arrivals.paths.into_iter().map(Item::resolve).collect();
-        let ready = self.handoffs.gather(items, at)?;
-        let problem = arrivals
+        let arrivals: Arrivals = self.arrivals(now)?;
+        let items: Vec<Item> = arrivals.paths.into_iter().map(Item::resolve).collect();
+        let ready: bool = self.handoffs.gather(items, at)?;
+        let problem: Option<Error> = arrivals
             .problem
             .map(|error| anyhow!("cannot take an item sent from Explorer: {error}"));
         Ok((ready, problem))
@@ -417,6 +418,8 @@ impl Watcher {
 
 #[cfg(test)]
 pub mod tests {
+    use std::process::Output;
+
     use super::*;
     use fortress_core::testing::{ScratchDir, TestResult};
 
@@ -430,7 +433,7 @@ pub mod tests {
     }
 
     fn watcher(scratch: &ScratchDir, enabled: bool) -> Watcher {
-        let switch = Arc::new(AtomicBool::new(enabled));
+        let switch: Arc<AtomicBool> = Arc::new(AtomicBool::new(enabled));
         Watcher::new(spool(scratch), Handoffs::default(), switch)
     }
 
@@ -465,7 +468,7 @@ pub mod tests {
 
     fn write_entry(spool: &Spool, name: &str, content: &[u8]) -> io::Result<PathBuf> {
         fs::create_dir_all(&spool.folder)?;
-        let path = spool.folder.join(name);
+        let path: PathBuf = spool.folder.join(name);
         fs::write(&path, content)?;
         Ok(path)
     }
@@ -478,7 +481,7 @@ pub mod tests {
     /// Makes a folder link that needs no administrator rights.
     #[cfg(windows)]
     pub fn junction(link: &Path, target: &Path) -> TestResult {
-        let made = std::process::Command::new("cmd")
+        let made: Output = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
             .args([link, target])
             .output()?;
@@ -491,7 +494,7 @@ pub mod tests {
 
     #[test]
     fn added_item_reads_only_the_add_argument() {
-        let item = r"C:\My Files\O'Brien & Co (50%).txt";
+        let item: &str = r"C:\My Files\O'Brien & Co (50%).txt";
         assert_eq!(
             [
                 added_item(arguments(&["fortress.exe", "--add", item])),
@@ -506,8 +509,8 @@ pub mod tests {
     #[cfg(windows)]
     #[test]
     fn is_importable_accepts_only_named_items_on_a_drive_or_share() {
-        let accepted = [r"C:\a.txt", r"C:\My Files\b", r"\\server\share\c.txt"];
-        let refused = [
+        let accepted: [&str; 3] = [r"C:\a.txt", r"C:\My Files\b", r"\\server\share\c.txt"];
+        let refused: [&str; 11] = [
             "",
             "a.txt",
             r"..\a.txt",
@@ -532,7 +535,7 @@ pub mod tests {
 
     #[test]
     fn finished_entry_knows_only_the_names_senders_make() {
-        let names = [
+        let names: [String; 9] = [
             format!("{ENTRY}.path"),
             format!("{ENTRY}.tmp"),
             format!("{ENTRY}.txt"),
@@ -543,7 +546,7 @@ pub mod tests {
             "report.path".to_owned(),
             ENTRY.to_owned(),
         ];
-        let expected = [
+        let expected: [Option<bool>; 9] = [
             Some(true),
             Some(false),
             None,
@@ -562,17 +565,17 @@ pub mod tests {
 
     #[test]
     fn leave_then_poll_offers_every_item_once_and_empties_the_spool() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let mut watcher = watcher(&scratch, true);
-        let sent = ["it's two.txt", "one.txt"].map(|name| scratch.0.join(name));
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let mut watcher: Watcher = watcher(&scratch, true);
+        let sent: [PathBuf; 2] = ["it's two.txt", "one.txt"].map(|name| scratch.0.join(name));
         for item in &sent {
             watcher.spool.leave(item)?;
         }
-        let start = Instant::now();
-        let (early, _) = watcher.poll(SystemTime::now(), start)?;
-        let left = entry_count(&watcher.spool)?;
-        let (ready, _) = watcher.poll(SystemTime::now(), start + QUIET)?;
-        let mut offered = paths(watcher.handoffs.next()?);
+        let start: Instant = Instant::now();
+        let (early, _): (bool, Option<Error>) = watcher.poll(SystemTime::now(), start)?;
+        let left: usize = entry_count(&watcher.spool)?;
+        let (ready, _): (bool, Option<Error>) = watcher.poll(SystemTime::now(), start + QUIET)?;
+        let mut offered: Vec<String> = paths(watcher.handoffs.next()?);
         offered.sort();
         assert_eq!((early, left, ready), (false, 0, true));
         assert_eq!(offered, sent.map(|path| path.display().to_string()));
@@ -581,8 +584,8 @@ pub mod tests {
 
     #[test]
     fn leave_refuses_a_relative_path_and_writes_nothing() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
         assert!(spool.leave(Path::new("notes.txt")).is_err());
         assert!(!spool.folder.exists());
         Ok(())
@@ -590,9 +593,9 @@ pub mod tests {
 
     #[test]
     fn take_arrivals_deletes_unusable_entries_unused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
-        let long = scratch.0.join("a".repeat(MAX_ENTRY_BYTES));
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
+        let long: PathBuf = scratch.0.join("a".repeat(MAX_ENTRY_BYTES));
         write_entry(&spool, &format!("{}.path", "a".repeat(32)), b"notes.txt")?;
         write_entry(&spool, &format!("{}.path", "b".repeat(32)), &[0xFF, 0xFE])?;
         write_entry(
@@ -600,7 +603,7 @@ pub mod tests {
             &format!("{}.path", "c".repeat(32)),
             long.display().to_string().as_bytes(),
         )?;
-        let arrivals = spool.take_arrivals(SystemTime::now())?;
+        let arrivals: Arrivals = spool.take_arrivals(SystemTime::now())?;
         assert_eq!(arrivals.paths, Vec::<String>::new());
         assert_eq!(entry_count(&spool)?, 0);
         Ok(())
@@ -608,14 +611,14 @@ pub mod tests {
 
     #[test]
     fn take_arrivals_drops_entries_older_than_an_hour_and_keeps_an_unfinished_one() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
-        let item = scratch.0.join("a.txt").display().to_string();
-        let unfinished = write_entry(&spool, &format!("{ENTRY}.tmp"), item.as_bytes())?;
-        let fresh = spool.take_arrivals(SystemTime::now())?;
-        let kept = unfinished.exists();
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
+        let item: String = scratch.0.join("a.txt").display().to_string();
+        let unfinished: PathBuf = write_entry(&spool, &format!("{ENTRY}.tmp"), item.as_bytes())?;
+        let fresh: Arrivals = spool.take_arrivals(SystemTime::now())?;
+        let kept: bool = unfinished.exists();
         write_entry(&spool, &format!("{ENTRY}.path"), item.as_bytes())?;
-        let stale = spool.take_arrivals(stale_time())?;
+        let stale: Arrivals = spool.take_arrivals(stale_time())?;
         assert!(kept);
         assert_eq!((fresh.paths, stale.paths), (Vec::new(), Vec::new()));
         assert_eq!(entry_count(&spool)?, 0);
@@ -624,11 +627,11 @@ pub mod tests {
 
     #[test]
     fn take_arrivals_never_touches_a_file_it_did_not_name() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
-        let foreign = write_entry(&spool, "thesis.docx", b"years of work")?;
-        let similar = write_entry(&spool, "thesis.path", b"C:\\a.txt")?;
-        let arrivals = spool.take_arrivals(stale_time())?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
+        let foreign: PathBuf = write_entry(&spool, "thesis.docx", b"years of work")?;
+        let similar: PathBuf = write_entry(&spool, "thesis.path", b"C:\\a.txt")?;
+        let arrivals: Arrivals = spool.take_arrivals(stale_time())?;
         assert_eq!(arrivals.paths, Vec::<String>::new());
         assert!(foreign.exists() && similar.exists());
         Ok(())
@@ -637,15 +640,15 @@ pub mod tests {
     #[cfg(windows)]
     #[test]
     fn spool_that_is_a_link_is_refused_and_its_target_left_alone() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
-        let documents = scratch.0.join("Documents");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
+        let documents: PathBuf = scratch.0.join("Documents");
         fs::create_dir_all(&documents)?;
-        let file = documents.join(format!("{ENTRY}.path"));
+        let file: PathBuf = documents.join(format!("{ENTRY}.path"));
         fs::write(&file, b"C:\\a.txt")?;
         junction(&spool.folder, &documents)?;
-        let taken = spool.take_arrivals(stale_time());
-        let left = spool.leave(&scratch.0.join("a.txt"));
+        let taken: io::Result<Arrivals> = spool.take_arrivals(stale_time());
+        let left: Result<PathBuf> = spool.leave(&scratch.0.join("a.txt"));
         assert!(taken.is_err() && left.is_err());
         assert_eq!(fs::read_dir(&documents)?.count(), 1);
         assert!(file.exists());
@@ -655,16 +658,16 @@ pub mod tests {
     #[cfg(windows)]
     #[test]
     fn spool_inside_a_linked_folder_is_refused() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let elsewhere = scratch.0.join("elsewhere");
-        let real = Spool {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let elsewhere: PathBuf = scratch.0.join("elsewhere");
+        let real: Spool = Spool {
             folder: elsewhere.join("handoff"),
             ..spool(&scratch)
         };
-        let file = write_entry(&real, &format!("{ENTRY}.path"), b"C:\\a.txt")?;
-        let app = scratch.0.join("Fortress");
+        let file: PathBuf = write_entry(&real, &format!("{ENTRY}.path"), b"C:\\a.txt")?;
+        let app: PathBuf = scratch.0.join("Fortress");
         junction(&app, &elsewhere)?;
-        let linked = Spool {
+        let linked: Spool = Spool {
             folder: app.join("handoff"),
             ..real
         };
@@ -675,13 +678,13 @@ pub mod tests {
 
     #[test]
     fn window_lock_goes_to_one_holder_until_released() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = Spool {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = Spool {
             lock_path: scratch.0.join("local").join("window.lock"),
             ..spool(&scratch)
         };
-        let first = spool.window_lock()?;
-        let second = spool.window_lock()?;
+        let first: Option<File> = spool.window_lock()?;
+        let second: Option<File> = spool.window_lock()?;
         assert!(first.is_some() && second.is_none());
         drop(first);
         assert!(spool.window_lock()?.is_some());
@@ -690,9 +693,9 @@ pub mod tests {
 
     #[test]
     fn hand_over_without_a_window_gives_the_lock_and_keeps_the_item() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
-        let lock = spool.hand_over(&scratch.0.join("a.txt"), || false)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
+        let lock: Option<File> = spool.hand_over(&scratch.0.join("a.txt"), || false)?;
         assert!(lock.is_some());
         assert_eq!(entry_count(&spool)?, 1);
         Ok(())
@@ -700,11 +703,11 @@ pub mod tests {
 
     #[test]
     fn hand_over_ends_once_the_window_took_the_item() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
-        let _window = spool.window_lock()?;
-        let mut pauses = 0;
-        let lock = spool.hand_over(&scratch.0.join("a.txt"), || {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
+        let _window: Option<File> = spool.window_lock()?;
+        let mut pauses: i32 = 0;
+        let lock: Option<File> = spool.hand_over(&scratch.0.join("a.txt"), || {
             pauses += 1;
             spool.take_arrivals(SystemTime::now()).is_ok()
         })?;
@@ -715,11 +718,11 @@ pub mod tests {
 
     #[test]
     fn hand_over_to_a_window_that_closes_opens_a_new_one_with_the_item() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
         for closing_window_took_it in [false, true] {
-            let mut window = spool.window_lock()?;
-            let lock = spool.hand_over(&scratch.0.join("a.txt"), || {
+            let mut window: Option<File> = spool.window_lock()?;
+            let lock: Option<File> = spool.hand_over(&scratch.0.join("a.txt"), || {
                 window.take();
                 !closing_window_took_it || spool.take_arrivals(SystemTime::now()).is_ok()
             })?;
@@ -731,11 +734,11 @@ pub mod tests {
 
     #[test]
     fn hand_over_gives_up_when_the_window_never_answers() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let spool = spool(&scratch);
-        let _window = spool.window_lock()?;
-        let mut pauses = 0;
-        let lock = spool.hand_over(&scratch.0.join("a.txt"), || {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let spool: Spool = spool(&scratch);
+        let _window: Option<File> = spool.window_lock()?;
+        let mut pauses: i32 = 0;
+        let lock: Option<File> = spool.hand_over(&scratch.0.join("a.txt"), || {
             pauses += 1;
             pauses < 3
         })?;
@@ -746,12 +749,12 @@ pub mod tests {
 
     #[test]
     fn poll_without_the_window_lock_leaves_the_spool_to_its_holder() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let mut watcher = watcher(&scratch, true);
-        let holder = watcher.spool.window_lock()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let mut watcher: Watcher = watcher(&scratch, true);
+        let holder: Option<File> = watcher.spool.window_lock()?;
         watcher.spool.leave(&scratch.0.join("a.txt"))?;
         watcher.poll(SystemTime::now(), Instant::now())?;
-        let left_while_held = entry_count(&watcher.spool)?;
+        let left_while_held: usize = entry_count(&watcher.spool)?;
         drop(holder);
         watcher.poll(SystemTime::now(), Instant::now())?;
         assert_eq!((left_while_held, entry_count(&watcher.spool)?), (1, 0));
@@ -760,18 +763,20 @@ pub mod tests {
 
     #[test]
     fn poll_follows_the_menu_as_it_is_turned_on_and_off() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let mut watcher = watcher(&scratch, false);
-        let (item, start) = (scratch.0.join("a.txt"), Instant::now());
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let mut watcher: Watcher = watcher(&scratch, false);
+        let (item, start): (PathBuf, Instant) = (scratch.0.join("a.txt"), Instant::now());
         watcher.spool.leave(&item)?;
         watcher.poll(SystemTime::now(), start)?;
-        let left_from_before = entry_count(&watcher.spool)?;
+        let left_from_before: usize = entry_count(&watcher.spool)?;
         watcher.spool.leave(&item)?;
-        let (ready_off, _) = watcher.poll(SystemTime::now(), start + QUIET)?;
-        let left_while_off = entry_count(&watcher.spool)?;
+        let (ready_off, _): (bool, Option<Error>) =
+            watcher.poll(SystemTime::now(), start + QUIET)?;
+        let left_while_off: usize = entry_count(&watcher.spool)?;
         watcher.enabled.store(true, Ordering::Relaxed);
         watcher.poll(SystemTime::now(), start + QUIET)?;
-        let (ready_on, _) = watcher.poll(SystemTime::now(), start + QUIET * 2)?;
+        let (ready_on, _): (bool, Option<Error>) =
+            watcher.poll(SystemTime::now(), start + QUIET * 2)?;
         assert_eq!((left_from_before, left_while_off), (0, 1));
         assert_eq!((ready_off, ready_on), (false, true));
         Ok(())
@@ -779,10 +784,10 @@ pub mod tests {
 
     #[test]
     fn item_resolve_tells_a_folder_from_a_file_and_a_missing_item() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let file = scratch.0.join("a.txt");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let file: PathBuf = scratch.0.join("a.txt");
         fs::write(&file, b"a")?;
-        let kinds = [&scratch.0, &file, &scratch.0.join("gone")]
+        let kinds: [Option<bool>; 3] = [&scratch.0, &file, &scratch.0.join("gone")]
             .map(|path| Item::resolve(path.display().to_string()))
             .map(|item| item.target.ok().map(|target| target.folder));
         assert_eq!(kinds, [Some(true), Some(false), None]);
@@ -792,14 +797,14 @@ pub mod tests {
     #[cfg(windows)]
     #[test]
     fn item_resolve_refuses_a_link_and_follows_one_in_the_path() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let real = scratch.0.join("real");
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let real: PathBuf = scratch.0.join("real");
         fs::create_dir_all(&real)?;
         fs::write(real.join("a.txt"), b"a")?;
-        let link = scratch.0.join("link");
+        let link: PathBuf = scratch.0.join("link");
         junction(&link, &real)?;
-        let through = Item::resolve(link.join("a.txt").display().to_string());
-        let direct = Item::resolve(real.join("a.txt").display().to_string());
+        let through: Item = Item::resolve(link.join("a.txt").display().to_string());
+        let direct: Item = Item::resolve(real.join("a.txt").display().to_string());
         assert_eq!(
             Item::resolve(link.display().to_string()).target,
             Err(LINK.to_owned())
@@ -811,10 +816,10 @@ pub mod tests {
 
     #[test]
     fn gather_waits_for_a_quiet_second_after_the_last_item() -> TestResult {
-        let handoffs = Handoffs::default();
-        let start = Instant::now();
-        let later = start + QUIET / 2;
-        let ready = [
+        let handoffs: Handoffs = Handoffs::default();
+        let start: Instant = Instant::now();
+        let later: Instant = start + QUIET / 2;
+        let ready: [bool; 5] = [
             handoffs.gather(items(&["a", "b"]), start)?,
             handoffs.gather(items(&["b", "c"]), later)?,
             handoffs.gather(Vec::new(), start + QUIET)?,
@@ -828,8 +833,8 @@ pub mod tests {
 
     #[test]
     fn gather_keeps_at_most_the_allowed_number_of_items_over_all_batches() -> TestResult {
-        let handoffs = Handoffs::default();
-        let start = Instant::now();
+        let handoffs: Handoffs = Handoffs::default();
+        let start: Instant = Instant::now();
         let numbered = |from: usize| -> Vec<Item> {
             (from..=from + MAX_ITEMS)
                 .flat_map(|number| items(&[&number.to_string()]))
@@ -838,7 +843,7 @@ pub mod tests {
         handoffs.gather(numbered(0), start)?;
         handoffs.gather(Vec::new(), start + QUIET)?;
         handoffs.gather(numbered(MAX_ITEMS * 2), start + QUIET)?;
-        let second = handoffs.gather(Vec::new(), start + QUIET * 2)?;
+        let second: bool = handoffs.gather(Vec::new(), start + QUIET * 2)?;
         assert!(!second);
         assert_eq!(paths(handoffs.next()?).len(), MAX_ITEMS);
         Ok(())
@@ -846,11 +851,11 @@ pub mod tests {
 
     #[test]
     fn take_gives_the_batch_once_and_put_back_asks_again() -> TestResult {
-        let handoffs = Handoffs::default();
-        let start = Instant::now();
+        let handoffs: Handoffs = Handoffs::default();
+        let start: Instant = Instant::now();
         handoffs.gather(items(&["a"]), start)?;
         handoffs.gather(Vec::new(), start + QUIET)?;
-        let batch = handoffs.next()?.ok_or("no batch")?;
+        let batch: Batch = handoffs.next()?.ok_or("no batch")?;
         assert_eq!(handoffs.take("another id")?, None);
         assert_eq!(handoffs.take(&batch.id)?, Some(batch.clone()));
         assert_eq!(handoffs.next()?, None);

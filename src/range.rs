@@ -1,5 +1,7 @@
 //! Parsing of single-range HTTP `Range` headers, as media elements send them.
 
+use std::num::ParseIntError;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum RangeRequest {
     /// No usable range: send the whole file.
@@ -45,7 +47,7 @@ fn parse_bounded(start: &str, end: &str, size: u64) -> RangeRequest {
     let Ok(start) = start.parse::<u64>() else {
         return RangeRequest::Full;
     };
-    let end = if end.is_empty() {
+    let end: Result<u64, ParseIntError> = if end.is_empty() {
         Ok(u64::MAX)
     } else {
         end.parse::<u64>()

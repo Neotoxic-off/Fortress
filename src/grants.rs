@@ -53,7 +53,7 @@ impl Grants {
 
     /// Consumes every path, or none of them when one was never granted.
     pub fn take_all(&self, kind: GrantKind, paths: &[PathBuf]) -> Result<bool> {
-        let mut granted = self.granted()?;
+        let mut granted: MutexGuard<'_, HashSet<(GrantKind, PathBuf)>> = self.granted()?;
         let keys: Vec<(GrantKind, PathBuf)> =
             paths.iter().map(|path| (kind, path.clone())).collect();
         if !keys.iter().all(|key| granted.contains(key)) {
@@ -74,12 +74,12 @@ mod tests {
 
     #[test]
     fn clear_forgets_every_kind_of_grant() -> TestResult {
-        let grants = Grants::default();
-        let path = PathBuf::from("C:/photos");
+        let grants: Grants = Grants::default();
+        let path: PathBuf = PathBuf::from("C:/photos");
         grants.allow(GrantKind::Import, [path.clone()])?;
         grants.allow(GrantKind::Export, [path.clone()])?;
         grants.clear()?;
-        let left = [
+        let left: [bool; 2] = [
             grants.contains(GrantKind::Import, &path)?,
             grants.contains(GrantKind::Export, &path)?,
         ];
@@ -89,8 +89,8 @@ mod tests {
 
     #[test]
     fn take_all_with_granted_paths_consumes_them() -> TestResult {
-        let grants = Grants::default();
-        let path = PathBuf::from("C:/photos");
+        let grants: Grants = Grants::default();
+        let path: PathBuf = PathBuf::from("C:/photos");
         grants.allow(GrantKind::Import, [path.clone()])?;
         assert!(grants.take_all(GrantKind::Import, std::slice::from_ref(&path))?);
         assert!(!grants.contains(GrantKind::Import, &path)?);
@@ -99,8 +99,8 @@ mod tests {
 
     #[test]
     fn take_all_with_one_unknown_path_consumes_nothing() -> TestResult {
-        let grants = Grants::default();
-        let granted = PathBuf::from("C:/photos");
+        let grants: Grants = Grants::default();
+        let granted: PathBuf = PathBuf::from("C:/photos");
         grants.allow(GrantKind::Import, [granted.clone()])?;
         assert!(!grants.take_all(
             GrantKind::Import,
@@ -112,8 +112,8 @@ mod tests {
 
     #[test]
     fn take_all_of_an_import_or_location_grant_for_export_is_refused() -> TestResult {
-        let grants = Grants::default();
-        let folder = PathBuf::from("C:/Users/me/Desktop");
+        let grants: Grants = Grants::default();
+        let folder: PathBuf = PathBuf::from("C:/Users/me/Desktop");
         grants.allow(GrantKind::Import, [folder.clone()])?;
         grants.allow(GrantKind::Location, [folder.clone()])?;
         assert!(!grants.take_all(GrantKind::Export, &[folder])?);
@@ -122,8 +122,8 @@ mod tests {
 
     #[test]
     fn take_all_of_an_export_grant_for_backup_is_refused() -> TestResult {
-        let grants = Grants::default();
-        let folder = PathBuf::from("E:/");
+        let grants: Grants = Grants::default();
+        let folder: PathBuf = PathBuf::from("E:/");
         grants.allow(GrantKind::Export, [folder.clone()])?;
         assert!(!grants.take_all(GrantKind::Backup, &[folder])?);
         Ok(())
@@ -131,8 +131,8 @@ mod tests {
 
     #[test]
     fn take_all_of_a_location_grant_for_import_is_refused() -> TestResult {
-        let grants = Grants::default();
-        let location = PathBuf::from("C:/Users/me/Documents");
+        let grants: Grants = Grants::default();
+        let location: PathBuf = PathBuf::from("C:/Users/me/Documents");
         grants.allow(GrantKind::Location, [location.clone()])?;
         assert!(!grants.take_all(GrantKind::Import, &[location])?);
         Ok(())

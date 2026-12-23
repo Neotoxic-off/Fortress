@@ -1,7 +1,9 @@
 //! The "Add to Fortress" entry of Explorer's right-click menu: two per-user registry keys, one for
 //! files and one for folders, written with the system's own `reg.exe`.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::Output;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -42,7 +44,7 @@ fn owned(arguments: &[&str]) -> Vec<String> {
 
 /// `reg query` prints each subkey on its own line, with the full name of the hive.
 fn lists_key(listing: &str, key: &str) -> bool {
-    let full = key.replacen("HKCU", "HKEY_CURRENT_USER", 1);
+    let full: String = key.replacen("HKCU", "HKEY_CURRENT_USER", 1);
     listing
         .lines()
         .any(|line| line.trim().eq_ignore_ascii_case(&full))
@@ -104,7 +106,7 @@ impl ExplorerMenu {
     }
 
     fn add_entries(&self) -> Result<()> {
-        let exe = self
+        let exe: &str = self
             .exe
             .to_str()
             .ok_or_else(|| anyhow!("the path of Fortress is not valid Unicode"))?;
@@ -133,9 +135,9 @@ impl ExplorerMenu {
     /// `reg.exe` answers a missing key and one it may not read alike, in the system's language. So
     /// the key is gone only when the nearest parent it can list does not name it.
     fn is_gone(&self, key: &str) -> Result<bool> {
-        let mut child = key;
+        let mut child: &str = key;
         while let Some((parent, _)) = child.rsplit_once('\\') {
-            let listing = self.reg(&["query", parent])?;
+            let listing: RegRun = self.reg(&["query", parent])?;
             if listing.success {
                 return Ok(!lists_key(&listing.output, child));
             }
@@ -146,7 +148,7 @@ impl ExplorerMenu {
 
     /// Points the entry at this executable when Fortress was moved since the entry was made.
     pub fn refresh(&self, config: &ConfigStore) -> Result<()> {
-        let recorded = config.load()?.and_then(|saved| saved.explorer_menu);
+        let recorded: Option<PathBuf> = config.load()?.and_then(|saved| saved.explorer_menu);
         match recorded {
             Some(exe) if exe != self.exe => self.show(config),
             _ => Ok(()),
@@ -160,9 +162,9 @@ pub fn run_reg(arguments: &[String]) -> Result<RegRun> {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let windows = std::env::var_os("SystemRoot").context("SystemRoot is not set")?;
-    let program = PathBuf::from(windows).join("System32").join("reg.exe");
-    let output = std::process::Command::new(program)
+    let windows: OsString = std::env::var_os("SystemRoot").context("SystemRoot is not set")?;
+    let program: PathBuf = PathBuf::from(windows).join("System32").join("reg.exe");
+    let output: Output = std::process::Command::new(program)
         .args(arguments)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -181,7 +183,7 @@ pub fn run_reg(_arguments: &[String]) -> Result<RegRun> {
 #[cfg(test)]
 pub mod tests {
     use std::collections::BTreeSet;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     use super::*;
     use fortress_core::testing::{ScratchDir, TestResult};
@@ -205,14 +207,14 @@ pub mod tests {
 
     /// What `reg query` prints for `parent`: the keys right below it. Every account has `CLSID`.
     fn children(keys: &BTreeSet<String>, parent: &str) -> Vec<String> {
-        let below = format!("{parent}\\");
+        let below: String = format!("{parent}\\");
         let names: BTreeSet<&str> = keys
             .iter()
             .map(String::as_str)
             .chain([r"HKCU\Software\Classes\CLSID"])
             .filter_map(|key| key.strip_prefix(&below)?.split('\\').next())
             .collect();
-        let hive = parent.replacen("HKCU", "HKEY_CURRENT_USER", 1);
+        let hive: String = parent.replacen("HKCU", "HKEY_CURRENT_USER", 1);
         names.iter().map(|name| format!("{hive}\\{name}")).collect()
     }
 
@@ -228,19 +230,20 @@ pub mod tests {
             let [subcommand, key, ..] = arguments else {
                 bail!("too few arguments");
             };
-            let mut recorded = self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
+            let mut recorded: MutexGuard<'_, Recorded> =
+                self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
             recorded.runs.push(arguments.to_vec());
-            let mut output = String::new();
-            let success = match subcommand.as_str() {
+            let mut output: String = String::new();
+            let success: bool = match subcommand.as_str() {
                 failing if self.failing.contains(&failing) => false,
                 "add" => {
-                    let menu_key = key.trim_end_matches(r"\command");
+                    let menu_key: &str = key.trim_end_matches(r"\command");
                     recorded.keys.insert(menu_key.to_owned());
                     true
                 }
                 "delete" => recorded.keys.remove(key),
                 _ => {
-                    let lines = children(&recorded.keys, key);
+                    let lines: Vec<String> = children(&recorded.keys, key);
                     output = lines.join("\r\n");
                     !lines.is_empty()
                 }
@@ -249,18 +252,20 @@ pub mod tests {
         }
 
         pub fn menu(&self, exe: &str) -> ExplorerMenu {
-            let registry = self.clone();
+            let registry: FakeRegistry = self.clone();
             let run_reg = move |arguments: &[String]| registry.run(arguments);
             ExplorerMenu::new(PathBuf::from(exe), Box::new(run_reg), false)
         }
 
         pub fn keys(&self) -> Result<Vec<String>> {
-            let recorded = self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
+            let recorded: MutexGuard<'_, Recorded> =
+                self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
             Ok(recorded.keys.iter().cloned().collect())
         }
 
         fn runs(&self) -> Result<Vec<Vec<String>>> {
-            let recorded = self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
+            let recorded: MutexGuard<'_, Recorded> =
+                self.recorded.lock().map_err(|_| anyhow!("poisoned"))?;
             Ok(recorded.runs.clone())
         }
     }
@@ -271,7 +276,7 @@ pub mod tests {
 
     #[test]
     fn entry_commands_quote_the_program_and_the_item() {
-        let key = KEYS[1];
+        let key: &str = KEYS[1];
         assert_eq!(
             entry_commands(key, EXE).map(|arguments| arguments.join("|")),
             [
@@ -285,13 +290,15 @@ pub mod tests {
 
     #[test]
     fn show_then_hide_adds_and_removes_exactly_the_two_keys() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (registry, config) = (FakeRegistry::default(), config(&scratch));
-        let menu = registry.menu(EXE);
-        let shown_by_default = ExplorerMenu::is_shown(&config)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (registry, config): (FakeRegistry, ConfigStore) =
+            (FakeRegistry::default(), config(&scratch));
+        let menu: ExplorerMenu = registry.menu(EXE);
+        let shown_by_default: bool = ExplorerMenu::is_shown(&config)?;
         menu.show(&config)?;
-        let (shown, keys) = (ExplorerMenu::is_shown(&config)?, registry.keys()?);
-        let watched = menu.switch().load(Ordering::Relaxed);
+        let (shown, keys): (bool, Vec<String>) =
+            (ExplorerMenu::is_shown(&config)?, registry.keys()?);
+        let watched: bool = menu.switch().load(Ordering::Relaxed);
         menu.hide(&config)?;
         assert_eq!((shown_by_default, shown, watched), (false, true, true));
         assert!(!menu.switch().load(Ordering::Relaxed));
@@ -303,8 +310,8 @@ pub mod tests {
 
     #[test]
     fn hide_of_an_entry_already_gone_turns_the_setting_off() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let config = config(&scratch);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let config: ConfigStore = config(&scratch);
         config.update(|saved| saved.explorer_menu = Some(PathBuf::from(EXE)))?;
         FakeRegistry::default().menu(EXE).hide(&config)?;
         assert!(!ExplorerMenu::is_shown(&config)?);
@@ -313,9 +320,9 @@ pub mod tests {
 
     #[test]
     fn hide_that_leaves_the_key_fails_and_keeps_the_setting_on() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let config = config(&scratch);
-        let menu = FakeRegistry::failing(&["delete"]).menu(EXE);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let config: ConfigStore = config(&scratch);
+        let menu: ExplorerMenu = FakeRegistry::failing(&["delete"]).menu(EXE);
         menu.show(&config)?;
         assert!(menu.hide(&config).is_err());
         assert!(ExplorerMenu::is_shown(&config)?);
@@ -324,9 +331,9 @@ pub mod tests {
 
     #[test]
     fn hide_that_cannot_check_the_key_fails_and_keeps_the_setting_on() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let config = config(&scratch);
-        let menu = FakeRegistry::failing(&["delete", "query"]).menu(EXE);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let config: ConfigStore = config(&scratch);
+        let menu: ExplorerMenu = FakeRegistry::failing(&["delete", "query"]).menu(EXE);
         menu.show(&config)?;
         assert!(menu.hide(&config).is_err());
         assert!(ExplorerMenu::is_shown(&config)?);
@@ -336,9 +343,9 @@ pub mod tests {
 
     #[test]
     fn show_that_cannot_write_fails_and_leaves_the_setting_off() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let config = config(&scratch);
-        let menu = FakeRegistry::failing(&["add"]).menu(EXE);
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let config: ConfigStore = config(&scratch);
+        let menu: ExplorerMenu = FakeRegistry::failing(&["add"]).menu(EXE);
         assert!(menu.show(&config).is_err());
         assert!(!ExplorerMenu::is_shown(&config)?);
         Ok(())
@@ -346,17 +353,18 @@ pub mod tests {
 
     #[test]
     fn refresh_rewrites_the_entry_only_when_fortress_moved() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let (registry, config) = (FakeRegistry::default(), config(&scratch));
-        let moved = r"D:\Apps\fortress.exe";
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (registry, config): (FakeRegistry, ConfigStore) =
+            (FakeRegistry::default(), config(&scratch));
+        let moved: &str = r"D:\Apps\fortress.exe";
         registry.menu(EXE).refresh(&config)?;
-        let runs_while_off = registry.runs()?.len();
+        let runs_while_off: usize = registry.runs()?.len();
         registry.menu(EXE).show(&config)?;
-        let runs_once_shown = registry.runs()?.len();
+        let runs_once_shown: usize = registry.runs()?.len();
         registry.menu(EXE).refresh(&config)?;
-        let runs_unmoved = registry.runs()?.len();
+        let runs_unmoved: usize = registry.runs()?.len();
         registry.menu(moved).refresh(&config)?;
-        let command = format!("\"{moved}\" --add \"%1\"");
+        let command: String = format!("\"{moved}\" --add \"%1\"");
         assert_eq!((runs_while_off, runs_unmoved), (0, runs_once_shown));
         assert!(registry.runs()?.concat().contains(&command));
         assert_eq!(

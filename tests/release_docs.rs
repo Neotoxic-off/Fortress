@@ -15,7 +15,7 @@ fn read(name: &str) -> Result<String, std::io::Error> {
 /// The lines under `## [version] - date`, up to the next version; the release workflow cuts
 /// the release notes the same way.
 fn section<'a>(changelog: &'a str, version: &str) -> Option<Vec<&'a str>> {
-    let heading = format!("## [{version}] - ");
+    let heading: String = format!("## [{version}] - ");
     let mut lines = changelog
         .lines()
         .skip_while(|line| !line.starts_with(&heading));
@@ -30,8 +30,8 @@ fn section<'a>(changelog: &'a str, version: &str) -> Option<Vec<&'a str>> {
 
 #[test]
 fn changelog_has_a_section_with_notes_for_this_version() -> TestResult {
-    let changelog = read("CHANGELOG.md")?;
-    let notes =
+    let changelog: String = read("CHANGELOG.md")?;
+    let notes: Vec<&str> =
         section(&changelog, VERSION).ok_or("CHANGELOG.md has no section for this version")?;
     assert!(
         !notes.is_empty(),
@@ -42,8 +42,8 @@ fn changelog_has_a_section_with_notes_for_this_version() -> TestResult {
 
 #[test]
 fn changelog_lists_this_version_first() -> TestResult {
-    let changelog = read("CHANGELOG.md")?;
-    let first = changelog
+    let changelog: String = read("CHANGELOG.md")?;
+    let first: &str = changelog
         .lines()
         .find(|line| line.starts_with("## ["))
         .ok_or("CHANGELOG.md has no version")?;
@@ -56,7 +56,7 @@ fn changelog_lists_this_version_first() -> TestResult {
 
 #[test]
 fn readme_badge_names_this_version() -> TestResult {
-    let readme = read("README.md")?;
+    let readme: String = read("README.md")?;
     assert!(
         readme.contains(&format!("badge/LTS-v{VERSION}-")),
         "the README LTS badge does not say v{VERSION}"
@@ -67,7 +67,7 @@ fn readme_badge_names_this_version() -> TestResult {
 
 #[test]
 fn section_stops_at_the_next_version_and_misses_an_unknown_one() {
-    let changelog =
+    let changelog: &str =
         "# Changelog\n\n## [1.0.0] - 2027-01-01\n\n- New\n\n## [0.9.0] - 2026-01-01\n\n- Old\n";
     assert_eq!(section(changelog, "1.0.0"), Some(vec!["- New"]));
     assert_eq!(section(changelog, "0.9.0"), Some(vec!["- Old"]));
