@@ -135,7 +135,29 @@ pub struct Preferences {
     /// The user read what an import does to the originals, shown once before the first import.
     /// Optional in an update: one that leaves it out sets it back to unread.
     #[serde(default)]
-    pub import_explained: bool,
+    pub import_explained: ImportNotice,
+}
+
+/// Whether the one-time note on what an import does to the originals was read. Stored as a
+/// boolean in JSON; an enum here keeps `Preferences` from growing a fourth plain flag.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
+pub enum ImportNotice {
+    #[default]
+    Unread,
+    Read,
+}
+
+impl From<bool> for ImportNotice {
+    fn from(read: bool) -> Self {
+        if read { Self::Read } else { Self::Unread }
+    }
+}
+
+impl From<ImportNotice> for bool {
+    fn from(notice: ImportNotice) -> Self {
+        notice == ImportNotice::Read
+    }
 }
 
 impl Default for Preferences {
@@ -148,7 +170,7 @@ impl Default for Preferences {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
-            import_explained: false,
+            import_explained: ImportNotice::Unread,
         }
     }
 }
@@ -402,7 +424,7 @@ mod tests {
                 auto_lock_minutes: AutoLockMinutes(15),
                 check_updates: true,
                 animated_background: false,
-                import_explained: true,
+                import_explained: ImportNotice::Read,
             },
             last_backups: BTreeMap::from([(
                 PathBuf::from("D:/Vaults/Fortress Vault"),
@@ -460,7 +482,7 @@ mod tests {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
-            import_explained: false,
+            import_explained: ImportNotice::Unread,
         }
     }
 
@@ -582,7 +604,7 @@ mod tests {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
-            import_explained: false,
+            import_explained: ImportNotice::Unread,
         };
         assert_eq!(config.preferences, expected);
         Ok(())

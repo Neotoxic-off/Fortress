@@ -12,10 +12,12 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   password is made slow on purpose (Argon2id), so a long password holds.
 - **Someone at your PC while Fortress is locked.** The lock screen asks for the password. Nothing
   from the vault is shown or kept in readable form while it is locked.
-- **Someone at your PC while Fortress is unlocked, who tries to take files out.** Exporting,
-  sharing, deleting for good and changing security settings ask for your password again. Fortress
-  locks when you lock Windows (Win+L), when the PC goes to sleep or hibernates, and after a few
-  minutes without activity (5 by default). By default the window is hidden from screenshots,
+- **Someone at your PC while Fortress is unlocked, who tries to take files out.** Fortress locks
+  after a few minutes without activity (5 by default). From version 1.0, which is in development,
+  exporting, sharing, deleting for good and changing security settings also ask for your password
+  (or Windows Hello) again, and Fortress locks when you lock Windows (Win+L) and when the PC goes to
+  sleep or hibernates. Until then, lock Fortress (Ctrl+L) before you step away. By default the
+  window is hidden from screenshots,
   recordings and screen sharing.
 - **Accidental loss while importing.** An original is erased only after its encrypted copy has
   been checked and saved in the vault.
