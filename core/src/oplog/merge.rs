@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Entry, Op, Place, Stamp};
+use super::{Entry, Op, Place, Stamp, VaultId, roster};
 use crate::index::{Index, Node, NodeId, NodeKind, Trashed, name_key, numbered_name};
 
 const MILLIS_PER_SECOND: u64 = 1000;
@@ -21,9 +21,10 @@ struct Draft<'a> {
 
 type Drafts<'a> = BTreeMap<NodeId, Draft<'a>>;
 
-/// The index the entries describe. Any set of entries gives one, in any order, with repeats.
+/// The index the entries of `vault` describe. Any set of entries gives one, in any order, with
+/// repeats; only the entries of logs that count (`roster`) are applied.
 #[must_use]
-pub fn merge(entries: &[Entry]) -> Index {
+pub fn merge(vault: &VaultId, entries: &[Entry]) -> Index {
     let mut ordered: Vec<&Entry> = entries.iter().collect();
     // The op settles ties, which only a device that forked its log can make, so no order of
     // arrival can change the result.
@@ -31,7 +32,8 @@ pub fn merge(entries: &[Entry]) -> Index {
         (left.stamp(), left.seq, &left.op).cmp(&(right.stamp(), right.seq, &right.op))
     });
     ordered.dedup();
-    let (mut drafts, purged): (BTreeMap<NodeId, Draft<'_>>, BTreeSet<NodeId>) = replay(&ordered);
+    let counted: Vec<&Entry> = roster::counted(vault, &ordered);
+    let (mut drafts, purged): (BTreeMap<NodeId, Draft<'_>>, BTreeSet<NodeId>) = replay(&counted);
     drafts.retain(|id, _| !purged.contains(id));
     rehome_orphans(&mut drafts);
     cut_loops(&mut drafts);
@@ -73,6 +75,7 @@ fn replay<'a>(ordered: &[&'a Entry]) -> (Drafts<'a>, BTreeSet<NodeId>) {
                 }
             }
             Op::Purge { ids } => purged.extend(ids.iter().cloned()),
+            Op::Genesis { .. } | Op::DeviceJoin | Op::DeviceRemove { .. } => {}
         }
     }
     (drafts, purged)
@@ -222,13 +225,34 @@ mod tests {
         NodeId::try_from(format!("{number:032x}")).unwrap_or_else(|_| unreachable!())
     }
 
-    fn entry(from: u8, seq: u64, millis: u64, op: Op) -> Entry {
+    const VAULT: VaultId = VaultId([7; 32]);
+    /// Devices whose logs `merged` opens.
+    const MEMBERS: u8 = 3;
+
+    fn opening(from: u8, millis: u64, op: Op) -> Entry {
         Entry {
             device: device(from),
-            seq,
+            seq: 1,
             hlc: Hlc { millis, counter: 0 },
             op,
         }
+    }
+
+    /// The entry numbered `seq` after the one that opens the log.
+    fn entry(from: u8, seq: u64, millis: u64, op: Op) -> Entry {
+        Entry {
+            seq: seq + 1,
+            ..opening(from, millis, op)
+        }
+    }
+
+    /// Merges `entries` after the openings of the logs of devices 1 to `MEMBERS`: the vault's
+    /// `Genesis` for device 1, `DeviceJoin` for the others.
+    fn merged(entries: &[Entry]) -> Index {
+        let mut all: Vec<Entry> = vec![opening(1, 0, Op::Genesis { vault: VAULT })];
+        all.extend((2..=MEMBERS).map(|from| opening(from, 0, Op::DeviceJoin)));
+        all.extend_from_slice(entries);
+        merge(&VAULT, &all)
     }
 
     fn create(number: u8, name: &str, place: Place, kind: NodeKind) -> Op {
@@ -287,13 +311,13 @@ mod tests {
     #[test]
     fn the_later_of_two_renames_wins_and_equal_clocks_go_to_the_higher_device() -> TestResult {
         let base: Entry = entry(1, 1, 10, file(1, "a.txt", None));
-        let later: Index = merge(&[
+        let later: Index = merged(&[
             base.clone(),
             entry(2, 1, 30, rename(1, "late")),
             entry(1, 2, 20, rename(1, "early")),
         ]);
         assert_eq!(node(&later, 1)?.name, "late");
-        let tied: Index = merge(&[
+        let tied: Index = merged(&[
             base,
             entry(2, 1, 20, rename(1, "two")),
             entry(1, 2, 20, rename(1, "one")),
@@ -304,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_purge_beats_a_later_rename_and_leaves_a_tombstone() {
-        let index: Index = merge(&[
+        let index: Index = merged(&[
             entry(1, 1, 10, file(1, "a.txt", None)),
             entry(1, 2, 20, Op::Purge { ids: vec![id(1)] }),
             entry(2, 1, 30, rename(1, "renamed")),
@@ -315,7 +339,7 @@ mod tests {
 
     #[test]
     fn an_item_added_to_a_folder_purged_meanwhile_goes_to_the_trash() -> TestResult {
-        let index: Index = merge(&[
+        let index: Index = merged(&[
             entry(1, 1, 10, folder(1, "F", None)),
             entry(1, 2, 20, Op::Purge { ids: vec![id(1)] }),
             entry(2, 1, 21, file(2, "new.txt", Some(1))),
@@ -334,7 +358,7 @@ mod tests {
 
     #[test]
     fn two_moves_that_make_a_loop_put_the_later_mover_at_the_root() -> TestResult {
-        let index: Index = merge(&[
+        let index: Index = merged(&[
             entry(1, 1, 10, folder(1, "A", None)),
             entry(1, 2, 11, folder(2, "B", None)),
             entry(1, 3, 20, move_to(1, Some(2))),
@@ -347,7 +371,7 @@ mod tests {
 
     #[test]
     fn items_named_alike_in_one_folder_keep_the_earliest_and_number_the_others() -> TestResult {
-        let index: Index = merge(&[
+        let index: Index = merged(&[
             entry(1, 1, 10, file(1, "a.txt", None)),
             entry(2, 1, 11, file(2, "A.TXT", None)),
             entry(3, 1, 12, file(3, "a (2).txt", None)),
@@ -367,7 +391,7 @@ mod tests {
                 from_parent: None,
             },
         };
-        let index: Index = merge(&[
+        let index: Index = merged(&[
             entry(1, 1, 10, file(1, "a.txt", None)),
             entry(1, 2, 20, trash),
             entry(2, 1, 30, file(2, "a.txt", None)),
@@ -379,11 +403,88 @@ mod tests {
 
     #[test]
     fn changes_to_an_item_never_created_are_ignored() {
-        let index: Index = merge(&[
+        let index: Index = merged(&[
             entry(1, 1, 10, rename(1, "ghost")),
             entry(1, 2, 11, move_to(1, None)),
         ]);
         assert_eq!(index.nodes().count(), 0);
+    }
+
+    #[test]
+    fn a_log_counts_only_when_it_opens_with_device_join_or_the_earliest_genesis_of_the_vault() {
+        let other_vault: VaultId = VaultId([8; 32]);
+        let openings: [Op; 4] = [
+            Op::DeviceJoin,
+            Op::Genesis { vault: VAULT },
+            Op::Genesis { vault: other_vault },
+            file(9, "first.txt", None),
+        ];
+        let counted: Vec<bool> = openings
+            .into_iter()
+            .map(|op| {
+                let index: Index =
+                    merged(&[opening(4, 5, op), entry(4, 1, 10, file(1, "a.txt", None))]);
+                node(&index, 1).is_ok()
+            })
+            .collect();
+        assert_eq!(counted, [true, false, false, false]);
+    }
+
+    #[test]
+    fn the_earliest_genesis_of_the_vault_wins_whatever_the_device() {
+        let index: Index = merge(
+            &VAULT,
+            &[
+                opening(2, 1, Op::Genesis { vault: VAULT }),
+                entry(2, 1, 10, file(2, "second.txt", None)),
+                opening(1, 0, Op::Genesis { vault: VAULT }),
+                entry(1, 1, 10, file(1, "first.txt", None)),
+            ],
+        );
+        assert!(node(&index, 1).is_ok());
+        assert!(node(&index, 2).is_err());
+    }
+
+    #[test]
+    fn a_log_that_opens_a_second_time_is_damaged_and_none_of_it_counts() {
+        let reopenings: [Op; 2] = [Op::Genesis { vault: VAULT }, Op::DeviceJoin];
+        let counted: Vec<bool> = reopenings
+            .into_iter()
+            .map(|op| {
+                let index: Index =
+                    merged(&[entry(2, 1, 10, file(1, "a.txt", None)), entry(2, 2, 20, op)]);
+                node(&index, 1).is_ok()
+            })
+            .collect();
+        assert_eq!(counted, [false, false]);
+    }
+
+    #[test]
+    fn a_removed_device_keeps_its_entries_up_to_the_cut_only() {
+        let remove: Op = Op::DeviceRemove {
+            device: device(2),
+            last_seq: 2,
+        };
+        let index: Index = merged(&[
+            entry(2, 1, 10, file(1, "kept.txt", None)),
+            entry(2, 2, 11, file(2, "cut.txt", None)),
+            entry(1, 1, 30, remove),
+        ]);
+        assert!(node(&index, 1).is_ok());
+        assert!(node(&index, 2).is_err());
+    }
+
+    #[test]
+    fn a_removal_from_a_log_that_does_not_count_is_ignored() {
+        let remove: Op = Op::DeviceRemove {
+            device: device(2),
+            last_seq: 1,
+        };
+        let index: Index = merged(&[
+            entry(2, 1, 10, file(1, "kept.txt", None)),
+            entry(4, 1, 30, remove),
+        ]);
+        assert!(node(&index, 1).is_ok());
     }
 
     fn arbitrary_place() -> impl Strategy<Value = Place> {
@@ -471,19 +572,19 @@ mod tests {
     proptest! {
         #[test]
         fn merge_gives_one_index_whatever_the_order((entries, shuffled) in arbitrary_entries().prop_flat_map(|entries| (Just(entries.clone()), Just(entries).prop_shuffle()))) {
-            prop_assert_eq!(merge(&entries), merge(&shuffled));
+            prop_assert_eq!(merged(&entries), merged(&shuffled));
         }
 
         #[test]
         fn merge_ignores_entries_received_twice(entries in arbitrary_entries(), repeated in 0..40_usize) {
             let mut twice: Vec<Entry> = entries.clone();
             twice.extend(entries.iter().take(repeated).cloned());
-            prop_assert_eq!(merge(&entries), merge(&twice));
+            prop_assert_eq!(merged(&entries), merged(&twice));
         }
 
         #[test]
         fn merge_always_gives_a_whole_tree(entries in arbitrary_entries()) {
-            assert_whole(&merge(&entries))?;
+            assert_whole(&merged(&entries))?;
         }
     }
 }

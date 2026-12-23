@@ -8,6 +8,7 @@ mod frame;
 mod hlc;
 mod log;
 mod merge;
+mod roster;
 
 use std::fmt;
 
@@ -87,7 +88,7 @@ impl DeviceId {
 }
 
 /// Names one vault among all, so a log can never be read as part of another vault.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct VaultId([u8; 32]);
 
@@ -142,8 +143,20 @@ pub enum Place {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Op {
+    /// The first op of the log of the device that made the vault, naming that vault. Only one
+    /// log of the vault starts so.
+    Genesis {
+        vault: VaultId,
+    },
+    /// The first op of the log of every other device that writes to the vault.
+    DeviceJoin,
+    /// `device` left the vault: its entries numbered past `last_seq` no longer count.
+    DeviceRemove {
+        device: DeviceId,
+        last_seq: u64,
+    },
     /// A new item, with what never changes about it and its first name and place.
     Create {
         id: NodeId,
@@ -170,13 +183,22 @@ pub enum Op {
 pub const MAX_PURGE_IDS: usize = 10_000;
 
 impl Op {
-    /// False for a name the index would refuse, or a purge too large for one frame.
+    /// False for a name the index would refuse, or a purge too large for one frame. Where a
+    /// roster op may stand in a log is checked by `merge`, which sees the whole log.
     fn is_valid(&self) -> bool {
         match self {
             Self::Create { name, .. } | Self::Rename { name, .. } => validate_name(name).is_ok(),
             Self::Purge { ids } => ids.len() <= MAX_PURGE_IDS,
-            Self::Place { .. } => true,
+            Self::Place { .. }
+            | Self::Genesis { .. }
+            | Self::DeviceJoin
+            | Self::DeviceRemove { .. } => true,
         }
+    }
+
+    /// True for the ops that may only open a log.
+    const fn starts_a_log(&self) -> bool {
+        matches!(self, Self::Genesis { .. } | Self::DeviceJoin)
     }
 }
 
@@ -247,6 +269,39 @@ mod tests {
         ]
         .map(|text| DeviceId::try_from(text).is_ok());
         assert_eq!(checks, [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn roster_ops_read_back_what_they_write() -> TestResult {
+        let ops: [Op; 3] = [
+            Op::Genesis {
+                vault: VaultId([1; 32]),
+            },
+            Op::DeviceJoin,
+            Op::DeviceRemove {
+                device: DeviceId::try_from("b".repeat(64))?,
+                last_seq: 4,
+            },
+        ];
+        let json: Vec<String> = ops
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            json,
+            [
+                format!(r#"{{"op":"genesis","vault":"{}"}}"#, "01".repeat(32)),
+                r#"{"op":"deviceJoin"}"#.to_owned(),
+                format!(
+                    r#"{{"op":"deviceRemove","device":"{}","lastSeq":4}}"#,
+                    "b".repeat(64)
+                ),
+            ]
+        );
+        for (op, text) in ops.iter().zip(&json) {
+            assert_eq!(&serde_json::from_str::<Op>(text)?, op);
+        }
+        Ok(())
     }
 
     #[test]

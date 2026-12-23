@@ -103,7 +103,7 @@ mod tests {
 
     use super::*;
     use crate::index::NodeKind;
-    use crate::oplog::{DeviceId, Entry, Hlc, merge};
+    use crate::oplog::{DeviceId, Entry, Hlc, VaultId, merge};
     use crate::testing::TestResult;
 
     fn id(number: u64) -> NodeId {
@@ -119,27 +119,29 @@ mod tests {
         }
     }
 
-    /// Logs each step as one device would: one frame per step, a clock tick per op.
+    const VAULT: VaultId = VaultId([7; 32]);
+
+    /// Logs each step as the device that made the vault would: a clock tick per op.
     #[derive(Default)]
     struct Log {
         entries: Vec<Entry>,
         clock: Hlc,
-        seq: u64,
     }
 
     impl Log {
-        fn record(&mut self, old: &Index, new: &Index) -> Result<(), Box<dyn std::error::Error>> {
-            self.seq += 1;
-            for op in diff(old, new)? {
-                self.clock = self.clock.tick(0)?;
-                self.entries.push(Entry {
-                    device: DeviceId::try_from("a".repeat(64))?,
-                    seq: self.seq,
-                    hlc: self.clock,
-                    op,
-                });
-            }
+        fn push(&mut self, op: Op) -> Result<(), Box<dyn std::error::Error>> {
+            self.clock = self.clock.tick(0)?;
+            self.entries.push(Entry {
+                device: DeviceId::try_from("a".repeat(64))?,
+                seq: self.entries.len() as u64 + 1,
+                hlc: self.clock,
+                op,
+            });
             Ok(())
+        }
+
+        fn record(&mut self, old: &Index, new: &Index) -> Result<(), Box<dyn std::error::Error>> {
+            diff(old, new)?.into_iter().try_for_each(|op| self.push(op))
         }
     }
 
@@ -168,6 +170,7 @@ mod tests {
                 Op::Rename { .. } => "rename",
                 Op::Place { .. } => "place",
                 Op::Purge { .. } => "purge",
+                Op::Genesis { .. } | Op::DeviceJoin | Op::DeviceRemove { .. } => "roster",
             })
             .collect();
         assert_eq!(kinds, ["create", "rename", "place"]);
@@ -295,13 +298,14 @@ mod tests {
         fn merging_the_logged_diffs_gives_back_the_index(actions in proptest::collection::vec(arbitrary_action(), 0..40)) {
             let mut index: Index = Index::default();
             let mut log: Log = Log::default();
+            log.push(Op::Genesis { vault: VAULT }).map_err(|error| TestCaseError::fail(error.to_string()))?;
             for (step, action) in (1_u64..).zip(&actions) {
                 let mut next: Index = index.clone();
                 apply(&mut next, action, step);
                 log.record(&index, &next).map_err(|error| TestCaseError::fail(error.to_string()))?;
                 index = next;
             }
-            let merged: Index = merge(&log.entries);
+            let merged: Index = merge(&VAULT, &log.entries);
             let nodes: Vec<&Node> = index.nodes().collect();
             prop_assert_eq!(merged.nodes().collect::<Vec<_>>(), nodes);
             prop_assert!(index.purged().all(|id| merged.is_purged(id)));
