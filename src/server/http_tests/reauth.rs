@@ -176,6 +176,34 @@ async fn copying_text_is_allowed_within_a_confirmation_only() -> TestResult {
     assert_eq!((during.status, after.status), (204, 403));
     Ok(())
 }
+/// Neither using a confirmation nor asking about it makes it last longer than a minute.
+#[tokio::test]
+async fn using_or_asking_about_a_confirmation_never_extends_it() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
+    server.time.advance(JUST_UNDER_GRACE);
+    let used: Reply = server.post("/api/clipboard", json!({})).await?;
+    server.fresh().await?;
+    server.time.advance(Duration::from_secs(1));
+    let after: Reply = server.post("/api/clipboard", json!({})).await?;
+    assert_eq!((used.status, after.status), (204, 403));
+    Ok(())
+}
+
+/// A confirmation given before a lock, replayed after the next unlock, holds nothing.
+#[tokio::test]
+async fn confirmation_given_before_a_lock_is_gone_after_the_next_unlock() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
+    server.post("/api/lock", json!({})).await?;
+    server
+        .post("/api/unlock", json!({ "password": PASSWORD }))
+        .await?;
+    let replayed: Reply = server.post("/api/clipboard", json!({})).await?;
+    assert_eq!(replayed.status, 403);
+    Ok(())
+}
+
 #[tokio::test]
 async fn download_after_a_confirmation_and_viewing_without_one_are_served() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
