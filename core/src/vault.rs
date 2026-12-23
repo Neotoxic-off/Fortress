@@ -22,6 +22,7 @@ use crate::export_list::PendingExport;
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
 use crate::journal;
 use crate::oplog::{Origin, SecretProtector};
+use crate::parallel;
 use crate::thumbnail;
 use crate::{exif, index};
 
@@ -763,9 +764,8 @@ impl Vault {
     /// Deletes trashed items for good: blobs, sidecars and thumbnails are overwritten with zeros,
     /// then removed. The index keeps their ids, so the next unlock wipes whatever is left.
     pub fn purge(&self, ids: &[NodeId]) -> Result<(), VaultError> {
-        for id in self.mutate(|index| index.purge(ids))? {
-            self.wipe_item_files(&id);
-        }
+        let purged: Vec<NodeId> = self.mutate(|index| index.purge(ids))?;
+        parallel::map(&purged, |id| self.wipe_item_files(id));
         Ok(())
     }
 
@@ -853,17 +853,15 @@ impl Vault {
                 return Err(error);
             }
         };
-        let mut unrenamed: Vec<NodeId> = Vec::new();
-        let outcomes: Vec<Result<Node, VaultError>> = ids
+        let outcomes: Vec<Result<Node, VaultError>> =
+            parallel::map(ids.iter().zip(results), |(id, listed)| {
+                self.settle_commit(id, listed)
+            });
+        let unrenamed: Vec<NodeId> = ids
             .iter()
-            .zip(results)
-            .map(|(id, listed)| {
-                let outcome: Result<Node, VaultError> = self.settle_commit(id, listed);
-                if matches!(outcome, Err(VaultError::Rejected(_))) {
-                    unrenamed.push(id.clone());
-                }
-                outcome
-            })
+            .zip(&outcomes)
+            .filter(|(_, outcome)| matches!(outcome, Err(VaultError::Rejected(_))))
+            .map(|(id, _)| id.clone())
             .collect();
         self.unlist(&unrenamed);
         Ok(outcomes)
@@ -911,19 +909,17 @@ impl Vault {
     /// Written before the index save, so a listed blob always has its name next to it.
     fn write_sidecars(&self, files: &[NewFile], time: u64) -> Result<(), VaultError> {
         let key: MasterKey = self.key()?;
-        for file in files {
+        let written: Vec<Result<(), VaultError>> = parallel::map(files, |file| {
             let meta: BlobMeta = BlobMeta {
                 name: file.name.clone(),
                 mime: mime_of(&file.name),
                 modified: modified_secs(file, time),
                 size: file.staged.size(),
             };
-            write_atomic(
-                &self.meta_path(&file.staged.id),
-                &blob_meta::encode(&key, &meta)?,
-            )?;
-        }
-        Ok(())
+            let sealed: Vec<u8> = blob_meta::encode(&key, &meta)?;
+            Ok(write_atomic(&self.meta_path(&file.staged.id), &sealed)?)
+        });
+        written.into_iter().collect()
     }
 
     fn list_files(
@@ -1204,6 +1200,106 @@ pub mod tests {
         ])?;
         assert_eq!((results[0].is_ok(), results[1].is_err()), (true, true));
         assert!(!bad_blob.exists());
+        Ok(())
+    }
+
+    /// `count` files named `<number>.txt` holding their number, staged in that order.
+    fn staged_files(
+        vault: &Vault,
+        scratch: &ScratchDir,
+        count: usize,
+    ) -> Result<Vec<NewFile>, Box<dyn std::error::Error>> {
+        (0..count)
+            .map(|number| {
+                let name: String = format!("{number}.txt");
+                let source: PathBuf = scratch.0.join(&name);
+                fs::write(&source, number.to_string())?;
+                let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+                Ok(NewFile {
+                    parent: None,
+                    name,
+                    staged,
+                    modified: None,
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn commit_of_many_files_lists_each_in_order_with_its_content_and_sidecar() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let results: Vec<Result<Node, VaultError>> =
+            vault.commit_files(staged_files(&vault, &scratch, 40)?)?;
+        let nodes: Vec<Node> = results
+            .into_iter()
+            .collect::<Result<Vec<Node>, VaultError>>()?;
+        let key: MasterKey = vault.key()?;
+        let committed: Vec<(String, String, Vec<u8>)> = nodes
+            .iter()
+            .map(|node| {
+                let meta: BlobMeta =
+                    blob_meta::decode(&key, &fs::read(vault.meta_path(&node.id))?)?;
+                Ok((node.name.clone(), meta.name, read_back(&vault, node)?))
+            })
+            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+        let expected: Vec<(String, String, Vec<u8>)> = (0..40)
+            .map(|number| {
+                let name: String = format!("{number}.txt");
+                (name.clone(), name, number.to_string().into_bytes())
+            })
+            .collect();
+        assert_eq!(committed, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn commit_whose_sidecar_cannot_be_written_lists_nothing_and_removes_every_staged_file()
+    -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let files: Vec<NewFile> = staged_files(&vault, &scratch, 3)?;
+        let ids: Vec<NodeId> = files.iter().map(|file| file.staged.id.clone()).collect();
+        // A folder where the sidecar's temporary file goes makes its write fail.
+        fs::create_dir(vault.meta_path(&ids[1]).with_extension("tmp"))?;
+        let committed: Result<Vec<Result<Node, VaultError>>, VaultError> =
+            vault.commit_files(files);
+        let left: Vec<bool> = ids
+            .iter()
+            .map(|id| vault.staging_path(id).exists() || vault.meta_path(id).exists())
+            .collect();
+        assert!(committed.is_err());
+        assert_eq!(names(&vault)?, Vec::<String>::new());
+        assert_eq!(left, [false, false, false]);
+        Ok(())
+    }
+
+    #[test]
+    fn purge_of_many_files_wipes_every_blob_sidecar_and_thumbnail() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let results: Vec<Result<Node, VaultError>> =
+            vault.commit_files(staged_files(&vault, &scratch, 20)?)?;
+        let ids: Vec<NodeId> = results
+            .into_iter()
+            .map(|result| result.map(|node| node.id))
+            .collect::<Result<Vec<NodeId>, VaultError>>()?;
+        fs::write(vault.thumbnail_path(&ids[7]), b"thumbnail")?;
+        vault.trash(&ids)?;
+        vault.purge(&ids)?;
+        let left: usize = ids
+            .iter()
+            .flat_map(|id| {
+                [
+                    vault.blob_path(id),
+                    vault.meta_path(id),
+                    vault.thumbnail_path(id),
+                ]
+            })
+            .filter(|path| path.exists())
+            .count();
+        assert_eq!(left, 0);
+        assert_eq!(names(&vault)?, Vec::<String>::new());
         Ok(())
     }
 

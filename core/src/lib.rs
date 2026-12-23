@@ -11,6 +11,7 @@ pub mod importer;
 pub mod index;
 pub mod journal;
 pub mod oplog;
+mod parallel;
 pub mod password;
 pub mod path_text;
 pub mod photo_metadata;

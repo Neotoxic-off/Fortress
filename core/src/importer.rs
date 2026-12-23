@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::index::{IndexError, Node, NodeId};
 use crate::journal;
+use crate::parallel;
 use crate::vault::{NewFile, StagedFile, Vault, VaultError};
 
 // Originals are deleted only once their batch is saved in the index.
@@ -701,10 +702,13 @@ impl Importer {
                     .try_for_each(|(file, _)| self.fail(&file.source, &reason));
             }
         };
-        for ((file, size), result) in encrypted.into_iter().zip(results) {
-            let outcome: Result<Removal, String> = result
-                .map_err(|error| error.to_string())
-                .and_then(|_| remove_original(file, size));
+        let outcomes: Vec<Result<Removal, String>> =
+            parallel::map(encrypted.iter().zip(results), |((file, size), result)| {
+                result
+                    .map_err(|error| error.to_string())
+                    .and_then(|_| remove_original(file, *size))
+            });
+        for ((file, _), outcome) in encrypted.into_iter().zip(outcomes) {
             match outcome {
                 Ok(Removal::Deleted | Removal::DeletedFromCloud) => {}
                 Ok(Removal::DeletedNotWiped) => self.fail(&file.source, &NOT_WIPED)?,
@@ -1361,6 +1365,44 @@ mod tests {
         let _other_program: File = OpenOptions::new().write(true).open(&source)?;
         assert!(remove_original(&planned, 5).is_err());
         assert_eq!(fs::read(&source)?, b"draft");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn process_of_many_files_deletes_every_original_but_those_another_program_holds() -> TestResult
+    {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let root: PathBuf = scratch.0.join("Many");
+        fs::create_dir(&root)?;
+        let paths: Vec<PathBuf> = (0..30)
+            .map(|number| root.join(format!("{number:02}.txt")))
+            .collect();
+        paths
+            .iter()
+            .enumerate()
+            .try_for_each(|(number, path)| fs::write(path, number.to_string()))?;
+        let _other_programs: [File; 2] = [
+            OpenOptions::new().write(true).open(&paths[3])?,
+            OpenOptions::new().write(true).open(&paths[17])?,
+        ];
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let progress: ImportProgress = import(&vault, root)?;
+        let failed: Vec<&str> = progress
+            .failures
+            .iter()
+            .map(|failure| failure.path.as_str())
+            .collect();
+        let left: Vec<&PathBuf> = paths.iter().filter(|path| path.exists()).collect();
+        assert_eq!(
+            failed,
+            [
+                paths[3].display().to_string(),
+                paths[17].display().to_string()
+            ]
+        );
+        assert_eq!(left, [&paths[3], &paths[17]]);
+        assert_eq!(names(&vault)?.len(), 31);
         Ok(())
     }
 
