@@ -29,11 +29,13 @@ const MAX_NAME_UNITS: usize = 255;
 /// A longer "extension" is part of the name, so shortening keeps some of what the user typed.
 const MAX_EXTENSION_UNITS: usize = 32;
 const RESERVED_CHARACTERS: &str = "<>:\"/\\|?*";
-/// Device names Windows opens instead of a file, with or without an extension.
-const DEVICE_NAMES: [&str; 24] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$",
-    "CONOUT$",
+/// Device names Windows opens instead of a file, with or without an extension: the list in
+/// Microsoft's "Naming Files, Paths, and Namespaces", which counts the superscript digits ¹, ²
+/// and ³ as digits, plus the console's `CONIN$` and `CONOUT$`.
+const DEVICE_NAMES: [&str; 32] = [
+    "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+    "COM8", "COM9", "COM¹", "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+    "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³", "CONIN$", "CONOUT$",
 ];
 const FOLDER_MISSING: &str = "Its folder could not be created.";
 const STILL_CANCELLING: &str = "Wait for the cancelled export to stop first.";
@@ -691,6 +693,15 @@ mod tests {
             ("nul.txt", "_nul.txt"),
             ("Com1.log", "_Com1.log"),
             ("lpt9", "_lpt9"),
+            ("COM0", "_COM0"),
+            ("lpt0.txt", "_lpt0.txt"),
+            ("COM¹", "_COM¹"),
+            ("com².log", "_com².log"),
+            ("COM³", "_COM³"),
+            ("LPT¹.txt", "_LPT¹.txt"),
+            ("lpt²", "_lpt²"),
+            ("LPT³", "_LPT³"),
+            ("COM⁴", "COM⁴"),
             ("CON .txt", "_CON .txt"),
             ("CONSOLE.txt", "CONSOLE.txt"),
             ("notes.", "notes"),
