@@ -148,7 +148,7 @@ jobs:
           retention-days: 1
 
   # Signs the update manifest the app checks before it installs an update. It runs apart from the
-  # build, which runs third-party code, and only once the maintainer approves the environment.
+  # build, which runs third-party code, in an environment only `v*` tags may use.
   sign:
     needs: build
     runs-on: ubuntu-24.04

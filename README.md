@@ -182,7 +182,7 @@ another that runs no test or lint, and leaves a draft release, whose notes are t
 section, to publish by hand.
 
 Its `sign` job signs `fortress.manifest.json` (version, size, SHA-256) with Ed25519. It runs in the
-`release-signing` environment, which waits for the maintainer's approval and alone holds the
+`release-signing` environment, which only `v*` tags may use and which alone holds the
 `UPDATE_SIGNING_KEY` secret. The app trusts that key and an offline backup key (`SIGNING_KEYS` in
 `src/update.rs`); a fork that publishes releases puts its own keys there.
 
