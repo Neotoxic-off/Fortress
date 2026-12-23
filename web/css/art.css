@@ -12,8 +12,7 @@
 }
 
 /* Settings, Appearance, can keep the glows and the stage art still. */
-:root[data-still-background] .wallpaper-glow,
-:root[data-still-background] .stage-layer {
+:root[data-still-background] .wallpaper-glow {
   animation: none;
 }
 
@@ -28,38 +27,38 @@ body:has(> .center-stage:not([hidden])) .stage-art {
   display: block;
 }
 
-.stage-layer {
-  animation: drift var(--motion-drift) ease-in-out infinite;
+/* Behind the unlock and setup screens only the sharp dot grid shows, not the soft glows. */
+body:has(> .center-stage:not([hidden])) .wallpaper-glow {
+  display: none;
 }
 
-.stage-halo-1 {
-  --drift-x: 1.5%;
-  --drift-y: 1%;
-
-  animation-duration: calc(var(--motion-drift) * 1.3);
-}
-
-.stage-halo-2 {
-  --drift-x: -2%;
-  --drift-y: -1%;
-
-  animation-duration: calc(var(--motion-drift) * 1.7);
-  animation-delay: calc(var(--motion-drift) * -0.5);
-}
-
-.stage-glow-1 {
-  fill: var(--stage-glow-1);
-}
-
-.stage-glow-2 {
-  fill: var(--stage-glow-2);
-}
-
-/* Darkens the edges, so the eye rests on the panel. */
-.stage-vignette {
+.stage-grid {
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse at center, transparent 35%, var(--stage-vignette) 100%);
+  background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1.5px);
+  background-size: var(--stage-grid-step) var(--stage-grid-step);
+  mask-image: radial-gradient(ellipse at center, #000 25%, transparent 75%);
+}
+
+.stage-grid-lit {
+  width: 100vw;
+  background-image: radial-gradient(circle, var(--stage-dot-lit) 1px, transparent 1.5px);
+  animation: sweep-back var(--motion-sweep) linear infinite;
+}
+
+/* A band of light crosses the grid; its inner grid moves back the same distance, so the lit
+   dots stay on the grid's dots while the band passes over them. */
+.stage-sweep {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--stage-sweep-width);
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+  animation: sweep var(--motion-sweep) linear infinite;
+}
+
+:root[data-still-background] .stage-sweep {
+  display: none;
 }
 
 /* Different paths, lengths and starting points keep the glows out of step. */

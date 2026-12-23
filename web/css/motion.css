@@ -44,6 +44,29 @@
   }
 }
 
+/* The sweep crosses the window in the first two thirds of its cycle, then waits off screen. */
+@keyframes sweep {
+  from {
+    transform: translateX(calc(-1 * var(--stage-sweep-width)));
+  }
+
+  66%,
+  to {
+    transform: translateX(100vw);
+  }
+}
+
+@keyframes sweep-back {
+  from {
+    transform: translateX(var(--stage-sweep-width));
+  }
+
+  66%,
+  to {
+    transform: translateX(-100vw);
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(1turn);
@@ -87,6 +110,7 @@
     --motion-shimmer: 0s;
     --motion-stagger: 0s;
     --motion-drift: 0s;
+    --motion-sweep: 0s;
   }
 }
 
