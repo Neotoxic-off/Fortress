@@ -212,10 +212,10 @@ The steps, each safe to interrupt:
    written with `rekey`. From now on every write uses the new key.
 2. **Re-encrypt** (`rekey`, `rekey_file`). The index is saved twice with the new key, so
    `index.bin.bak` opens with it too. Then every `blobs/<id>`, `blobs/<id>.part`,
-   `blobs/<id>.meta`, `thumbs/<id>` and `exports.bin` is handled one at a time: a file whose
-   first chunk opens with the new key is done; any other is decrypted with the old key into
-   `<stem>.rekey` (section 12), which is flushed to disk, decrypted whole with the new key, then
-   renamed over the file. A file that fails is listed and the run stops before step 3: one that
+   `blobs/<id>.meta`, `thumbs/<id>` and `exports.bin` is handled on its own, several at once but
+   never two that share a `.rekey` name (`each_file`): a file whose first chunk opens with the
+   new key is done; any other is decrypted with the old key into `<stem>.rekey` (section 12),
+   which is flushed to disk, decrypted whole with the new key, then renamed over the file. A file that fails is listed and the run stops before step 3: one that
    could not be read or written (another program holds it, a drive went away), or one of which
    the old key still opens some chunk but not all. A file whose content was read and of which
    neither key opens any chunk gains nothing from the old key, so it does not stop the run

@@ -1,9 +1,10 @@
 //! Re-key Vault: a new vault key replaces the old one, so an old password or recovery key kept
 //! with an old copy of the header (a backup, a synced history) no longer opens the files.
-//! The header holds both keys until every encrypted file was rewritten with the new key, one at a
-//! time through a checked copy, so a run that stops anywhere leaves a vault that opens with the
+//! The header holds both keys until every encrypted file was rewritten with the new key, each
+//! through its own checked copy, so a run that stops anywhere leaves a vault that opens with the
 //! password and the recovery key, and the next run takes up where it stopped.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
@@ -22,6 +23,7 @@ use super::{
 use crate::blob_meta::{self, BlobMeta};
 use crate::crypto::{BlobReader, BlobWriter, MasterKey};
 use crate::index::{Index, Node, NodeId, NodeKind};
+use crate::parallel;
 use crate::repair;
 use crate::task::Task;
 
@@ -44,6 +46,9 @@ enum Role {
 }
 
 /// An encrypted file of the vault with its size on disk.
+/// A file re-keyed: its name as the progress shows it, and why it is listed, when it is.
+type Rekeyed = (String, Result<Option<&'static str>>);
+
 struct EncryptedFile {
     role: Role,
     path: PathBuf,
@@ -144,6 +149,33 @@ fn rekey_file(key: &MasterKey, path: &Path) -> Result<bool> {
 }
 
 /// The name of the item a file belongs to, else the file's own name.
+/// `work` applied to each file, several files at once, the results in the order of `files`.
+/// Files that share a temporary name (`blobs/<id>`, its `.part` and its `.meta`) are handled one
+/// after the other, so no two rewrites ever write the same `.rekey` file.
+fn each_file<R: Send>(
+    files: &[EncryptedFile],
+    work: impl Fn(&EncryptedFile) -> R + Sync,
+) -> Vec<R> {
+    let mut groups: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
+    for (position, file) in files.iter().enumerate() {
+        groups
+            .entry(file.path.with_extension(REKEY_EXTENSION))
+            .or_default()
+            .push(position);
+    }
+    let mut results: Vec<(usize, R)> = parallel::map(groups.into_values(), |group| {
+        group
+            .into_iter()
+            .map(|position| (position, work(&files[position])))
+            .collect::<Vec<(usize, R)>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    results.sort_unstable_by_key(|(position, _)| *position);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
 fn label(index: &Index, file: &EncryptedFile) -> String {
     file.id()
         .and_then(|id| index.get(&id).ok().map(|node| node.name.clone()))
@@ -221,9 +253,10 @@ impl Vault {
     /// back. Anything else keeps the old key in the header.
     fn finish_rekey(&self, key: &MasterKey) -> Result<Zeroizing<String>> {
         let (_, index): (MasterKey, Index) = self.snapshot()?;
-        for file in self.encrypted_files()? {
+        let files: Vec<EncryptedFile> = self.encrypted_files()?;
+        for settled in each_file(&files, |file| rekey_or_settle(key, &index, file)) {
             // What no key opens was reported by the first pass.
-            rekey_or_settle(key, &index, &file).context(INCOMPLETE)?;
+            settled.context(INCOMPLETE)?;
         }
         self.require_index_opens(&key.current())?;
         let recovery_key: Zeroizing<String> = self.finish_rekey_header(key)?;
@@ -252,22 +285,26 @@ impl Vault {
             progress.total_files = files.len() as u64;
             progress.total_bytes = files.iter().map(|file| file.size).sum();
         })?;
-        let mut complete: bool = true;
-        for file in &files {
+        let outcomes: Vec<Result<Rekeyed>> = each_file(&files, |file| {
             let name: String = label(&index, file);
             task.update(|progress| progress.current = Some(name.clone()))?;
-            match rekey_or_settle(key, &index, file) {
-                Ok(None) => {}
-                Ok(Some(reason)) => task.fail(&name, reason)?,
-                Err(error) => {
-                    task.fail(&name, &format!("{error:#}"))?;
-                    complete = false;
-                }
-            }
+            let outcome: Result<Option<&'static str>> = rekey_or_settle(key, &index, file);
             task.update(|progress| {
                 progress.done_files += 1;
                 progress.done_bytes += file.size;
             })?;
+            Ok((name, outcome))
+        });
+        let mut complete: bool = true;
+        for outcome in outcomes {
+            match outcome? {
+                (_, Ok(None)) => {}
+                (name, Ok(Some(reason))) => task.fail(&name, reason)?,
+                (name, Err(error)) => {
+                    task.fail(&name, &format!("{error:#}"))?;
+                    complete = false;
+                }
+            }
         }
         Ok(complete)
     }
@@ -327,7 +364,7 @@ mod tests {
     use super::*;
     use crate::config::Protection;
     use crate::crypto::{CHUNK_SIZE, decrypt_bytes, encrypt_bytes};
-    use crate::importer::ImportFailure;
+    use crate::importer::{ImportFailure, ImportProgress};
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
     use crate::vault::backup::OTHER_VAULT;
     use crate::vault::tests::{read_back, reopened};
@@ -442,6 +479,54 @@ mod tests {
         assert_eq!(files.len(), 5);
         assert_eq!(readable, 0);
         assert!(!old_header_unlocks);
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_of_many_files_rewrites_each_blob_sidecar_and_thumbnail_and_counts_them() -> TestResult
+    {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        vault.create(PASSWORD)?;
+        let nodes: Vec<Node> = (0..20)
+            .map(|number| import(&vault, &scratch, &format!("{number}.txt"), &[number; 3]))
+            .collect::<Result<Vec<Node>, Box<dyn std::error::Error>>>()?;
+        let old_key: MasterKey = vault.key()?;
+        nodes.iter().try_for_each(|node| {
+            fs::write(
+                vault.thumbnail_path(&node.id),
+                encrypt_bytes(&old_key, b"thumbnail")?,
+            )
+            .map_err(anyhow::Error::from)
+        })?;
+        vault.begin_rekey(PASSWORD)?;
+        let task: Task = Task::new("rekey");
+        vault.rekey(&task)?;
+        let new_key: MasterKey = vault.key()?;
+        let opened: Vec<(bool, bool)> = vault
+            .encrypted_files()?
+            .iter()
+            .map(|file| {
+                let bytes: Vec<u8> = fs::read(&file.path)?;
+                Ok((
+                    decrypt_bytes(&new_key, &bytes).is_ok(),
+                    decrypt_bytes(&old_key, &bytes).is_ok(),
+                ))
+            })
+            .collect::<io::Result<Vec<(bool, bool)>>>()?;
+        let progress: ImportProgress = task.progress()?;
+        let contents: Vec<Vec<u8>> = nodes
+            .iter()
+            .map(|node| read_back(&vault, node))
+            .collect::<Result<Vec<Vec<u8>>, Box<dyn std::error::Error>>>()?;
+        assert_eq!(opened, vec![(true, false); 60]);
+        assert_eq!((progress.done_files, progress.failures.len()), (60, 0));
+        assert_eq!(
+            contents,
+            (0..20)
+                .map(|number| vec![number; 3])
+                .collect::<Vec<Vec<u8>>>()
+        );
         Ok(())
     }
 
