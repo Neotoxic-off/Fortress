@@ -23,19 +23,22 @@ type Drafts<'a> = BTreeMap<NodeId, Draft<'a>>;
 
 /// The index the entries of the vault `origin` describes, on a device whose wall clock reads
 /// `now`. Any set of entries gives one, in any order, with repeats; only the entries of logs that
-/// count (`roster`) are applied. An entry stamped further than `MAX_DRIFT_MILLIS` past `now` is
-/// left out until the clock reaches it, so a device whose clock is set ahead wins no conflict.
+/// count (`roster`) are applied. No entry is left out: one stamped further than
+/// `MAX_DRIFT_MILLIS` past `now` is applied before every other (`rank`), so a device whose clock
+/// is set ahead wins no conflict until the clock reaches its stamps.
 #[must_use]
 pub fn merge(origin: &Origin, entries: &[Entry], now: u64) -> Index {
     let latest: u64 = now.saturating_add(MAX_DRIFT_MILLIS);
-    let mut ordered: Vec<&Entry> = entries
-        .iter()
-        .filter(|entry| entry.hlc.millis <= latest)
-        .collect();
+    let mut ordered: Vec<&Entry> = entries.iter().collect();
     // The op settles ties, which only a device that forked its log can make, so no order of
     // arrival can change the result.
     ordered.sort_by(|left, right| {
-        (left.stamp(), left.seq, &left.op).cmp(&(right.stamp(), right.seq, &right.op))
+        (rank(left, latest), left.stamp(), left.seq, &left.op).cmp(&(
+            rank(right, latest),
+            right.stamp(),
+            right.seq,
+            &right.op,
+        ))
     });
     ordered.dedup();
     let counted: Vec<&Entry> = roster::counted(origin, &ordered);
@@ -45,6 +48,18 @@ pub fn merge(origin: &Origin, entries: &[Entry], now: u64) -> Index {
     cut_loops(&mut drafts);
     let names: BTreeMap<NodeId, String> = settled_names(&drafts);
     Index::from_parts(into_nodes(drafts, &names), purged)
+}
+
+/// Where `entry` goes before its stamp is compared: creations first, so every edit finds its
+/// item, then edits stamped past `latest`, then the rest. A roster op is never held back: who
+/// belongs to the vault does not depend on stamps.
+fn rank(entry: &Entry, latest: u64) -> (bool, bool) {
+    let in_reach: bool = entry.hlc.millis <= latest
+        || matches!(
+            entry.op,
+            Op::Genesis { .. } | Op::DeviceJoin | Op::DeviceRemove { .. }
+        );
+    (!matches!(entry.op, Op::Create { .. }), in_reach)
 }
 
 /// Applies the entries oldest first, so each field ends with its latest value.
@@ -587,6 +602,61 @@ mod tests {
         let limit: u64 = now + crate::oplog::MAX_DRIFT_MILLIS;
         let names: [String; 2] = [limit + 1, limit].map(|future| renamed_from(future, now));
         assert_eq!(names, ["From now", "From the future"]);
+    }
+
+    #[test]
+    fn a_change_dated_too_far_ahead_still_applies_where_nothing_else_changed_it() {
+        let index: Index = merged_at(
+            &[
+                entry(2, 1, 10, folder(1, "Start", None)),
+                entry(2, 2, 1_000_000_000, rename(1, "From the future")),
+            ],
+            1_000,
+        );
+        assert_eq!(
+            node(&index, 1).map(|found| found.name.as_str()),
+            Ok("From the future")
+        );
+    }
+
+    const TWO_HOURS: u64 = 2 * 60 * 60 * 1000;
+
+    #[test]
+    fn edits_made_before_and_after_the_wall_clock_went_back_two_hours_all_remain() {
+        let ahead: u64 = NOW + TWO_HOURS;
+        let index: Index = merged(&[
+            entry(2, 1, ahead, folder(1, "Before the jump", None)),
+            entry(2, 2, ahead + 1, folder(2, "Renamed before", None)),
+            // Back at NOW on the wall, the device still stamps after its own latest stamp.
+            entry(2, 3, ahead + 2, rename(2, "Renamed after")),
+            entry(2, 4, ahead + 3, folder(3, "After the jump", None)),
+        ]);
+        let names: Vec<&str> = [1, 2, 3]
+            .map(|number| node(&index, number).map_or("", |found| found.name.as_str()))
+            .to_vec();
+        assert_eq!(
+            names,
+            ["Before the jump", "Renamed after", "After the jump"]
+        );
+    }
+
+    #[test]
+    fn a_vault_created_with_a_clock_a_day_ahead_opens_with_every_item_once_it_is_corrected() {
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let index: Index = merge(
+            &origin(),
+            &[
+                opening(1, NOW + DAY, Op::Genesis { vault: VAULT }),
+                entry(1, 1, NOW + DAY + 1, folder(1, "Photos", None)),
+                entry(1, 2, NOW + DAY + 2, file(2, "notes.txt", Some(1))),
+            ],
+            NOW,
+        );
+        assert!(node(&index, 1).is_ok());
+        assert_eq!(
+            node(&index, 2).map(|found| found.parent.clone()),
+            Ok(Some(id(1)))
+        );
     }
 
     #[test]
