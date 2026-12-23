@@ -6,7 +6,9 @@ language from it alone. Facts cite the code they come from as a file and the fun
 or type in it, written `core/src/file.rs` (`name`), or `src/file.rs` for the desktop app. Where the
 code does not settle a detail, this document says so.
 
-Format version described: **vault format 1** (`core/src/vault.rs`, `FORMAT_VERSION`).
+Format versions described: **vault format 1** (`core/src/vault.rs`, `FORMAT_VERSION`), and
+**vault format 2** (`LOG_FORMAT_VERSION`), a prerelease whose index is kept in change logs.
+Sections 1 to 19 describe format 1; what format 2 changes is in section 20.
 
 ## Contents
 
@@ -29,6 +31,7 @@ Format version described: **vault format 1** (`core/src/vault.rs`, `FORMAT_VERSI
 17. [Pseudo-code decryptor](#17-pseudo-code-decryptor)
 18. [Details the code does not settle](#18-details-the-code-does-not-settle)
 19. [Share packages: `.fortress-share`](#19-share-packages-fortress-share)
+20. [Format 2: the change log](#20-format-2-the-change-log)
 
 ## 1. Primitives
 
@@ -74,6 +77,9 @@ Fortress Vault/
   exports.bin.bad       a damaged exports.bin set aside (optional)
   backup.mark           only in a backup: BLAKE3 (hex) of the index.bin the backup wrote
   vault.lock            empty file, locked while a window has the vault open
+  index.bin.v1          format 2 only: the format 1 index the upgrade kept (section 20)
+  log/                  format 2 only (section 20)
+    <device id>.log     one device's change log (FTL1)
   blobs/
     <id>                one encrypted file (FTB1)
     <id>.meta           encrypted sidecar: the file's name, type, date, size (FTB1)
@@ -98,24 +104,12 @@ Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 | `<name>.bak`      | `core/src/vault.rs` (`backup_of`)                    |
 | `exports.bin.bad` | `core/src/vault/pending_exports.rs` (`set_aside`)    |
 | `.rekey`          | `core/src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
+| `index.bin.v1`    | `core/src/vault/migrate.rs` (`FORMAT_1_INDEX`)       |
+| `log/<id>.log`    | `core/src/oplog/log.rs` (`log_folder`, `log_path`)   |
 
-Upgrading a vault to format 2 (`core/src/vault/migrate.rs`, `Vault::upgrade`, prerelease) first
-checks that `vault.json` on disk is still of format 1, then removes any `log/` folder (format 1
-never reads it) and writes this device's log in a new `log/`: `Genesis` in a batch of its own,
-then the ops that recreate the index in batches of at most 256 ops, so a damaged frame loses only
-the items after it. It copies `index.bin` to `index.bin.v1`, then rewrites `vault.json` (and its
-copy) as version 2 with a new `vaultId` and this device as `genesisDevice`: that write is the
-commit point. Only then are this device's key recorded and `index.bin`, `index.bin.bak` and
-`index.tmp` removed. `index.bin.v1` stays, unread: it is the way back to format 1 during the
-preview (put it back as `index.bin` and return `vault.json` to version 1 without `vaultId` and
-`genesisDevice`).
-
-In format 2 only the device named by `genesisDevice` may remove a device (`core/src/oplog/roster.rs`,
-`cuts`): its `DeviceRemove` makes the entries the removed device numbered past `lastSeq` stop
-counting. A `DeviceRemove` in any other device's log is ignored, so a stolen device cannot remove
-the others, and the creator itself is never removed. Losing the creator device therefore leaves no
-way to remove devices; a re-key from the password that names a new creator is planned for that
-case and not built yet.
+In format 2 the index is not kept in `index.bin`: it is merged from the logs in `log/`. The logs,
+the device keys kept outside the folder, device removal and the upgrade from format 1 are in
+section 20.
 
 A folder holds a vault when `vault.json` is a file (`core/src/vault.rs`, `Vault::exists_at`); an
 existing vault opens whatever its folder is called (`src/server/session.rs`, `open_existing`).
@@ -265,7 +259,8 @@ key derived from a secret.
 
 ### From the password
 
-1. Read `vault.json`. Check `version == 1` (`core/src/vault/header.rs`, `read_header`).
+1. Read `vault.json`. Check that `version` is 1 or 2 (`core/src/vault/header.rs`, `read_header`);
+   the key slots are the same in both formats.
 2. Derive the wrapping key: Argon2id v0x13 with the slot's `memoryKib`, `iterations` and
    `parallelism`, output length 32, salt = the slot's 16 `salt` bytes, password = **the UTF-8
    bytes of the password exactly as typed** (`core/src/crypto.rs`, `derive_key`). No Unicode
@@ -673,6 +668,10 @@ never blocks unlocking. In order (functions in `core/src/vault/repair.rs`):
 
 Then interrupted exports are cleaned (section 10).
 
+In format 2, unlock runs steps 1 and 2 only, against the merged index (section 20): unlisted
+blobs are neither listed under `Recovered` nor wiped, and no index is saved
+(`core/src/vault.rs`, `load`; `core/src/vault/repair.rs`, `repair_files`).
+
 ## 14. Backup folders
 
 "Back up vault" writes a mirror that has **the same format** and opens with the same password
@@ -697,7 +696,9 @@ finished, replaces every file that only the old key opens.
 
 | Item              | Version marker                                                | Source                                                       |
 | ----------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| Vault             | `vault.json` `version`, 1 or 2 (2 is not written yet)         | `core/src/vault.rs` (`FORMAT_VERSION`, `LOG_FORMAT_VERSION`) |
+| Vault             | `vault.json` `version`, 1 or 2 (2 only behind an opt-in)      | `core/src/vault.rs` (`FORMAT_VERSION`, `LOG_FORMAT_VERSION`) |
+| Log file          | the magic `FTL1`                                              | `core/src/oplog/log.rs` (`MAGIC`)                            |
+| Log frame         | version byte 1, signing domain `fortress/log-frame/v1`        | `core/src/oplog/frame.rs` (`VERSION`, `DOMAIN`)              |
 | FTB1 container    | the magic `FTB1`                                              | `core/src/crypto.rs` (`BLOB_MAGIC`)                          |
 | Key wrap          | the AAD string `fortress/master-key/v1`                       | `core/src/crypto.rs` (`KEY_WRAP_AAD`)                        |
 | Sidecar           | `kind` + `version` 1                                          | `core/src/blob_meta.rs` (`KIND`, `VERSION`)                  |
@@ -737,6 +738,9 @@ finished, replaces every file that only the old key opens.
 
 For a file the index lost, derive its size from the blob length (section 5) and read its name
 from `blobs/<id>.meta` (section 8).
+
+In a vault of format 2, step 1 accepts `version` 2, and steps 5 and 6 become reading and merging
+the logs (section 20); blobs are read as above. The pseudo-code below reads format 1 only.
 
 ## 17. Pseudo-code decryptor
 
@@ -973,3 +977,331 @@ changed or deleted.
 While Fortress seals a package it writes `<name>.fortress-share.part` next to an empty
 `<name>.fortress-share` that holds the name, and renames the first over the second once
 complete. A failed seal removes both (`SealJob::run`).
+
+## 20. Format 2: the change log
+
+Format 2 is a prerelease. In it there is no `index.bin`: each device appends what it changes to
+its own log in `log/`, and the index is rebuilt at unlock by merging every log, with the same
+result on every device whatever order the entries arrived in (`core/src/oplog.rs`). Blobs,
+sidecars, thumbnails, `exports.bin`, `vault.lock` and the FTB1 container are as in format 1, under
+the same master key. Every name cited in this section without a file is in `core/src/oplog/` or
+`core/src/oplog.rs`.
+
+### Turning it on
+
+Only a Fortress started with the environment variable `FORTRESS_FORMAT2` set to exactly `1` offers
+the upgrade; otherwise the upgrade request is refused with "Upgrading a vault is a prerelease
+feature that is not turned on." (`src/main.rs`, `format2_preview`; `src/server/session.rs`,
+`upgrade`, `UPGRADE_NOT_OFFERED`). Opening a vault already of format 2 needs no opt-in
+(`core/src/vault/header.rs`, `read_header`).
+
+In a vault of format 2, Back Up Vault, Repair from Backup and Re-key Vault are refused with "This is
+not available in this vault format yet." (`core/src/vault.rs`, `NOT_IN_LOG_FORMAT`,
+`require_index_file`, called by `backup_target` and `back_up` in `core/src/vault/backup.rs`,
+`repair_source` and `repair_from` in `core/src/vault/restore.rs`, `begin_rekey` and `rekey` in
+`core/src/vault/rekey.rs`). So a vault of format 2 never holds `rekey` in its header, and every
+frame is sealed under key epoch 0 (`core/src/vault/log_session.rs`, `EPOCH`).
+
+### Header
+
+The header of section 3 with `version` 2 and two more fields (`core/src/vault/header.rs`,
+`Header`):
+
+```json
+{
+  "version": 2,
+  "vaultId": "<64 lowercase hex digits>",
+  "genesisDevice": "<64 lowercase hex digits>",
+  "kdf": {...}, "salt": [...], "wrappedKey": {...}, "recovery": {...}
+}
+```
+
+- `vaultId`: 32 random bytes naming the vault, so a log can never be read as part of another
+  vault (`VaultId`, `VaultId::generate`). Read back as exactly 64 lowercase hex digits
+  (`core/src/crypto.rs`, `from_hex`).
+- `genesisDevice`: the device id (below) of the device that created the vault. Only its log may
+  open with `Genesis`, and only it may remove devices (`Origin`).
+
+`read_header` refuses a `version` above 2 as made by a newer Fortress (`VaultError::NewerFormat`),
+a version 2 header that lacks either field, and a version 1 header that has either. Format 1 never
+writes the two fields; serde skips them when absent (`skip_serializing_if`).
+
+### Device ids and the device key store
+
+A device id is the device's 32-byte Ed25519 public key as 64 lowercase hex digits; nothing else is
+accepted (`DeviceId`, `DEVICE_ID_LENGTH`, `DeviceId::try_from`). It names the device's log file,
+`log/<device id>.log` (`core/src/oplog/log.rs`, `log_path`). A file in `log/` named otherwise is
+skipped (`core/src/vault/log_session.rs`, `device_of`, `read_logs`).
+
+The device's signing key is never in the vault folder, which backups and copies take to other
+machines. It is kept per OS account in `devices/<vaultId>.json` inside the folder `Fortress` under
+`%LOCALAPPDATA%`, else `$XDG_CACHE_HOME`, else `~/.cache` (`core/src/config.rs`,
+`DEVICES_FOLDER_NAME`, `devices_folder`, `local_folder`; `core/src/oplog/device.rs`,
+`Devices::path`). It is compact JSON, written through a `.tmp` file and a rename
+(`Devices::save`, `core/src/vault.rs`, `write_atomic`):
+
+```json
+{ "secret": "<64 hex digits>", "headSeq": 12, "headHash": "<64 hex digits>" }
+```
+
+| Field      | Meaning                                                                  |
+| ---------- | ------------------------------------------------------------------------ |
+| `secret`   | the 32-byte Ed25519 secret key (seed) of this device in this vault, hex  |
+| `headSeq`  | `seq` of the last frame this device wrote to its log; 0 before the first |
+| `headHash` | the hash (below) of that frame; 64 zero digits before the first          |
+
+Unknown fields are refused (`deny_unknown_fields`); a file that does not parse is treated as
+absent (`Devices::load`). At unlock the device keeps its key only when its log is in the folder,
+undamaged, and was written by it: the log ends at the recorded head, or one batch past it, when
+Fortress stopped between writing a batch and recording the head (`Device::wrote`;
+`core/src/vault/log_session.rs`, `Tail::kept`). Otherwise (no key, a damaged log, or a log that
+ends elsewhere, as in a copied folder or one put back from a backup) the device makes a new key
+and starts a new log rather than write a second history under the same id (`Tail::fresh`). The
+head is recorded after every batch; a failure to record it is only journaled
+(`LogSession::write_batch`, `record_head`).
+
+### The log file: FTL1
+
+A log file is the 4 ASCII bytes `FTL1` (`46 54 4C 31`), then frames back to back, with nothing
+between them and no count (`core/src/oplog/log.rs`, `MAGIC`, `append_frame`). A file that does not
+start with the magic is no log; one longer than `MAX_LOG_BYTES` = 2^30 bytes (1 GiB) is not read.
+Either way that log is left out of the merge, as is one that holds a frame from a newer Fortress
+(below) (`read_log`, `read_log_file`; `core/src/vault/log_session.rs`, `read_logs`). A missing
+file is an empty log.
+
+### A frame
+
+All integers are little-endian, unlike the FTB1 container (`core/src/oplog/frame.rs`,
+`seal_body`, `position_bytes`).
+
+| Offset   | Size | Content                                                                   |
+| -------- | ---- | ------------------------------------------------------------------------- |
+| 0        | 4    | `length`: `u32`, the number of bytes after this field                     |
+| 4        | 1    | version, `VERSION` = 1                                                    |
+| 5        | 4    | `epoch`: `u32`, the key epoch; always 0 so far                            |
+| 9        | 8    | `seq`: `u64`, 1 for the device's first frame, then one more for each      |
+| 17       | 32   | `prev`: the hash of the device's previous frame; 32 zero bytes for seq 1  |
+| 49       | 24   | nonce: random, new for each frame                                         |
+| 73       | `s`  | sealed body: XChaCha20-Poly1305 ciphertext of the padded body, then a tag |
+| 73 + `s` | 64   | Ed25519 signature                                                         |
+
+So `length` = 69 + `s` + 64 and a frame takes `4 + length` bytes. Bytes 4 to 48 (45 bytes) are the
+**position** (`POSITION_BYTES`), bytes 4 to 72 (69 bytes) the frame **header** (`HEADER_BYTES`).
+A reader refuses as damaged, before reading further, a `length` below `MIN_FRAME_BYTES` = 149
+(69 + 16 + 64) or above `MAX_FRAME_BYTES` = 1 048 725 (69 + `MAX_BODY_BYTES` + 16 + 64)
+(`open_frame`).
+
+**The frame's hash** is BLAKE3 (unkeyed, 32 bytes) of all `4 + length` bytes, the length field
+included (`Frame::hash`, `open_frame`). The next frame of the same log names it as `prev`.
+
+**The padded body** is the batch JSON's length as a `u32`, the JSON, then zero bytes up to the
+next multiple of `PADDING_BUCKET` = 256, so a frame's size says little about its changes
+(`padded`). It may not exceed `MAX_BODY_BYTES` = 2^20 bytes: a larger batch is split over several
+frames (below). A reader takes the JSON from its length and ignores the bytes after it; it does not
+check that they are zeros or that the body is a multiple of 256 (`read_batch`).
+
+**The sealing key** is the master key run through BLAKE3's key derivation with the context string
+`fortress log frame v1` (`KEY_CONTEXT`): `blake3::derive_key("fortress log frame v1",
+master_key)`, 32 bytes (`core/src/crypto.rs`, `MasterKey::derive`). It is used only for frames.
+
+**The associated data** of the seal binds the vault, the device and the position:
+
+```
+aad = "fortress/log-frame/v1" (21 ASCII bytes, DOMAIN)
+   || vaultId (32 raw bytes)
+   || device id (its 64 lowercase hex digits as ASCII)
+   || position (45 bytes: offsets 4 to 48 of the frame)
+```
+
+(`bound`). The sealed body is `body length + 16` bytes, the 16-byte Poly1305 tag last, as in
+section 1. The nonce is not in the associated data; it is in the signature.
+
+**The signature** is Ed25519 by the device's key, over the associated data above followed by the
+nonce and the sealed body:
+
+```
+message = "fortress/log-frame/v1" || vaultId (32) || device id (64 ASCII) || header (69 bytes:
+          offsets 4 to 72, position then nonce) || sealed body
+```
+
+(`signed`, `seal_body`). The device id from the file name gives the public key; it is checked with
+`ed25519_dalek`'s `verify_strict` (`open_frame`). So a frame can be neither changed nor moved to
+another vault, another device's log or another position, and only that device's key could have
+made it.
+
+**Opening a frame**, in this order (`open_frame`, `read_batch`):
+
+1. Fewer than 4 bytes: **torn**. A `length` out of bounds: **damaged**. Fewer than `4 + length`
+   bytes: **torn**.
+2. A device id that is no Ed25519 key, or a bad signature: **damaged**.
+3. Version byte above 1: **newer**; below 1: **damaged**.
+4. The seal does not open: **damaged**.
+5. The body's JSON length runs past the body: **damaged**. The JSON does not parse as a batch:
+   **newer**, since only a holder of the vault key could have sealed it.
+6. A change fails its check (see "Ops"): **damaged**.
+
+### The batch
+
+The body's JSON (`Batch`, `StoredBatch`, `Change`, `Hlc`):
+
+```json
+{
+  "changes": [{ "hlc": { "millis": 1766000000000, "counter": 0 }, "op": { "op": "rename", ... } }],
+  "continues": false
+}
+```
+
+A **batch** is the changes of one vault action, written together. When a batch does not fit in one
+frame it is halved, again and again, over consecutive frames; every frame of it but the last has
+`continues` `true` (`core/src/vault/log_session.rs`, `BatchSealer::seal`). Frames of one batch are
+appended one after the other, then the head is recorded (`LogSession::write_batch`).
+
+### Reading a log
+
+`read_log` reads the frames in order. For each, the expected position is `seq` = previous `seq` + 1
+(1 for the first), `prev` = previous frame's hash (zeros for the first), and `epoch` at least the
+previous frame's (`Log::next`, `check_place`). It stops at the first frame that:
+
+- is torn: the log is marked torn, as a crash during an append leaves it;
+- is newer: the **whole log** is refused (`LogError::Newer`) and left out of the merge;
+- is damaged, has another `seq` ("missing"), another `prev` ("not chained to the frame before
+  it"), a lower `epoch` ("sealed with an older key"), or holds a change whose stamp is not strictly
+  later than the change before it in the log, this frame's or an earlier one's (`check_stamps`,
+  `NOT_LATER`): the log is marked damaged at that `seq`.
+
+The frames before the stop are kept: damage costs only what follows it. Then, while the last kept
+frame has `continues` `true`, it is dropped: a batch whose closing frame never landed is no part of
+the log (`drop_unfinished_batch`). Torn bytes and dropped frames lie past the end of the kept frames;
+the device cuts them away (`set_len`) before its next append (`append_frame`). Logs of other devices
+are never written to.
+
+The **entries** of a log are its kept changes in order, numbered from 1 across frames: an entry's
+`seq` counts changes, not frames (`core/src/vault/log_session.rs`, `entries_of`; `Entry`). Head and
+frame `seq` count frames; `DeviceRemove`'s `lastSeq` counts entries.
+
+### Ops
+
+`op` is internally tagged by `"op"`; tags and field names are camelCase (`Op`). Unknown fields are
+ignored; an unknown `op` makes the batch unparsable, so the frame counts as newer.
+
+| `op`           | Fields                                                | Meaning                                                    |
+| -------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
+| `genesis`      | `vault`: the `vaultId`                                | first entry of the creator's log                           |
+| `deviceJoin`   | none                                                  | first entry of every other device's log                    |
+| `deviceRemove` | `device`: a device id, `lastSeq`: integer             | the device's entries numbered past `lastSeq` stop counting |
+| `create`       | `id`, `name`, `place`, `modified`, `kind`             | a new item, with its first name and place                  |
+| `rename`       | `id`, `name`                                          | the item's name                                            |
+| `place`        | `id`, `place`                                         | where the item is                                          |
+| `purge`        | `ids`: array of ids, at most `MAX_PURGE_IDS` = 10 000 | items deleted for good; nothing brings them back           |
+
+- `place` is `{"in":"folder","parent":<id or null>}` (`null` is the vault root) or
+  `{"in":"trash","at":<seconds>,"fromParent":<id or null>}` (`Place`): one field, so a move and a
+  trash made at once cannot both win. It maps to the node's `parent` and `trashed` of section 6.
+- `kind` is the node kind of section 6 as a nested object: `{"kind":"folder"}` or
+  `{"kind":"file","size":…,"mime":…,"taken":…,"hash":…}` (`core/src/index.rs`, `NodeKind`).
+  `kind` and `modified` are fixed at creation: no op changes them (`core/src/oplog/diff.rs`,
+  `ImmutableChange`).
+- A `create` or `rename` whose name the index refuses (`validate_name`, section 6), or a `purge` of
+  more than 10 000 ids, makes the frame damaged (`Op::is_valid`). Where a roster op stands is
+  checked by the merge, below.
+
+Example: `{"op":"deviceRemove","device":"<64 hex>","lastSeq":4}`.
+
+Each vault action is logged as the ops that take the old index to the new one, in this order:
+creations, renames, places, then purges of items gone and tombstones added
+(`core/src/oplog/diff.rs`, `diff`). A device's first batch opens with `deviceJoin`
+(`core/src/vault/log_session.rs`, `LogSession::record`).
+
+### Clocks: `hlc`
+
+A stamp is a hybrid logical clock (`core/src/oplog/hlc.rs`, `Hlc`): `millis` (`u64`, wall-clock
+milliseconds since the Unix epoch) and `counter` (`u32`). Stamps compare by `millis`, then
+`counter`.
+
+- Each change takes `tick`: `(now, 0)` when the wall clock `now` is past the latest stamp, else the
+  latest stamp with `counter` + 1; a full counter fails (`Hlc::tick`).
+- At unlock the latest stamp is the highest of every log's stamps that is at most
+  `now + MAX_DRIFT_MILLIS`, where `MAX_DRIFT_MILLIS` = 300 000 (5 minutes), and of this device's
+  own last stamp. A stamp further ahead moves no clock, so a bad or hostile log cannot pin or
+  exhaust it; each log holding one is journaled (`Hlc::observe`;
+  `core/src/vault/log_session.rs`, `clock_after`, `Vault::open_logs`).
+
+### Who counts: the roster
+
+Only entries of logs that count are applied (`core/src/oplog/roster.rs`, `counted`, `members`):
+
+- The log of the device named `genesisDevice` counts when its entry 1 is `genesis` naming the
+  header's `vaultId`.
+- Any other log counts when its entry 1 is `deviceJoin`.
+- A log holding `genesis` or `deviceJoin` past entry 1 is damaged: none of it counts.
+
+Only the creator removes a device (`cuts`): when the creator's log counts, each `deviceRemove` in it
+cuts the named device's entries numbered past `lastSeq`; two removals of one device keep the lower
+number. A `deviceRemove` in any other log is ignored, so a stolen device cannot remove the others,
+and one naming the creator is ignored too. Losing the creator device therefore leaves no way to
+remove devices; a re-key from the password that names a new creator is planned for that case and
+not built yet.
+
+### The merge
+
+`merge` (`core/src/oplog/merge.rs`) gives the index for a set of entries, in any order, with
+repeats, on a device whose wall clock reads `now`:
+
+1. **Order.** Sort every entry by, in turn (`merge`, `rank`):
+   1. `create` before any other op, so every edit finds its item;
+   2. within each, entries stamped later than `now + MAX_DRIFT_MILLIS` before the others; roster
+      ops (`genesis`, `deviceJoin`, `deviceRemove`) are never held back this way;
+   3. the stamp, then the device id (as text);
+   4. the entry's `seq`, then the op itself (Rust's derived order of `Op`), which only a device
+      that forked its log can need.
+
+   Then drop entries equal in every field. No entry is dropped for its stamp: one far ahead is only
+   applied before the rest, so a device whose clock is set ahead loses every conflict until the
+   clock reaches its stamps.
+
+2. **Roster.** Keep only the entries that count (above).
+3. **Replay**, in that order (`replay`). A `create` adds the item unless its id already exists (the
+   first wins). A `rename` or `place` of an existing item sets that field and records the entry's
+   stamp; one of an unknown item is ignored. So each field ends with the value of the last entry
+   applied: **per-field last-writer-wins** by (stamp, device id). A `purge` adds its ids to the
+   tombstones. Roster ops change nothing here.
+4. **Purges win.** Every item a `purge` names is removed, whatever came after.
+5. **Orphans.** An item in a folder that is missing or is not a folder goes to the Trash, with `at`
+   = its place stamp's `millis` / 1000 and `fromParent` `null` (`rehome_orphans`).
+6. **Loops.** While some folders form a loop through their parents, the one whose place has the
+   highest (stamp, device id) moves to the root (`cut_loops`).
+7. **Names.** In each folder, among items outside the Trash, sorted by name stamp then id, the
+   first to hold a name (compared by lowercase form) keeps it; each later one takes the first free
+   `name (2)`, `name (3)`, … the index would give it (`settled_names`, `core/src/index.rs`,
+   `numbered_name`).
+
+The result is the index of section 6, with the purged ids as tombstones (`Index::from_parts`). It
+is held in memory only; nothing writes `index.bin` in format 2.
+
+### Upgrading from format 1
+
+`Vault::upgrade` (`core/src/vault/migrate.rs`), on an unlocked vault of format 1:
+
+1. Refuse when the vault is already of format 2, a re-key is unfinished, or the export list is not
+   known to be empty (`require_upgradable`), or when no device key folder is configured
+   (`Vault::devices`).
+2. Refuse when `vault.json` on disk is no longer of format 1 (`header_is_format_1`), then remove
+   any `log/` folder: format 1 never reads it, so it is left by an interrupted upgrade
+   (`write_log`).
+3. Make a new `vaultId` and a new device key, and write this device's log: `genesis` in a batch of
+   its own, then the ops that recreate the index in batches of at most `UPGRADE_BATCH_OPS` = 256
+   ops, so a damaged frame loses only the items after it (`core/src/vault/log_session.rs`,
+   `write_genesis_log`).
+4. Read the logs back as an unlock would; refuse unless the merge gives back the index exactly.
+5. Copy `index.bin` to `index.bin.v1`, flushed to disk (`keep_format_1_index`).
+6. Rewrite `vault.json` (and its copy, section 3) as version 2 with `vaultId` and this device as
+   `genesisDevice`, keeping the key slots and flags (`write_upgraded_header`). **This write is the
+   commit point:** before it the folder is a vault of format 1, which never reads `log/`; after it,
+   one of format 2, which never reads `index.bin`.
+7. Record this device's key and head in the device key store (`LogSession::keep_device`). A crash
+   before this step leaves no key behind.
+8. Remove `index.tmp`, `index.bin.bak` and `index.bin` (`remove_format_1_index`).
+
+`index.bin.v1` stays, unread: it is the way back to format 1 during the preview. Put it back as
+`index.bin`, and return `vault.json` and `vault.json.bak` to version 1 without `vaultId` and
+`genesisDevice`.
