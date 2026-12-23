@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="What Fortress sends over the network, and what it does not."
+    />
+    <title>Privacy policy - Fortress</title>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="./">
+        <img src="logo.svg" alt="" width="32" height="32" />
+        <span>Fortress</span>
+      </a>
+      <nav aria-label="Main">
+        <ul class="nav-list">
+          <li><a href="./#features">Features</a></li>
+          <li><a href="./#security">Security</a></li>
+          <li><a href="./#download">Download</a></li>
+          <li><a href="https://github.com/Neotoxic-off/Fortress">GitHub</a></li>
+        </ul>
+      </nav>
+    </header>
+
+    <main id="main" class="page">
+      <h1 class="title">Privacy policy</h1>
+      <p class="note">Last updated 23 December 2026.</p>
+
+      <section class="section" aria-labelledby="summary-title">
+        <h2 id="summary-title">In short</h2>
+        <p>
+          Fortress collects no personal data. It has no telemetry, no analytics and no crash
+          reporting. Your files, their names, your password and your recovery key never leave your
+          computer. The only thing Fortress sends over the internet is the update check described
+          below.
+        </p>
+      </section>
+
+      <section class="section" aria-labelledby="updates-title">
+        <h2 id="updates-title">The update check</h2>
+        <ul class="list">
+          <li>
+            <strong>When:</strong> each time Fortress starts, and when you choose
+            <strong>Check Now</strong>. Turn off <strong>Check for updates at start</strong> in
+            Settings, under Updates, and Fortress only checks when you ask it to.
+          </li>
+          <li>
+            <strong>What is sent:</strong> one HTTPS request to
+            <code>https://api.github.com/repos/Neotoxic-off/Fortress/releases/latest</code>, with
+            the user agent <code>Fortress-updater</code>. It holds nothing about you or your vault.
+            GitHub sees your IP address, as with any request.
+          </li>
+          <li>
+            <strong>Installing an update:</strong> only when you choose
+            <strong>Install Update</strong>, Fortress downloads <code>fortress.manifest.json</code>,
+            <code>fortress.manifest.sig</code> and <code>fortress.exe</code> from that release on
+            GitHub.
+          </li>
+        </ul>
+      </section>
+
+      <section class="section" aria-labelledby="local-title">
+        <h2 id="local-title">What stays on your computer</h2>
+        <ul class="list">
+          <li>
+            The Fortress window talks to its own server on <code>127.0.0.1</code>, which is your
+            computer only. The window's content policy lets it connect nowhere else.
+          </li>
+          <li>
+            Errors the window cannot show are written to
+            <code>%APPDATA%\Fortress\fortress.log</code>, which is never sent anywhere. It leaves
+            out details that may name a file of the vault.
+          </li>
+          <li>
+            The window uses Microsoft's WebView2 runtime in private (InPrivate) mode, so it keeps no
+            history or cache on disk. WebView2 is part of Windows; Microsoft's own data practices
+            for it follow your Windows settings and Microsoft's policies.
+          </li>
+        </ul>
+      </section>
+
+      <section class="section" aria-labelledby="github-title">
+        <h2 id="github-title">GitHub</h2>
+        <p>
+          The download and this website are hosted by GitHub. GitHub may log requests, such as your
+          IP address, under the
+          <a
+            href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement"
+            >GitHub General Privacy Statement</a
+          >. This website sets no cookies and loads no analytics, trackers or outside fonts.
+        </p>
+      </section>
+
+      <section class="section" aria-labelledby="contact-title">
+        <h2 id="contact-title">Contact</h2>
+        <p>
+          Questions about this policy go to the project's
+          <a href="https://github.com/Neotoxic-off/Fortress/issues">GitHub issues</a>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        Fortress is released under the
+        <a href="https://github.com/Neotoxic-off/Fortress/blob/master/LICENSE">MIT license</a>.
+      </p>
+      <ul class="nav-list">
+        <li><a href="https://github.com/Neotoxic-off/Fortress">GitHub</a></li>
+        <li>
+          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/CHANGELOG.md">Changelog</a>
+        </li>
+        <li><a href="privacy.html" aria-current="page">Privacy</a></li>
+      </ul>
+    </footer>
+  </body>
+</html>
