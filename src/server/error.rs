@@ -45,6 +45,7 @@ impl IntoResponse for ApiError {
             VaultError::Index(IndexError::NotFound) => StatusCode::NOT_FOUND,
             VaultError::NotInitialized
             | VaultError::AlreadyInitialized
+            | VaultError::NewerFormat
             | VaultError::Index(IndexError::NameTaken(_)) => StatusCode::CONFLICT,
             VaultError::Locked => StatusCode::LOCKED,
             VaultError::WrongPassword => StatusCode::UNAUTHORIZED,

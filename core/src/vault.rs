@@ -64,6 +64,8 @@ pub enum VaultError {
     Locked,
     WrongPassword,
     WeakPassword,
+    /// The vault was saved by a newer Fortress, whose format this build cannot read.
+    NewerFormat,
     Index(IndexError),
     Rejected(String),
     Internal(anyhow::Error),
@@ -81,6 +83,9 @@ impl fmt::Display for VaultError {
             Self::WeakPassword => {
                 write!(formatter, "Use at least {MIN_PASSWORD_CHARS} characters.")
             }
+            Self::NewerFormat => formatter.write_str(
+                "A newer version of Fortress has upgraded this vault. Update Fortress to open it.",
+            ),
             Self::Index(error) => error.fmt(formatter),
             Self::Rejected(reason) => formatter.write_str(reason),
             Self::Internal(error) => write!(formatter, "{error:#}"),

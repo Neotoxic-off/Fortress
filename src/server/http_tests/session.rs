@@ -302,3 +302,23 @@ async fn status_lists_the_onedrive_folders() -> TestResult {
     assert_eq!(status["oneDriveFolders"], json!([ONE_DRIVE]));
     Ok(())
 }
+
+#[tokio::test]
+async fn unlock_of_a_vault_from_a_newer_fortress_is_a_conflict_that_asks_for_an_update()
+-> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    server.lock().await?;
+    let header = server.scratch.0.join("vault").join("vault.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&header)?)?;
+    saved["version"] = json!(2);
+    fs::write(&header, serde_json::to_vec(&saved)?)?;
+    let reply = server
+        .post("/api/unlock", json!({ "password": PASSWORD }))
+        .await?;
+    assert_eq!(reply.status, 409);
+    assert_eq!(
+        reply.json::<Value>()?["error"],
+        json!("A newer version of Fortress has upgraded this vault. Update Fortress to open it.")
+    );
+    Ok(())
+}

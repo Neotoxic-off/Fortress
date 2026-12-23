@@ -204,6 +204,9 @@ impl Vault {
             other => other?,
         };
         let header: Header = serde_json::from_slice(&bytes)?;
+        if header.version > FORMAT_VERSION {
+            return Err(VaultError::NewerFormat);
+        }
         if header.version != FORMAT_VERSION {
             return Err(VaultError::Internal(anyhow!(
                 "vault format {} is not supported",
@@ -387,8 +390,47 @@ mod tests {
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
     #[cfg(windows)]
     use crate::testing::{SHARE_NOTHING, SHARE_READ, hold_open};
+    use crate::vault::INDEX_FILE;
     use crate::vault::OPEN_ELSEWHERE;
     use crate::vault::tests::{read_back, reopened};
+
+    fn set_header_version(vault: &Vault, version: u32) -> TestResult {
+        let path = vault.root().join(HEADER_FILE);
+        let mut header: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        header["version"] = version.into();
+        fs::write(&path, serde_json::to_vec(&header)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_of_a_vault_from_a_newer_fortress_asks_for_an_update_and_changes_nothing() -> TestResult
+    {
+        let dir = ScratchDir::new()?;
+        let vault = new_vault(&dir)?;
+        vault.lock()?;
+        set_header_version(&vault, FORMAT_VERSION + 1)?;
+        let before = fs::read(vault.root().join(INDEX_FILE))?;
+        assert!(matches!(
+            vault.unlock(PASSWORD),
+            Err(VaultError::NewerFormat)
+        ));
+        assert_eq!(fs::read(vault.root().join(INDEX_FILE))?, before);
+        assert!(!vault.is_unlocked()?);
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_of_a_vault_with_format_0_is_an_internal_error() -> TestResult {
+        let dir = ScratchDir::new()?;
+        let vault = new_vault(&dir)?;
+        vault.lock()?;
+        set_header_version(&vault, 0)?;
+        assert!(matches!(
+            vault.unlock(PASSWORD),
+            Err(VaultError::Internal(_))
+        ));
+        Ok(())
+    }
 
     #[test]
     fn create_with_a_short_password_fails() -> TestResult {
