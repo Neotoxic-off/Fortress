@@ -454,3 +454,13 @@ export function shortcutName(press: KeyPress): string {
   ];
   return parts.filter((part: string) => part !== "").join("+");
 }
+
+/** How the unlock form looks while the password is checked, which takes a second or two. */
+export interface UnlockControls {
+  readonly locked: boolean;
+  readonly status: string;
+}
+
+export function unlockControls(checking: boolean): UnlockControls {
+  return { locked: checking, status: checking ? "Unlocking…" : "" };
+}

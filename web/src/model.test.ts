@@ -39,6 +39,7 @@ import {
   totalSize,
   trashItems,
   withDescendants,
+  unlockControls,
 } from "./model.js";
 import type {
   ClickModifiers,
@@ -974,5 +975,15 @@ describe("outermost", () => {
     ["gives nothing for nothing", [], []],
   ])("%s", (_case: string, ids: string[], expected: string[]) => {
     expect(outermost(tree, ids)).toEqual(expected);
+  });
+});
+
+describe("unlockControls", () => {
+  it("locks the form and says the password is being checked while checking", () => {
+    expect(unlockControls(true)).toEqual({ locked: true, status: "Unlocking…" });
+  });
+
+  it("frees the form and shows no status otherwise", () => {
+    expect(unlockControls(false)).toEqual({ locked: false, status: "" });
   });
 });

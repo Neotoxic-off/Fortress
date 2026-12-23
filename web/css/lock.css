@@ -235,6 +235,29 @@
   height: 36px;
 }
 
+.password-capsule .round-button.is-busy .icon {
+  display: none;
+}
+
+.password-capsule .round-button.is-busy::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin var(--motion-spin) linear infinite;
+}
+
+/* Greyed while the password is checked, with the spinner kept readable. */
+.password-capsule .round-button.is-busy:disabled {
+  border-color: var(--hairline);
+  background: var(--fill-control);
+  color: var(--color-secondary);
+  box-shadow: none;
+  opacity: 1;
+}
+
 .is-shaking {
   animation: shake var(--motion-shake) var(--ease);
 }

@@ -4,6 +4,8 @@ import {
   checkPassword,
   hintWithStrength,
   joinPath,
+  unlockControls,
+  type UnlockControls,
   VAULT_FOLDER_NAME,
   type PasswordCheck,
 } from "./model.js";
@@ -46,6 +48,9 @@ export class Onboarding {
   private readonly submitButton: HTMLButtonElement = required("password-submit", HTMLButtonElement);
   private readonly lockPanel: HTMLFormElement = required("unlock-form", HTMLFormElement);
   private readonly unlockField: HTMLInputElement = required("unlock-password", HTMLInputElement);
+  private readonly unlockButton: HTMLButtonElement = required("unlock-submit", HTMLButtonElement);
+  private readonly unlockStatus: HTMLElement = required("unlock-status", HTMLElement);
+  private unlocking: boolean = false;
   private readonly unlockError: HTMLElement = required("unlock-error", HTMLElement);
   private readonly lockPath: HTMLElement = required("lock-path", HTMLElement);
   private readonly recoverPanel: RecoverPanel;
@@ -208,10 +213,27 @@ export class Onboarding {
   }
 
   private async unlock(): Promise<void> {
+    if (this.unlocking) return;
     showMessage(this.unlockError, "");
-    await unlockVault(this.unlockField.value);
-    this.unlockField.value = "";
-    this.onReady();
+    this.setUnlocking(true);
+    try {
+      await unlockVault(this.unlockField.value);
+      this.unlockField.value = "";
+      this.onReady();
+    } finally {
+      this.setUnlocking(false);
+    }
+  }
+
+  /** Shows that the password is being checked, so a slow unlock is not taken for a missed click. */
+  private setUnlocking(checking: boolean): void {
+    this.unlocking = checking;
+    const controls: UnlockControls = unlockControls(checking);
+    this.unlockButton.disabled = controls.locked;
+    this.unlockButton.classList.toggle("is-busy", controls.locked);
+    this.unlockButton.setAttribute("aria-busy", String(controls.locked));
+    this.unlockField.readOnly = controls.locked;
+    showMessage(this.unlockStatus, controls.status);
   }
 
   private unlockFailed(error: unknown): void {
