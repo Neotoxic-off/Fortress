@@ -129,18 +129,19 @@ field `recovery`).
 }
 ```
 
-| Field                    | Type                 | Meaning                                                       | Source                                         |
-| ------------------------ | -------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
-| `version`                | integer              | Format version; only `1` is accepted                          | `core/src/vault/header.rs` (`read_header`)     |
-| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                     | `core/src/crypto.rs` (`KdfParams`)             |
-| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                     | `core/src/crypto.rs` (`KdfParams`)             |
-| `kdf.parallelism`        | integer              | Argon2 lanes                                                  | `core/src/crypto.rs` (`KdfParams`)             |
-| `salt`                   | array of byte values | 16 random bytes, new for every slot written                   | `core/src/vault/header.rs` (`KeySlot::seal`)   |
-| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                               | `core/src/crypto.rs` (`wrap_key`)              |
-| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes | `core/src/crypto.rs` (`wrap_key`)              |
-| `recovery`               | object or absent     | the same three fields for the recovery key                    | `core/src/vault/header.rs` (`Header`)          |
-| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                  | `core/src/vault/header.rs` (`Header`, `Rekey`) |
-| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)   | `core/src/vault/header.rs` (`Header`)          |
+| Field                    | Type                 | Meaning                                                                       | Source                                         |
+| ------------------------ | -------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------- |
+| `version`                | integer              | Format version: `1`, or `2` (no release writes it yet)                        | `core/src/vault/header.rs` (`read_header`)     |
+| `vaultId`                | string or absent     | 64 hex digits naming the vault in its logs: required in format 2, absent in 1 | `core/src/vault/header.rs` (`Header`)          |
+| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                                     | `core/src/crypto.rs` (`KdfParams`)             |
+| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                                     | `core/src/crypto.rs` (`KdfParams`)             |
+| `kdf.parallelism`        | integer              | Argon2 lanes                                                                  | `core/src/crypto.rs` (`KdfParams`)             |
+| `salt`                   | array of byte values | 16 random bytes, new for every slot written                                   | `core/src/vault/header.rs` (`KeySlot::seal`)   |
+| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                                               | `core/src/crypto.rs` (`wrap_key`)              |
+| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes                 | `core/src/crypto.rs` (`wrap_key`)              |
+| `recovery`               | object or absent     | the same three fields for the recovery key                                    | `core/src/vault/header.rs` (`Header`)          |
+| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                                  | `core/src/vault/header.rs` (`Header`, `Rekey`) |
+| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)                   | `core/src/vault/header.rs` (`Header`)          |
 
 **Byte arrays are JSON arrays of integers**, one per byte. That is `serde_json`'s default
 encoding of `Vec<u8>`; the structs `KeySlot` and `WrappedKey` carry no attribute that would
@@ -675,18 +676,18 @@ finished, replaces every file that only the old key opens.
 
 ## 15. Versioning
 
-| Item              | Version marker                                                | Source                                                 |
-| ----------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
-| Vault             | `vault.json` `version`, must equal 1                          | `core/src/vault.rs` (`FORMAT_VERSION`)                 |
-| FTB1 container    | the magic `FTB1`                                              | `core/src/crypto.rs` (`BLOB_MAGIC`)                    |
-| Key wrap          | the AAD string `fortress/master-key/v1`                       | `core/src/crypto.rs` (`KEY_WRAP_AAD`)                  |
-| Sidecar           | `kind` + `version` 1                                          | `core/src/blob_meta.rs` (`KIND`, `VERSION`)            |
-| Export list       | `kind` + `version` 1                                          | `core/src/export_list.rs` (`KIND`, `VERSION`)          |
-| Share package     | the magic `FTSP` + `version` 1                                | `core/src/share.rs` (`MAGIC`, `VERSION`)               |
-| Index             | `version`, at most 2; missing means 1 (and the bare array)    | `core/src/index.rs` (`INDEX_VERSION`, `check_version`) |
-| Recovery slot     | optional; older vaults lack it                                | `core/src/vault/header.rs` (`Header`)                  |
-| Re-key            | optional `rekey` object, present only while one is unfinished | `core/src/vault/header.rs` (`Rekey`)                   |
-| Trash, tombstones | optional fields; older indexes lack them                      | `core/src/index.rs` (`Node`, `StoredIndex`)            |
+| Item              | Version marker                                                | Source                                                       |
+| ----------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
+| Vault             | `vault.json` `version`, 1 or 2 (2 is not written yet)         | `core/src/vault.rs` (`FORMAT_VERSION`, `LOG_FORMAT_VERSION`) |
+| FTB1 container    | the magic `FTB1`                                              | `core/src/crypto.rs` (`BLOB_MAGIC`)                          |
+| Key wrap          | the AAD string `fortress/master-key/v1`                       | `core/src/crypto.rs` (`KEY_WRAP_AAD`)                        |
+| Sidecar           | `kind` + `version` 1                                          | `core/src/blob_meta.rs` (`KIND`, `VERSION`)                  |
+| Export list       | `kind` + `version` 1                                          | `core/src/export_list.rs` (`KIND`, `VERSION`)                |
+| Share package     | the magic `FTSP` + `version` 1                                | `core/src/share.rs` (`MAGIC`, `VERSION`)                     |
+| Index             | `version`, at most 2; missing means 1 (and the bare array)    | `core/src/index.rs` (`INDEX_VERSION`, `check_version`)       |
+| Recovery slot     | optional; older vaults lack it                                | `core/src/vault/header.rs` (`Header`)                        |
+| Re-key            | optional `rekey` object, present only while one is unfinished | `core/src/vault/header.rs` (`Rekey`)                         |
+| Trash, tombstones | optional fields; older indexes lack them                      | `core/src/index.rs` (`Node`, `StoredIndex`)                  |
 
 ## 16. Decrypting a file, step by step
 

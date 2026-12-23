@@ -20,6 +20,7 @@ use crate::crypto::{
 use crate::export_list::PendingExport;
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
 use crate::journal;
+use crate::oplog::VaultId;
 use crate::thumbnail;
 use crate::{exif, index};
 
@@ -47,7 +48,11 @@ const META_EXTENSION: &str = "meta";
 const NOT_SAVED: &str = "Fortress could not finish saving it in the vault, so it was left out and the original was kept.";
 const THUMBS_DIR: &str = "thumbs";
 const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
+const NOT_IN_LOG_FORMAT: &str = "This is not available in this vault format yet.";
+/// The format `create` writes: the index in `index.bin`.
 const FORMAT_VERSION: u32 = 1;
+/// The format whose index is merged from each device's log in `log/`.
+const LOG_FORMAT_VERSION: u32 = 2;
 const MAX_THUMBNAIL_SOURCE_BYTES: u64 = 96 * 1024 * 1024;
 const THUMBNAIL_SOURCE_TYPES: [&str; 5] = [
     "image/jpeg",
@@ -487,7 +492,7 @@ impl Vault {
         let key: MasterKey = MasterKey::generate()?;
         let index: Index = Index::default();
         self.write_index(&key, &index)?;
-        let recovery_key: Zeroizing<String> = self.write_new_header(password, &key)?;
+        let recovery_key: Zeroizing<String> = self.write_new_header(password, &key, None)?;
         *self.session()? = Some(Session {
             key,
             index,
@@ -499,7 +504,10 @@ impl Vault {
 
     /// Unlocking an unlocked vault changes nothing: an import may be running in it.
     pub fn unlock(&self, password: &str) -> Result<(), VaultError> {
-        let key: MasterKey = self.open_with_password(password)?;
+        let (key, vault_id): (MasterKey, Option<VaultId>) = self.open_with_password(password)?;
+        if vault_id.is_some() {
+            return Err(VaultError::Rejected(NOT_IN_LOG_FORMAT.to_owned()));
+        }
         if self.is_unlocked()? {
             return Ok(());
         }

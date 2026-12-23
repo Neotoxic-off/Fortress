@@ -325,7 +325,7 @@ async fn unlock_of_a_vault_from_a_newer_fortress_is_a_conflict_that_asks_for_an_
     server.lock().await?;
     let header: PathBuf = server.scratch.0.join("vault").join("vault.json");
     let mut saved: Value = serde_json::from_slice(&fs::read(&header)?)?;
-    saved["version"] = json!(2);
+    saved["version"] = json!(3);
     fs::write(&header, serde_json::to_vec(&saved)?)?;
     let reply: Reply = server
         .post("/api/unlock", json!({ "password": PASSWORD }))

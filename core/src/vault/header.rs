@@ -11,14 +11,15 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::{
-    FORMAT_VERSION, HEADER_FILE, MIN_PASSWORD_CHARS, Vault, VaultError, acquire_writer_lock,
-    backup_of, remove_leftover, write_atomic,
+    FORMAT_VERSION, HEADER_FILE, LOG_FORMAT_VERSION, MIN_PASSWORD_CHARS, Vault, VaultError,
+    acquire_writer_lock, backup_of, remove_leftover, write_atomic,
 };
 use crate::crypto::{
     KdfParams, MasterKey, WrappedKey, derive_key, random_bytes, unwrap_key, unwrap_key_with,
     wrap_key, wrap_key_with,
 };
 use crate::journal;
+use crate::oplog::VaultId;
 use crate::password;
 use crate::recovery;
 
@@ -28,6 +29,9 @@ const KDF_TOO_COSTLY: &str = "vault.json asks for a far costlier key derivation 
 #[serde(rename_all = "camelCase")]
 struct Header {
     version: u32,
+    /// Names the vault in its logs: present in format 2 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vault_id: Option<VaultId>,
     #[serde(flatten)]
     password: KeySlot,
     /// Absent in vaults made before recovery keys existed.
@@ -210,34 +214,47 @@ impl Vault {
             other => other?,
         };
         let header: Header = serde_json::from_slice(&bytes)?;
-        if header.version > FORMAT_VERSION {
+        if header.version > LOG_FORMAT_VERSION {
             return Err(VaultError::NewerFormat);
         }
-        if header.version != FORMAT_VERSION {
-            return Err(VaultError::Internal(anyhow!(
-                "vault format {} is not supported",
-                header.version
-            )));
+        match (header.version, header.vault_id) {
+            (FORMAT_VERSION, None) | (LOG_FORMAT_VERSION, Some(_)) => Ok(header),
+            (LOG_FORMAT_VERSION, None) => Err(VaultError::Internal(anyhow!(
+                "vault.json is of format {LOG_FORMAT_VERSION} but has no vaultId"
+            ))),
+            (FORMAT_VERSION, Some(_)) => Err(VaultError::Internal(anyhow!(
+                "vault.json is of format {FORMAT_VERSION} but has a vaultId"
+            ))),
+            (version, _) => Err(VaultError::Internal(anyhow!(
+                "vault format {version} is not supported"
+            ))),
         }
-        Ok(header)
     }
 
-    /// The key that opens the vault's files, from the password; see `Header::files_key`.
-    pub(super) fn open_with_password(&self, password: &str) -> Result<MasterKey, VaultError> {
+    /// The key that opens the vault's files, from the password, with the vault's id when its
+    /// index is kept in logs (format 2); see `Header::files_key`.
+    pub(super) fn open_with_password(
+        &self,
+        password: &str,
+    ) -> Result<(MasterKey, Option<VaultId>), VaultError> {
         let header: Header = self.read_header()?;
-        header.files_key(&header.password.open(password)?)
+        let key: MasterKey = header.files_key(&header.password.open(password)?)?;
+        Ok((key, header.vault_id))
     }
 
-    /// Wraps a new master key with the password and a new recovery key, and writes the header.
+    /// Wraps a new master key with the password and a new recovery key, and writes the header:
+    /// of format 2 when the vault has an id, else of format 1.
     pub(super) fn write_new_header(
         &self,
         password: &str,
         key: &MasterKey,
+        vault_id: Option<VaultId>,
     ) -> Result<Zeroizing<String>, VaultError> {
         let (recovery, recovery_key): (KeySlot, Zeroizing<String>) = self.new_recovery_slot(key)?;
         // A stale copy left in the folder is reported by the status once unlocked.
         self.write_header(&Header {
-            version: FORMAT_VERSION,
+            version: vault_id.map_or(FORMAT_VERSION, |_| LOG_FORMAT_VERSION),
+            vault_id,
             password: KeySlot::seal(password, key, self.kdf)?,
             recovery: Some(recovery),
             rekey: None,
@@ -446,7 +463,7 @@ mod tests {
         let dir: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_vault(&dir)?;
         vault.lock()?;
-        set_header_version(&vault, FORMAT_VERSION + 1)?;
+        set_header_version(&vault, LOG_FORMAT_VERSION + 1)?;
         let before: Vec<u8> = fs::read(vault.root().join(INDEX_FILE))?;
         assert!(matches!(
             vault.unlock(PASSWORD),
@@ -454,6 +471,53 @@ mod tests {
         ));
         assert_eq!(fs::read(vault.root().join(INDEX_FILE))?, before);
         assert!(!vault.is_unlocked()?);
+        Ok(())
+    }
+
+    fn set_header_field(vault: &Vault, field: &str, value: serde_json::Value) -> TestResult {
+        let path: PathBuf = vault.root().join(HEADER_FILE);
+        let mut header: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        header[field] = value;
+        fs::write(&path, serde_json::to_vec(&header)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn read_header_of_format_2_gives_its_vault_id() -> TestResult {
+        let dir: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&dir)?;
+        let id: VaultId = VaultId::generate()?;
+        set_header_version(&vault, LOG_FORMAT_VERSION)?;
+        set_header_field(&vault, "vaultId", serde_json::to_value(id)?)?;
+        assert_eq!(vault.read_header()?.vault_id, Some(id));
+        Ok(())
+    }
+
+    #[test]
+    fn read_header_of_format_2_without_a_vault_id_is_refused() -> TestResult {
+        let dir: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&dir)?;
+        set_header_version(&vault, LOG_FORMAT_VERSION)?;
+        assert!(matches!(
+            vault.read_header(),
+            Err(VaultError::Internal(ref error)) if error.to_string() == "vault.json is of format 2 but has no vaultId"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn read_header_of_format_1_with_a_vault_id_is_refused() -> TestResult {
+        let dir: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&dir)?;
+        set_header_field(
+            &vault,
+            "vaultId",
+            serde_json::to_value(VaultId::generate()?)?,
+        )?;
+        assert!(matches!(
+            vault.read_header(),
+            Err(VaultError::Internal(ref error)) if error.to_string() == "vault.json is of format 1 but has a vaultId"
+        ));
         Ok(())
     }
 
