@@ -64,6 +64,20 @@ jobs:
           cd release
           sha256sum fortress.exe | tee fortress.exe.sha256
 
+      # The notes are the version's section of CHANGELOG.md, which a test keeps in step with the
+      # version; the app shows them in What's New.
+      - name: Cut the release notes from the changelog
+        run: |
+          awk -v heading="## [${TAG#v}] - " '
+            index($0, "## [") == 1 { if (found) exit; found = index($0, heading) == 1; next }
+            found
+          ' CHANGELOG.md > release/notes.md
+          if ! grep -q '[^[:space:]]' release/notes.md; then
+            echo "CHANGELOG.md has no notes for ${TAG#v}." >&2
+            exit 1
+          fi
+          cat release/notes.md
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -149,6 +163,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$TAG" --draft --verify-tag --generate-notes \
+          gh release create "$TAG" --draft --verify-tag --notes-file release/notes.md \
             --title "Fortress $TAG" release/fortress.exe release/fortress.exe.sha256 \
             release/fortress.manifest.json release/fortress.manifest.sig

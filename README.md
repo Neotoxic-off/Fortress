@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Neotoxic-off/Fortress/releases/tag/v0.2.0"><img alt="LTS v0.2.0" src="https://img.shields.io/badge/LTS-v0.2.0-2EA043" /></a>
   <img alt="Rust 1.99+" src="https://img.shields.io/badge/Rust-1.99%2B-B7410E?logo=rust&logoColor=white" />
   <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" />
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white" />
@@ -99,7 +100,7 @@ video.</sub>
 - **Auto-lock**, hidden from screen capture, and **Show Only These** to hand the PC to someone.
 - **Add to Fortress** in the Explorer menu (off by default).
 
-Every detail is in the **[user guide](docs/GUIDE.md)**.
+Every detail is in the **[user guide](docs/GUIDE.md)**. What changed in each version is in the **[changelog](CHANGELOG.md)**.
 
 ## How it works
 
@@ -171,9 +172,11 @@ cargo test --workspace  # unit tests, plus HTTP tests against the real server
 
 ## Release
 
-Versions are `Major.Minor.Build`; Build goes back to 0 when Minor goes up. Set the version in
-`Cargo.toml` and `package.json`, commit, then push the tag `v<version>`. The workflow runs every
-check, builds the executable and leaves a draft release to publish by hand.
+Versions are `Major.Minor.Build`; Build goes back to 0 when Minor goes up. For each version, set it
+in `Cargo.toml` and `package.json`, add its section to [CHANGELOG.md](CHANGELOG.md) and update the
+LTS badge and anything changed in this README; a test fails until all of them agree. Commit, then
+push the tag `v<version>`. The workflow runs every check, builds the executable and leaves a draft
+release, whose notes are that changelog section, to publish by hand.
 
 Its `sign` job signs `fortress.manifest.json` (version, size, SHA-256) with Ed25519. It runs in the
 `release-signing` environment, which waits for the maintainer's approval and alone holds the
