@@ -975,6 +975,32 @@ mod tests {
         assert_eq!(linked, styles);
     }
 
+    /// The page policy allows no inline script or style: one in the page would not run, and
+    /// allowing it would let injected markup run too.
+    #[test]
+    fn index_holds_no_inline_script_style_or_event_handler() {
+        let inline: Vec<&str> = [
+            "<script>",
+            " style=",
+            " onclick=",
+            " onload=",
+            " onerror=",
+            "javascript:",
+        ]
+        .into_iter()
+        .filter(|marker| INDEX_HTML.to_ascii_lowercase().contains(marker))
+        .collect();
+        assert_eq!(inline, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn page_policy_allows_scripts_and_styles_from_the_server_only() {
+        assert!(PAGE_POLICY.contains("default-src 'none'"));
+        assert!(PAGE_POLICY.contains("script-src 'self';"));
+        assert!(PAGE_POLICY.contains("style-src 'self';"));
+        assert!(!PAGE_POLICY.contains("unsafe"));
+    }
+
     #[test]
     fn find_script_with_an_unknown_name_is_none() {
         assert_eq!(find_script("../vault.json"), None);

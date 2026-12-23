@@ -442,4 +442,36 @@ mod tests {
     fn strip_of_a_file_that_is_no_photo_is_none() {
         assert_eq!(strip(b"GIF89a not handled"), None);
     }
+
+    /// A JPEG, a PNG and a WebP with metadata, as a crafted import starts from.
+    fn sample_photos() -> [Vec<u8>; 3] {
+        [
+            jpeg_parts(6).0,
+            png_parts().0,
+            webp(&[
+                webp_chunk(*b"VP8X", &[0x0C, 0, 0, 0, 1, 0, 0, 1, 0, 0]),
+                webp_chunk(*b"VP8 ", b"frame"),
+                webp_chunk(*b"EXIF", &exif(3)[6..]),
+            ]),
+        ]
+    }
+
+    proptest::proptest! {
+        /// An export of a crafted photo cleans it: lengths and offsets set to anything must give
+        /// a result or None, never a panic or an overflow.
+        #[test]
+        fn strip_of_a_photo_with_any_byte_changed_and_cut_anywhere_never_panics(
+            kind in 0..3_usize,
+            at in 0..1_usize << 16,
+            value: u8,
+            cut in 0..1_usize << 16,
+        ) {
+            let mut photo: Vec<u8> = sample_photos()[kind].clone();
+            let at: usize = at % photo.len();
+            photo[at] = value;
+            photo.truncate(cut % (photo.len() + 1));
+            let cleaned: Option<Vec<u8>> = strip(&photo);
+            proptest::prop_assert!(cleaned.is_none_or(|cleaned| cleaned.len() <= photo.len() + 64));
+        }
+    }
 }
