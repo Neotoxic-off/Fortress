@@ -229,7 +229,7 @@
   flex: 1;
 }
 
-/* Command palette (Alt+Space): high on the screen, like Spotlight. */
+/* Command palette (Ctrl+Space): high on the screen, like Spotlight. */
 .palette {
   width: 600px;
   margin: 14vh auto auto;

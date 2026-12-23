@@ -97,7 +97,7 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   with their counts. Years, Months or All Photos switch between a section per year, one per month
   and a single grid. Search there filters the timeline by name; selection, the context menu, the
   keyboard and drag work as in a folder, and the viewer's arrows and slideshow follow the timeline.
-- **Command palette:** Alt+Space opens a search over every folder and file (fuzzy, accents and case
+- **Command palette:** Ctrl+Space opens a search over every folder and file (fuzzy, accents and case
   ignored) and the app's actions: Photos, New Folder, Import, Export, Back Up, Check, Settings,
   the view, Lock and each theme. Arrows move, Enter opens the folder or the file in the viewer, Esc closes.
 - **Photo viewer:** double-click switches between fit and 100%, Ctrl+wheel or + and - zoom

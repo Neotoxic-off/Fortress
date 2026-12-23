@@ -77,7 +77,7 @@ See the [user guide](docs/GUIDE.md#updates).
 | ![Photos by month](docs/screenshots/photos.png)                                                    | ![Photos by year](docs/screenshots/photos-years.png)                                      |
 | **Photos.** Every photo and video of the vault, by the month it was taken.                         | **Years.** The same timeline by year, or as one long grid.                                |
 | ![Command palette](docs/screenshots/palette.png)                                                   | ![Duplicates question](docs/screenshots/duplicates.png)                                   |
-| **Alt+Space** finds actions, folders and files.                                                    | **Duplicates.** Fortress asks before importing files it already holds.                    |
+| **Ctrl+Space** finds actions, folders and files.                                                   | **Duplicates.** Fortress asks before importing files it already holds.                    |
 | ![Share passphrase](docs/screenshots/share.png)                                                    | ![Re-key Vault](docs/screenshots/rekey.png)                                               |
 | **Share as Package.** One encrypted file, opened with a passphrase shown once (a demo value here). | **Re-key Vault** encrypts every file again, so old passwords and old copies stop working. |
 | ![Items sent from Explorer](docs/screenshots/explorer.png)                                         | ![Settings](docs/screenshots/settings.png)                                                |

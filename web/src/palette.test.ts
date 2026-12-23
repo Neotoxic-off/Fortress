@@ -57,14 +57,14 @@ function labels(actions: readonly PaletteAction[]): string[] {
 const byName = (node: VaultNode): string => node.name;
 
 describe("PALETTE_SHORTCUT", () => {
-  it("is Alt+Space", () => {
+  it("is Ctrl+Space", () => {
     const press: {
       key: string;
       ctrlKey: boolean;
       metaKey: boolean;
       shiftKey: boolean;
       altKey: boolean;
-    } = { key: " ", ctrlKey: false, metaKey: false, shiftKey: false, altKey: true };
+    } = { key: " ", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
     expect(shortcutName(press)).toBe(PALETTE_SHORTCUT);
   });
 });

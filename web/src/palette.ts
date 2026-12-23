@@ -16,8 +16,8 @@ import { ROOT_NAME } from "./sidebar.js";
 import { THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
 
 /** Opens the palette while the browser is on screen and no dialog is open. */
-/** Alt+Space; the key of the space bar is " ". */
-export const PALETTE_SHORTCUT: string = "alt+ ";
+/** Ctrl+Space (Alt+Space opens the window menu of Windows); the key of the space bar is " ". */
+export const PALETTE_SHORTCUT: string = "mod+ ";
 /** The most folders and files listed, so a short query on a large vault renders at once. */
 export const MATCH_LIMIT: number = 50;
 export const PATH_SEPARATOR: string = " › ";
@@ -275,7 +275,7 @@ function group(label: string, entries: readonly Entry[]): HTMLElement[] {
   return [created];
 }
 
-/** Alt+Space: a search field over the actions and every folder and file of the vault. */
+/** Ctrl+Space: a search field over the actions and every folder and file of the vault. */
 export class CommandPalette {
   private readonly host: PaletteHost;
   private readonly dialog: HTMLDialogElement = required("palette-dialog", HTMLDialogElement);

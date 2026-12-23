@@ -22,7 +22,7 @@ describe("shellShortcut", () => {
     ["F12 is blocked", press("F12"), "blocked"],
     ["Ctrl+F stays with the app", press("f", { ctrlKey: true }), null],
     ["Ctrl+A stays with the app", press("a", { ctrlKey: true }), null],
-    ["Alt+Space stays with the app's command palette", press(" ", { altKey: true }), null],
+    ["Ctrl+Space stays with the app's command palette", press(" ", { ctrlKey: true }), null],
   ])("%s", (_case: string, keyPress: KeyPress, expected: ShellShortcut | null) => {
     expect(shellShortcut(keyPress)).toBe(expected);
   });
