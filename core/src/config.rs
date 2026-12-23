@@ -20,6 +20,7 @@ const APP_FOLDER_NAME: &str = "Fortress";
 const CONFIG_FILE_NAME: &str = "config.json";
 const WEBVIEW_FOLDER_NAME: &str = "WebView2";
 const HANDOFF_FOLDER_NAME: &str = "handoff";
+const DEVICES_FOLDER_NAME: &str = "devices";
 const WINDOW_LOCK_NAME: &str = "window.lock";
 /// The delays Settings offers (web/src/idle.ts holds the same list).
 const AUTO_LOCK_CHOICES: [u8; 4] = [1, 5, 15, 30];
@@ -293,6 +294,12 @@ pub fn config_file() -> Result<PathBuf> {
 
 fn local_folder() -> Result<PathBuf> {
     app_folder("LOCALAPPDATA", "XDG_CACHE_HOME", ".cache")
+}
+
+/// Where this device keeps its key for each vault in format 2: never in the vault folder, which
+/// backups and copies take to other machines.
+pub fn devices_folder() -> Result<PathBuf> {
+    Ok(local_folder()?.join(DEVICES_FOLDER_NAME))
 }
 
 /// Where each process Explorer starts leaves the item it was given.

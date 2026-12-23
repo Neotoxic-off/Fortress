@@ -244,7 +244,7 @@ fn copy_synced(source: &Path, target: &Path) -> io::Result<()> {
     copy.sync_all()
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temp = path.with_extension("tmp");
     write_synced(&temp, bytes)?;
     fs::rename(&temp, path)

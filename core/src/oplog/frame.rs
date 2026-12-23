@@ -42,7 +42,7 @@ pub struct Position {
     pub prev: [u8; 32],
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub position: Position,
     pub changes: Vec<Change>,
