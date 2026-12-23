@@ -16,7 +16,9 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   old copy of `vault.json` kept elsewhere (a backup of the vault folder, for example) still opens
   with the old password, and with the recovery key of that time. If Fortress cannot update
   `vault.json.bak`, it shows a notice that names the file to delete by hand. After a change,
-  Fortress reminds you to back up again.
+  Fortress reminds you to back up again. A new password or recovery key does not change the
+  vault key: if you think someone got the vault key itself, or a copy of `vault.json` with a
+  password they knew, only **Re-key Vault** locks them out.
 - **Re-key Vault** in Settings, under Security, encrypts every file again with a new vault key,
   so old copies of `vault.json` and the passwords and recovery keys of their time stop opening
   anything in the vault. It asks for the password and runs in the background with a progress panel; the

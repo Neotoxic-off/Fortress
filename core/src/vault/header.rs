@@ -698,14 +698,52 @@ mod tests {
         let vault: Vault = new_vault(&scratch)?;
         assert_eq!(vault.change_password(PASSWORD, NEW_PASSWORD)?, None);
         vault.lock()?;
-        let header: PathBuf = scratch.0.join("vault").join(HEADER_FILE);
-        fs::copy(backup_of(&header), &header)?;
+        restore_header_from_copy(&scratch)?;
         let reopened: Vault = reopened(&scratch);
         assert!(matches!(
             reopened.unlock(PASSWORD),
             Err(VaultError::WrongPassword)
         ));
         reopened.unlock(NEW_PASSWORD)?;
+        Ok(())
+    }
+
+    /// Puts `vault.json.bak` in place of `vault.json`, as a manual repair would.
+    fn restore_header_from_copy(scratch: &ScratchDir) -> TestResult {
+        let header: PathBuf = scratch.0.join("vault").join(HEADER_FILE);
+        fs::copy(backup_of(&header), &header)?;
+        Ok(())
+    }
+
+    #[test]
+    fn replace_recovery_key_rewrites_the_header_backup_too() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = reopened(&scratch);
+        let first: Zeroizing<String> = vault.create(PASSWORD)?;
+        vault.replace_recovery_key(PASSWORD)?;
+        vault.lock()?;
+        restore_header_from_copy(&scratch)?;
+        assert!(matches!(
+            reopened(&scratch).recover_password(&first, NEW_PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn recover_password_rewrites_the_header_backup_too() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = reopened(&scratch);
+        let recovery_key: Zeroizing<String> = vault.create(PASSWORD)?;
+        vault.lock()?;
+        vault.recover_password(&recovery_key, NEW_PASSWORD)?;
+        restore_header_from_copy(&scratch)?;
+        let restored: Vault = reopened(&scratch);
+        assert!(matches!(
+            restored.unlock(PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        restored.unlock(NEW_PASSWORD)?;
         Ok(())
     }
 

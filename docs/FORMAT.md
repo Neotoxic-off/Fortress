@@ -246,13 +246,22 @@ backup target, because its index no longer opens with the vault key (section 14)
 
 ### `vault.json.bak`
 
-Every header write first writes `vault.json`, then writes the same bytes to `vault.json.bak`.
-If the copy cannot be updated it is removed, so it never keeps an old secret working
-(`core/src/vault/header.rs`, `write_header`, `update_header_copy`). At unlock and before every header
-write, a copy that differs from `vault.json` is overwritten with `vault.json`'s bytes
-(`heal_header_copy`). Fortress never reads `vault.json.bak` to unlock: it is a copy for manual
-repair (the test `change_password_rewrites_the_header_backup_too` restores the header from it by
-hand). It has the same format as `vault.json`.
+Every header write first writes `vault.json`, then writes the same bytes to `vault.json.bak`
+with an atomic replace. If the copy cannot be updated it is removed, so it never keeps an old
+secret working (`core/src/vault/header.rs`, `write_header`, `update_header_copy`): once a
+password change, a password recovery or a recovery key replacement returns, the previous
+password or recovery key opens neither file (the tests
+`change_password_rewrites_the_header_backup_too`, `recover_password_rewrites_the_header_backup_too`
+and `replace_recovery_key_rewrites_the_header_backup_too` restore the header from the copy by
+hand). At unlock and before every header write, a copy that differs from `vault.json` is
+overwritten with `vault.json`'s bytes (`heal_header_copy`). Fortress never reads
+`vault.json.bak` to unlock: it is a copy for manual repair. It has the same format as
+`vault.json`.
+
+**What a new password does not revoke.** Changing the password or the recovery key re-wraps the
+same master key. Whoever holds the master key itself (read from memory, or unwrapped from a copy
+of `vault.json` made earlier with a secret they knew) still decrypts every file. Only Re-key
+Vault replaces the master key and so revokes a leaked one.
 
 ## 4. Unwrapping the master key
 
