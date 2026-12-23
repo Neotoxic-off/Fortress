@@ -815,14 +815,22 @@ impl Vault {
     }
 
     /// Returns the stored thumbnail, making one from the image itself when possible.
-    pub fn thumbnail(&self, id: &NodeId) -> Result<Option<Vec<u8>>, VaultError> {
-        let (key, info) = self.key_and_file(id)?;
-        let path = self.thumbnail_path(id);
-        match fs::read(&path) {
-            Ok(blob) => return Ok(Some(decrypt_bytes(&key, &blob)?)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+    /// The thumbnail made earlier, `None` when there is none yet; cheap, it decodes no image.
+    pub fn cached_thumbnail(&self, id: &NodeId) -> Result<Option<Vec<u8>>, VaultError> {
+        let (key, _) = self.key_and_file(id)?;
+        match fs::read(self.thumbnail_path(id)) {
+            Ok(blob) => Ok(Some(decrypt_bytes(&key, &blob)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
         }
+    }
+
+    /// The thumbnail made earlier, else one made now from the image and kept.
+    pub fn thumbnail(&self, id: &NodeId) -> Result<Option<Vec<u8>>, VaultError> {
+        if let Some(jpeg) = self.cached_thumbnail(id)? {
+            return Ok(Some(jpeg));
+        }
+        let (key, info) = self.key_and_file(id)?;
         let can_render = THUMBNAIL_SOURCE_TYPES.contains(&info.mime.as_str())
             && info.size > 0
             && info.size <= MAX_THUMBNAIL_SOURCE_BYTES;
@@ -1097,6 +1105,24 @@ pub mod tests {
         let vault = new_vault(&scratch)?;
         let node = import(&vault, &scratch, "notes.txt", b"text")?;
         assert_eq!(vault.thumbnail(&node.id)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn cached_thumbnail_is_none_until_one_is_made_then_gives_it() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = new_vault(&scratch)?;
+        let node = import(&vault, &scratch, "photo.png", b"png")?;
+        assert_eq!(vault.cached_thumbnail(&node.id)?, None);
+        vault.write_thumbnail(&node.id, b"thumbnail")?;
+        assert_eq!(
+            vault.cached_thumbnail(&node.id)?.as_deref(),
+            Some(&b"thumbnail"[..])
+        );
+        assert_eq!(
+            vault.thumbnail(&node.id)?.as_deref(),
+            Some(&b"thumbnail"[..])
+        );
         Ok(())
     }
 

@@ -1,5 +1,7 @@
 //! Serving decrypted files, whole or by range, and their thumbnails.
 
+use std::sync::Arc;
+
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -179,12 +181,17 @@ pub(super) async fn read_thumbnail(
     Path(id): Path<NodeId>,
 ) -> Result<Response, ApiError> {
     let vault = state.vault()?;
-    Ok(
-        match gated(&THUMBNAIL_DECODES, move || vault.thumbnail(&id)).await? {
-            Some(jpeg) => ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
-            None => StatusCode::NOT_FOUND.into_response(),
-        },
-    )
+    let (cached_vault, cached_id) = (Arc::clone(&vault), id.clone());
+    // A thumbnail made earlier only needs decrypting, so only making one waits for the gate.
+    let cached = blocking(move || cached_vault.cached_thumbnail(&cached_id)).await?;
+    let jpeg = match cached {
+        Some(jpeg) => Some(jpeg),
+        None => gated(&THUMBNAIL_DECODES, move || vault.thumbnail(&id)).await?,
+    };
+    Ok(match jpeg {
+        Some(jpeg) => ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
 }
 
 pub(super) async fn store_thumbnail(
