@@ -245,6 +245,10 @@ close Fortress, rename `index.bin.v1` to `index.bin`, and in `vault.json` set `"
 delete the `vaultId` and `genesisDevice` lines. Files imported after the upgrade stay in the
 folder and show up under **Recovered**; other changes made since are lost.
 
+In an upgraded vault, only the device that upgraded or created it will be able to remove another
+device from it, so a lost or stolen device cannot shut the others out. Keep that device: if it is
+lost, a way to hand that role to another device with the password is planned but not built yet.
+
 ### Where do my originals go?
 
 When you import, Fortress encrypts each file, checks the encrypted copy, then overwrites the

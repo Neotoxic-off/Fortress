@@ -161,7 +161,8 @@ pub enum Op {
     },
     /// The first op of the log of every other device that writes to the vault.
     DeviceJoin,
-    /// `device` left the vault: its entries numbered past `last_seq` no longer count.
+    /// `device` left the vault: its entries numbered past `last_seq` no longer count. Only the
+    /// creator's log may hold one that counts.
     DeviceRemove {
         device: DeviceId,
         last_seq: u64,

@@ -110,6 +110,13 @@ commit point. Only then are this device's key recorded and `index.bin`, `index.b
 preview (put it back as `index.bin` and return `vault.json` to version 1 without `vaultId` and
 `genesisDevice`).
 
+In format 2 only the device named by `genesisDevice` may remove a device (`core/src/oplog/roster.rs`,
+`cuts`): its `DeviceRemove` makes the entries the removed device numbered past `lastSeq` stop
+counting. A `DeviceRemove` in any other device's log is ignored, so a stolen device cannot remove
+the others, and the creator itself is never removed. Losing the creator device therefore leaves no
+way to remove devices; a re-key from the password that names a new creator is planned for that
+case and not built yet.
+
 A folder holds a vault when `vault.json` is a file (`core/src/vault.rs`, `Vault::exists_at`); an
 existing vault opens whatever its folder is called (`src/server/session.rs`, `open_existing`).
 

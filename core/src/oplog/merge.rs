@@ -525,61 +525,41 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_device_cannot_remove_another_after_its_cut() {
+    fn a_removal_by_a_device_other_than_the_creator_is_ignored() {
         let index: Index = merged(&[
             entry(2, 1, 10, file(1, "by two.txt", None)),
             entry(
-                2,
-                2,
+                3,
+                1,
                 20,
                 Op::DeviceRemove {
-                    device: device(3),
-                    last_seq: 3,
-                },
-            ),
-            entry(
-                3,
-                9,
-                30,
-                Op::DeviceRemove {
                     device: device(2),
-                    last_seq: 0,
+                    last_seq: 1,
                 },
             ),
-            entry(2, 3, 40, file(2, "later by two.txt", None)),
+            entry(2, 2, 30, file(2, "later by two.txt", None)),
         ]);
         assert!(node(&index, 1).is_ok());
         assert!(node(&index, 2).is_ok());
     }
 
     #[test]
-    fn a_removed_device_cannot_undo_its_removal_with_a_backdated_counter_removal() {
+    fn the_creator_cuts_a_stolen_device_at_its_last_kept_entry() {
         let index: Index = merged(&[
-            entry(2, 1, 20, file(1, "by two.txt", None)),
+            entry(3, 1, 10, file(1, "before the theft.txt", None)),
+            entry(3, 2, 20, file(2, "by the thief.txt", None)),
             entry(
-                2,
-                2,
+                1,
+                1,
                 30,
                 Op::DeviceRemove {
                     device: device(3),
-                    last_seq: 3,
+                    last_seq: 2,
                 },
             ),
-            entry(3, 1, 1, file(2, "by three.txt", None)),
-            entry(3, 2, 2, file(3, "also by three.txt", None)),
-            entry(
-                3,
-                3,
-                5,
-                Op::DeviceRemove {
-                    device: device(2),
-                    last_seq: 1,
-                },
-            ),
-            entry(3, 4, 6, file(4, "three after its cut.txt", None)),
         ]);
-        let kept: [bool; 4] = [1, 2, 3, 4].map(|number| node(&index, number).is_ok());
-        assert_eq!(kept, [true, true, true, false]);
+        assert!(node(&index, 1).is_ok());
+        assert!(node(&index, 2).is_err());
     }
 
     /// The name item 1 ends with when device 2 renames it at `future` and device 3 at 20, on a

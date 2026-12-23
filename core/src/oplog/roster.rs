@@ -1,9 +1,9 @@
 //! Which devices' entries count. A log counts when its first entry opens it as a log must:
 //! `Genesis` of the vault in the log of the device the header names as its creator, or
 //! `DeviceJoin` in any other. An op that opens a log found later in it makes the log damaged,
-//! so none of it counts. A `DeviceRemove` cuts the entries of the device it names after the
-//! number it gives, when its author still counts at that point (see `cuts`); the creator is
-//! never removed.
+//! so none of it counts. Only the creator removes a device: its
+//! `DeviceRemove` cuts the entries of the device it names after the number it gives. A
+//! removal from any other log is ignored, and the creator is never removed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,68 +54,28 @@ fn members<'a>(origin: &Origin, ordered: &[&'a Entry]) -> BTreeSet<&'a DeviceId>
         .collect()
 }
 
-/// A `DeviceRemove` from a log that counts: `author` wrote it as its entry `seq`.
-#[derive(Clone, Copy)]
-struct Removal<'a> {
-    author: &'a DeviceId,
-    seq: u64,
-    device: &'a DeviceId,
-    last_seq: u64,
-}
-
-impl Removal<'_> {
-    /// True when its author is not cut before it in `cuts`.
-    fn stands(&self, cuts: &BTreeMap<&DeviceId, u64>) -> bool {
-        within(cuts, self.author, self.seq)
-    }
-}
-
-/// The last entry each removed device keeps. Whether a removal counts depends on no stamp, which
-/// its author chooses: the creator's removals come first, then the others by their place in
-/// their author's log. A removal counts when its author is not cut before it and it cuts no
-/// author of one that counts before its own removal; so in the final cuts every removal that
-/// counts stands, and a removed device removes no one.
+/// The last entry each removed device keeps. Only the creator, when its log counts, removes a device: a
+/// `DeviceRemove` from any other log is ignored, and the creator is never removed. Two removals
+/// of one device keep the lower number.
 fn cuts<'a>(
     origin: &Origin,
     ordered: &[&'a Entry],
     members: &BTreeSet<&DeviceId>,
 ) -> BTreeMap<&'a DeviceId, u64> {
-    let mut removals: Vec<Removal<'a>> = ordered
-        .iter()
-        .filter(|entry| members.contains(&entry.device))
-        .filter_map(|entry| match &entry.op {
-            Op::DeviceRemove { device, last_seq } if *device != origin.genesis => Some(Removal {
-                author: &entry.device,
-                seq: entry.seq,
-                device,
-                last_seq: *last_seq,
-            }),
-            _ => None,
-        })
-        .collect();
-    removals.sort_by_key(|removal| {
-        let by_creator: bool = *removal.author == origin.genesis;
-        (
-            !by_creator,
-            removal.seq,
-            removal.author,
-            removal.device,
-            removal.last_seq,
-        )
-    });
     let mut cuts: BTreeMap<&DeviceId, u64> = BTreeMap::new();
-    let mut counted: Vec<Removal<'a>> = Vec::new();
-    for removal in removals {
-        if !removal.stands(&cuts) {
-            continue;
-        }
-        let mut next: BTreeMap<&DeviceId, u64> = cuts.clone();
-        next.entry(removal.device)
-            .and_modify(|last| *last = (*last).min(removal.last_seq))
-            .or_insert(removal.last_seq);
-        if removal.stands(&next) && counted.iter().all(|earlier| earlier.stands(&next)) {
-            cuts = next;
-            counted.push(removal);
+    if !members.contains(&origin.genesis) {
+        return cuts;
+    }
+    for entry in ordered
+        .iter()
+        .filter(|entry| entry.device == origin.genesis)
+    {
+        if let Op::DeviceRemove { device, last_seq } = &entry.op
+            && *device != origin.genesis
+        {
+            cuts.entry(device)
+                .and_modify(|last| *last = (*last).min(*last_seq))
+                .or_insert(*last_seq);
         }
     }
     cuts
