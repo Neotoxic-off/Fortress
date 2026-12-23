@@ -1,4 +1,4 @@
-import { element, icon, required, type IconName } from "./dom.js";
+import { element, icon, nameElement, required, type IconName } from "./dom.js";
 import { FALLBACK_GLYPHS, type ViewMode } from "./grid.js";
 import { closeMenu, nextIndex } from "./menu.js";
 import {
@@ -9,6 +9,7 @@ import {
   indexById,
   type NodeId,
   type VaultNode,
+  visibleText,
 } from "./model.js";
 import { showPane } from "./panes.js";
 import { chooseTheme } from "./settings.js";
@@ -243,7 +244,7 @@ export function paletteResults(query: string, view: PaletteView): PaletteResults
 export function nodePath(byId: ReadonlyMap<NodeId, VaultNode>, node: VaultNode): string {
   const folders: FolderNode[] = ancestry(byId, node.parent);
   if (folders.length === 0) return ROOT_NAME;
-  return folders.map((folder: VaultNode) => folder.name).join(PATH_SEPARATOR);
+  return folders.map((folder: VaultNode) => visibleText(folder.name)).join(PATH_SEPARATOR);
 }
 
 function nodeGlyph(node: VaultNode): IconName {
@@ -255,7 +256,7 @@ function optionElement(art: Element, name: string, path: string): HTMLElement {
   option.setAttribute("role", "option");
   option.setAttribute("aria-selected", "false");
   const text: HTMLSpanElement = element("span", "palette-text");
-  text.append(element("span", "palette-name", name));
+  text.append(nameElement("span", "palette-name", name));
   if (path !== "") text.append(element("span", "palette-path", path));
   option.append(art, text);
   return option;

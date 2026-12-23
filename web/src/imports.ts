@@ -9,7 +9,7 @@ import {
 } from "./api.js";
 import type { ExportControl, ImportControl } from "./contracts.js";
 import { confirmFirstImport, confirmImportDuplicates, dismissImportDuplicates } from "./dialogs.js";
-import { element, required } from "./dom.js";
+import { element, nameElement, nameNodes, required } from "./dom.js";
 import { repeatInWindow } from "./idle.js";
 import {
   describeExport,
@@ -17,6 +17,7 @@ import {
   formatCount,
   type ImportSummary,
   type NodeId,
+  visibleText,
 } from "./model.js";
 import { isInOneDrive, ONEDRIVE_IMPORT_WARNING } from "./onedrive.js";
 import { preferences, updatePreferences } from "./preferences.js";
@@ -181,8 +182,8 @@ async function delay(milliseconds: number): Promise<void> {
 }
 
 function failureRow(failure: ImportFailure): HTMLLIElement {
-  const name: HTMLSpanElement = element("span", "failure-name", baseName(failure.path));
-  name.title = failure.path;
+  const name: HTMLSpanElement = nameElement("span", "failure-name", baseName(failure.path));
+  name.title = visibleText(failure.path);
   const row: HTMLLIElement = element("li", "failure");
   row.append(name, element("span", "failure-reason", failure.reason));
   return row;
@@ -295,7 +296,9 @@ export class ProgressPanel {
     this.title.textContent = summary.title;
     this.detail.textContent = summary.detail;
     this.meter.style.setProperty("--ratio", String(summary.ratio));
-    this.current.textContent = progress.current === null ? "" : baseName(progress.current);
+    this.current.replaceChildren(
+      ...nameNodes(progress.current === null ? "" : baseName(progress.current)),
+    );
     if (this.cancelButton !== null) Object.assign(this.cancelButton, cancelState(progress));
   }
 
@@ -368,7 +371,7 @@ export class ImportMonitor implements ImportControl {
 
   public setDragging(active: boolean, targetName: string): void {
     this.overlay.hidden = !active;
-    if (active) this.dropTitle.textContent = `Drop to encrypt into “${targetName}”`;
+    if (active) this.dropTitle.textContent = `Drop to encrypt into “${visibleText(targetName)}”`;
   }
 }
 

@@ -19,7 +19,7 @@ import {
   type Destination,
   exportCleansPhotos,
 } from "./dialogs.js";
-import { cloneTemplate, element, isTyping, required } from "./dom.js";
+import { cloneTemplate, element, isTyping, nameNodes, required } from "./dom.js";
 import { canDrop, PointerDrag, type DragItems, type DropSpot } from "./drag.js";
 import {
   createTile,
@@ -62,6 +62,7 @@ import {
   TRASH,
   trashItems,
   type VaultNode,
+  visibleText,
 } from "./model.js";
 import {
   columnCount,
@@ -220,7 +221,8 @@ export function locationHeading(view: HeadingView): Heading {
   const chain: FolderNode[] = ancestry(view.byId, view.location);
   const folder: FolderNode | undefined = chain.pop();
   if (folder === undefined) return { name: ROOT_NAME, detail: summary };
-  const path: string = [ROOT_NAME, ...chain.map((parent: FolderNode) => parent.name)].join(" › ");
+  const names: string[] = chain.map((parent: FolderNode) => visibleText(parent.name));
+  const path: string = [ROOT_NAME, ...names].join(" › ");
   return { name: folder.name, detail: `${path} · ${summary}` };
 }
 
@@ -282,7 +284,7 @@ function crossFade(update: () => void): void {
 function itemsName(nodes: readonly VaultNode[]): string {
   const [only]: readonly VaultNode[] = nodes;
   return nodes.length === 1 && only !== undefined
-    ? `“${only.name}”`
+    ? `“${visibleText(only.name)}”`
     : formatCount(nodes.length, "item");
 }
 
@@ -308,18 +310,20 @@ export function putBackMessage(count: number): string {
 
 /** "Moved “beach.jpg” to “Trips”". */
 export function movedMessage(nodes: readonly VaultNode[], folder: string): string {
-  return `Moved ${itemsName(nodes)} to “${folder}”`;
+  return `Moved ${itemsName(nodes)} to “${visibleText(folder)}”`;
 }
 
 /** What the label under the pointer says while items are dragged. */
 export function dragLabel(nodes: readonly VaultNode[]): string {
   const [only]: readonly VaultNode[] = nodes;
-  return nodes.length === 1 && only !== undefined ? only.name : formatCount(nodes.length, "item");
+  return nodes.length === 1 && only !== undefined
+    ? visibleText(only.name)
+    : formatCount(nodes.length, "item");
 }
 
 export function moveTitle(nodes: readonly VaultNode[]): string {
   const [only]: readonly VaultNode[] = nodes;
-  if (nodes.length === 1 && only !== undefined) return `Move “${only.name}”`;
+  if (nodes.length === 1 && only !== undefined) return `Move “${visibleText(only.name)}”`;
   return `Move ${formatCount(nodes.length, "Item")}`;
 }
 
@@ -849,7 +853,7 @@ export class Browser implements BrowserControl, PaletteHost {
     });
     back.disabled = this.backStack.length === 0;
     forward.disabled = this.forwardStack.length === 0;
-    locationName.textContent = heading.name;
+    locationName.replaceChildren(...nameNodes(heading.name));
     locationDetail.textContent = heading.detail;
     const trash: boolean = this.inTrash();
     emptyTrash.hidden = !trash;

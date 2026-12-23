@@ -27,6 +27,43 @@ export interface FileNode extends NodeBase {
 
 export type VaultNode = FolderNode | FileNode;
 
+/** Control characters, and those that reorder the text around them. */
+const DECEPTIVE: RegExp = /[\p{Cc}؜‎‏‪-‮⁦-⁩]/gu;
+const HEX: number = 16;
+const CODE_DIGITS: number = 4;
+
+/** A run of a name: plain text, or the code of a character that could disguise it. */
+export interface NamePart {
+  readonly text: string;
+  /** True for "U+202E" written in place of that character. */
+  readonly code: boolean;
+}
+
+function characterCode(character: string): string {
+  const code: string = (character.codePointAt(0) ?? 0).toString(HEX).toUpperCase();
+  return `U+${code.padStart(CODE_DIGITS, "0")}`;
+}
+
+/** Writes characters that could disguise a name as their code: "[U+202E]". */
+export function visibleText(text: string): string {
+  return text.replace(DECEPTIVE, (character: string) => `[${characterCode(character)}]`);
+}
+
+/** `text` cut where a character that could disguise it stands, each written as its code. */
+export function nameParts(text: string): readonly NamePart[] {
+  const parts: NamePart[] = [];
+  let start: number = 0;
+  for (const match of text.matchAll(DECEPTIVE)) {
+    if (match.index > start) parts.push({ text: text.slice(start, match.index), code: false });
+    parts.push({ text: characterCode(match[0]), code: true });
+    start = match.index + match[0].length;
+  }
+  if (start < text.length || parts.length === 0) {
+    parts.push({ text: text.slice(start), code: false });
+  }
+  return parts;
+}
+
 export type FileKind = "image" | "video" | "audio" | "pdf" | "text" | "other";
 
 /** Kinds the viewer can show; anything else downloads. */

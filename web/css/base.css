@@ -333,3 +333,15 @@ a {
   transform-origin: left;
   transition: transform var(--motion) var(--ease);
 }
+
+/* A character that could disguise a name (it reorders the text, say), written as its code. */
+.name-code {
+  margin: 0 1px;
+  padding: 0 2px;
+  border: 1px solid var(--color-tertiary);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--color-muted);
+  unicode-bidi: isolate;
+}

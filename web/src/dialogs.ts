@@ -1,4 +1,4 @@
-import { button, element, icon, required } from "./dom.js";
+import { button, icon, nameElement, required } from "./dom.js";
 import { folderRows, withDescendants, type NodeId, type TreeRow, type VaultNode } from "./model.js";
 import { ROOT_NAME } from "./sidebar.js";
 import { errorMessage } from "./toast.js";
@@ -270,7 +270,7 @@ class MoveSession {
     });
     row.setAttribute("role", "option");
     row.style.setProperty("--depth", String(depth));
-    row.append(icon(id === null ? "all" : "folder"), element("span", "", name));
+    row.append(icon(id === null ? "all" : "folder"), nameElement("span", "", name));
     row.addEventListener("dblclick", () => {
       this.confirm();
     });

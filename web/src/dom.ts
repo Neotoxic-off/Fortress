@@ -1,3 +1,5 @@
+import { nameParts, type NamePart } from "./model.js";
+
 const SVG_NS: "http://www.w3.org/2000/svg" = "http://www.w3.org/2000/svg";
 
 /** Symbols of the sprite in index.html, each with the id `i-<name>`. */
@@ -40,6 +42,24 @@ export function element<K extends keyof HTMLElementTagNameMap>(
   const created: HTMLElementTagNameMap[K] = document.createElement(tag);
   if (className !== "") created.className = className;
   if (text !== "") created.textContent = text;
+  return created;
+}
+
+/** A name as nodes: each character that could disguise it shows as its code, muted. */
+export function nameNodes(name: string): Node[] {
+  return nameParts(name).map((part: NamePart) =>
+    part.code ? element("span", "name-code", part.text) : document.createTextNode(part.text),
+  );
+}
+
+/** Like `element` with a name as its text, see `nameNodes`. */
+export function nameElement<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  name: string,
+): HTMLElementTagNameMap[K] {
+  const created: HTMLElementTagNameMap[K] = element(tag, className);
+  created.append(...nameNodes(name));
   return created;
 }
 

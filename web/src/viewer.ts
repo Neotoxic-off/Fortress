@@ -1,6 +1,6 @@
 import { downloadUrl, fetchTextPreview, fetchTextStart, fileUrl, pdfUrl } from "./api.js";
 import type { ViewerControl } from "./contracts.js";
-import { button, cloneTemplate, element, icon, required } from "./dom.js";
+import { button, cloneTemplate, element, icon, nameElement, nameNodes, required } from "./dom.js";
 import {
   extensionLabel,
   fileKind,
@@ -12,6 +12,7 @@ import {
   paletteIndex,
   type PreviewKind,
   stripWindow,
+  visibleText,
 } from "./model.js";
 import { parseMarkdown, renderMarkdown } from "./markdown.js";
 import { guardCopy } from "./clipboard.js";
@@ -107,7 +108,7 @@ function playFrom(media: HTMLMediaElement, file: FileNode, hooks: StageHooks): v
 
 function photoStage(file: FileNode, hooks: StageHooks): HTMLElement {
   const photo: HTMLImageElement = element("img", "viewer-photo");
-  photo.alt = file.name;
+  photo.alt = visibleText(file.name);
   photo.decoding = "async";
   photo.addEventListener("load", () => {
     photo.classList.add("is-loaded");
@@ -136,7 +137,7 @@ function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
   const card: HTMLDivElement = element("div", "audio-card");
   card.append(
     art,
-    element("h3", "audio-title", file.name),
+    nameElement("h3", "audio-title", file.name),
     element("p", "audio-meta", audioMeta(file)),
     player,
   );
@@ -145,7 +146,7 @@ function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
 
 function pdfStage(file: FileNode): HTMLElement {
   const frame: HTMLIFrameElement = element("iframe", "viewer-pdf");
-  frame.title = `PDF preview of ${file.name}`;
+  frame.title = `PDF preview of ${visibleText(file.name)}`;
   frame.src = pdfUrl(file.id);
   return frame;
 }
@@ -154,7 +155,7 @@ function textStage(file: FileNode): HTMLElement {
   const sheet: HTMLDivElement = element("div", "viewer-text is-loading");
   // Focusable so the keyboard can scroll it.
   sheet.tabIndex = 0;
-  sheet.setAttribute("aria-label", file.name);
+  sheet.setAttribute("aria-label", visibleText(file.name));
   const loading: Promise<string> =
     file.size === 0 ? Promise.resolve("") : fetchTextStart(file.id, TEXT_VIEW_BYTES);
   loading.then(
@@ -206,7 +207,7 @@ function unavailable(): HTMLElement {
 }
 
 function stripLabel(file: FileNode): HTMLElement {
-  return element("span", "strip-label", file.name);
+  return nameElement("span", "strip-label", file.name);
 }
 
 function stripPdf(): HTMLElement {
@@ -454,7 +455,7 @@ export class Viewer implements ViewerControl {
 
   private renderBar(file: FileNode): void {
     const single: boolean = this.files.length < 2;
-    this.title.textContent = file.name;
+    this.title.replaceChildren(...nameNodes(file.name));
     this.counter.textContent = counterText(this.index, this.files.length, file.size);
     this.download.href = downloadUrl(file.id);
     this.download.download = file.name;
@@ -519,7 +520,7 @@ export class Viewer implements ViewerControl {
     const item: HTMLButtonElement = button("strip-item", "", () => {
       this.show(index);
     });
-    item.setAttribute("aria-label", file.name);
+    item.setAttribute("aria-label", visibleText(file.name));
     item.append(this.stripArt(file));
     return item;
   }

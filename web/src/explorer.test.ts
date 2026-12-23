@@ -10,7 +10,6 @@ import {
   leftOutMessage,
   saveToggle,
   type Toggle,
-  visibleText,
 } from "./explorer.js";
 import type { HandoffItem, HandoffOffer, ImportFailure } from "./schema.js";
 
@@ -127,16 +126,6 @@ describe("handoffRow", () => {
     ],
   ])("describes %s", (_: string, item: HandoffItem, expected: ReturnType<typeof handoffRow>) => {
     expect(handoffRow(item)).toEqual(expected);
-  });
-});
-
-describe("visibleText", () => {
-  it.each<[string, string]>([
-    ["it's été 日本 (50%).txt", "it's été 日本 (50%).txt"],
-    ["a\nb\u0085", "a[U+000A]b[U+0085]"],
-    ["\u200F\u2066x\u2069", "[U+200F][U+2066]x[U+2069]"],
-  ])("writes %j as %j", (text: string, expected: string) => {
-    expect(visibleText(text)).toBe(expected);
   });
 });
 

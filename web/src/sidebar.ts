@@ -1,4 +1,4 @@
-import { button, element, icon, required, type IconName } from "./dom.js";
+import { button, element, icon, nameElement, required, type IconName } from "./dom.js";
 import {
   ancestry,
   folderRows,
@@ -15,6 +15,7 @@ import {
   type NodeId,
   type TreeRow,
   type VaultNode,
+  visibleText,
 } from "./model.js";
 import { isPhoto, PHOTOS_NAME } from "./photos.js";
 
@@ -103,8 +104,8 @@ function navRow(entry: NavEntry, active: boolean, go: Go): HTMLButtonElement {
   if (active) row.setAttribute("aria-current", "page");
   row.style.setProperty("--depth", String(entry.depth));
   row.dataset["location"] = entry.target ?? ROOT_LOCATION;
-  row.title = entry.label;
-  row.append(icon(entry.icon), element("span", "nav-label", entry.label));
+  row.title = visibleText(entry.label);
+  row.append(icon(entry.icon), nameElement("span", "nav-label", entry.label));
   if (entry.count !== undefined && entry.count > 0) {
     row.append(element("span", "nav-count", entry.count.toLocaleString("en-US")));
   }

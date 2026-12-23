@@ -40,6 +40,8 @@ import {
   trashItems,
   withDescendants,
   unlockControls,
+  visibleText,
+  nameParts,
 } from "./model.js";
 import type {
   ClickModifiers,
@@ -47,6 +49,7 @@ import type {
   FileNode,
   FolderNode,
   KeyPress,
+  NamePart,
   NodeId,
   PasswordCheck,
   Selection,
@@ -987,3 +990,46 @@ describe("unlockControls", () => {
     expect(unlockControls(false)).toEqual({ locked: false, status: "" });
   });
 });
+
+describe("visibleText", () => {
+  it.each<[string, string]>([
+    ["it's été 日本 (50%).txt", "it's été 日本 (50%).txt"],
+    ["a\nb\u0085", "a[U+000A]b[U+0085]"],
+    ["\u200F\u2066x\u2069", "[U+200F][U+2066]x[U+2069]"],
+    ["invoice\u202Efdp.exe", "invoice[U+202E]fdp.exe"],
+  ])("writes %j as %j", (text: string, expected: string) => {
+    expect(visibleText(text)).toBe(expected);
+  });
+});
+
+describe("nameParts", () => {
+  it.each<[string, readonly NamePart[]]>([
+    ["", [{ text: "", code: false }]],
+    ["été.txt", [{ text: "été.txt", code: false }]],
+    [
+      "invoice\u202Efdp.exe",
+      [
+        { text: "invoice", code: false },
+        { text: "U+202E", code: true },
+        { text: "fdp.exe", code: false },
+      ],
+    ],
+    [
+      "\u2067\u061Cx\u200E",
+      [
+        { text: "U+2067", code: true },
+        { text: "U+061C", code: true },
+        { text: "x", code: false },
+        { text: "U+200E", code: true },
+      ],
+    ],
+    ["\u202A\u202B\u202C\u202D", ["202A", "202B", "202C", "202D"].map(codePart)],
+    ["\u2066\u2068\u2069\u200F", ["2066", "2068", "2069", "200F"].map(codePart)],
+  ])("cuts %j into %j", (text: string, expected: readonly NamePart[]) => {
+    expect(nameParts(text)).toEqual(expected);
+  });
+});
+
+function codePart(hex: string): NamePart {
+  return { text: `U+${hex}`, code: true };
+}

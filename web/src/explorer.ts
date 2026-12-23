@@ -2,18 +2,14 @@ import { fetchExplorerMenu, saveExplorerMenu } from "./api.js";
 import { askUnlessDismissed } from "./dialogs.js";
 import { element, icon, required } from "./dom.js";
 import { baseName } from "./imports.js";
-import { formatCount } from "./model.js";
+import { formatCount, visibleText } from "./model.js";
 import type { HandoffItem, HandoffOffer, ImportFailure } from "./schema.js";
 import { reportError, showToast } from "./toast.js";
 
 const MENU_IS_OFF: string = "Add to Fortress is turned off in Settings, so nothing was added.";
 const FOLDER_NOTE: string = "Folder, with everything inside";
-/** Control characters, and those that reorder the text around them. */
-const DECEPTIVE: RegExp = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 const FIRST_STRONG_ISOLATE: string = "\u2068";
 const POP_ISOLATE: string = "\u2069";
-const HEX: number = 16;
-const CODE_DIGITS: number = 4;
 
 /** The parts of a checkbox the menu setting uses. */
 export interface Toggle {
@@ -40,14 +36,6 @@ export interface HandoffRow {
   readonly note: string;
   /** Empty when the item is where Explorer said. */
   readonly sentAs: string;
-}
-
-/** Writes characters that could disguise a name as their code: "[U+202E]". */
-export function visibleText(text: string): string {
-  return text.replace(DECEPTIVE, (character: string) => {
-    const code: string = (character.codePointAt(0) ?? 0).toString(HEX).toUpperCase();
-    return `[U+${code.padStart(CODE_DIGITS, "0")}]`;
-  });
 }
 
 /** A name for the middle of a sentence, which its writing direction cannot reorder. */

@@ -1,5 +1,5 @@
 import { fetchTextPreview } from "./api.js";
-import { cloneTemplate, element, icon, required, type IconName } from "./dom.js";
+import { cloneTemplate, element, icon, nameElement, required, type IconName } from "./dom.js";
 import {
   extensionLabel,
   fileKind,
@@ -10,6 +10,7 @@ import {
   type FileNode,
   type NodeId,
   type VaultNode,
+  visibleText,
 } from "./model.js";
 import { thumbnailUrl } from "./thumbs.js";
 
@@ -126,10 +127,10 @@ export function createTile(node: VaultNode, meta: string, now: Date): HTMLElemen
   tile.setAttribute("aria-selected", "false");
   tile.id = tileElementId(node.id);
   tile.dataset["id"] = node.id;
-  tile.title = node.name;
+  tile.title = visibleText(node.name);
   tile.append(
     createArt(node),
-    element("span", "tile-name", node.name),
+    nameElement("span", "tile-name", node.name),
     element("span", "tile-kind", kindLabel(node)),
     element("span", "tile-meta", meta),
     element("span", "tile-date", formatModified(node.modified, now)),
