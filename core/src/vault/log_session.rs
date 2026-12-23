@@ -293,9 +293,10 @@ mod tests {
 
     use super::*;
     use crate::index::{IndexError, Node, NodeId};
+    use crate::task::Task;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
-    use crate::vault::Session;
     use crate::vault::tests::{names, relock};
+    use crate::vault::{BackupTarget, Session};
 
     /// The vault in `scratch` as the device whose keys are in `devices` sees it.
     fn as_device(scratch: &ScratchDir, devices: &str) -> Vault {
@@ -521,6 +522,66 @@ mod tests {
             Err(VaultError::Internal(_))
         ));
         assert!(matches!(vault.nodes(), Err(VaultError::Locked)));
+        Ok(())
+    }
+
+    fn is_not_in_this_format(error: &VaultError) -> bool {
+        matches!(error, VaultError::Rejected(reason) if reason == super::super::NOT_IN_LOG_FORMAT)
+    }
+
+    fn refused(result: anyhow::Result<impl Sized>) -> bool {
+        result
+            .err()
+            .and_then(|error| error.downcast::<VaultError>().ok())
+            .is_some_and(|error| is_not_in_this_format(&error))
+    }
+
+    #[test]
+    fn operations_that_still_use_index_bin_are_refused_in_format_2() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let drive: PathBuf = scratch.0.join("drive");
+        fs::create_dir(&drive)?;
+        let target: BackupTarget = BackupTarget::lock(drive.clone())?;
+        let task: Task = Task::new("guarded");
+        let refusals: [bool; 6] = [
+            vault
+                .backup_target(&drive)
+                .err()
+                .is_some_and(|error| is_not_in_this_format(&error)),
+            vault
+                .repair_source(&drive)
+                .err()
+                .is_some_and(|error| is_not_in_this_format(&error)),
+            vault
+                .begin_rekey(PASSWORD)
+                .err()
+                .is_some_and(|error| is_not_in_this_format(&error)),
+            refused(vault.back_up(&target, &task)),
+            refused(vault.repair_from(&target, &task)),
+            refused(vault.rekey(&task)),
+        ];
+        assert_eq!(refusals, [true; 6]);
+        assert!(!vault.root().join(super::super::INDEX_FILE).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn header_changes_and_the_check_work_in_format_2() -> TestResult {
+        const NEW_PASSWORD: &str = "another long passphrase for the logs";
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = as_device(&scratch, "first");
+        let recovery_key: zeroize::Zeroizing<String> = vault.create_log_vault(PASSWORD)?;
+        vault.unlock(PASSWORD)?;
+        vault.create_folder(None, "Kept")?;
+        vault.change_password(PASSWORD, NEW_PASSWORD)?;
+        let task: Task = Task::new("check");
+        vault.check(&task)?;
+        vault.lock()?;
+        vault.recover_password(&recovery_key, PASSWORD)?;
+        vault.unlock(PASSWORD)?;
+        assert_eq!(names(&vault)?, ["Kept"]);
+        assert_eq!(task.progress()?.failures.len(), 0);
         Ok(())
     }
 

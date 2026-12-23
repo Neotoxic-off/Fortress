@@ -193,6 +193,7 @@ impl Vault {
     /// new key. The current recovery key keeps working until `rekey` finishes.
     pub fn begin_rekey(&self, password: &str) -> Result<(), VaultError> {
         self.require_unlocked()?;
+        self.require_index_file()?;
         let key: MasterKey = self.start_rekey_header(password)?;
         self.set_key(key)
     }
@@ -201,6 +202,7 @@ impl Vault {
     /// from the header and returns the new recovery key. A file that fails is listed in `task`;
     /// the old key stays if it could still open any of it.
     pub fn rekey(&self, task: &Task) -> Result<Zeroizing<String>> {
+        self.require_index_file()?;
         let key: MasterKey = self.key()?;
         if key.previous().is_none() {
             bail!(NOT_PENDING);

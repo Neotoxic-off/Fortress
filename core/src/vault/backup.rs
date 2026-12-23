@@ -222,6 +222,7 @@ impl Vault {
     /// Checks the folder the user picked: the backup goes into it when it already holds this
     /// vault's backup, else into a "Fortress Vault" folder inside it, which is created.
     pub fn backup_target(&self, picked: &Path) -> Result<BackupTarget, VaultError> {
+        self.require_index_file()?;
         let root: PathBuf = Self::held_backup(picked).unwrap_or_else(|| vault_root(picked));
         self.refuse_overlap(&root)?;
         if root.exists() && !self.holds_same_vault(&root)? {
@@ -289,6 +290,7 @@ impl Vault {
     /// Mirrors the vault into `target`; a file that could not be copied is listed as a failure
     /// of `task`, and the backup then stays as it was before this run.
     pub fn back_up(&self, target: &BackupTarget, task: &Task) -> Result<()> {
+        self.require_index_file()?;
         let (key, index): (MasterKey, Index) = self.snapshot()?;
         let header: Vec<u8> = self.header_bytes()?;
         let files: Vec<ListedFile<'_>> = file_nodes(&index);
