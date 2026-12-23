@@ -1,6 +1,7 @@
 //! Setup, status, password changes and the recovery key.
 
 use std::fs::{self, File};
+use std::ops::Range;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -29,6 +30,29 @@ async fn setup_in_a_location_never_picked_is_rejected_and_creates_nothing() -> T
     Ok(())
 }
 
+/// The new vault moves into the server before its session starts, so the key stays where it was
+/// kept in RAM: each lock releases exactly the region its unlock kept.
+#[tokio::test]
+async fn setup_and_unlock_keep_the_key_where_the_lock_releases_it() -> TestResult {
+    let server: Server = Server::start(VaultState::Missing).await?;
+    let location: String = server.default_location.display().to_string();
+    server
+        .post(
+            "/api/setup",
+            json!({ "location": location, "password": PASSWORD }),
+        )
+        .await?;
+    server.post("/api/lock", json!({})).await?;
+    server
+        .post("/api/unlock", json!({ "password": PASSWORD }))
+        .await?;
+    server.post("/api/lock", json!({})).await?;
+    let calls: Vec<(&str, Range<usize>)> = server.key_memory.calls()?;
+    let names: Vec<&str> = calls.iter().map(|(call, _)| *call).collect();
+    assert_eq!(names, ["keep", "release", "keep", "release"]);
+    assert!(calls.iter().all(|(_, region)| *region == calls[0].1));
+    Ok(())
+}
 #[tokio::test]
 async fn setup_in_the_default_location_creates_the_vault_there() -> TestResult {
     let server: Server = Server::start(VaultState::Missing).await?;

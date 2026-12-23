@@ -595,8 +595,10 @@ impl AppState {
         )
     }
 
-    /// Remembers `vault` as the one to open from now on, then shows it.
-    fn switch_vault(&self, vault: Vault) -> Result<(), VaultError> {
+    /// Remembers `vault` as the one to open from now on, then shows it. It comes in its `Arc`
+    /// already: a session started before a move would leave the key away from where it was kept
+    /// in RAM.
+    fn switch_vault(&self, vault: Arc<Vault>) -> Result<(), VaultError> {
         let root: PathBuf = vault.root().to_path_buf();
         self.0
             .config
@@ -605,7 +607,7 @@ impl AppState {
     }
 
     /// Locks the previous vault, so its key leaves memory, before showing the new one.
-    fn replace_vault(&self, vault: Vault) -> Result<(), ApiError> {
+    fn replace_vault(&self, vault: Arc<Vault>) -> Result<(), ApiError> {
         let mut slot: RwLockWriteGuard<'_, Option<Arc<Vault>>> = self
             .0
             .vault
@@ -614,7 +616,7 @@ impl AppState {
         if let Some(previous) = slot.as_ref() {
             previous.lock()?;
         }
-        *slot = Some(Arc::new(vault));
+        *slot = Some(vault);
         drop(slot);
         self.forget_session()
     }

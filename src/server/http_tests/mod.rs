@@ -22,8 +22,8 @@ use crate::update::current_version;
 use crate::update::tests::{EXECUTABLE, FakeSource, public_keys};
 use fortress_core::config::{ConfigStore, Preferences};
 use fortress_core::index::Node;
-use fortress_core::testing::{FAST_KDF, PASSWORD, ScratchDir};
-use fortress_core::vault::Vault;
+use fortress_core::testing::{FAST_KDF, PASSWORD, RecordedMemory, ScratchDir};
+use fortress_core::vault::{KeyMemory, Vault};
 
 mod auto_lock;
 mod boundary;
@@ -182,6 +182,7 @@ struct Server {
     state: AppState,
     hello: Arc<FakeHello>,
     time: FakeTime,
+    key_memory: Arc<RecordedMemory>,
 }
 
 impl Server {
@@ -215,6 +216,7 @@ impl Server {
         let protections: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
         let recorded: Arc<Mutex<Vec<bool>>> = Arc::clone(&protections);
         let (hello, time): (Arc<FakeHello>, FakeTime) = (Arc::default(), FakeTime::new());
+        let key_memory: Arc<RecordedMemory> = Arc::default();
         let (clock, idle): (FakeTime, FakeTime) = (time.clone(), time.clone());
         let state: AppState = AppState::new(Settings {
             token: TOKEN.to_owned(),
@@ -223,7 +225,10 @@ impl Server {
             default_location: default_location.clone(),
             kdf: FAST_KDF,
             devices_folder: scratch.0.join("devices"),
-            vault_guards: VaultGuards::default(),
+            vault_guards: VaultGuards {
+                device_protector: None,
+                key_memory: Some(Arc::clone(&key_memory) as Arc<dyn KeyMemory>),
+            },
             vault_path,
             preferences: Preferences::default(),
             grants: grants.clone(),
@@ -263,6 +268,7 @@ impl Server {
             state,
             hello,
             time,
+            key_memory,
         };
         if matches!(vault, VaultState::Unlocked) {
             let reply: Reply = server

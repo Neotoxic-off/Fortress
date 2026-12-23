@@ -6,13 +6,15 @@ use std::fs;
 use std::fs::File;
 #[cfg(windows)]
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use crate::crypto::{KdfParams, random_bytes, to_hex};
 use crate::index::Node;
 use crate::oplog::SecretProtector;
 use crate::path_text::plain_path;
-use crate::vault::{NewFile, StagedFile, Vault, VaultError};
+use crate::vault::{KeyMemory, NewFile, StagedFile, Vault, VaultError};
 use zeroize::Zeroizing;
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -102,5 +104,36 @@ impl SecretProtector for FlipProtector {
             .strip_prefix(SEALED_MARK)
             .ok_or_else(|| std::io::Error::other("not sealed for this account"))?;
         Ok(Zeroizing::new(flipped.iter().map(|byte| !byte).collect()))
+    }
+}
+
+/// Records what a vault asks of the memory of its key.
+#[derive(Default)]
+pub struct RecordedMemory(Mutex<Vec<(&'static str, Range<usize>)>>);
+
+impl RecordedMemory {
+    /// Each call so far, `keep` or `release`, with its region.
+    pub fn calls(&self) -> Result<Vec<(&'static str, Range<usize>)>, String> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| "key memory record poisoned")?
+            .clone())
+    }
+}
+
+impl KeyMemory for RecordedMemory {
+    fn keep(&self, region: &Range<usize>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(("keep", region.clone()));
+    }
+
+    fn release(&self, region: &Range<usize>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(("release", region.clone()));
     }
 }

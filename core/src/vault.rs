@@ -1008,29 +1008,9 @@ impl Vault {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
-
-    /// Records what the vault asks of the memory of its key.
-    #[derive(Default)]
-    struct RecordedMemory(Mutex<Vec<(&'static str, Range<usize>)>>);
-
-    impl RecordedMemory {
-        fn record(&self, call: &'static str, region: &Range<usize>) {
-            if let Ok(mut calls) = self.0.lock() {
-                calls.push((call, region.clone()));
-            }
-        }
-    }
-
-    impl KeyMemory for RecordedMemory {
-        fn keep(&self, region: &Range<usize>) {
-            self.record("keep", region);
-        }
-
-        fn release(&self, region: &Range<usize>) {
-            self.record("release", region);
-        }
-    }
+    use crate::testing::{
+        FAST_KDF, PASSWORD, RecordedMemory, ScratchDir, TestResult, import, new_vault,
+    };
 
     #[test]
     fn key_memory_keeps_the_key_while_unlocked_and_releases_it_on_lock() -> TestResult {
@@ -1042,7 +1022,7 @@ pub mod tests {
         vault.lock()?;
         vault.lock()?;
         vault.unlock(PASSWORD)?;
-        let calls: Vec<(&str, Range<usize>)> = memory.0.lock().map_err(|_| "poisoned")?.clone();
+        let calls: Vec<(&str, Range<usize>)> = memory.calls()?;
         let names: Vec<&str> = calls.iter().map(|(call, _)| *call).collect();
         assert_eq!(names, ["keep", "release", "keep"]);
         assert!(calls.iter().all(|(_, region)| *region == calls[0].1));

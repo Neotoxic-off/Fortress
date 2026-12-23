@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -19,7 +20,7 @@ async fn opening_another_vault_forgets_what_imports_took() -> TestResult {
         .imported_sources()
         .map_err(|error| error.0)?
         .push(original);
-    let other: Vault = Vault::new(server.scratch.0.join("Other"), FAST_KDF);
+    let other: Arc<Vault> = Arc::new(Vault::new(server.scratch.0.join("Other"), FAST_KDF));
     server.state.replace_vault(other).map_err(|error| error.0)?;
     let forgotten: bool = server
         .state
