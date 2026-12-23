@@ -6,8 +6,9 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufWriter, Read, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow};
@@ -20,7 +21,7 @@ use crate::crypto::{
 use crate::export_list::PendingExport;
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
 use crate::journal;
-use crate::oplog::Origin;
+use crate::oplog::{Origin, SecretProtector};
 use crate::thumbnail;
 use crate::{exif, index};
 
@@ -213,6 +214,22 @@ struct Session {
     _writer_lock: File,
 }
 
+/// Where the key of `session` lies in memory. A session stays at one place in its vault until
+/// locked, and a re-key writes its new key over the old one, at the same place.
+fn key_region(session: &Session) -> Range<usize> {
+    let start: usize = (&raw const session.key).expose_provenance();
+    start..start + size_of::<MasterKey>()
+}
+
+/// Keeps the unlocked vault's key out of the page file. This crate makes no OS call: the app
+/// passes one (`VirtualLock` on Windows). A failure only means the key may be paged out.
+pub trait KeyMemory: Send + Sync {
+    /// The key lies in `region` of this process's memory until `release` of the same region.
+    fn keep(&self, region: &Range<usize>);
+    /// The key that lay in `region` is wiped.
+    fn release(&self, region: &Range<usize>);
+}
+
 pub struct Vault {
     root: PathBuf,
     kdf: KdfParams,
@@ -221,6 +238,9 @@ pub struct Vault {
     header_change: Mutex<()>,
     /// Where this device keeps its key for each vault of format 2 (`oplog::Devices`).
     devices_folder: Option<PathBuf>,
+    /// Seals the device keys in `devices_folder`.
+    device_protector: Option<Arc<dyn SecretProtector>>,
+    key_memory: Option<Arc<dyn KeyMemory>>,
 }
 
 fn now() -> Result<u64, VaultError> {
@@ -405,6 +425,8 @@ impl Vault {
             session: Mutex::new(None),
             header_change: Mutex::new(()),
             devices_folder: None,
+            device_protector: None,
+            key_memory: None,
         }
     }
 
@@ -414,6 +436,24 @@ impl Vault {
     pub fn with_devices(self, folder: PathBuf) -> Self {
         Self {
             devices_folder: Some(folder),
+            ..self
+        }
+    }
+
+    /// The vault, sealing this device's keys with `protector` (see `with_devices`).
+    #[must_use]
+    pub fn with_device_protector(self, protector: Arc<dyn SecretProtector>) -> Self {
+        Self {
+            device_protector: Some(protector),
+            ..self
+        }
+    }
+
+    /// The vault, telling `memory` where its key lies while unlocked.
+    #[must_use]
+    pub fn with_key_memory(self, memory: Arc<dyn KeyMemory>) -> Self {
+        Self {
+            key_memory: Some(memory),
             ..self
         }
     }
@@ -524,13 +564,13 @@ impl Vault {
         let index: Index = Index::default();
         self.write_index(&key, &index)?;
         let recovery_key: Zeroizing<String> = self.write_new_header(password, &key, None)?;
-        *self.session()? = Some(Session {
+        self.start_session(Session {
             key,
             index,
             log: None,
             pending_exports: Some(Vec::new()),
             _writer_lock: writer_lock,
-        });
+        })?;
         Ok(recovery_key)
     }
 
@@ -546,13 +586,21 @@ impl Vault {
         drop(changing);
         let (index, log): (Index, Option<LogSession>) = self.load(&key, origin)?;
         let pending_exports: Option<Vec<PendingExport>> = self.clean_interrupted_exports(&key);
-        *self.session()? = Some(Session {
+        self.start_session(Session {
             key,
             index,
             log,
             pending_exports,
             _writer_lock: writer_lock,
-        });
+        })
+    }
+
+    fn start_session(&self, session: Session) -> Result<(), VaultError> {
+        let mut slot: MutexGuard<'_, Option<Session>> = self.session()?;
+        let started: &Session = slot.insert(session);
+        if let Some(memory) = &self.key_memory {
+            memory.keep(&key_region(started));
+        }
         Ok(())
     }
 
@@ -573,8 +621,17 @@ impl Vault {
     }
 
     /// Dropping the session closes the lock file, which releases the writer lock.
+    /// The key is wiped as the session drops, before its memory is released, under the session
+    /// lock so that no unlock can keep the same place meanwhile.
     pub fn lock(&self) -> Result<(), VaultError> {
-        *self.session()? = None;
+        let mut slot: MutexGuard<'_, Option<Session>> = self.session()?;
+        let Some(region): Option<Range<usize>> = slot.as_ref().map(key_region) else {
+            return Ok(());
+        };
+        *slot = None;
+        if let Some(memory) = &self.key_memory {
+            memory.release(&region);
+        }
         Ok(())
     }
 
@@ -952,6 +1009,46 @@ impl Vault {
 pub mod tests {
     use super::*;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import, new_vault};
+
+    /// Records what the vault asks of the memory of its key.
+    #[derive(Default)]
+    struct RecordedMemory(Mutex<Vec<(&'static str, Range<usize>)>>);
+
+    impl RecordedMemory {
+        fn record(&self, call: &'static str, region: &Range<usize>) {
+            if let Ok(mut calls) = self.0.lock() {
+                calls.push((call, region.clone()));
+            }
+        }
+    }
+
+    impl KeyMemory for RecordedMemory {
+        fn keep(&self, region: &Range<usize>) {
+            self.record("keep", region);
+        }
+
+        fn release(&self, region: &Range<usize>) {
+            self.record("release", region);
+        }
+    }
+
+    #[test]
+    fn key_memory_keeps_the_key_while_unlocked_and_releases_it_on_lock() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let memory: Arc<RecordedMemory> = Arc::new(RecordedMemory::default());
+        let vault: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF)
+            .with_key_memory(Arc::clone(&memory) as Arc<dyn KeyMemory>);
+        vault.create(PASSWORD)?;
+        vault.lock()?;
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+        let calls: Vec<(&str, Range<usize>)> = memory.0.lock().map_err(|_| "poisoned")?.clone();
+        let names: Vec<&str> = calls.iter().map(|(call, _)| *call).collect();
+        assert_eq!(names, ["keep", "release", "keep"]);
+        assert!(calls.iter().all(|(_, region)| *region == calls[0].1));
+        assert_eq!(calls[0].1.len(), size_of::<MasterKey>());
+        Ok(())
+    }
 
     #[test]
     fn unlock_of_an_index_saved_by_a_newer_build_is_refused_and_keeps_it() -> TestResult {

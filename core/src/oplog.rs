@@ -15,7 +15,7 @@ use std::fmt;
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
-pub use device::{Device, Devices, Head};
+pub use device::{Device, Devices, Head, SecretProtector};
 pub use diff::{ImmutableChange, diff};
 pub use frame::{Batch, Frame, FrameError, Position, open_frame, seal_frame};
 

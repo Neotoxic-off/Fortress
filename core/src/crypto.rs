@@ -44,6 +44,19 @@ pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     Some(bytes)
 }
 
+/// The bytes `to_hex` wrote, of any length; `None` unless `text` is pairs of lowercase hex digits.
+#[must_use]
+pub fn from_hex_bytes(text: &str) -> Option<Vec<u8>> {
+    let (pairs, rest): (&[[u8; 2]], &[u8]) = text.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|pair| Some(hex_digit(pair[0])? << 4 | hex_digit(pair[1])?))
+        .collect()
+}
+
 fn hex_digit(digit: u8) -> Option<u8> {
     match digit {
         b'0'..=b'9' => Some(digit - b'0'),
@@ -509,6 +522,15 @@ mod tests {
         let refused: [Option<[u8; 2]>; 5] =
             ["0fa", "0fa9aa", "0FA9", "0fg9", ""].map(from_hex::<2>);
         assert_eq!(refused, [None; 5]);
+    }
+
+    #[test]
+    fn from_hex_bytes_reads_any_length_to_hex_wrote_and_refuses_anything_else() {
+        let read: [Option<Vec<u8>>; 2] =
+            [&[0x0f, 0xa9, 0x00][..], &[]].map(|bytes| from_hex_bytes(&to_hex(bytes)));
+        assert_eq!(read, [Some(vec![0x0f, 0xa9, 0x00]), Some(Vec::new())]);
+        let refused: [Option<Vec<u8>>; 3] = ["0fa", "0FA9", "0fg9"].map(from_hex_bytes);
+        assert_eq!(refused, [None, None, None]);
     }
 
     #[test]

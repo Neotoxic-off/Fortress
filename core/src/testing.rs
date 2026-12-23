@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 
 use crate::crypto::{KdfParams, random_bytes, to_hex};
 use crate::index::Node;
+use crate::oplog::SecretProtector;
 use crate::path_text::plain_path;
 use crate::vault::{NewFile, StagedFile, Vault, VaultError};
+use zeroize::Zeroizing;
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -81,4 +83,24 @@ pub const SHARE_NOTHING: u32 = 0x0;
 pub fn hold_open(path: &Path, share_mode: u32) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     File::options().read(true).share_mode(share_mode).open(path)
+}
+
+const SEALED_MARK: &[u8] = b"sealed:";
+
+/// Seals by flipping every bit behind a marker, and refuses what it did not seal: how DPAPI
+/// behaves, without the OS.
+pub struct FlipProtector;
+
+impl SecretProtector for FlipProtector {
+    fn protect(&self, secret: &[u8]) -> std::io::Result<Vec<u8>> {
+        let flipped: Vec<u8> = secret.iter().map(|byte| !byte).collect();
+        Ok([SEALED_MARK, &flipped].concat())
+    }
+
+    fn unprotect(&self, sealed: &[u8]) -> std::io::Result<Zeroizing<Vec<u8>>> {
+        let flipped: &[u8] = sealed
+            .strip_prefix(SEALED_MARK)
+            .ok_or_else(|| std::io::Error::other("not sealed for this account"))?;
+        Ok(Zeroizing::new(flipped.iter().map(|byte| !byte).collect()))
+    }
 }

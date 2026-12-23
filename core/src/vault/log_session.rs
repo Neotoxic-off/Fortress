@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
@@ -316,7 +317,11 @@ impl Vault {
                 "no folder for this device's keys was given, so a vault of format 2 cannot open"
             ))
         })?;
-        Ok(Devices::new(folder.clone()))
+        let devices: Devices = Devices::new(folder.clone());
+        Ok(match &self.device_protector {
+            Some(protector) => devices.with_protector(Arc::clone(protector)),
+            None => devices,
+        })
     }
 
     /// The index merged from every log of the vault `origin` describes, and this device's
@@ -413,7 +418,7 @@ mod tests {
     use super::*;
     use crate::index::{IndexError, Node, NodeId};
     use crate::task::Task;
-    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+    use crate::testing::{FAST_KDF, FlipProtector, PASSWORD, ScratchDir, TestResult, import};
     use crate::vault::tests::{names, relock};
     use crate::vault::{BackupTarget, Session};
 
@@ -428,6 +433,25 @@ mod tests {
         vault.create_log_vault(PASSWORD)?;
         vault.unlock(PASSWORD)?;
         Ok(vault)
+    }
+
+    #[test]
+    fn a_device_protector_seals_the_key_of_the_device() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault =
+            as_device(&scratch, "first").with_device_protector(Arc::new(FlipProtector));
+        vault.create_log_vault(PASSWORD)?;
+        vault.unlock(PASSWORD)?;
+        let files: Vec<PathBuf> = fs::read_dir(scratch.0.join("first"))?
+            .map(|item| item.map(|entry| entry.path()))
+            .collect::<Result<_, _>>()?;
+        let [file]: [PathBuf; 1] = files.try_into().map_err(|_| "not one device file")?;
+        let stored: serde_json::Value = serde_json::from_slice(&fs::read(file)?)?;
+        assert_eq!(
+            (stored.get("secret"), stored["sealedSecret"].is_string()),
+            (None, true)
+        );
+        Ok(())
     }
 
     fn logs(scratch: &ScratchDir) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
