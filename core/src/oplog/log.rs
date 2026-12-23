@@ -6,13 +6,15 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
-use super::{DeviceId, Frame, FrameError, Position, VaultId, open_frame};
+use super::{DeviceId, Frame, FrameError, Hlc, Position, VaultId, open_frame};
 use crate::crypto::MasterKey;
 
 const MAGIC: &[u8; 4] = b"FTL1";
 /// Largest log read whole; a longer one waits for compaction rather than filling memory.
 const MAX_LOG_BYTES: u64 = 1 << 30;
 const GENESIS_PREV: [u8; 32] = [0; 32];
+/// Stamps rise with every change of a log: a device stamps after all it made before.
+const NOT_LATER: &str = "stamped no later than the change before it";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Log {
@@ -90,8 +92,8 @@ impl Log {
 }
 
 /// Reads the log `bytes` of `device` in `vault`: every frame must open, follow the one before
-/// in number and hash, and keep or raise its key epoch. The first that does not marks the log
-/// damaged; the frames before it are kept.
+/// in number and hash, keep or raise its key epoch and stamp each change later than the one
+/// before. The first that does not marks the log damaged; the frames before it are kept.
 pub fn read_log(
     vault: &VaultId,
     device: &DeviceId,
@@ -110,7 +112,9 @@ pub fn read_log(
             }
             Err(FrameError::Newer) => return Err(LogError::Newer { seq: expected.seq }),
             Err(_) => Err(damaged(&expected, "damaged")),
-            Ok(frame) => check_place(&frame.position, &expected).map(|()| frame),
+            Ok(frame) => check_place(&frame.position, &expected)
+                .and_then(|()| check_stamps(&frame, last_stamp(&log), &expected))
+                .map(|()| frame),
         };
         let frame: Frame = match opened {
             Ok(frame) => frame,
@@ -134,6 +138,27 @@ fn drop_unfinished_batch(log: &mut Log) {
         log.end -= frame.length as u64;
         log.torn = true;
     }
+}
+
+/// The stamp of the last change of `log`, `None` before the first.
+fn last_stamp(log: &Log) -> Option<Hlc> {
+    log.frames
+        .iter()
+        .rev()
+        .find_map(|frame| frame.changes.last())
+        .map(|change| change.hlc)
+}
+
+/// Every change of `frame` must be stamped later than the one before it, from `after` on.
+fn check_stamps(frame: &Frame, after: Option<Hlc>, expected: &Position) -> Result<(), Damage> {
+    let mut previous: Option<Hlc> = after;
+    for change in &frame.changes {
+        if previous.is_some_and(|before| change.hlc <= before) {
+            return Err(damaged(expected, NOT_LATER));
+        }
+        previous = Some(change.hlc);
+    }
+    Ok(())
 }
 
 fn check_place(found: &Position, expected: &Position) -> Result<(), Damage> {
@@ -253,11 +278,18 @@ mod tests {
 
         /// A frame at `position`, marked as going on in the next frame when `continues`.
         fn seal_marked(&self, position: &Position, continues: bool) -> Result<Vec<u8>, FrameError> {
+            self.seal_stamped(position, continues, position.seq)
+        }
+
+        /// A frame at `position` whose one change is stamped at `millis`.
+        fn seal_stamped(
+            &self,
+            position: &Position,
+            continues: bool,
+            millis: u64,
+        ) -> Result<Vec<u8>, FrameError> {
             let change: Change = Change {
-                hlc: Hlc {
-                    millis: position.seq,
-                    counter: 0,
-                },
+                hlc: Hlc { millis, counter: 0 },
                 op: Op::Purge { ids: Vec::new() },
             };
             let batch: Batch<'_> = Batch {
@@ -307,6 +339,24 @@ mod tests {
                 seq: 1,
                 prev: GENESIS_PREV
             }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn read_log_marks_damaged_a_frame_stamped_no_later_than_the_change_before_it() -> TestResult {
+        let fixture: Fixture = Fixture::new()?;
+        let sound: Vec<u8> = fixture.log(2)?;
+        let next: Position = fixture.read(&sound)?.next(0);
+        let bytes: Vec<u8> = [sound.as_slice(), &fixture.seal_stamped(&next, false, 2)?].concat();
+        let log: Log = fixture.read(&bytes)?;
+        assert_eq!(log.frames.len(), 2);
+        assert_eq!(
+            log.damaged,
+            Some(Damage {
+                seq: 3,
+                reason: NOT_LATER
+            })
         );
         Ok(())
     }

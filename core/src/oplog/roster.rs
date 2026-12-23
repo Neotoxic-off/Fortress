@@ -2,7 +2,8 @@
 //! `Genesis` of the vault in the log of the device the header names as its creator, or
 //! `DeviceJoin` in any other. An op that opens a log found later in it makes the log damaged,
 //! so none of it counts. A `DeviceRemove` cuts the entries of the device it names after the
-//! number it gives, when its author still counts at that point; the creator is never removed.
+//! number it gives, when its author still counts at that point (see `cuts`); the creator is
+//! never removed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,13 +17,12 @@ pub(super) fn counted<'a>(origin: &Origin, ordered: &[&'a Entry]) -> Vec<&'a Ent
     ordered
         .iter()
         .copied()
-        .filter(|entry| members.contains(&entry.device) && within(&cuts, entry))
+        .filter(|entry| members.contains(&entry.device) && within(&cuts, &entry.device, entry.seq))
         .collect()
 }
 
-fn within(cuts: &BTreeMap<&DeviceId, u64>, entry: &Entry) -> bool {
-    cuts.get(&entry.device)
-        .is_none_or(|last| entry.seq <= *last)
+fn within(cuts: &BTreeMap<&DeviceId, u64>, device: &DeviceId, seq: u64) -> bool {
+    cuts.get(device).is_none_or(|last| seq <= *last)
 }
 
 /// The creator, when its log opens with `Genesis` of the vault, and the devices whose log
@@ -54,25 +54,68 @@ fn members<'a>(origin: &Origin, ordered: &[&'a Entry]) -> BTreeSet<&'a DeviceId>
         .collect()
 }
 
-/// The last entry each removed device keeps. Removals apply in merge order, and one counts
-/// only while its own entry is within its author's cut, so a removed device removes no one.
+/// A `DeviceRemove` from a log that counts: `author` wrote it as its entry `seq`.
+#[derive(Clone, Copy)]
+struct Removal<'a> {
+    author: &'a DeviceId,
+    seq: u64,
+    device: &'a DeviceId,
+    last_seq: u64,
+}
+
+impl Removal<'_> {
+    /// True when its author is not cut before it in `cuts`.
+    fn stands(&self, cuts: &BTreeMap<&DeviceId, u64>) -> bool {
+        within(cuts, self.author, self.seq)
+    }
+}
+
+/// The last entry each removed device keeps. Whether a removal counts depends on no stamp, which
+/// its author chooses: the creator's removals come first, then the others by their place in
+/// their author's log. A removal counts when its author is not cut before it and it cuts no
+/// author of one that counts before its own removal; so in the final cuts every removal that
+/// counts stands, and a removed device removes no one.
 fn cuts<'a>(
     origin: &Origin,
     ordered: &[&'a Entry],
     members: &BTreeSet<&DeviceId>,
 ) -> BTreeMap<&'a DeviceId, u64> {
-    let mut cuts: BTreeMap<&DeviceId, u64> = BTreeMap::new();
-    for entry in ordered
+    let mut removals: Vec<Removal<'a>> = ordered
         .iter()
         .filter(|entry| members.contains(&entry.device))
-    {
-        let Op::DeviceRemove { device, last_seq } = &entry.op else {
+        .filter_map(|entry| match &entry.op {
+            Op::DeviceRemove { device, last_seq } if *device != origin.genesis => Some(Removal {
+                author: &entry.device,
+                seq: entry.seq,
+                device,
+                last_seq: *last_seq,
+            }),
+            _ => None,
+        })
+        .collect();
+    removals.sort_by_key(|removal| {
+        let by_creator: bool = *removal.author == origin.genesis;
+        (
+            !by_creator,
+            removal.seq,
+            removal.author,
+            removal.device,
+            removal.last_seq,
+        )
+    });
+    let mut cuts: BTreeMap<&DeviceId, u64> = BTreeMap::new();
+    let mut counted: Vec<Removal<'a>> = Vec::new();
+    for removal in removals {
+        if !removal.stands(&cuts) {
             continue;
-        };
-        if *device != origin.genesis && within(&cuts, entry) {
-            cuts.entry(device)
-                .and_modify(|last| *last = (*last).min(*last_seq))
-                .or_insert(*last_seq);
+        }
+        let mut next: BTreeMap<&DeviceId, u64> = cuts.clone();
+        next.entry(removal.device)
+            .and_modify(|last| *last = (*last).min(removal.last_seq))
+            .or_insert(removal.last_seq);
+        if removal.stands(&next) && counted.iter().all(|earlier| earlier.stands(&next)) {
+            cuts = next;
+            counted.push(removal);
         }
     }
     cuts

@@ -523,6 +523,36 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_device_cannot_undo_its_removal_with_a_backdated_counter_removal() {
+        let index: Index = merged(&[
+            entry(2, 1, 20, file(1, "by two.txt", None)),
+            entry(
+                2,
+                2,
+                30,
+                Op::DeviceRemove {
+                    device: device(3),
+                    last_seq: 3,
+                },
+            ),
+            entry(3, 1, 1, file(2, "by three.txt", None)),
+            entry(3, 2, 2, file(3, "also by three.txt", None)),
+            entry(
+                3,
+                3,
+                5,
+                Op::DeviceRemove {
+                    device: device(2),
+                    last_seq: 1,
+                },
+            ),
+            entry(3, 4, 6, file(4, "three after its cut.txt", None)),
+        ]);
+        let kept: [bool; 4] = [1, 2, 3, 4].map(|number| node(&index, number).is_ok());
+        assert_eq!(kept, [true, true, true, false]);
+    }
+
+    #[test]
     fn a_removal_of_the_creator_is_ignored() {
         let remove: Op = Op::DeviceRemove {
             device: device(1),
