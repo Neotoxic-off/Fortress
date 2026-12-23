@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use super::{Vault, VaultError, write_atomic};
 use crate::crypto::{MasterKey, random_bytes};
+use crate::index::Index;
 use crate::journal;
 use crate::oplog::SecretProtector;
 
@@ -78,6 +79,35 @@ impl Generations {
             next
         })
     }
+
+    /// The highest of these generations and `other`, file by file.
+    fn highest(self, other: Self) -> Self {
+        TRACKED.into_iter().fold(self, |mut next, file| {
+            next.set(file, self.of(file).max(other.of(file)));
+            next
+        })
+    }
+}
+
+/// What this machine records of a vault.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Record {
+    /// What the vault held when last opened or written here: unlock compares with it.
+    seen: Generations,
+    /// The highest generation ever seen here, never lowered: each write here goes past it, so
+    /// no copy taken earlier can pass for newer, even after an older copy was opened knowingly.
+    floor: Generations,
+}
+
+impl Record {
+    /// The record once the vault holds `seen`.
+    fn after(self, seen: Generations) -> Self {
+        Self {
+            seen,
+            floor: self.floor.highest(seen),
+        }
+    }
 }
 
 /// What unlock found in the vault folder; `None` for a file that carries no generation to
@@ -85,6 +115,8 @@ impl Generations {
 /// not open, which give the defaults.
 pub(super) struct Found {
     pub index: Option<u64>,
+    /// The index came from `index.bin.bak` or an unfinished save, `index.bin` being damaged.
+    pub index_from_backup: bool,
     pub settings: Option<u64>,
     pub header: u64,
 }
@@ -142,17 +174,17 @@ impl RollbackRecords {
         ))
     }
 
-    /// The generations recorded for the vault of `key`; `None` when there is no record, or one
-    /// that does not open (altered, or sealed for another account), which is journaled and then
-    /// replaced by the next save.
-    fn load(&self, key: &MasterKey) -> io::Result<Option<Generations>> {
+    /// The record of the vault of `key`; `None` when there is none, or one that does not open
+    /// (altered, or sealed for another account), which is journaled and then replaced by the
+    /// next save.
+    fn load(&self, key: &MasterKey) -> io::Result<Option<Record>> {
         let path: PathBuf = self.path(key);
         let stored: Vec<u8> = match fs::read(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => other?,
         };
         match self.open(key, &stored) {
-            Ok(generations) => Ok(Some(generations)),
+            Ok(record) => Ok(Some(record)),
             Err(error) => {
                 journal::error(&format!(
                     "the record of this vault's generations does not open ({error:#}); a new one is made"
@@ -164,7 +196,7 @@ impl RollbackRecords {
 
     /// The record is bound to its vault by its name, so one moved to another vault's name does
     /// not open.
-    fn open(&self, key: &MasterKey, stored: &[u8]) -> anyhow::Result<Generations> {
+    fn open(&self, key: &MasterKey, stored: &[u8]) -> anyhow::Result<Record> {
         let sealed: Zeroizing<Vec<u8>> = match &self.protector {
             Some(protector) => protector.unprotect(stored)?,
             None => Zeroizing::new(stored.to_vec()),
@@ -181,13 +213,13 @@ impl RollbackRecords {
         Ok(serde_json::from_slice(&plain)?)
     }
 
-    /// Seals `generations` as the record of the vault of `key`.
-    fn save(&self, key: &MasterKey, generations: Generations) -> anyhow::Result<()> {
+    /// Seals `record` as the record of the vault of `key`.
+    fn save(&self, key: &MasterKey, record: Record) -> anyhow::Result<()> {
         let nonce: [u8; NONCE_SIZE] = random_bytes()?;
         let body: Vec<u8> = key.derive(RECORD_KEY_CONTEXT).seal(
             &nonce,
             key.public_name(RECORD_NAME_CONTEXT).as_bytes(),
-            &serde_json::to_vec(&generations)?,
+            &serde_json::to_vec(&record)?,
         )?;
         let sealed: Vec<u8> = [&nonce[..], &body].concat();
         let stored: Vec<u8> = match &self.protector {
@@ -199,29 +231,42 @@ impl RollbackRecords {
     }
 }
 
-/// The message of `VaultError::OlderCopy` for these files.
-fn older_copy_message(files: &[Tracked]) -> String {
-    let names: Vec<&str> = files.iter().map(|file| file.file_name()).collect();
-    format!(
+const INDEX_DAMAGED: &str = "The vault's list of files (index.bin) was damaged, and its previous copy was used: the latest changes may be missing.";
+
+/// The message of `VaultError::OlderCopy` for the `stale` files. An index that is older because
+/// `index.bin` was damaged and its previous copy was read is said plainly, as no one undid it.
+fn older_copy_message(stale: &[Tracked], index_from_backup: bool) -> String {
+    let (damaged, older): (Vec<Tracked>, Vec<Tracked>) = stale
+        .iter()
+        .partition(|file| index_from_backup && **file == Tracked::Index);
+    let names: Vec<&str> = older.iter().map(|file| file.file_name()).collect();
+    let undone: Option<String> = (!names.is_empty()).then(|| format!(
         "This vault is older than the one this PC last opened: {} {} an earlier copy. That happens when a backup was put back, or when someone replaced files in the vault folder to undo your changes. Open it only if you know why.",
         names.join(", "),
         if names.len() == 1 { "is" } else { "are" },
-    )
+    ));
+    let messages: [Option<String>; 2] = [
+        (!damaged.is_empty()).then(|| INDEX_DAMAGED.to_owned()),
+        undone,
+    ];
+    messages
+        .into_iter()
+        .flatten()
+        .collect::<Vec<String>>()
+        .join(" ")
 }
 
 impl Vault {
     /// The generation the next write of `file` carries: past the one the vault holds,
-    /// `current`, and past the one this machine recorded.
+    /// `current`, and past every one this machine saw, so no copy taken earlier passes for newer.
     pub(super) fn next_generation(&self, key: &MasterKey, file: Tracked, current: u64) -> u64 {
-        let recorded: u64 = self
-            .recorded(key)
-            .map_or(0, |generations| generations.of(file));
-        current.max(recorded) + 1
+        let floor: u64 = self.recorded(key).map_or(0, |record| record.floor.of(file));
+        current.max(floor) + 1
     }
 
-    /// The generations recorded for this vault; `None` without a record. A record that cannot be
-    /// read is journaled and counts as none: it never stops a write.
-    fn recorded(&self, key: &MasterKey) -> Option<Generations> {
+    /// The record of this vault; `None` without one. A record that cannot be read is journaled
+    /// and counts as none: it never stops a write or an unlock.
+    fn recorded(&self, key: &MasterKey) -> Option<Record> {
         let records: &RollbackRecords = self.rollback_records.as_ref()?;
         records.load(key).unwrap_or_else(|error| {
             journal::error(&format!("could not read this vault's generations: {error}"));
@@ -229,51 +274,83 @@ impl Vault {
         })
     }
 
-    /// Records that `file` was written with `generation`. A failure is journaled: the write it
-    /// follows is done, and a record left behind only lets an older copy go unnoticed.
-    pub(super) fn record_generation(&self, key: &MasterKey, file: Tracked, generation: u64) {
+    /// Saves `record`, unless it is `before`. A failure is journaled: the write it follows is
+    /// done, and a record left behind only lets an older copy go unnoticed.
+    fn keep_record(&self, key: &MasterKey, before: Option<Record>, record: Record) {
         let Some(records): Option<&RollbackRecords> = self.rollback_records.as_ref() else {
             return;
         };
-        let mut generations: Generations = self.recorded(key).unwrap_or_default();
-        generations.set(file, generation);
-        if let Err(error) = records.save(key, generations) {
+        if before == Some(record) {
+            return;
+        }
+        if let Err(error) = records.save(key, record) {
             journal::error(&format!(
                 "could not record this vault's generations: {error:#}"
             ));
         }
     }
 
-    /// Compares what unlock `found` with what this machine recorded. A file older than recorded
-    /// refuses the unlock unless `older` opens it; otherwise the record follows the vault. No
-    /// record (a new machine, a first unlock), or one that cannot be read, is no alarm.
+    /// Records that `file` was written with `generation`.
+    pub(super) fn record_generation(&self, key: &MasterKey, file: Tracked, generation: u64) {
+        let before: Option<Record> = self.recorded(key);
+        let record: Record = before.unwrap_or_default();
+        let mut seen: Generations = record.seen;
+        seen.set(file, generation);
+        self.keep_record(key, before, record.after(seen));
+    }
+
+    /// Compares what unlock `found` with what this machine saw last, and returns the files found
+    /// older. They refuse the unlock unless `older` opens them; otherwise the record follows the
+    /// vault, its floor kept. No record (a new machine, a first unlock), or one that cannot be
+    /// read, is no alarm.
     pub(super) fn check_generations(
         &self,
         key: &MasterKey,
         found: &Found,
         older: OlderCopy,
-    ) -> Result<(), VaultError> {
-        let Some(records): Option<&RollbackRecords> = self.rollback_records.as_ref() else {
-            return Ok(());
-        };
-        let recorded: Option<Generations> = self.recorded(key);
-        let base: Generations = recorded.unwrap_or_default();
+    ) -> Result<Vec<Tracked>, VaultError> {
+        let before: Option<Record> = self.recorded(key);
+        let record: Record = before.unwrap_or_default();
         let stale: Vec<Tracked> = TRACKED
             .into_iter()
-            .filter(|file| found.of(*file).is_some_and(|value| value < base.of(*file)))
+            .filter(|file| {
+                found
+                    .of(*file)
+                    .is_some_and(|value| value < record.seen.of(*file))
+            })
             .collect();
         if !stale.is_empty() && older == OlderCopy::Refuse {
-            return Err(VaultError::OlderCopy(older_copy_message(&stale)));
+            let message: String = older_copy_message(&stale, found.index_from_backup);
+            return Err(VaultError::OlderCopy(message));
         }
-        let next: Generations = base.following(found);
-        if recorded != Some(next)
-            && let Err(error) = records.save(key, next)
-        {
-            journal::error(&format!(
-                "could not record this vault's generations: {error:#}"
-            ));
+        self.keep_record(key, before, record.after(record.seen.following(found)));
+        Ok(stale)
+    }
+
+    /// Writes again each of the `stale` files the user opened knowingly, so that it counts past
+    /// every generation seen here and no copy taken before it passes for newer. The index is
+    /// written by `raise_index` once repaired. A failure is journaled: the vault still opens.
+    pub(super) fn raise_stale(&self, key: &MasterKey, stale: &[Tracked]) {
+        for file in stale {
+            let raised: Result<(), VaultError> = match file {
+                Tracked::Index => Ok(()),
+                Tracked::Settings => self.raise_settings(key),
+                Tracked::Header => self.raise_header(key),
+            };
+            if let Err(error) = raised {
+                journal::error(&format!(
+                    "could not write {} again: {error}",
+                    file.file_name()
+                ));
+            }
         }
-        Ok(())
+    }
+
+    /// Saves `index` again, past every generation seen here; see `raise_stale`.
+    pub(super) fn raise_index(&self, key: &MasterKey, index: &mut Index) {
+        if let Err(error) = self.write_index(key, index) {
+            journal::error(&format!("could not write the index again: {error}"));
+        }
     }
 }
 
@@ -288,10 +365,17 @@ mod tests {
         RollbackRecords::new(scratch.0.join("generations")).with_protector(Arc::new(FlipProtector))
     }
 
-    const SEEN: Generations = Generations {
-        index: 4,
-        settings: 2,
-        header: 3,
+    const SEEN: Record = Record {
+        seen: Generations {
+            index: 4,
+            settings: 2,
+            header: 3,
+        },
+        floor: Generations {
+            index: 6,
+            settings: 2,
+            header: 3,
+        },
     };
 
     #[test]
@@ -313,24 +397,26 @@ mod tests {
         let (key, other): (MasterKey, MasterKey) = (MasterKey::generate()?, MasterKey::generate()?);
         records.save(&other, SEEN)?;
         fs::rename(records.path(&other), records.path(&key))?;
-        let moved: Option<Generations> = records.load(&key)?;
+        let moved: Option<Record> = records.load(&key)?;
         records.save(&key, SEEN)?;
         let mut altered: Vec<u8> = fs::read(records.path(&key))?;
         let last: usize = altered.len() - 1;
         altered[last] ^= 1;
         fs::write(records.path(&key), &altered)?;
-        let changed: Option<Generations> = records.load(&key)?;
+        let changed: Option<Record> = records.load(&key)?;
         RollbackRecords::new(records.folder.clone()).save(&key, SEEN)?;
-        let unsealed: Option<Generations> = records.load(&key)?;
+        let unsealed: Option<Record> = records.load(&key)?;
         assert_eq!((moved, changed, unsealed), (None, None, None));
         Ok(())
     }
 
     #[test]
     fn older_copy_message_names_each_older_file() {
-        assert!(older_copy_message(&[Tracked::Index]).contains("index.bin is an earlier copy"));
         assert!(
-            older_copy_message(&[Tracked::Settings, Tracked::Header])
+            older_copy_message(&[Tracked::Index], false).contains("index.bin is an earlier copy")
+        );
+        assert!(
+            older_copy_message(&[Tracked::Settings, Tracked::Header], true)
                 .contains("settings.bin, vault.json are an earlier copy")
         );
     }
@@ -510,6 +596,78 @@ mod tests {
         let (_, tracked_vault): (Result<(), VaultError>, Vault) =
             rolled_back(&scratch, INDEX_FILES, add_folder)?;
         Vault::new(tracked_vault.root().to_path_buf(), FAST_KDF).unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    const SAVED_FILES: &[&str] = &[INDEX_FILES[0], SETTINGS_FILES[0]];
+
+    #[test]
+    fn unlock_of_a_copy_taken_before_an_older_fortress_wrote_and_the_vault_was_opened_knowingly_is_refused()
+    -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = tracked(&scratch);
+        vault.create(PASSWORD)?;
+        save_settings(&vault)?;
+        add_folder(&vault)?;
+        let saved: PathBuf = scratch.0.join("saved");
+        copy_all(vault.root(), &saved, SAVED_FILES)?;
+        add_folder(&vault)?;
+        save_settings(&vault)?;
+        let (key, mut index): (MasterKey, Index) = vault.snapshot()?;
+        vault.lock()?;
+        // What an older Fortress saves: the same index, without its generation.
+        index.set_generation(0);
+        super::super::save_index(vault.root(), &key, &index)?;
+        tracked(&scratch).unlock_with(PASSWORD, OlderCopy::Open)?;
+        copy_all(&saved, vault.root(), SAVED_FILES)?;
+        let result: Result<(), VaultError> = tracked(&scratch).unlock(PASSWORD);
+        assert!(older_copy_of(&result, "index.bin, settings.bin are"));
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_of_a_copy_from_before_a_restored_backup_and_a_write_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = tracked(&scratch);
+        vault.create(PASSWORD)?;
+        add_folder(&vault)?;
+        let (backup, before): (PathBuf, PathBuf) =
+            (scratch.0.join("backup"), scratch.0.join("before"));
+        copy_all(vault.root(), &backup, INDEX_FILES)?;
+        add_folder(&vault)?;
+        copy_all(vault.root(), &before, INDEX_FILES)?;
+        add_folder(&vault)?;
+        vault.lock()?;
+        copy_all(&backup, vault.root(), INDEX_FILES)?;
+        let restored: Vault = tracked(&scratch);
+        let refused: Result<(), VaultError> = restored.unlock(PASSWORD);
+        restored.unlock_with(PASSWORD, OlderCopy::Open)?;
+        add_folder(&restored)?;
+        restored.lock()?;
+        copy_all(&before, vault.root(), INDEX_FILES)?;
+        let result: Result<(), VaultError> = tracked(&scratch).unlock(PASSWORD);
+        assert!(older_copy_of(&refused, "index.bin") && older_copy_of(&result, "index.bin"));
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_of_a_damaged_index_read_from_its_backup_says_so_plainly() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = tracked(&scratch);
+        vault.create(PASSWORD)?;
+        add_folder(&vault)?;
+        add_folder(&vault)?;
+        vault.lock()?;
+        fs::write(vault.root().join(INDEX_FILES[0]), b"damaged")?;
+        let refused: Result<(), VaultError> = tracked(&scratch).unlock(PASSWORD);
+        let again: Result<(), VaultError> = tracked(&scratch).unlock(PASSWORD);
+        let reason: String = match (refused, again) {
+            (Err(VaultError::OlderCopy(first)), Err(VaultError::OlderCopy(second))) => {
+                first + "|" + &second
+            }
+            _ => String::new(),
+        };
+        assert_eq!(reason, format!("{INDEX_DAMAGED}|{INDEX_DAMAGED}"));
         Ok(())
     }
 }

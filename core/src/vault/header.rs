@@ -397,6 +397,15 @@ impl Vault {
         Ok(recovery_key)
     }
 
+    /// Writes the header again as it is, so that it counts as newer than any copy seen before.
+    pub(super) fn raise_header(&self, key: &MasterKey) -> Result<(), VaultError> {
+        let _changing: MutexGuard<'_, ()> = self.header_change()?;
+        let mut header: Header = self.read_header()?;
+        // A stale copy left in the folder is reported by the status.
+        self.write_header(&mut header, key)?;
+        Ok(())
+    }
+
     /// True when `vault.json`, read from disk now, is of format 1.
     pub(super) fn header_is_format_1(&self) -> Result<bool, VaultError> {
         Ok(self.read_header()?.version == FORMAT_VERSION)

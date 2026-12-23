@@ -547,23 +547,31 @@ impl Vault {
         Ok(())
     }
 
-    /// Loads `index.bin`, else an unfinished save, else the previous save.
-    fn read_index(&self, key: &MasterKey) -> Result<Index, VaultError> {
+    /// Loads `index.bin`, else an unfinished save, else the previous save. With a copy, also
+    /// gives its bytes, which `restore_index` puts back as `index.bin` once unlock goes on.
+    fn read_index(&self, key: &MasterKey) -> Result<(Index, Option<Vec<u8>>), VaultError> {
         let path: PathBuf = self.root.join(INDEX_FILE);
         if let Some((index, _)) = load_index(key, &path)? {
-            return Ok(index);
+            return Ok((index, None));
         }
         for older in [path.with_extension("tmp"), backup_of(&path)] {
             if let Some((index, bytes)) = load_index(key, &older)? {
-                journal::error(&format!("vault index restored from {}", older.display()));
-                // Put the good copy back first, so the next save keeps it as the backup.
-                write_synced(&path, &bytes)?;
-                return Ok(index);
+                journal::error(&format!("vault index read from {}", older.display()));
+                return Ok((index, Some(bytes)));
             }
         }
         Err(VaultError::Internal(anyhow!(
             "the vault index and its backup are both unreadable"
         )))
+    }
+
+    /// Puts the good copy `read_index` found back as `index.bin` first, so the next save keeps
+    /// it as the backup.
+    fn restore_index(&self, copy: Option<&[u8]>) -> Result<(), VaultError> {
+        match copy {
+            Some(bytes) => Ok(write_synced(&self.root.join(INDEX_FILE), bytes)?),
+            None => Ok(()),
+        }
     }
 
     fn header_change(&self) -> Result<MutexGuard<'_, ()>, VaultError> {
@@ -662,28 +670,47 @@ impl Vault {
     /// The repaired index: from `index.bin`, or merged from the logs of the vault the header
     /// names, with this device's place in its own log. Nothing is repaired, and no log written,
     /// before the vault's files are found no older than this machine last saw, or `older` opens
-    /// them anyway.
+    /// them anyway; those are then written again past every generation seen here.
     fn load(
         &self,
         opened: &Unlocking,
         older: OlderCopy,
     ) -> Result<(Index, Option<LogSession>), VaultError> {
         let key: &MasterKey = &opened.key;
-        let mut found: Found = Found {
+        let found: Found = Found {
             index: None,
+            index_from_backup: false,
             settings: self.settings_generation(key),
             header: opened.generation,
         };
         let Some(origin): Option<&Origin> = opened.origin.as_ref() else {
-            let loaded: Index = self.read_index(key)?;
-            found.index = Some(loaded.generation());
-            self.check_generations(key, &found, older)?;
-            return Ok((self.repair(key, loaded), None));
+            return Ok((self.load_index_file(key, found, older)?, None));
         };
-        self.check_generations(key, &found, older)?;
+        let stale: Vec<Tracked> = self.check_generations(key, &found, older)?;
+        self.raise_stale(key, &stale);
         let (index, log): (Index, LogSession) = self.open_logs(key, origin)?;
         self.repair_files(&index);
         Ok((index, Some(log)))
+    }
+
+    /// The repaired index of a vault of format 1, from `index.bin`; see `load`.
+    fn load_index_file(
+        &self,
+        key: &MasterKey,
+        mut found: Found,
+        older: OlderCopy,
+    ) -> Result<Index, VaultError> {
+        let (loaded, copy): (Index, Option<Vec<u8>>) = self.read_index(key)?;
+        found.index = Some(loaded.generation());
+        found.index_from_backup = copy.is_some();
+        let stale: Vec<Tracked> = self.check_generations(key, &found, older)?;
+        self.restore_index(copy.as_deref())?;
+        self.raise_stale(key, &stale);
+        let mut index: Index = self.repair(key, loaded);
+        if stale.contains(&Tracked::Index) {
+            self.raise_index(key, &mut index);
+        }
+        Ok(index)
     }
 
     /// Dropping the session closes the lock file, which releases the writer lock.

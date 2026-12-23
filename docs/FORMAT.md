@@ -766,8 +766,8 @@ blobs are neither listed under `Recovered` nor wiped, and no index is saved
 Before it repairs anything, unlock checks that the vault is no older than this PC last saw it, so
 that files put back from an earlier copy, to undo a deletion or a stronger setting, do not go
 unnoticed (`core/src/vault/rollback.rs`; `core/src/vault.rs`, `load`). Three files carry a
-`generation`, a count each write raises past both the file's and the record's (below)
-(`Vault::next_generation`):
+`generation`, a count each write raises past both the file's and the highest this PC ever saw
+(the record's `floor`, below) (`Vault::next_generation`):
 
 - `index.bin`: in its encrypted JSON (`StoredIndex`), raised by every save (`Vault::write_index`).
   A format 2 vault keeps its index in logs and has none to check.
@@ -784,14 +784,21 @@ unnoticed (`core/src/vault/rollback.rs`; `core/src/vault.rs`, `load`). Three fil
 The record lives outside the vault folder, in `%LOCALAPPDATA%\Fortress\generations` (`core/src/config.rs`,
 `generations_folder`), one file per vault named by 64 hex digits that BLAKE3 `derive_key` makes with
 the context `fortress rollback record name v1` from the vault key (`RollbackRecords::path`). It
-holds `{"index": n, "settings": n, "header": n}`, sealed with XChaCha20-Poly1305 under the key
+holds `{"seen": {"index": n, "settings": n, "header": n}, "floor": {...}}` (`Record`): `seen` is
+what the vault held when last opened or written on this PC, and `floor` the highest generation
+of each file this PC ever saw, never lowered. It is sealed with XChaCha20-Poly1305 under the key
 derived with `fortress rollback record v1`, the file name as associated data, as a 24-byte nonce
 then the sealed bytes, then protected by DPAPI for the Windows account (`RollbackRecords::save`).
 
-A file older than the record refuses the unlock with a message naming it; the page then asks
-whether to open the vault anyway, which a restored backup needs (`OlderCopy`, `src/server/error.rs`
-code `olderCopy`). Opening it, or any unlock that finds no older file, sets the record to what the
-vault holds. No record, or one that does not open (deleted, altered, from another account), is
+A file older than `seen` refuses the unlock with a message naming it; the page then asks whether
+to open the vault anyway, which a restored backup needs (`OlderCopy`, `src/server/error.rs` code
+`olderCopy`). When the index is older because `index.bin` was damaged and its previous copy was
+read (section 6), the message says so instead (`INDEX_DAMAGED`), and the copy is only put back as
+`index.bin` once the unlock goes on (`Vault::restore_index`). Opening an older vault writes each
+older file again as it is, past `floor`, the settings with the defaults when there were none
+(`Vault::raise_stale`, `raise_index`, `raise_settings`, `raise_header`): so no copy taken
+before, even one newer than the vault just opened, passes later. Any unlock that goes on sets
+`seen` to what the vault holds and keeps `floor`. No record, or one that does not open (deleted, altered, from another account), is
 no alarm: it is journaled and a new one made. A re-key gives the vault a new key and so starts a
 new record. Backups (section 14) hold the generations of the moment they were made, so opening
 one after the vault changed asks first.

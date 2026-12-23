@@ -30,7 +30,8 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   protection settings and the header each count their writes, under the vault key, and this PC
   records the counts it last saw, outside the vault folder and sealed for your Windows account. At
   unlock, a file older than that record makes Fortress say so before it opens anything. You can
-  open it anyway, as after putting back a backup. On another PC, or after the record was
+  open it anyway, as after putting back a backup; Fortress then writes those files again, so a
+  copy taken earlier still counts as older afterwards. On another PC, or after the record was
   deleted, there is nothing to compare with: the first unlock there only starts a record.
 - **Other programs reading Fortress's memory.** Fortress denies other programs running as you
   the right to read its memory or take a dump of it, keeps Windows Error Reporting from collecting

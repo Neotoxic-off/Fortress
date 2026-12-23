@@ -75,13 +75,28 @@ impl Vault {
 
     /// Keeps `protection` in this unlocked vault.
     pub fn save_protection(&self, protection: Protection) -> Result<(), VaultError> {
-        let key: MasterKey = self.key()?;
-        let current: u64 = self.settings_generation(&key).unwrap_or(0);
-        let generation: u64 = self.next_generation(&key, Tracked::Settings, current);
-        let bytes: Vec<u8> = encode(&key, protection, generation)?;
+        self.write_protection(&self.key()?, protection)
+    }
+
+    fn write_protection(&self, key: &MasterKey, protection: Protection) -> Result<(), VaultError> {
+        let current: u64 = self.settings_generation(key).unwrap_or(0);
+        let generation: u64 = self.next_generation(key, Tracked::Settings, current);
+        let bytes: Vec<u8> = encode(key, protection, generation)?;
         write_atomic(&self.root.join(SETTINGS_FILE), &bytes)?;
-        self.record_generation(&key, Tracked::Settings, generation);
+        self.record_generation(key, Tracked::Settings, generation);
         Ok(())
+    }
+
+    /// Writes the settings again with what they hold, or the defaults a vault without them
+    /// gets, so that they count as newer than any copy seen before.
+    pub(super) fn raise_settings(&self, key: &MasterKey) -> Result<(), VaultError> {
+        let kept: Option<Protection> = fs::read(self.root.join(SETTINGS_FILE))
+            .ok()
+            .and_then(|bytes| decode(key, &bytes).ok())
+            .map(|stored| stored.protection);
+        let protection: Protection =
+            kept.unwrap_or_else(|| crate::config::Preferences::default().protection());
+        self.write_protection(key, protection)
     }
 
     /// The generation of `settings.bin`: 0 when there is none, as an older copy of a vault may
