@@ -28,6 +28,7 @@ mod backup;
 mod check;
 mod header;
 mod log_session;
+mod migrate;
 mod pending_exports;
 mod rekey;
 mod repair;

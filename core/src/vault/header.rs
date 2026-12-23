@@ -279,6 +279,18 @@ impl Vault {
         Ok(recovery_key)
     }
 
+    /// Turns the header of format 1 into one of format 2 naming `origin`, keeping the key slots,
+    /// the recovery slot and the flags. The caller holds the header lock.
+    pub(super) fn write_upgraded_header(&self, origin: &Origin) -> Result<(), VaultError> {
+        let mut header: Header = self.read_header()?;
+        header.version = LOG_FORMAT_VERSION;
+        header.vault_id = Some(origin.vault);
+        header.genesis_device = Some(origin.genesis.clone());
+        // A stale copy left in the folder is reported by the status.
+        self.write_header(&header)?;
+        Ok(())
+    }
+
     fn new_recovery_slot(
         &self,
         key: &MasterKey,

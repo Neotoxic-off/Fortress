@@ -1,0 +1,326 @@
+//! Upgrading a vault of format 1 to format 2: its index becomes this device's first log.
+//!
+//! `vault.json` is the commit point. Before it is rewritten the folder is a vault of format 1,
+//! which never reads `log/`; after, it is a vault of format 2, which never reads `index.bin`.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
+
+use anyhow::anyhow;
+
+use super::{
+    INDEX_FILE, LogSession, Session, Vault, VaultError, backup_of, copy_synced, remove_leftover,
+};
+use crate::crypto::MasterKey;
+use crate::index::Index;
+use crate::oplog::{Devices, Origin, VaultId, log_folder};
+
+/// The index of format 1, kept after the upgrade so an older Fortress could still be pointed
+/// at it by hand.
+const FORMAT_1_INDEX: &str = "index.bin.v1";
+const ALREADY_UPGRADED: &str = "This vault is already upgraded.";
+const REKEY_UNFINISHED: &str = "Finish the re-key before upgrading the vault.";
+const EXPORTS_UNFINISHED: &str =
+    "Lock the vault and unlock it again to finish cleaning up an export, then upgrade.";
+
+impl Vault {
+    /// True when the open vault keeps its index in logs (format 2).
+    pub fn is_upgraded(&self) -> Result<bool, VaultError> {
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        Ok(session.log.is_some())
+    }
+
+    /// Converts the unlocked vault to format 2; it stays unlocked, now kept in this device's log.
+    /// A failure, or a crash, before `vault.json` is rewritten leaves the vault of format 1.
+    pub fn upgrade(&self) -> Result<(), VaultError> {
+        let _changing: MutexGuard<'_, ()> = self.header_change()?;
+        let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
+        self.require_upgradable(session)?;
+        let devices: Devices = self.devices()?;
+        let (origin, mut log): (Origin, LogSession) =
+            self.write_log(&session.key, &session.index)?;
+        self.keep_format_1_index()?;
+        self.write_upgraded_header(&origin)?;
+        log.keep_device(devices);
+        self.remove_format_1_index();
+        session.log = Some(log);
+        Ok(())
+    }
+
+    fn require_upgradable(&self, session: &Session) -> Result<(), VaultError> {
+        if session.log.is_some() {
+            return Err(VaultError::Rejected(ALREADY_UPGRADED.to_owned()));
+        }
+        if self.rekey_pending()? {
+            return Err(VaultError::Rejected(REKEY_UNFINISHED.to_owned()));
+        }
+        if !session.pending_exports.as_ref().is_some_and(Vec::is_empty) {
+            return Err(VaultError::Rejected(EXPORTS_UNFINISHED.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Writes the log of a new vault, this device its creator, that recreates `index`, then reads
+    /// the logs as an unlock would: the header is only rewritten once they give `index` back.
+    fn write_log(
+        &self,
+        key: &MasterKey,
+        index: &Index,
+    ) -> Result<(Origin, LogSession), VaultError> {
+        // Nothing reads log/ in format 1: whatever it holds is left by an interrupted upgrade.
+        remove_folder(&log_folder(&self.root))?;
+        let vault: VaultId = VaultId::generate()?;
+        let log: LogSession = self.write_genesis_log(key, vault, index)?;
+        let origin: Origin = Origin {
+            vault,
+            genesis: log.device_id(),
+        };
+        let (merged, _): (Index, LogSession) = self.open_logs(key, &origin)?;
+        if merged != *index {
+            return Err(VaultError::Internal(anyhow!(
+                "the new log does not give back the vault index, so the vault was not upgraded"
+            )));
+        }
+        Ok((origin, log))
+    }
+
+    fn keep_format_1_index(&self) -> io::Result<()> {
+        copy_synced(&self.root.join(INDEX_FILE), &self.root.join(FORMAT_1_INDEX))
+    }
+
+    /// Once the header is of format 2 the index files are never read again: they go, so no
+    /// tool mistakes them for the current index. `index.bin.v1` stays.
+    fn remove_format_1_index(&self) {
+        let index: PathBuf = self.root.join(INDEX_FILE);
+        for path in [index.with_extension("tmp"), backup_of(&index), index] {
+            remove_leftover(&path);
+        }
+    }
+}
+
+fn remove_folder(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export_list::PendingExport;
+    use crate::index::Node;
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+    use crate::vault::tests::read_back;
+    use crate::vault::{HEADER_FILE, LOG_FORMAT_VERSION, NOT_IN_LOG_FORMAT};
+
+    fn at(scratch: &ScratchDir) -> Vault {
+        Vault::new(scratch.0.join("vault"), FAST_KDF).with_devices(scratch.0.join("devices"))
+    }
+
+    /// An unlocked vault of format 1 with a folder, a file in it, a trashed folder and a
+    /// file deleted for good. Returns the file left in the vault.
+    fn filled_vault(scratch: &ScratchDir) -> Result<(Vault, Node), Box<dyn std::error::Error>> {
+        let vault: Vault = at(scratch);
+        vault.create(PASSWORD)?;
+        let folder: Node = vault.create_folder(None, "Photos")?;
+        let file: Node = import(&vault, scratch, "notes.txt", b"kept through the upgrade")?;
+        vault.move_nodes(std::slice::from_ref(&file.id), Some(&folder.id))?;
+        let trashed: Node = vault.create_folder(None, "Old")?;
+        vault.trash(std::slice::from_ref(&trashed.id))?;
+        let gone: Node = import(&vault, scratch, "gone.txt", b"bye")?;
+        vault.trash(std::slice::from_ref(&gone.id))?;
+        vault.purge(std::slice::from_ref(&gone.id))?;
+        Ok((vault, file))
+    }
+
+    fn header_version(scratch: &ScratchDir) -> Result<u64, Box<dyn std::error::Error>> {
+        let header: serde_json::Value =
+            serde_json::from_slice(&fs::read(scratch.0.join("vault").join(HEADER_FILE))?)?;
+        Ok(header["version"].as_u64().ok_or("no version")?)
+    }
+
+    fn log_count(scratch: &ScratchDir) -> Result<usize, Box<dyn std::error::Error>> {
+        Ok(fs::read_dir(log_folder(&scratch.0.join("vault")))?.count())
+    }
+
+    /// Device keys recorded for any vault; none before the devices folder is first written.
+    fn device_count(scratch: &ScratchDir) -> usize {
+        fs::read_dir(scratch.0.join("devices")).map_or(0, Iterator::count)
+    }
+
+    #[test]
+    fn upgrade_keeps_every_item_and_the_vault_opens_in_format_2() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, file): (Vault, Node) = filled_vault(&scratch)?;
+        let (_, before): (MasterKey, Index) = vault.snapshot()?;
+        vault.upgrade()?;
+        let (_, kept_open): (MasterKey, Index) = vault.snapshot()?;
+        vault.create_folder(None, "After")?;
+        vault.lock()?;
+        let reopened: Vault = at(&scratch);
+        reopened.unlock(PASSWORD)?;
+        let after: Vec<Node> = reopened.nodes()?;
+        let root: PathBuf = scratch.0.join("vault");
+        assert_eq!(kept_open, before);
+        assert!(reopened.is_upgraded()?);
+        assert_eq!(after.len(), before.nodes().count() + 1);
+        assert!(before.nodes().all(|node| after.contains(node)));
+        assert_eq!(reopened.stale_header_copy()?, None);
+        assert_eq!(read_back(&reopened, &file)?, b"kept through the upgrade");
+        assert_eq!(header_version(&scratch)?, u64::from(LOG_FORMAT_VERSION));
+        assert!(!root.join(INDEX_FILE).exists());
+        assert!(!backup_of(&root.join(INDEX_FILE)).exists());
+        assert!(root.join(FORMAT_1_INDEX).is_file());
+        assert_eq!(device_count(&scratch), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_crash_after_the_log_leaves_a_vault_of_format_1_that_upgrades_again() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        let before: Vec<Node> = vault.nodes()?;
+        let (key, index): (MasterKey, Index) = vault.snapshot()?;
+        vault.write_log(&key, &index)?;
+        vault.keep_format_1_index()?;
+        vault.lock()?;
+        let keys_left: usize = device_count(&scratch);
+        vault.unlock(PASSWORD)?;
+        let reopened_nodes: Vec<Node> = vault.nodes()?;
+        let was_upgraded: bool = vault.is_upgraded()?;
+        vault.upgrade()?;
+        assert!(!was_upgraded);
+        assert_eq!(keys_left, 0);
+        assert_eq!(device_count(&scratch), 1);
+        assert_eq!(reopened_nodes, before);
+        assert_eq!(vault.nodes()?, before);
+        assert_eq!(log_count(&scratch)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_crash_after_the_header_leaves_a_vault_of_format_2_that_ignores_index_bin() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        let before: Vec<Node> = vault.nodes()?;
+        let (key, index): (MasterKey, Index) = vault.snapshot()?;
+        let (origin, _): (Origin, LogSession) = vault.write_log(&key, &index)?;
+        vault.keep_format_1_index()?;
+        vault.write_upgraded_header(&origin)?;
+        vault.lock()?;
+        fs::write(
+            scratch.0.join("vault").join(INDEX_FILE),
+            b"never read again",
+        )?;
+        vault.unlock(PASSWORD)?;
+        assert!(vault.is_upgraded()?);
+        assert_eq!(vault.nodes()?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_vault_of_format_1_with_a_stray_log_folder_unlocks_and_upgrades() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        let before: Vec<Node> = vault.nodes()?;
+        vault.lock()?;
+        let folder: PathBuf = log_folder(vault.root());
+        fs::create_dir(&folder)?;
+        fs::write(
+            folder.join(format!("{}.log", "a".repeat(64))),
+            b"half a log",
+        )?;
+        fs::write(folder.join("notes.txt"), b"not a log")?;
+        vault.unlock(PASSWORD)?;
+        let unlocked_nodes: Vec<Node> = vault.nodes()?;
+        vault.upgrade()?;
+        relock(&vault)?;
+        assert_eq!(unlocked_nodes, before);
+        assert_eq!(vault.nodes()?, before);
+        assert_eq!(log_count(&scratch)?, 1);
+        Ok(())
+    }
+
+    fn relock(vault: &Vault) -> TestResult {
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    fn is_rejected_as(result: &Result<(), VaultError>, reason: &str) -> bool {
+        matches!(result, Err(VaultError::Rejected(message)) if message == reason)
+    }
+
+    #[test]
+    fn upgrade_during_a_rekey_is_refused_and_changes_nothing() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        vault.begin_rekey(PASSWORD)?;
+        let refused: Result<(), VaultError> = vault.upgrade();
+        assert!(is_rejected_as(&refused, REKEY_UNFINISHED));
+        assert_eq!(header_version(&scratch)?, 1);
+        assert!(!log_folder(vault.root()).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_with_an_unfinished_export_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        vault.begin_export(&PendingExport::start(&scratch.0, "notes.txt")?)?;
+        let refused: Result<(), VaultError> = vault.upgrade();
+        assert!(is_rejected_as(&refused, EXPORTS_UNFINISHED));
+        assert_eq!(header_version(&scratch)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_of_a_vault_of_format_2_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = at(&scratch);
+        vault.create_log_vault(PASSWORD)?;
+        vault.unlock(PASSWORD)?;
+        let refused: Result<(), VaultError> = vault.upgrade();
+        assert!(is_rejected_as(&refused, ALREADY_UPGRADED));
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_twice_is_refused_the_second_time() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        vault.upgrade()?;
+        let refused: Result<(), VaultError> = vault.upgrade();
+        assert!(is_rejected_as(&refused, ALREADY_UPGRADED));
+        assert!(matches!(
+            vault.begin_rekey(PASSWORD),
+            Err(VaultError::Rejected(ref reason)) if reason == NOT_IN_LOG_FORMAT
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_while_locked_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        vault.lock()?;
+        assert!(matches!(vault.upgrade(), Err(VaultError::Locked)));
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_without_a_devices_folder_fails_and_leaves_format_1() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        vault.create(PASSWORD)?;
+        assert!(matches!(vault.upgrade(), Err(VaultError::Internal(_))));
+        assert!(!vault.is_upgraded()?);
+        assert_eq!(header_version(&scratch)?, 1);
+        Ok(())
+    }
+}

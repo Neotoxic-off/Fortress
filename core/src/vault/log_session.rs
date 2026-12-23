@@ -31,7 +31,9 @@ type AppendFrame = fn(&Path, u64, &[u8]) -> io::Result<()>;
 pub(super) struct LogSession {
     vault: VaultId,
     device: Device,
-    devices: Devices,
+    /// Where this device records its key and head; `None` while an upgrade has not committed,
+    /// so an interrupted one leaves no key behind.
+    devices: Option<Devices>,
     path: PathBuf,
     /// Where the log's whole frames end; what lies past it is cut by the next append.
     end: u64,
@@ -171,7 +173,7 @@ fn clock_after(logs: &BTreeMap<DeviceId, Log>, now: u64) -> Hlc {
 }
 
 impl LogSession {
-    fn new(root: &Path, vault: VaultId, devices: Devices, tail: Tail) -> Self {
+    fn new(root: &Path, vault: VaultId, devices: Option<Devices>, tail: Tail) -> Self {
         Self {
             vault,
             path: log_path(root, &tail.device.id()),
@@ -240,10 +242,29 @@ impl LogSession {
         }
         self.end = end;
         self.device.head = head;
-        if let Err(error) = self.devices.save(&self.vault, &self.device) {
+        self.record_head();
+        Ok(())
+    }
+
+    fn record_head(&self) {
+        let Some(devices): Option<&Devices> = self.devices.as_ref() else {
+            return;
+        };
+        if let Err(error) = devices.save(&self.vault, &self.device) {
             journal::error(&format!("could not record this device's log head: {error}"));
         }
-        Ok(())
+    }
+
+    pub(super) fn device_id(&self) -> DeviceId {
+        self.device.id()
+    }
+
+    /// Records this device's key and head in `devices` from now on: once an upgrade committed.
+    /// A failure is only journaled: a device whose key is lost starts a new log at its next
+    /// unlock, and the log written so far still counts.
+    pub(super) fn keep_device(&mut self, devices: Devices) {
+        self.devices = Some(devices);
+        self.record_head();
     }
 }
 
@@ -285,7 +306,7 @@ impl BatchSealer<'_> {
 }
 
 impl Vault {
-    fn devices(&self) -> Result<Devices, VaultError> {
+    pub(super) fn devices(&self) -> Result<Devices, VaultError> {
         let folder: &PathBuf = self.devices_folder.as_ref().ok_or_else(|| {
             VaultError::Internal(anyhow!(
                 "no folder for this device's keys was given, so a vault of format 2 cannot open"
@@ -316,9 +337,26 @@ impl Vault {
                 "this device's log is damaged, a copy or put back: this device starts a new log",
             );
         }
-        let mut session: LogSession = LogSession::new(&self.root, vault, devices, tail);
+        let mut session: LogSession = LogSession::new(&self.root, vault, Some(devices), tail);
         session.clock = clock_after(&logs, now_millis()?);
         Ok((merged(origin, &logs), session))
+    }
+
+    /// Writes this device's first log in `vault` as one batch: `Genesis`, then the ops that
+    /// recreate `index`. Its key is not recorded yet (`LogSession::keep_device`).
+    pub(super) fn write_genesis_log(
+        &self,
+        key: &MasterKey,
+        vault: VaultId,
+        index: &Index,
+    ) -> Result<LogSession, VaultError> {
+        create_log_folder(&self.root)?;
+        let tail: Tail = Tail::fresh(&self.root, &vault, key)?;
+        let mut session: LogSession = LogSession::new(&self.root, vault, None, tail);
+        let mut ops: Vec<Op> = vec![Op::Genesis { vault }];
+        ops.extend(diff(&Index::default(), index).map_err(internal)?);
+        session.append(key, ops)?;
+        Ok(session)
     }
 
     /// Creates an empty vault of format 2, left locked: this device's log opened with
@@ -346,7 +384,8 @@ impl Vault {
             vault,
             genesis: tail.device.id(),
         };
-        let mut session: LogSession = LogSession::new(&self.root, vault, self.devices()?, tail);
+        let mut session: LogSession =
+            LogSession::new(&self.root, vault, Some(self.devices()?), tail);
         session.append(&key, vec![Op::Genesis { vault }])?;
         self.write_new_header(password, &key, Some(&origin))
     }

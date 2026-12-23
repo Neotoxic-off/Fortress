@@ -99,6 +99,13 @@ Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 | `exports.bin.bad` | `core/src/vault/pending_exports.rs` (`set_aside`)    |
 | `.rekey`          | `core/src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
 
+Upgrading a vault to format 2 (`core/src/vault/migrate.rs`, `Vault::upgrade`, prerelease) first
+removes any `log/` folder (format 1 never reads it), writes this device's log in a new `log/`
+opening with `Genesis` and the ops that recreate the index, copies `index.bin` to `index.bin.v1`,
+then rewrites `vault.json` (and its copy) as version 2 with a new `vaultId`: that write is the
+commit point. Only then are `index.bin`, `index.bin.bak` and `index.tmp` removed; `index.bin.v1`
+stays, unread.
+
 A folder holds a vault when `vault.json` is a file (`core/src/vault.rs`, `Vault::exists_at`); an
 existing vault opens whatever its folder is called (`src/server/session.rs`, `open_existing`).
 
