@@ -1,0 +1,488 @@
+//! Rebuilds the index from the entries of every device. Each field takes its latest value;
+//! a purge beats everything; then the tree is made whole again the same way on every device:
+//! an item whose folder is gone goes to the Trash, a loop of folders is cut, and items that
+//! ended up with the same name in one folder are numbered.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Entry, Op, Place, Stamp};
+use crate::index::{Index, Node, NodeId, NodeKind, Trashed, name_key, numbered_name};
+
+const MILLIS_PER_SECOND: u64 = 1000;
+
+struct Draft<'a> {
+    name: String,
+    name_stamp: Stamp<'a>,
+    place: Place,
+    place_stamp: Stamp<'a>,
+    modified: u64,
+    kind: NodeKind,
+}
+
+type Drafts<'a> = BTreeMap<NodeId, Draft<'a>>;
+
+/// The index the entries describe. Any set of entries gives one, in any order, with repeats.
+#[must_use]
+pub fn merge(entries: &[Entry]) -> Index {
+    let mut ordered: Vec<&Entry> = entries.iter().collect();
+    // The op settles ties, which only a device that forked its log can make, so no order of
+    // arrival can change the result.
+    ordered.sort_by(|left, right| {
+        (left.stamp(), left.seq, &left.op).cmp(&(right.stamp(), right.seq, &right.op))
+    });
+    ordered.dedup();
+    let (mut drafts, purged) = replay(&ordered);
+    drafts.retain(|id, _| !purged.contains(id));
+    rehome_orphans(&mut drafts);
+    cut_loops(&mut drafts);
+    let names = settled_names(&drafts);
+    Index::from_parts(into_nodes(drafts, &names), purged)
+}
+
+/// Applies the entries oldest first, so each field ends with its latest value.
+fn replay<'a>(ordered: &[&'a Entry]) -> (Drafts<'a>, BTreeSet<NodeId>) {
+    let mut drafts = Drafts::new();
+    let mut purged = BTreeSet::new();
+    for entry in ordered {
+        let stamp = entry.stamp();
+        match &entry.op {
+            Op::Create {
+                id,
+                name,
+                place,
+                modified,
+                kind,
+            } => {
+                drafts.entry(id.clone()).or_insert_with(|| Draft {
+                    name: name.clone(),
+                    name_stamp: stamp,
+                    place: place.clone(),
+                    place_stamp: stamp,
+                    modified: *modified,
+                    kind: kind.clone(),
+                });
+            }
+            Op::Rename { id, name } => {
+                if let Some(draft) = drafts.get_mut(id) {
+                    (draft.name, draft.name_stamp) = (name.clone(), stamp);
+                }
+            }
+            Op::Place { id, place } => {
+                if let Some(draft) = drafts.get_mut(id) {
+                    (draft.place, draft.place_stamp) = (place.clone(), stamp);
+                }
+            }
+            Op::Purge { ids } => purged.extend(ids.iter().cloned()),
+        }
+    }
+    (drafts, purged)
+}
+
+fn parent_of<'d>(draft: &'d Draft<'_>) -> Option<&'d NodeId> {
+    match &draft.place {
+        Place::Folder { parent } => parent.as_ref(),
+        Place::Trash { .. } => None,
+    }
+}
+
+fn is_folder(drafts: &Drafts<'_>, id: &NodeId) -> bool {
+    drafts
+        .get(id)
+        .is_some_and(|draft| matches!(draft.kind, NodeKind::Folder))
+}
+
+/// An item whose folder was deleted for good, or never was a folder, goes to the Trash.
+fn rehome_orphans(drafts: &mut Drafts<'_>) {
+    let orphans: Vec<NodeId> = drafts
+        .iter()
+        .filter(|(_, draft)| parent_of(draft).is_some_and(|parent| !is_folder(drafts, parent)))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in orphans {
+        if let Some(draft) = drafts.get_mut(&id) {
+            draft.place = Place::Trash {
+                at: draft.place_stamp.hlc.millis / MILLIS_PER_SECOND,
+                from_parent: None,
+            };
+        }
+    }
+}
+
+/// Two moves made apart can put folders inside each other; the latest move in a loop goes to
+/// the root instead.
+fn cut_loops(drafts: &mut Drafts<'_>) {
+    while let Some(id) = latest_move_in_a_loop(drafts) {
+        if let Some(draft) = drafts.get_mut(&id) {
+            draft.place = Place::Folder { parent: None };
+        }
+    }
+}
+
+fn latest_move_in_a_loop(drafts: &Drafts<'_>) -> Option<NodeId> {
+    let mut rooted: BTreeSet<&NodeId> = BTreeSet::new();
+    for start in drafts.keys() {
+        let mut path: Vec<&NodeId> = Vec::new();
+        let mut current = Some(start);
+        while let Some(id) = current.filter(|id| !rooted.contains(id)) {
+            if let Some(position) = path.iter().position(|seen| *seen == id) {
+                return path[position..]
+                    .iter()
+                    .max_by_key(|member| drafts.get(**member).map(|draft| draft.place_stamp))
+                    .map(|member| (*member).clone());
+            }
+            path.push(id);
+            current = drafts.get(id).and_then(parent_of);
+        }
+        rooted.extend(path);
+    }
+    None
+}
+
+/// The name each item ends with. Outside the Trash, names in one folder differ by more than
+/// case: of items that share one, the earliest named keeps it and the others get a number.
+fn settled_names(drafts: &Drafts<'_>) -> BTreeMap<NodeId, String> {
+    let mut by_folder: BTreeMap<Option<&NodeId>, Vec<(&NodeId, &Draft<'_>)>> = BTreeMap::new();
+    for (id, draft) in drafts {
+        if let Place::Folder { parent } = &draft.place {
+            by_folder
+                .entry(parent.as_ref())
+                .or_default()
+                .push((id, draft));
+        }
+    }
+    let mut names = BTreeMap::new();
+    for mut items in by_folder.into_values() {
+        items.sort_by_key(|(id, draft)| (draft.name_stamp, *id));
+        let mut taken: BTreeSet<String> = items
+            .iter()
+            .map(|(_, draft)| name_key(&draft.name))
+            .collect();
+        let mut kept: BTreeSet<String> = BTreeSet::new();
+        for (id, draft) in items {
+            let name = if kept.insert(name_key(&draft.name)) {
+                draft.name.clone()
+            } else {
+                free_name(&draft.name, &mut taken)
+            };
+            kept.insert(name_key(&name));
+            names.insert(id.clone(), name);
+        }
+    }
+    names
+}
+
+fn free_name(name: &str, taken: &mut BTreeSet<String>) -> String {
+    let mut counter = 2_u64;
+    loop {
+        let candidate = numbered_name(name, counter);
+        if taken.insert(name_key(&candidate)) {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
+fn into_nodes(drafts: Drafts<'_>, names: &BTreeMap<NodeId, String>) -> Vec<Node> {
+    drafts
+        .into_iter()
+        .map(|(id, draft)| {
+            let (parent, trashed) = match draft.place {
+                Place::Folder { parent } => (parent, None),
+                Place::Trash { at, from_parent } => (None, Some(Trashed { at, from_parent })),
+            };
+            Node {
+                name: names.get(&id).cloned().unwrap_or(draft.name),
+                id,
+                parent,
+                modified: draft.modified,
+                kind: draft.kind,
+                trashed,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::oplog::{DeviceId, Hlc};
+    use crate::testing::TestResult;
+
+    const IDS: u8 = 6;
+    const NAMES: [&str; 4] = ["a.txt", "A.TXT", "b", "a (2).txt"];
+
+    fn device(number: u8) -> DeviceId {
+        DeviceId(format!("{number:064x}"))
+    }
+
+    /// Always 32 lowercase hex digits, so always a valid id.
+    fn id(number: u8) -> NodeId {
+        NodeId::try_from(format!("{number:032x}")).unwrap_or_else(|_| unreachable!())
+    }
+
+    fn entry(from: u8, seq: u64, millis: u64, op: Op) -> Entry {
+        Entry {
+            device: device(from),
+            seq,
+            hlc: Hlc { millis, counter: 0 },
+            op,
+        }
+    }
+
+    fn create(number: u8, name: &str, place: Place, kind: NodeKind) -> Op {
+        Op::Create {
+            id: id(number),
+            name: name.to_owned(),
+            place,
+            modified: 1,
+            kind,
+        }
+    }
+
+    fn in_folder(parent: Option<u8>) -> Place {
+        Place::Folder {
+            parent: parent.map(id),
+        }
+    }
+
+    fn text_file() -> NodeKind {
+        NodeKind::File {
+            size: 1,
+            mime: "text/plain".to_owned(),
+            taken: None,
+            hash: None,
+        }
+    }
+
+    fn folder(number: u8, name: &str, parent: Option<u8>) -> Op {
+        create(number, name, in_folder(parent), NodeKind::Folder)
+    }
+
+    fn file(number: u8, name: &str, parent: Option<u8>) -> Op {
+        create(number, name, in_folder(parent), text_file())
+    }
+
+    fn move_to(number: u8, parent: Option<u8>) -> Op {
+        Op::Place {
+            id: id(number),
+            place: Place::Folder {
+                parent: parent.map(id),
+            },
+        }
+    }
+
+    fn rename(number: u8, name: &str) -> Op {
+        Op::Rename {
+            id: id(number),
+            name: name.to_owned(),
+        }
+    }
+
+    fn node(index: &Index, number: u8) -> Result<&Node, crate::index::IndexError> {
+        index.get(&id(number))
+    }
+
+    #[test]
+    fn the_later_of_two_renames_wins_and_equal_clocks_go_to_the_higher_device() -> TestResult {
+        let base = entry(1, 1, 10, file(1, "a.txt", None));
+        let later = merge(&[
+            base.clone(),
+            entry(2, 1, 30, rename(1, "late")),
+            entry(1, 2, 20, rename(1, "early")),
+        ]);
+        assert_eq!(node(&later, 1)?.name, "late");
+        let tied = merge(&[
+            base,
+            entry(2, 1, 20, rename(1, "two")),
+            entry(1, 2, 20, rename(1, "one")),
+        ]);
+        assert_eq!(node(&tied, 1)?.name, "two");
+        Ok(())
+    }
+
+    #[test]
+    fn a_purge_beats_a_later_rename_and_leaves_a_tombstone() {
+        let index = merge(&[
+            entry(1, 1, 10, file(1, "a.txt", None)),
+            entry(1, 2, 20, Op::Purge { ids: vec![id(1)] }),
+            entry(2, 1, 30, rename(1, "renamed")),
+        ]);
+        assert!(node(&index, 1).is_err());
+        assert!(index.is_purged(&id(1)));
+    }
+
+    #[test]
+    fn an_item_added_to_a_folder_purged_meanwhile_goes_to_the_trash() -> TestResult {
+        let index = merge(&[
+            entry(1, 1, 10, folder(1, "F", None)),
+            entry(1, 2, 20, Op::Purge { ids: vec![id(1)] }),
+            entry(2, 1, 21, file(2, "new.txt", Some(1))),
+        ]);
+        let orphan = node(&index, 2)?;
+        assert_eq!(orphan.parent, None);
+        assert_eq!(
+            orphan.trashed,
+            Some(Trashed {
+                at: 0,
+                from_parent: None
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn two_moves_that_make_a_loop_put_the_later_mover_at_the_root() -> TestResult {
+        let index = merge(&[
+            entry(1, 1, 10, folder(1, "A", None)),
+            entry(1, 2, 11, folder(2, "B", None)),
+            entry(1, 3, 20, move_to(1, Some(2))),
+            entry(2, 1, 30, move_to(2, Some(1))),
+        ]);
+        assert_eq!(node(&index, 2)?.parent, None);
+        assert_eq!(node(&index, 1)?.parent, Some(id(2)));
+        Ok(())
+    }
+
+    #[test]
+    fn items_named_alike_in_one_folder_keep_the_earliest_and_number_the_others() -> TestResult {
+        let index = merge(&[
+            entry(1, 1, 10, file(1, "a.txt", None)),
+            entry(2, 1, 11, file(2, "A.TXT", None)),
+            entry(3, 1, 12, file(3, "a (2).txt", None)),
+        ]);
+        assert_eq!(node(&index, 1)?.name, "a.txt");
+        assert_eq!(node(&index, 2)?.name, "A (3).TXT");
+        assert_eq!(node(&index, 3)?.name, "a (2).txt");
+        Ok(())
+    }
+
+    #[test]
+    fn a_trashed_item_keeps_its_name_beside_a_live_one() -> TestResult {
+        let trash = Op::Place {
+            id: id(1),
+            place: Place::Trash {
+                at: 5,
+                from_parent: None,
+            },
+        };
+        let index = merge(&[
+            entry(1, 1, 10, file(1, "a.txt", None)),
+            entry(1, 2, 20, trash),
+            entry(2, 1, 30, file(2, "a.txt", None)),
+        ]);
+        assert_eq!(node(&index, 1)?.name, "a.txt");
+        assert_eq!(node(&index, 2)?.name, "a.txt");
+        Ok(())
+    }
+
+    #[test]
+    fn changes_to_an_item_never_created_are_ignored() {
+        let index = merge(&[
+            entry(1, 1, 10, rename(1, "ghost")),
+            entry(1, 2, 11, move_to(1, None)),
+        ]);
+        assert_eq!(index.nodes().count(), 0);
+    }
+
+    fn arbitrary_place() -> impl Strategy<Value = Place> {
+        let id_or_root = proptest::option::of(0..IDS);
+        prop_oneof![
+            id_or_root.clone().prop_map(|parent| Place::Folder {
+                parent: parent.map(id)
+            }),
+            (0..50_u64, id_or_root).prop_map(|(at, from)| Place::Trash {
+                at,
+                from_parent: from.map(id)
+            }),
+        ]
+    }
+
+    fn arbitrary_op() -> impl Strategy<Value = Op> {
+        let name = proptest::sample::select(NAMES.to_vec()).prop_map(str::to_owned);
+        prop_oneof![
+            (0..IDS, name.clone(), arbitrary_place(), any::<bool>()).prop_map(
+                |(number, name, place, is_folder)| {
+                    let kind = if is_folder {
+                        NodeKind::Folder
+                    } else {
+                        text_file()
+                    };
+                    create(number, &name, place, kind)
+                }
+            ),
+            (0..IDS, name).prop_map(|(number, name)| Op::Rename {
+                id: id(number),
+                name
+            }),
+            (0..IDS, arbitrary_place()).prop_map(|(number, place)| Op::Place {
+                id: id(number),
+                place
+            }),
+            proptest::collection::vec(0..IDS, 1..3).prop_map(|ids| Op::Purge {
+                ids: ids.into_iter().map(id).collect()
+            }),
+        ]
+    }
+
+    fn arbitrary_entries() -> impl Strategy<Value = Vec<Entry>> {
+        proptest::collection::vec((1..4_u8, 1..30_u64, 0..20_u64, arbitrary_op()), 0..40).prop_map(
+            |parts| {
+                parts
+                    .into_iter()
+                    .map(|(from, seq, millis, op)| entry(from, seq, millis, op))
+                    .collect()
+            },
+        )
+    }
+
+    /// Every folder exists and is a folder, no loop, no purged item, and names differ by more
+    /// than case among the items of one folder outside the Trash.
+    fn assert_whole(index: &Index) -> Result<(), TestCaseError> {
+        let nodes: Vec<&Node> = index.nodes().collect();
+        let mut names = BTreeSet::new();
+        for node in &nodes {
+            prop_assert!(!index.is_purged(&node.id));
+            if let Some(parent) = &node.parent {
+                prop_assert!(matches!(
+                    index.get(parent).map(|parent| &parent.kind),
+                    Ok(NodeKind::Folder)
+                ));
+            }
+            if node.trashed.is_none() {
+                prop_assert!(names.insert((node.parent.clone(), name_key(&node.name))));
+            }
+            let mut current = node.parent.clone();
+            for _ in 0..=nodes.len() {
+                current = current.and_then(|parent| {
+                    index
+                        .get(&parent)
+                        .ok()
+                        .and_then(|parent| parent.parent.clone())
+                });
+            }
+            prop_assert!(current.is_none(), "a loop of folders holds {:?}", node.id);
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #[test]
+        fn merge_gives_one_index_whatever_the_order((entries, shuffled) in arbitrary_entries().prop_flat_map(|entries| (Just(entries.clone()), Just(entries).prop_shuffle()))) {
+            prop_assert_eq!(merge(&entries), merge(&shuffled));
+        }
+
+        #[test]
+        fn merge_ignores_entries_received_twice(entries in arbitrary_entries(), repeated in 0..40_usize) {
+            let mut twice = entries.clone();
+            twice.extend(entries.iter().take(repeated).cloned());
+            prop_assert_eq!(merge(&entries), merge(&twice));
+        }
+
+        #[test]
+        fn merge_always_gives_a_whole_tree(entries in arbitrary_entries()) {
+            assert_whole(&merge(&entries))?;
+        }
+    }
+}

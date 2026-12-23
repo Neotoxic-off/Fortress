@@ -10,6 +10,7 @@ pub mod exporter;
 pub mod importer;
 pub mod index;
 pub mod journal;
+pub mod oplog;
 pub mod password;
 pub mod path_text;
 pub mod photo_metadata;

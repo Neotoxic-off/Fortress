@@ -75,7 +75,7 @@ pub struct Trashed {
     pub from_parent: Option<NodeId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum NodeKind {
     Folder,
@@ -153,7 +153,7 @@ pub fn validate_name(name: &str) -> Result<(), IndexError> {
 }
 
 /// Names compare case-insensitively, so lookups key on the lowercased name.
-fn name_key(name: &str) -> String {
+pub(crate) fn name_key(name: &str) -> String {
     name.to_lowercase()
 }
 
@@ -168,7 +168,7 @@ pub fn split_extension(name: &str) -> (&str, &str) {
 
 /// "photo (2).jpg" for "photo.jpg", the stem cut at a character boundary so the name stays
 /// within `MAX_NAME_BYTES`; an extension too long to keep is cut along with the stem.
-fn numbered_name(name: &str, counter: u64) -> String {
+pub(crate) fn numbered_name(name: &str, counter: u64) -> String {
     let suffix = format!(" ({counter})");
     let (mut stem, mut extension) = split_extension(name);
     if suffix.len() + extension.len() >= MAX_NAME_BYTES {
@@ -334,6 +334,16 @@ impl From<Vec<Node>> for Index {
 impl From<Index> for Vec<Node> {
     fn from(index: Index) -> Self {
         index.nodes.into_values().collect()
+    }
+}
+
+impl Index {
+    /// An index of these nodes and tombstones, as the change log rebuilds it.
+    pub(crate) fn from_parts(nodes: Vec<Node>, purged: BTreeSet<NodeId>) -> Self {
+        Self {
+            purged,
+            ..Self::from(nodes)
+        }
     }
 }
 
