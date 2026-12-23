@@ -78,6 +78,13 @@ pub(super) struct ReauthStatus {
     fresh: bool,
 }
 
+/// The page copies text it shows only once this agrees, which the gate allows only within the
+/// grace of the user's confirmation: the copy itself is made by the page, so this is the step
+/// that holds it back.
+pub(super) async fn allow_copy() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
 pub(super) async fn reauth_status(
     State(state): State<AppState>,
 ) -> Result<Json<ReauthStatus>, ApiError> {

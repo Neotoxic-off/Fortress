@@ -77,6 +77,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "../web/dist/":
     "api.js",
     "browser.js",
+    "clipboard.js",
     "dialogs.js",
     "dom.js",
     "drag.js",
@@ -749,6 +750,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/trash", post(nodes::trash_nodes))
         .route("/api/restore", post(nodes::restore_nodes))
         .route("/api/purge", confirmed(&state, post(nodes::purge_nodes)))
+        .route(
+            "/api/clipboard",
+            confirmed(&state, post(reauth::allow_copy)),
+        )
         .route(
             "/api/import",
             get(transfer::import_progress).post(transfer::start_import),

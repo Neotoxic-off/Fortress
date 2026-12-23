@@ -443,3 +443,8 @@ export async function reauthWithHello(): Promise<void> {
 export async function reportMediaPlaying(): Promise<void> {
   await post("/api/media", {});
 }
+
+/** Resolves once the server lets the page copy text it shows; asks the user first if needed. */
+export async function allowCopy(): Promise<void> {
+  await post("/api/clipboard", {});
+}

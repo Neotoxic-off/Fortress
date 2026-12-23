@@ -74,13 +74,14 @@ async fn show_only_serves_the_chosen_file_and_refuses_the_rest() -> TestResult {
             ("POST", "/api/pick".to_owned()),
             ("POST", "/api/export".to_owned()),
             ("POST", "/api/purge".to_owned()),
+            ("POST", "/api/clipboard".to_owned()),
             ("POST", format!("/api/nodes/{shown}/rename")),
             ("PUT", "/api/preferences".to_owned()),
             ("DELETE", format!("/api/files/{shown}")),
         ])
         .await?;
     assert_eq!(allowed, [200; 4]);
-    assert_eq!(refused, [403; 13]);
+    assert_eq!(refused, [403; 14]);
     Ok(())
 }
 

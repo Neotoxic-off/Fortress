@@ -144,27 +144,38 @@ async fn lock_ends_the_confirmation() -> TestResult {
 }
 
 #[tokio::test]
-async fn actions_that_let_files_out_or_delete_them_need_a_confirmation() -> TestResult {
+async fn actions_that_let_files_or_text_out_or_delete_them_need_a_confirmation() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
     let node: Node = server.store("notes.txt", b"words").await?;
     let folder: PathBuf = server.export_folder()?;
     server.grants.allow(GrantKind::Export, [folder.clone()])?;
     let items: Value = json!({ "ids": [node.id.as_str()], "destination": folder.display().to_string(), "cleanPhotos": true });
     let download: String = format!("/api/files/{}?download=true", node.id.as_str());
-    let refusals: [(u16, Value); 4] = [
+    let refusals: [(u16, Value); 5] = [
         server.refusal("POST", "/api/export", items.clone()).await?,
         server.refusal("POST", "/api/share", items).await?,
         server
             .refusal("POST", "/api/purge", json!({ "ids": [node.id.as_str()] }))
             .await?,
         server.refusal("GET", &download, json!({})).await?,
+        server.refusal("POST", "/api/clipboard", json!({})).await?,
     ];
-    assert_eq!(refusals.to_vec(), vec![(403, json!("reauth")); 4]);
+    assert_eq!(refusals.to_vec(), vec![(403, json!("reauth")); 5]);
     assert_eq!(std::fs::read_dir(&folder)?.count(), 0);
     assert!(server.grants.contains(GrantKind::Export, &folder)?);
     Ok(())
 }
 
+#[tokio::test]
+async fn copying_text_is_allowed_within_a_confirmation_only() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.confirm().await?;
+    let during: Reply = server.post("/api/clipboard", json!({})).await?;
+    server.time.advance(GRACE);
+    let after: Reply = server.post("/api/clipboard", json!({})).await?;
+    assert_eq!((during.status, after.status), (204, 403));
+    Ok(())
+}
 #[tokio::test]
 async fn download_after_a_confirmation_and_viewing_without_one_are_served() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;

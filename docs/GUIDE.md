@@ -43,10 +43,13 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   lock Windows (Win+L), switch user, log off or the PC goes to sleep or hibernates. A job that
   keeps the vault open then delays that lock until it ends.
 - **Confirm it's you** before Fortress lets files out or weakens its protection: export, download
-  or save an unencrypted copy, seal a share package, delete for good or empty the Trash, and in
+  or save an unencrypted copy, copy text from the viewer (Ctrl+C; dragging it out and the context
+  menu do nothing there), seal a share package, delete for good or empty the Trash, and in
   Settings a longer auto-lock, screen capture allowed or update checks off. Fortress asks for
   Windows Hello (face, fingerprint or PIN) when it is set up, or for the password. A confirmation
   holds for one minute and ends when the vault locks. Windows Hello is asked by Fortress itself,
+  never by the page. Unlocking the vault always takes the password. Text selected in a PDF is the
+  exception: the PDF viewer built into WebView2 copies it itself, out of the page's reach.
 - **Password rules:** at least 15 characters, at least 6 different ones, not one chunk repeated
   (`horse!horse!`), and at least 10 characters left once runs of 4 or more (`abcd`, `4321`,
   `aaaa`, keyboard rows like `qwer` or `azer`), years from 1900 to 2099 and common words like
