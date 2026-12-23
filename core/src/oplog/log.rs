@@ -78,16 +78,16 @@ pub fn read_log(
     key: &MasterKey,
     bytes: &[u8],
 ) -> Result<Log, LogError> {
-    let body = bytes.strip_prefix(MAGIC).ok_or(LogError::NotALog)?;
-    let mut log = Log {
+    let body: &[u8] = bytes.strip_prefix(MAGIC).ok_or(LogError::NotALog)?;
+    let mut log: Log = Log {
         frames: Vec::new(),
         end: MAGIC.len() as u64,
         torn: false,
     };
-    let mut rest = body;
+    let mut rest: &[u8] = body;
     while !rest.is_empty() {
-        let expected = log.next(log.frames.last().map_or(0, |last| last.position.epoch));
-        let frame = match open_frame(vault, device, key, rest) {
+        let expected: Position = log.next(log.frames.last().map_or(0, |last| last.position.epoch));
+        let frame: Frame = match open_frame(vault, device, key, rest) {
             Ok(frame) => frame,
             Err(FrameError::Torn) => {
                 log.torn = true;
@@ -131,7 +131,7 @@ pub fn read_log_file(
     key: &MasterKey,
     path: &Path,
 ) -> Result<Log, LogError> {
-    let file = match File::open(path) {
+    let file: File = match File::open(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Log {
                 frames: Vec::new(),
@@ -144,7 +144,7 @@ pub fn read_log_file(
     if file.metadata()?.len() > MAX_LOG_BYTES {
         return Err(LogError::TooLarge);
     }
-    let mut bytes = Vec::new();
+    let mut bytes: Vec<u8> = Vec::new();
     io::Read::read_to_end(&mut io::Read::take(file, MAX_LOG_BYTES + 1), &mut bytes)?;
     read_log(vault, device, key, &bytes)
 }
@@ -158,7 +158,7 @@ impl From<io::Error> for LogError {
 /// Appends `frame` at `end`, the end of the log's whole frames, and flushes it to disk; a new
 /// log starts with its magic. Whatever lay past `end`, a frame cut short, is cut away first.
 pub fn append_frame(path: &Path, end: u64, frame: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new()
+    let mut file: File = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
@@ -193,6 +193,8 @@ pub fn create_log_folder(root: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use ed25519_dalek::SigningKey;
 
     use super::*;
@@ -220,7 +222,7 @@ mod tests {
         }
 
         fn seal(&self, position: &Position) -> Result<Vec<u8>, FrameError> {
-            let change = Change {
+            let change: Change = Change {
                 hlc: Hlc {
                     millis: position.seq,
                     counter: 0,
@@ -236,9 +238,9 @@ mod tests {
 
         /// A log of `count` frames, each in its right place.
         fn log(&self, count: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-            let mut bytes = MAGIC.to_vec();
+            let mut bytes: Vec<u8> = MAGIC.to_vec();
             for _ in 0..count {
-                let position = self.read(&bytes)?.next(0);
+                let position: Position = self.read(&bytes)?.next(0);
                 bytes.extend(self.seal(&position)?);
             }
             Ok(bytes)
@@ -247,22 +249,22 @@ mod tests {
 
     #[test]
     fn read_log_gives_every_frame_in_order_and_the_next_place() -> TestResult {
-        let fixture = Fixture::new()?;
-        let bytes = fixture.log(3)?;
-        let log = fixture.read(&bytes)?;
+        let fixture: Fixture = Fixture::new()?;
+        let bytes: Vec<u8> = fixture.log(3)?;
+        let log: Log = fixture.read(&bytes)?;
         let seqs: Vec<u64> = log.frames.iter().map(|frame| frame.position.seq).collect();
         assert_eq!(seqs, [1, 2, 3]);
         assert_eq!(log.end, bytes.len() as u64);
         assert!(!log.torn);
-        let next = log.next(0);
+        let next: Position = log.next(0);
         assert_eq!((next.seq, next.prev), (4, log.frames[2].hash));
         Ok(())
     }
 
     #[test]
     fn read_log_of_an_empty_log_starts_at_frame_1() -> TestResult {
-        let fixture = Fixture::new()?;
-        let log = fixture.read(MAGIC)?;
+        let fixture: Fixture = Fixture::new()?;
+        let log: Log = fixture.read(MAGIC)?;
         assert_eq!(
             log.next(2),
             Position {
@@ -276,10 +278,10 @@ mod tests {
 
     #[test]
     fn read_log_reports_a_last_frame_cut_short_and_keeps_the_others() -> TestResult {
-        let fixture = Fixture::new()?;
-        let whole = fixture.log(2)?;
-        let one = fixture.log(1)?;
-        let log = fixture.read(&whole[..whole.len() - 10])?;
+        let fixture: Fixture = Fixture::new()?;
+        let whole: Vec<u8> = fixture.log(2)?;
+        let one: Vec<u8> = fixture.log(1)?;
+        let log: Log = fixture.read(&whole[..whole.len() - 10])?;
         assert_eq!(
             (log.frames.len(), log.end, log.torn),
             (1, one.len() as u64, true)
@@ -289,18 +291,18 @@ mod tests {
 
     #[test]
     fn read_log_refuses_a_missing_a_repeated_or_an_unchained_frame() -> TestResult {
-        let fixture = Fixture::new()?;
-        let first = fixture.seal(&Position {
+        let fixture: Fixture = Fixture::new()?;
+        let first: Vec<u8> = fixture.seal(&Position {
             epoch: 0,
             seq: 1,
             prev: GENESIS_PREV,
         })?;
-        let skipped = fixture.seal(&Position {
+        let skipped: Vec<u8> = fixture.seal(&Position {
             epoch: 0,
             seq: 2,
             prev: [7; 32],
         })?;
-        let gap = [
+        let gap: Vec<u8> = [
             MAGIC.as_slice(),
             &fixture.seal(&Position {
                 epoch: 0,
@@ -309,9 +311,10 @@ mod tests {
             })?,
         ]
         .concat();
-        let repeated = [MAGIC.as_slice(), &first, &first].concat();
-        let unchained = [MAGIC.as_slice(), &first, &skipped].concat();
-        let results = [gap, repeated, unchained].map(|bytes| fixture.read(&bytes).err());
+        let repeated: Vec<u8> = [MAGIC.as_slice(), &first, &first].concat();
+        let unchained: Vec<u8> = [MAGIC.as_slice(), &first, &skipped].concat();
+        let results: [Option<LogError>; 3] =
+            [gap, repeated, unchained].map(|bytes| fixture.read(&bytes).err());
         assert_eq!(
             results,
             [
@@ -334,14 +337,14 @@ mod tests {
 
     #[test]
     fn read_log_refuses_a_frame_sealed_with_an_older_key_epoch() -> TestResult {
-        let fixture = Fixture::new()?;
-        let first = fixture.seal(&Position {
+        let fixture: Fixture = Fixture::new()?;
+        let first: Vec<u8> = fixture.seal(&Position {
             epoch: 1,
             seq: 1,
             prev: GENESIS_PREV,
         })?;
-        let hash = fixture.read(&[MAGIC.as_slice(), &first].concat())?.frames[0].hash;
-        let older = fixture.seal(&Position {
+        let hash: [u8; 32] = fixture.read(&[MAGIC.as_slice(), &first].concat())?.frames[0].hash;
+        let older: Vec<u8> = fixture.seal(&Position {
             epoch: 0,
             seq: 2,
             prev: hash,
@@ -358,8 +361,8 @@ mod tests {
 
     #[test]
     fn read_log_refuses_a_damaged_frame_before_the_end_and_a_file_that_is_no_log() -> TestResult {
-        let fixture = Fixture::new()?;
-        let mut bytes = fixture.log(2)?;
+        let fixture: Fixture = Fixture::new()?;
+        let mut bytes: Vec<u8> = fixture.log(2)?;
         bytes[MAGIC.len() + 20] ^= 1;
         assert_eq!(
             fixture.read(&bytes),
@@ -374,33 +377,33 @@ mod tests {
 
     #[test]
     fn append_frame_starts_a_log_then_adds_to_it_and_cuts_a_torn_tail() -> TestResult {
-        let fixture = Fixture::new()?;
-        let scratch = ScratchDir::new()?;
-        let path = scratch.0.join("device.log");
-        let first = fixture.seal(&Position {
+        let fixture: Fixture = Fixture::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let path: PathBuf = scratch.0.join("device.log");
+        let first: Vec<u8> = fixture.seal(&Position {
             epoch: 0,
             seq: 1,
             prev: GENESIS_PREV,
         })?;
         append_frame(&path, MAGIC.len() as u64, &first)?;
-        let log = read_log_file(&fixture.vault, &fixture.device(), &fixture.key, &path)?;
-        let second = fixture.seal(&log.next(0))?;
-        let mut file = OpenOptions::new().append(true).open(&path)?;
+        let log: Log = read_log_file(&fixture.vault, &fixture.device(), &fixture.key, &path)?;
+        let second: Vec<u8> = fixture.seal(&log.next(0))?;
+        let mut file: File = OpenOptions::new().append(true).open(&path)?;
         file.write_all(&second[..10])?;
         drop(file);
-        let torn = read_log_file(&fixture.vault, &fixture.device(), &fixture.key, &path)?;
+        let torn: Log = read_log_file(&fixture.vault, &fixture.device(), &fixture.key, &path)?;
         assert!(torn.torn);
         append_frame(&path, torn.end, &second)?;
-        let read = read_log_file(&fixture.vault, &fixture.device(), &fixture.key, &path)?;
+        let read: Log = read_log_file(&fixture.vault, &fixture.device(), &fixture.key, &path)?;
         assert_eq!((read.frames.len(), read.torn), (2, false));
         Ok(())
     }
 
     #[test]
     fn read_log_file_of_a_missing_file_is_an_empty_log() -> TestResult {
-        let fixture = Fixture::new()?;
-        let scratch = ScratchDir::new()?;
-        let log = read_log_file(
+        let fixture: Fixture = Fixture::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let log: Log = read_log_file(
             &fixture.vault,
             &fixture.device(),
             &fixture.key,

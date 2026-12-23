@@ -11,7 +11,7 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{DeviceId, Log, VaultId};
+use super::{DeviceId, Frame, Log, VaultId};
 use crate::crypto::{from_hex, random_bytes, to_hex};
 use crate::vault::write_atomic;
 
@@ -63,11 +63,13 @@ impl Device {
     /// writing a frame and recording it. Any other log, shorter or forked, belongs to a copy.
     #[must_use]
     pub fn wrote(&self, log: &Log) -> bool {
-        let reached = Head::of(log);
+        let reached: Head = Head::of(log);
         if reached == self.head {
             return true;
         }
-        let Some(previous) = log.frames.len().checked_sub(2).map(|at| &log.frames[at]) else {
+        let Some(previous): Option<&Frame> =
+            log.frames.len().checked_sub(2).map(|at| &log.frames[at])
+        else {
             return self.head == Head::EMPTY && log.frames.len() == 1;
         };
         previous.position.seq == self.head.seq && previous.hash == self.head.hash
@@ -105,7 +107,7 @@ impl Devices {
 
     /// This device in `vault`, `None` when it never wrote to that vault or its file is damaged.
     pub fn load(&self, vault: &VaultId) -> io::Result<Option<Device>> {
-        let bytes = match fs::read(self.path(vault)) {
+        let bytes: Zeroizing<Vec<u8>> = match fs::read(self.path(vault)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => Zeroizing::new(other?),
         };
@@ -117,18 +119,18 @@ impl Devices {
     /// Records this device's key and head for `vault`, replacing what was there.
     pub fn save(&self, vault: &VaultId, device: &Device) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
-        let stored = Stored {
+        let stored: Stored = Stored {
             secret: to_hex(device.key.as_bytes()),
             head_seq: device.head.seq,
             head_hash: to_hex(&device.head.hash),
         };
-        let json = Zeroizing::new(serde_json::to_vec(&stored)?);
+        let json: Zeroizing<Vec<u8>> = Zeroizing::new(serde_json::to_vec(&stored)?);
         write_atomic(&self.path(vault), &json)
     }
 }
 
 fn parse(stored: &Stored) -> Option<Device> {
-    let secret = Zeroizing::new(from_hex::<32>(&stored.secret)?);
+    let secret: Zeroizing<[u8; 32]> = Zeroizing::new(from_hex::<32>(&stored.secret)?);
     Some(Device {
         key: SigningKey::from_bytes(&secret),
         head: Head {
@@ -142,8 +144,9 @@ fn parse(stored: &Stored) -> Option<Device> {
 mod tests {
     use super::*;
     use crate::crypto::MasterKey;
-    use crate::oplog::{Change, Frame, Hlc, Op, Position, open_frame, seal_frame};
-    use crate::testing::{ScratchDir, TestResult};
+    use crate::oplog::{Change, Hlc, Op, Position, open_frame, seal_frame};
+    use crate::testing::ScratchDir;
+    use crate::testing::TestResult;
 
     /// The log of `count` frames `device` writes in `vault`.
     fn log_of(
@@ -151,19 +154,19 @@ mod tests {
         vault: &VaultId,
         count: u64,
     ) -> Result<Log, Box<dyn std::error::Error>> {
-        let key = MasterKey::generate()?;
-        let mut log = Log {
+        let key: MasterKey = MasterKey::generate()?;
+        let mut log: Log = Log {
             frames: Vec::new(),
             end: 4,
             torn: false,
         };
         for _ in 0..count {
             let position: Position = log.next(0);
-            let change = Change {
+            let change: Change = Change {
                 hlc: Hlc::default(),
                 op: Op::Purge { ids: Vec::new() },
             };
-            let bytes = seal_frame(vault, &key, &device.key, &position, &[change])?;
+            let bytes: Vec<u8> = seal_frame(vault, &key, &device.key, &position, &[change])?;
             let frame: Frame = open_frame(vault, &device.id(), &key, &bytes)?;
             log.frames.push(frame);
         }
@@ -172,16 +175,16 @@ mod tests {
 
     #[test]
     fn devices_save_then_load_gives_back_the_key_and_head() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let devices = Devices::new(scratch.0.join("devices"));
-        let vault = VaultId::generate()?;
-        let mut device = Device::generate()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let devices: Devices = Devices::new(scratch.0.join("devices"));
+        let vault: VaultId = VaultId::generate()?;
+        let mut device: Device = Device::generate()?;
         device.head = Head {
             seq: 3,
             hash: [5; 32],
         };
         devices.save(&vault, &device)?;
-        let loaded = devices.load(&vault)?.ok_or("no device")?;
+        let loaded: Device = devices.load(&vault)?.ok_or("no device")?;
         assert_eq!((loaded.id(), loaded.head), (device.id(), device.head));
         assert!(devices.load(&VaultId::generate()?)?.is_none());
         Ok(())
@@ -189,9 +192,9 @@ mod tests {
 
     #[test]
     fn devices_load_of_a_damaged_file_is_none() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let devices = Devices::new(scratch.0.clone());
-        let vault = VaultId::generate()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let devices: Devices = Devices::new(scratch.0.clone());
+        let vault: VaultId = VaultId::generate()?;
         fs::write(devices.path(&vault), b"{\"secret\":\"zz\"}")?;
         assert!(devices.load(&vault)?.is_none());
         Ok(())
@@ -199,15 +202,15 @@ mod tests {
 
     #[test]
     fn device_wrote_its_log_when_it_ends_at_the_head_or_one_frame_past() -> TestResult {
-        let vault = VaultId::generate()?;
-        let mut device = Device::generate()?;
-        let log = log_of(&device, &vault, 3)?;
-        let (empty, one) = (log_of(&device, &vault, 0)?, log_of(&device, &vault, 1)?);
+        let vault: VaultId = VaultId::generate()?;
+        let mut device: Device = Device::generate()?;
+        let log: Log = log_of(&device, &vault, 3)?;
+        let (empty, one): (Log, Log) = (log_of(&device, &vault, 0)?, log_of(&device, &vault, 1)?);
         assert!(device.wrote(&empty));
         assert!(device.wrote(&one));
         device.head = Head::of(&log);
         assert!(device.wrote(&log));
-        let mut longer = log_of(&device, &vault, 0)?;
+        let mut longer: Log = log_of(&device, &vault, 0)?;
         longer.frames = log.frames[..2].to_vec();
         device.head = Head::of(&longer);
         assert!(device.wrote(&log));
@@ -216,13 +219,13 @@ mod tests {
 
     #[test]
     fn device_did_not_write_a_shorter_a_much_longer_or_a_forked_log() -> TestResult {
-        let vault = VaultId::generate()?;
-        let mut device = Device::generate()?;
-        let log = log_of(&device, &vault, 3)?;
+        let vault: VaultId = VaultId::generate()?;
+        let mut device: Device = Device::generate()?;
+        let log: Log = log_of(&device, &vault, 3)?;
         device.head = Head::of(&log);
-        let shorter = log_of(&device, &vault, 2)?;
+        let shorter: Log = log_of(&device, &vault, 2)?;
         assert!(!device.wrote(&shorter));
-        let mut cut = log_of(&device, &vault, 0)?;
+        let mut cut: Log = log_of(&device, &vault, 0)?;
         cut.frames = log.frames[..1].to_vec();
         device.head = Head::of(&cut);
         assert!(!device.wrote(&log));
