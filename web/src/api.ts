@@ -1,5 +1,6 @@
 import type { NodeId, VaultNode } from "./model.js";
 import {
+  parseErrorCode,
   parseErrorMessage,
   parseExplorerMenu,
   parseHandoffOffer,
@@ -10,6 +11,7 @@ import {
   parseNodes,
   parsePasswordChange,
   parsePreferences,
+  parseReauthStatus,
   parseRecoveryKey,
   parseRekeyedKey,
   parseShortcutCount,
@@ -22,6 +24,7 @@ import {
   type ImportProgress,
   type NewRecoveryKey,
   type Preferences,
+  type ReauthStatus,
   type SealStarted,
   type Status,
   type UpdateStatus,
@@ -33,27 +36,64 @@ export type PickMode =
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 const TEXT_PREVIEW_BYTES: number = 2048;
 
+/** The server's answer to an action that needs the user to confirm it is them first. */
+export const REAUTH_CODE: string = "reauth";
+const HTTP_FORBIDDEN: number = 403;
+
 export class ApiError extends Error {
   public override readonly name: string = "ApiError";
   public readonly status: number;
+  /** Names a failure the page handles on its own, such as `REAUTH_CODE`. */
+  public readonly code: string | null;
 
-  public constructor(status: number, message: string) {
+  public constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-async function failureMessage(response: Response): Promise<string> {
+/** True when the server refused until the user confirms it is them (src/server/reauth.rs). */
+export function needsReauth(status: number, code: string | null): boolean {
+  return status === HTTP_FORBIDDEN && code === REAUTH_CODE;
+}
+
+/** Asks the user to confirm it is them; resolves true once the server accepted it. */
+export type ReauthPrompt = () => Promise<boolean>;
+
+let reauthPrompt: ReauthPrompt | null = null;
+
+/** Called when the server asks for a confirmation: the request is sent again once it is given. */
+export function setReauthPrompt(prompt: ReauthPrompt): void {
+  reauthPrompt = prompt;
+}
+
+async function failure(response: Response): Promise<ApiError> {
   const fallback: string = `The request failed with status ${String(response.status)}.`;
   const type: string = response.headers.get("Content-Type") ?? "";
-  if (!type.includes("application/json")) return fallback;
+  if (!type.includes("application/json")) return new ApiError(response.status, fallback);
   const body: unknown = await response.json();
-  return parseErrorMessage(body) ?? fallback;
+  return new ApiError(response.status, parseErrorMessage(body) ?? fallback, parseErrorCode(body));
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const response: Response = await fetch(path, init);
-  if (!response.ok) throw new ApiError(response.status, await failureMessage(response));
+  if (response.ok) return response;
+  const refused: ApiError = await failure(response);
+  if (
+    needsReauth(refused.status, refused.code) &&
+    reauthPrompt !== null &&
+    (await reauthPrompt())
+  ) {
+    return sendOnce(path, init);
+  }
+  throw refused;
+}
+
+/** Without asking again: one confirmation per action. */
+async function sendOnce(path: string, init?: RequestInit): Promise<Response> {
+  const response: Response = await fetch(path, init);
+  if (!response.ok) throw await failure(response);
   return response;
 }
 
@@ -357,7 +397,7 @@ export async function declineHandoff(id: string): Promise<void> {
 export async function fetchThumbnail(id: NodeId): Promise<Blob | null> {
   const response: Response = await fetch(thumbnailPath(id));
   if (response.status === 404) return null;
-  if (!response.ok) throw new ApiError(response.status, await failureMessage(response));
+  if (!response.ok) throw await failure(response);
   return response.blob();
 }
 
@@ -375,4 +415,31 @@ export async function fetchTextStart(id: NodeId, bytes: number): Promise<string>
 /** The first 2 KB of a text file, decoded as UTF-8. */
 export async function fetchTextPreview(id: NodeId): Promise<string> {
   return fetchTextStart(id, TEXT_PREVIEW_BYTES);
+}
+
+export async function fetchReauthStatus(): Promise<ReauthStatus> {
+  return parseReauthStatus(await getJson("/api/reauth"));
+}
+
+/** Resolves once the server checked the password; a wrong one fails with status 401. */
+export async function reauthWithPassword(password: string): Promise<void> {
+  await sendOnce("/api/reauth", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ password }),
+  });
+}
+
+/** The server shows the Windows Hello prompt itself and resolves once Windows confirmed the user. */
+export async function reauthWithHello(): Promise<void> {
+  await sendOnce("/api/reauth", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ hello: true }),
+  });
+}
+
+/** Media playing counts as the user being there, though Windows sees no input meanwhile. */
+export async function reportMediaPlaying(): Promise<void> {
+  await post("/api/media", {});
 }

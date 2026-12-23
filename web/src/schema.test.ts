@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FileNode, FolderNode, VaultNode } from "./model.js";
 import {
   type NewRecoveryKey,
+  parseErrorCode,
   parseErrorMessage,
   parseExplorerMenu,
   parseHandoffOffer,
@@ -13,6 +14,7 @@ import {
   parseNodes,
   parsePasswordChange,
   parsePreferences,
+  parseReauthStatus,
   parseRecoveryKey,
   parseRekeyedKey,
   parseSealStarted,
@@ -537,5 +539,30 @@ describe("parseUpdateStatus", () => {
     ["nothing", null],
   ])("rejects %s", (_case: string, value: unknown) => {
     expect(() => parseUpdateStatus(value)).toThrow(SchemaError);
+  });
+});
+
+describe("parseErrorCode", () => {
+  it.each<[string, unknown, string | null]>([
+    ["reads the code", { error: "Confirm it is you first.", code: "reauth" }, "reauth"],
+    ["is null without code field", { error: "Wrong password." }, null],
+    ["is null for a non-text code", { code: 403 }, null],
+    ["is null for null", null, null],
+  ])("%s", (_: string, body: unknown, expected: string | null): void => {
+    expect(parseErrorCode(body)).toBe(expected);
+  });
+});
+
+describe("parseReauthStatus", () => {
+  it("reads whether Hello is offered and the confirmation holds", () => {
+    expect(parseReauthStatus({ hello: true, fresh: false })).toEqual({ hello: true, fresh: false });
+  });
+
+  it.each<[string, unknown]>([
+    ["a missing field", { hello: true }],
+    ["a field of another type", { hello: "yes", fresh: false }],
+    ["no object", null],
+  ])("refuses %s", (_: string, body: unknown): void => {
+    expect(() => parseReauthStatus(body)).toThrow(SchemaError);
   });
 });

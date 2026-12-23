@@ -14,6 +14,7 @@ import {
   stripWindow,
 } from "./model.js";
 import { parseMarkdown, renderMarkdown } from "./markdown.js";
+import { guardDownload } from "./reauth.js";
 import { thumbnailUrl } from "./thumbs.js";
 import { reportError } from "./toast.js";
 import { KEY_ZOOM_FACTOR, PhotoZoom } from "./zoom.js";
@@ -289,6 +290,7 @@ export class Viewer implements ViewerControl {
   };
 
   public constructor() {
+    guardDownload(this.download);
     this.closeButton.addEventListener("click", () => {
       this.leave();
     });

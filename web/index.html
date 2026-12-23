@@ -1525,6 +1525,29 @@
       </form>
     </dialog>
 
+    <dialog id="reauth-dialog" class="panel-dialog" aria-labelledby="reauth-title">
+      <form id="reauth-form" class="fields" novalidate>
+        <h2 id="reauth-title" class="dialog-title">Confirm It’s You</h2>
+        <p class="dialog-detail">
+          This lets files out of the vault, deletes them for good or weakens its protection. It
+          holds for a minute, or until the vault locks.
+        </p>
+        <button id="reauth-hello" type="button" class="button secondary" hidden>
+          Use Windows Hello
+        </button>
+        <label class="field">
+          <span class="field-label">Password</span>
+          <input id="reauth-password" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="reauth-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="reauth-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="reauth-submit" type="submit" class="button primary" disabled>Confirm</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="rekey-dialog" class="panel-dialog" aria-labelledby="rekey-title-heading">
       <form id="rekey-form" class="fields" novalidate>
         <h2 id="rekey-title-heading" class="dialog-title">Re-key Vault</h2>

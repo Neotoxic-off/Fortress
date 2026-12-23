@@ -85,6 +85,7 @@ import {
   type PhotoSection,
 } from "./photos.js";
 import { preferences, updatePreferences } from "./preferences.js";
+import { confirmIdentity } from "./reauth.js";
 import { renderSidebar, ROOT_NAME, rowLocation, type SidebarView, TRASH_NAME } from "./sidebar.js";
 import {
   ariaSort,
@@ -330,7 +331,13 @@ function attempt(work: Promise<void>): void {
   void work.catch(reportError);
 }
 
+/** A download leaves a decrypted copy on disk, so the user confirms it is them first. */
 function download(file: FileNode): void {
+  attempt(downloadConfirmed(file));
+}
+
+async function downloadConfirmed(file: FileNode): Promise<void> {
+  if (!(await confirmIdentity())) return;
   const link: HTMLAnchorElement = element("a");
   link.href = downloadUrl(file.id);
   link.download = file.name;

@@ -369,3 +369,21 @@ export function parseErrorMessage(value: unknown): string | null {
   const message: unknown = value["error"];
   return isString(message) ? message : null;
 }
+
+/** The `code` of an error answer, which names a failure the page handles on its own. */
+export function parseErrorCode(value: unknown): string | null {
+  if (!isObject(value)) return null;
+  const code: unknown = value["code"];
+  return isString(code) ? code : null;
+}
+
+/** How the user may confirm it is them, and whether a confirmation still holds. */
+export interface ReauthStatus {
+  readonly hello: boolean;
+  readonly fresh: boolean;
+}
+
+export function parseReauthStatus(value: unknown): ReauthStatus {
+  const read: FieldReader = fields(value, "The confirmation status");
+  return { hello: read("hello", isBoolean), fresh: read("fresh", isBoolean) };
+}

@@ -5,6 +5,7 @@ import {
   fetchNodes,
   fetchStatus,
   lockVault,
+  reportMediaPlaying,
 } from "./api.js";
 import { Browser } from "./browser.js";
 import { dismissHandoff, dismissImportDuplicates, installDialogs } from "./dialogs.js";
@@ -31,6 +32,7 @@ import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
 import { installPanes, leavePane } from "./panes.js";
 import { loadPreferences, preferences } from "./preferences.js";
+import { dismissReauth, installReauth } from "./reauth.js";
 import {
   type HandoffItem,
   type HandoffOffer,
@@ -57,7 +59,7 @@ import { Viewer } from "./viewer.js";
 
 /**
  * What the native window calls (src/window.rs): file drags, items sent from Explorer, and the
- * window being maximized or restored.
+ * window being maximized or restored, and a lock the server made on its own.
  */
 interface NativeBridge {
   dragEnter(): void;
@@ -65,6 +67,8 @@ interface NativeBridge {
   drop(paths: unknown): void;
   handoff(): void;
   maximized(on: unknown): void;
+  /** The server locked the vault on its own: the user left the PC or stopped using it. */
+  locked(): void;
 }
 
 declare global {
@@ -139,7 +143,7 @@ class Shell {
       },
       onError: reportError,
       jobRunning: (): boolean => this.care.running || this.security.running || this.shares.running,
-      mediaPlaying: (): boolean => documentMediaPlaying() || this.viewer.isPlaying,
+      mediaPlaying: (): boolean => this.mediaPlaying(),
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
       now: (): number => Date.now(),
@@ -160,10 +164,12 @@ class Shell {
     document.addEventListener("contextmenu", (event: MouseEvent) => {
       event.preventDefault();
     });
+    installReauth();
     window.fortressNative = this.nativeBridge();
     this.idle.install();
     startHeartbeat((): void => {
       void this.lockIfServerLocked().catch(reportError);
+      if (this.isOpen() && this.mediaPlaying()) void reportMediaPlaying().catch(reportError);
     }, repeatInWindow);
   }
 
@@ -262,6 +268,10 @@ class Shell {
     return this.onApp() || this.viewer.showsOnly;
   }
 
+  private mediaPlaying(): boolean {
+    return documentMediaPlaying() || this.viewer.isPlaying;
+  }
+
   private requestLock(): void {
     void this.lock().catch(reportError);
   }
@@ -277,6 +287,7 @@ class Shell {
     dismissImportDuplicates();
     this.closeHandoff();
     dismissRecoveryKey();
+    dismissReauth();
     this.viewer.close();
     leavePane("settings");
     this.browser.reset();
@@ -331,6 +342,9 @@ class Shell {
       },
       maximized: (on: unknown): void => {
         showMaximized(on === true);
+      },
+      locked: (): void => {
+        void this.lockIfServerLocked().catch(reportError);
       },
       handoff: (): void => {
         void this.handoffs.ask().catch(reportError);
