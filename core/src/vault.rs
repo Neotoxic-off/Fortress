@@ -832,7 +832,6 @@ impl Vault {
         Ok((reader, info))
     }
 
-    /// Returns the stored thumbnail, making one from the image itself when possible.
     /// The thumbnail made earlier, `None` when there is none yet; cheap, it decodes no image.
     pub fn cached_thumbnail(&self, id: &NodeId) -> Result<Option<Vec<u8>>, VaultError> {
         let (key, _) = self.key_and_file(id)?;

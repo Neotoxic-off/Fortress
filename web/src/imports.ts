@@ -53,7 +53,7 @@ export interface CancelState {
 const IMPORT_COPY: PanelCopy = {
   describe: describeImport,
   done: importedMessage,
-  failedTitle: "Some items weren’t imported",
+  failedTitle: "Some items need a look",
   cancel: cancelImport,
   review: reviewDuplicates,
 };

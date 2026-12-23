@@ -51,8 +51,9 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   menu](#turning-off-the-explorer-menu) before you remove Fortress.
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
   overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
-  original. An original Windows keeps compressed, sparse or through another program (OneDrive,
-  say) cannot be overwritten in place: it is deleted without that, and listed as not wiped.
+  original. A compressed or sparse original cannot be overwritten in place: it is deleted without
+  that, and listed as not wiped. A cloud original, from OneDrive say, is deleted without being
+  overwritten too, since its provider keeps its own copies; the OneDrive notice says so.
 - **No duplicates by accident:** when an import holds files whose content is already in the
   vault, Fortress asks once whether to skip them. Skipped files keep their originals.
 - **Previews** for photos, videos, audio, PDF, plain text and Markdown. Thumbnails are generated

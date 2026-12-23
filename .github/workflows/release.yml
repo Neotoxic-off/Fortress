@@ -47,10 +47,40 @@ jobs:
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           cargo test --locked --workspace
 
+  # The same scan as on every push, so a tag on a commit whose scan failed, or an advisory
+  # published since, stops the release.
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
+
+      - name: Check the Rust dependencies
+        run: |
+          cargo install cargo-deny --locked --version 0.22.3
+          cargo deny --locked check
+
+      - name: Check the npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+
   # Builds the executable that is hashed, signed and published. It runs no test or lint, so no
   # dev-only crate runs on this runner.
   build:
-    needs: check
+    needs: [check, dependencies]
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:

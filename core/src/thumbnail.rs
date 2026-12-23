@@ -35,6 +35,7 @@ pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
     let mut decoder = reader.into_decoder()?;
     // Unlike `ImageReader::decode`, `into_decoder` does not count the pixels against the limit.
     limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
     let orientation = decoder.orientation()?;
     let mut full = DynamicImage::from_decoder(decoder)?;
     // Shrunk before it is turned: turning the full image would free an unwiped copy of it.

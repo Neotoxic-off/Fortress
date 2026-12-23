@@ -796,10 +796,9 @@ fn wipe(original: &File, size: u64) -> Result<Removal, String> {
 enum Storage {
     /// Over its own bytes.
     InPlace,
-    /// In new clusters (a sparse or compressed file) or through another program's store (a
-    /// deduplicated file): the old bytes stay on the drive.
+    /// In new clusters, for a sparse or compressed file: the old bytes stay on the drive.
     Elsewhere,
-    /// Through a cloud provider, which keeps its own copies.
+    /// Through the program that owns the file: a cloud provider, which keeps its own copies.
     Cloud,
 }
 
@@ -819,15 +818,12 @@ fn storage(attributes: u32) -> Storage {
     const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x200;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x800;
-    // Set only on files a cloud provider manages: recall on open, pinned, unpinned and recall
-    // on data access.
-    const CLOUD_ATTRIBUTES: u32 = 0x0004_0000 | 0x0008_0000 | 0x0010_0000 | 0x0040_0000;
-    if attributes & CLOUD_ATTRIBUTES != 0 {
+    // Import refuses links and junctions, so a file left with a reparse point belongs to a
+    // cloud provider such as OneDrive, even one kept on this device with none of the cloud
+    // attributes set; reading its reparse tag would need unsafe code.
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         Storage::Cloud
-    } else if attributes
-        & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_COMPRESSED)
-        != 0
-    {
+    } else if attributes & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0 {
         Storage::Elsewhere
     } else {
         Storage::InPlace
@@ -1208,9 +1204,10 @@ mod tests {
             0x20,
             0x80,
             0x200,
-            0x400,
             0x800,
             0x820,
+            0x400,
+            0x420,
             0x0008_0420,
             0x0040_0400,
         ];
@@ -1222,7 +1219,8 @@ mod tests {
                 Storage::Elsewhere,
                 Storage::Elsewhere,
                 Storage::Elsewhere,
-                Storage::Elsewhere,
+                Storage::Cloud,
+                Storage::Cloud,
                 Storage::Cloud,
                 Storage::Cloud,
             ]
