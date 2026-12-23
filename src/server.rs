@@ -474,33 +474,25 @@ impl AppState {
             .preferences
             .write()
             .map_err(|_| VaultError::Internal(anyhow::anyhow!("preferences lock poisoned")))?;
-        let protection: Protection = self.kept_protection(vault)?;
+        let protection: Protection = Self::kept_protection(vault)?;
         *current = current.with_protection(protection);
         (self.0.protect_window)(protection.content_protection);
         Ok(())
     }
 
-    /// What `vault` keeps. The first time, it takes over the values `config.json` held, which
-    /// return there to the defaults: from then on an edit of `config.json` changes nothing, and an
-    /// older Fortress reading it gets the defaults.
-    fn kept_protection(&self, vault: &Vault) -> Result<Protection, VaultError> {
-        if let Some(kept) = vault.protection()? {
-            return Ok(kept);
-        }
-        let saved: Protection = self
-            .0
-            .config
-            .load()?
-            .unwrap_or_default()
-            .preferences
-            .protection();
-        vault.save_protection(saved)?;
-        self.0.config.update(|config| {
-            config.preferences = config
-                .preferences
-                .with_protection(Preferences::default().protection());
-        })?;
-        Ok(saved)
+    /// What `vault` keeps, else the defaults. Nothing tells a deleted `settings.bin` from one
+    /// never written, so `config.json` is never read for it: editing that file and deleting this
+    /// one can at most bring the defaults back.
+    fn kept_protection(vault: &Vault) -> Result<Protection, VaultError> {
+        Ok(vault
+            .protection()?
+            .unwrap_or_else(|| Preferences::default().protection()))
+    }
+
+    /// A new vault keeps the protection chosen before it existed: there was nothing to protect.
+    fn keep_chosen_protection(&self, vault: &Vault) -> Result<(), VaultError> {
+        let chosen: Protection = self.preferences().map_err(|error| error.0)?.protection();
+        vault.save_protection(chosen)
     }
 
     fn preferences(&self) -> Result<Preferences, ApiError> {

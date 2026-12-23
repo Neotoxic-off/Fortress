@@ -634,20 +634,23 @@ Optional. An FTB1 container holding compact JSON (`core/src/vault/settings.rs`, 
 }
 ```
 
-`autoLockMinutes` is one of 1, 5, 15 or 30. The first unlock by a Fortress that knows this file
-writes it with the values `config.json` held, and puts the defaults back in `config.json`
-(`src/server.rs`, `adopt_protection`); from then on the file's values apply and those of
-`config.json` are ignored while this vault is open. Until a vault unlocks, the app runs with the
-strictest values: capture hidden, auto-lock after 1 minute, update checks on
-(`core/src/config.rs`, `Protection::STRICTEST`, `Config::starting_preferences`). A file that does
-not open with the vault key is renamed `settings.bin.bad` and the next unlock writes it again from
-`config.json` (`Vault::protection`). Deleting the file and editing `config.json` together therefore still relaxes the protection at the next unlock: nothing tells a deleted file from one never written. A re-key encrypts it again with the new key, or sets it aside
-when no key opens it.
+`autoLockMinutes` is one of 1, 5, 15 or 30. While the vault is open the file's values apply.
+A vault without the file, or with one that does not open with the vault key (renamed
+`settings.bin.bad`, `Vault::protection`), gets the defaults: capture hidden, auto-lock after 5
+minutes, update checks on (`src/server.rs`, `kept_protection`). The values in `config.json` are
+never read for a vault, since nothing tells a deleted `settings.bin` from one never written:
+deleting it and editing `config.json` brings back the defaults at most. So after the upgrade to
+the first version with this file, a vault starts from the defaults and the user sets these again
+once. Setup is the exception: a new vault keeps what was chosen before it existed
+(`keep_chosen_protection`). Until a vault unlocks, the app runs with the strictest values:
+capture hidden, auto-lock after 1 minute, update checks on (`core/src/config.rs`,
+`Protection::STRICTEST`, `Config::starting_preferences`). A re-key encrypts the file again with
+the new key, or sets it aside when no key opens it.
 
 An older Fortress ignores the file: the vault opens as before, with the protection `config.json`
-holds, which is the defaults once a newer Fortress moved it. A re-key by an older Fortress leaves
-the file under the previous key; a newer Fortress then sets it aside. A format 2 vault keeps the
-same file. A decryptor does not need it.
+holds. A re-key by an older Fortress leaves the file under the previous key; a newer Fortress
+then sets it aside and uses the defaults. A format 2 vault keeps the same file. A decryptor does
+not need it.
 
 ## 11. The writer lock: `vault.lock`
 

@@ -285,6 +285,7 @@ pub(super) async fn setup(
             let vault: Arc<Vault> = Arc::new(state.vault_at(vault_root(&location)));
             let recovery_key: Zeroizing<String> = vault.create(&password)?;
             state.switch_vault(Arc::clone(&vault))?;
+            state.keep_chosen_protection(&vault)?;
             state.adopt_protection(&vault)?;
             Ok(recovery_key)
         })

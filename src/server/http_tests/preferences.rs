@@ -210,35 +210,55 @@ impl Server {
 }
 
 #[tokio::test]
-async fn first_unlock_moves_the_protection_from_config_into_the_vault() -> TestResult {
+async fn unlock_of_a_vault_without_settings_ignores_config_and_uses_the_defaults() -> TestResult {
     let server: Server = Server::start(VaultState::Locked).await?;
     server.edit_config(weak())?;
     server
         .post("/api/unlock", json!({ "password": PASSWORD }))
         .await?;
-    let weak_protection: Protection = serde_json::from_value::<Preferences>(weak())?.protection();
-    let config: Config = server.config().load()?.ok_or("no config")?;
-    assert_eq!(server.served_protection().await?, weak_protection);
-    assert!(server.scratch.0.join("vault").join("settings.bin").exists());
     assert_eq!(
-        config.preferences.protection(),
+        server.served_protection().await?,
         Preferences::default().protection()
     );
-    assert_eq!(config.preferences.theme, Theme::Rose);
-    assert_eq!(server.protections()?, [false]);
+    assert_eq!(server.protections()?, [true]);
     Ok(())
 }
 
 #[tokio::test]
-async fn config_edited_after_the_move_changes_nothing() -> TestResult {
+async fn deleting_the_settings_and_editing_config_weakens_nothing() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
+    let mut stronger: Value = weak();
+    stronger["contentProtection"] = json!(true);
+    stronger["autoLockMinutes"] = json!(1);
+    stronger["checkUpdates"] = json!(true);
+    server.put("/api/preferences", stronger).await?;
+    std::fs::remove_file(server.scratch.0.join("vault").join("settings.bin"))?;
     server.edit_config(weak())?;
     server.relock().await?;
     assert_eq!(
         server.served_protection().await?,
         Preferences::default().protection()
     );
-    assert_eq!(server.protections()?, [true, true]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_keeps_the_protection_chosen_before_the_vault_existed() -> TestResult {
+    let server: Server = Server::start(VaultState::Missing).await?;
+    server.put("/api/preferences", weak()).await?;
+    server
+        .post(
+            "/api/setup",
+            json!({
+                "location": server.default_location.display().to_string(),
+                "password": PASSWORD,
+            }),
+        )
+        .await?;
+    server.edit_config(json!(Preferences::default()))?;
+    server.relock().await?;
+    let chosen: Protection = serde_json::from_value::<Preferences>(weak())?.protection();
+    assert_eq!(server.served_protection().await?, chosen);
     Ok(())
 }
 

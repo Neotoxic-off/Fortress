@@ -133,9 +133,10 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   are kept encrypted in the vault (`settings.bin`), so editing `config.json` while Fortress is
   closed does not relax them. They change only while the vault is unlocked. Until it unlocks,
   Fortress runs with the strictest values: capture hidden, auto-lock after 1 minute, update
-  checks on (so the check at start always runs). The first unlock moves the values
-  `config.json` held into the vault. Deleting `settings.bin` and editing `config.json` together
-  still relaxes them at the next unlock.
+  checks on (so the check at start always runs). A vault without its settings (after the upgrade
+  to this version, or if `settings.bin` was deleted) gets the defaults: capture hidden, auto-lock
+  after 5 minutes, update checks on. Set them again once in Settings. `config.json` is never
+  read for them, so editing it cannot relax them. A new vault keeps what you chose during setup.
 - **Animated background:** the colors behind the window drift slowly; turn it off in Settings,
   under Appearance, to keep them still. Reduced motion in Windows stops it too.
 - **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
