@@ -35,15 +35,6 @@
   height: 100%;
 }
 
-.logo-large {
-  width: 88px;
-  height: 88px;
-}
-
-.logo-large .logo {
-  filter: var(--shadow-logo);
-}
-
 .logo-small {
   width: 28px;
   height: 28px;

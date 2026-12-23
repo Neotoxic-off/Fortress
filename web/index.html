@@ -72,6 +72,99 @@
           filter="url(#wallpaper-blur)"
         />
       </svg>
+      <!-- Shown behind the lock screen and onboarding only; each moving piece is its own layer. -->
+      <div class="stage-art">
+        <svg
+          class="wallpaper-layer stage-layer stage-halo-1"
+          viewBox="0 0 1440 900"
+          preserveAspectRatio="xMidYMid slice"
+        >
+          <ellipse
+            cx="620"
+            cy="420"
+            rx="360"
+            ry="230"
+            class="stage-glow-1"
+            filter="url(#wallpaper-blur)"
+          />
+        </svg>
+        <svg
+          class="wallpaper-layer stage-layer stage-halo-2"
+          viewBox="0 0 1440 900"
+          preserveAspectRatio="xMidYMid slice"
+        >
+          <ellipse
+            cx="900"
+            cy="520"
+            rx="300"
+            ry="200"
+            class="stage-glow-2"
+            filter="url(#wallpaper-blur)"
+          />
+        </svg>
+        <svg
+          class="stage-layer stage-wave stage-wave-low"
+          viewBox="0 0 2160 400"
+          preserveAspectRatio="none"
+        >
+          <path
+            class="stage-wave-fill"
+            d="M0 200 Q 270 110 540 200 T 1080 200 T 1620 200 T 2160 200 V 400 H 0 Z"
+          />
+          <path
+            class="stage-wave-fill"
+            d="M0 270 Q 270 340 540 270 T 1080 270 T 1620 270 T 2160 270 V 400 H 0 Z"
+          />
+          <path
+            class="stage-line"
+            d="M0 200 Q 270 110 540 200 T 1080 200 T 1620 200 T 2160 200"
+            vector-effect="non-scaling-stroke"
+          />
+        </svg>
+        <svg
+          class="stage-layer stage-wave stage-wave-high"
+          viewBox="0 0 2160 400"
+          preserveAspectRatio="none"
+        >
+          <path
+            class="stage-wave-fill"
+            d="M0 170 Q 270 250 540 170 T 1080 170 T 1620 170 T 2160 170 V 0 H 0 Z"
+          />
+          <path
+            class="stage-line"
+            d="M0 170 Q 270 250 540 170 T 1080 170 T 1620 170 T 2160 170"
+            vector-effect="non-scaling-stroke"
+          />
+        </svg>
+        <svg class="stage-layer stage-shape stage-ring-large" viewBox="0 0 100 100">
+          <circle class="stage-line" cx="50" cy="50" r="49" vector-effect="non-scaling-stroke" />
+          <circle
+            class="stage-line stage-line-faint"
+            cx="50"
+            cy="50"
+            r="38"
+            vector-effect="non-scaling-stroke"
+          />
+        </svg>
+        <svg class="stage-layer stage-shape stage-ring-small" viewBox="0 0 100 100">
+          <circle class="stage-line" cx="50" cy="50" r="48" vector-effect="non-scaling-stroke" />
+        </svg>
+        <svg class="stage-layer stage-shape stage-square" viewBox="0 0 100 100">
+          <rect
+            class="stage-line"
+            x="2"
+            y="2"
+            width="96"
+            height="96"
+            rx="26"
+            vector-effect="non-scaling-stroke"
+          />
+        </svg>
+        <svg class="stage-layer stage-shape stage-ring-dot" viewBox="0 0 100 100">
+          <circle class="stage-line" cx="50" cy="50" r="46" vector-effect="non-scaling-stroke" />
+          <circle class="stage-dot" cx="50" cy="50" r="10" />
+        </svg>
+      </div>
     </div>
 
     <svg class="sprite" aria-hidden="true">
@@ -272,7 +365,6 @@
     <!-- Setup wizard -->
     <main id="onboarding" class="center-stage" hidden>
       <section id="step-welcome" class="sheet" aria-labelledby="welcome-title">
-        <div class="logo-slot logo-large" data-logo></div>
         <h1 id="welcome-title" class="display">Welcome to Fortress</h1>
         <p class="lede">
           A private vault for your photos, videos and documents. Everything is encrypted on this
@@ -309,7 +401,6 @@
       </section>
 
       <section id="step-missing" class="sheet" aria-labelledby="missing-title" hidden>
-        <div class="logo-slot logo-large" data-logo></div>
         <h1 id="missing-title" class="title">Fortress can’t find your vault</h1>
         <p class="lede">
           It is not at the place below. If the vault is on an external drive, plug the drive in and
@@ -391,7 +482,6 @@
     <!-- Lock screen -->
     <main id="lock" class="center-stage" hidden>
       <form id="unlock-form" class="lock-panel" novalidate>
-        <div class="logo-slot logo-large" data-logo></div>
         <h1 class="display">Fortress</h1>
         <p class="lede">Enter your password to unlock your vault.</p>
         <div class="password-capsule">

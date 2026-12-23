@@ -11,9 +11,151 @@
   animation: drift var(--motion-drift) ease-in-out infinite;
 }
 
-/* Settings, Appearance, can keep the glows still. */
-:root[data-still-background] .wallpaper-glow {
+/* Settings, Appearance, can keep the glows and the stage art still. */
+:root[data-still-background] .wallpaper-glow,
+:root[data-still-background] .stage-layer {
   animation: none;
+}
+
+/* The stage art only exists, and only animates, while a center-stage screen is shown. */
+.stage-art {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+
+body:has(> .center-stage:not([hidden])) .stage-art {
+  display: block;
+}
+
+.stage-layer {
+  animation: drift var(--motion-drift) ease-in-out infinite;
+}
+
+.stage-halo-1 {
+  --drift-x: 2.5%;
+  --drift-y: 2%;
+
+  animation-duration: calc(var(--motion-drift) * 0.7);
+}
+
+.stage-halo-2 {
+  --drift-x: -3%;
+  --drift-y: -2%;
+
+  animation-duration: calc(var(--motion-drift) * 1.15);
+  animation-delay: calc(var(--motion-drift) * -0.5);
+}
+
+.stage-glow-1 {
+  fill: var(--stage-glow-1);
+}
+
+.stage-glow-2 {
+  fill: var(--stage-glow-2);
+}
+
+/* Wider than the window, so a swaying wave never shows its end. */
+.stage-wave {
+  position: absolute;
+  left: -25%;
+  width: 150%;
+  height: 40%;
+  animation-name: undulate;
+}
+
+.stage-wave-low {
+  --sway-x: 12%;
+  --sway-y: 1.2;
+
+  bottom: -6%;
+  transform-origin: bottom;
+  animation-duration: calc(var(--motion-drift) * 0.9);
+}
+
+.stage-wave-high {
+  --sway-x: -10%;
+  --sway-y: 1.15;
+
+  top: -10%;
+  transform-origin: top;
+  animation-duration: calc(var(--motion-drift) * 1.2);
+  animation-delay: calc(var(--motion-drift) * -0.3);
+}
+
+.stage-wave-fill {
+  fill: var(--stage-wave);
+}
+
+.stage-line {
+  fill: none;
+  stroke: var(--stage-line);
+  stroke-width: 1.25;
+}
+
+.stage-line-faint {
+  stroke-opacity: 0.5;
+}
+
+.stage-dot {
+  fill: var(--stage-line);
+}
+
+/* Kept toward the edges, clear of the panel in the middle. */
+.stage-shape {
+  position: absolute;
+  animation-name: float;
+}
+
+.stage-ring-large {
+  --float-x: 3vmin;
+  --float-y: -4vmin;
+  --float-turn: 20deg;
+
+  top: 58%;
+  left: 4%;
+  width: 26vmin;
+  height: 26vmin;
+  animation-duration: calc(var(--motion-drift) * 1.05);
+}
+
+.stage-ring-small {
+  --float-x: -2vmin;
+  --float-y: 3vmin;
+  --float-turn: -30deg;
+
+  top: 14%;
+  right: 12%;
+  width: 9vmin;
+  height: 9vmin;
+  animation-duration: calc(var(--motion-drift) * 0.5);
+  animation-delay: calc(var(--motion-drift) * -0.2);
+}
+
+.stage-square {
+  --float-x: -3vmin;
+  --float-y: -3vmin;
+  --float-turn: 40deg;
+
+  right: 7%;
+  bottom: 18%;
+  width: 12vmin;
+  height: 12vmin;
+  animation-duration: calc(var(--motion-drift) * 0.75);
+  animation-delay: calc(var(--motion-drift) * -0.6);
+}
+
+.stage-ring-dot {
+  --float-x: 2vmin;
+  --float-y: 2.5vmin;
+  --float-turn: 90deg;
+
+  top: 18%;
+  left: 16%;
+  width: 5vmin;
+  height: 5vmin;
+  animation-duration: calc(var(--motion-drift) * 0.6);
+  animation-delay: calc(var(--motion-drift) * -0.4);
 }
 
 /* Different paths, lengths and starting points keep the glows out of step. */
