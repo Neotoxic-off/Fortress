@@ -73,8 +73,6 @@ struct Job {
 struct Listing {
     /// Files of the run not written yet, in plan order, each with what was listed for it.
     ahead: VecDeque<(NodeId, PendingExport)>,
-    /// Why the run could not be listed; its files are then refused.
-    refused: Option<String>,
     /// Files written or cleaned up, to forget once the run ends.
     done: Vec<PendingExport>,
 }
@@ -373,20 +371,16 @@ impl Job {
         if entries.is_empty() {
             return;
         }
-        let listed: Result<(), VaultError> = self.vault.begin_exports(&entries);
-        let mut listing: MutexGuard<'_, Listing> = self.listing();
-        listing.refused = listed.err().map(|error| error.to_string());
-        if listing.refused.is_none() {
-            listing.ahead = run.into_iter().collect();
+        // A run the vault cannot list is not: each of its files is then listed on its own, and
+        // one that cannot be fails with the vault's reason.
+        if self.vault.begin_exports(&entries).is_ok() {
+            self.listing().ahead = run.into_iter().collect();
         }
     }
 
     /// The entry listed for `node`; a file outside any listed run is listed on its own.
     fn take_listed(&self, node: &Node, directory: &Path) -> Result<PendingExport> {
         let mut listing: MutexGuard<'_, Listing> = self.listing();
-        if let Some(reason) = &listing.refused {
-            bail!("{reason}");
-        }
         if listing.ahead.front().is_some_and(|(id, _)| *id == node.id)
             && let Some((_, pending)) = listing.ahead.pop_front()
         {
@@ -403,7 +397,6 @@ impl Job {
         let mut listing: MutexGuard<'_, Listing> = self.listing();
         let mut entries: Vec<PendingExport> = std::mem::take(&mut listing.done);
         entries.extend(listing.ahead.drain(..).map(|(_, entry)| entry));
-        listing.refused = None;
         drop(listing);
         if entries.is_empty() {
             return;
@@ -1050,6 +1043,47 @@ mod tests {
         let target: PathBuf = destination(&scratch)?;
         export(&vault, &[broken.id, fine.id], &target)?;
         assert_eq!(listing(&target)?, ["fine.txt"]);
+        assert_eq!(vault.pending_exports()?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn run_that_cannot_be_listed_fails_only_the_file_that_cannot_be_and_exports_the_next()
+    -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let ids: [NodeId; 2] = [
+            store(&vault, None, "a.txt")?.id,
+            store(&vault, None, "b.txt")?.id,
+        ];
+        let folder: PathBuf = destination(&scratch)?;
+        let job: Job = Job {
+            vault: Arc::clone(&vault),
+            items: vault.export_plan(&ids)?,
+            destination: folder.clone(),
+            clean_photos: false,
+            listing: Mutex::default(),
+        };
+        // The list is saved through exports.tmp: a folder there makes every save fail.
+        let blocker: PathBuf = vault.root().join("exports.tmp");
+        fs::create_dir(&blocker)?;
+        let exporter: Exporter = Exporter::default();
+        let first: &ExportItem = job.items.first().ok_or("empty plan")?;
+        job.list_from(0, &[]);
+        exporter.export_item(&job, first, Some(folder.clone()))?;
+        fs::remove_dir(&blocker)?;
+        let second: &ExportItem = job.items.get(1).ok_or("short plan")?;
+        job.list_from(1, &[]);
+        exporter.export_item(&job, second, Some(folder.clone()))?;
+        job.forget_listed();
+        let progress: ImportProgress = exporter.progress()?;
+        let failed: Vec<&str> = progress
+            .failures
+            .iter()
+            .map(|failure| failure.path.as_str())
+            .collect();
+        assert_eq!(failed, [first.path.as_str()]);
+        assert_eq!(listing(&folder)?, [second.node.name.as_str()]);
         assert_eq!(vault.pending_exports()?, []);
         Ok(())
     }
