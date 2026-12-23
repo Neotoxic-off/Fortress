@@ -222,7 +222,7 @@ fn now() -> Result<u64, VaultError> {
 
 /// A new, empty file at `path`. Whatever had that name, a link planted there say, only loses
 /// the name: it is never followed or written through.
-fn create_replacing(path: &Path) -> io::Result<File> {
+pub(super) fn create_replacing(path: &Path) -> io::Result<File> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
@@ -352,7 +352,7 @@ fn encrypt_stream(
     target: &Path,
     progress: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> anyhow::Result<Content> {
-    let mut writer = BlobWriter::new(BufWriter::new(File::create(target)?), key)?;
+    let mut writer = BlobWriter::new(BufWriter::new(create_replacing(target)?), key)?;
     let mut current = read_up_to_chunk(input)?;
     let taken = exif::date_taken(&current);
     let mut hasher = blake3::Hasher::new();

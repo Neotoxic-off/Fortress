@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use super::pending_exports::{EXPORTS_FILE, set_aside};
 use super::{
     BLOBS_DIR, INDEX_FILE, META_EXTENSION, STAGING_EXTENSION, THUMBS_DIR, Vault, VaultError,
-    backup_of, load_index, remove_leftover, save_index, write_atomic,
+    backup_of, create_replacing, load_index, remove_leftover, save_index, write_atomic,
 };
 use crate::blob_meta::{self, BlobMeta};
 use crate::crypto::{BlobReader, BlobWriter, MasterKey};
@@ -92,7 +92,7 @@ fn opens_a_part(key: &MasterKey, path: &Path, size: u64) -> Result<bool> {
 
 /// Copies `reader` into `target` under `key`, flushed to disk.
 fn reencrypt(mut reader: BlobReader<File>, key: &MasterKey, target: &Path) -> Result<()> {
-    let mut writer = BlobWriter::new(BufWriter::new(File::create(target)?), key)?;
+    let mut writer = BlobWriter::new(BufWriter::new(create_replacing(target)?), key)?;
     let last = reader.chunk_count() - 1;
     for index in 0..=last {
         let plain = unless_damaged(reader.read_chunk(index))?.context(PARTLY_DAMAGED)?;
@@ -585,6 +585,21 @@ mod tests {
         fixture.vault.lock()?;
         assert_eq!(fixture.contents(PASSWORD)?, expected());
         assert!(!blob.with_extension(REKEY_EXTENSION).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn rekey_never_writes_through_a_hard_link_planted_at_its_temp_name() -> TestResult {
+        let fixture = Fixture::new()?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        let victim = fixture.scratch.0.join("thesis.docx");
+        fs::write(&victim, b"years of work")?;
+        let blob = fixture.vault.blob_path(&fixture.nodes[1].id);
+        fs::hard_link(&victim, blob.with_extension(REKEY_EXTENSION))?;
+        fixture.vault.rekey(&Task::new("rekey"))?;
+        fixture.vault.lock()?;
+        assert_eq!(fs::read(&victim)?, b"years of work");
+        assert_eq!(fixture.contents(PASSWORD)?, expected());
         Ok(())
     }
 
