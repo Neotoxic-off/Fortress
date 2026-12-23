@@ -9,9 +9,10 @@ use serde::Deserialize;
 
 use super::{ApiError, AppState, blocking};
 use crate::grants::GrantKind;
-use fortress_core::exporter::ExportTarget;
+use fortress_core::exporter::{ExportTarget, Exporter};
 use fortress_core::importer::ImportProgress;
 use fortress_core::index::NodeId;
+use fortress_core::task::Task;
 use fortress_core::vault::{BackupTarget, Vault, VaultError};
 
 const PICK_BACKUP: &str = "Choose the backup folder with the folder picker.";
@@ -26,7 +27,7 @@ pub(super) async fn start_import(
     State(state): State<AppState>,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
@@ -86,12 +87,12 @@ pub(super) async fn start_export(
     State(state): State<AppState>,
     Json(request): Json<ExportRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
     state.ensure_not_rekeying()?;
-    let destination = PathBuf::from(request.destination);
+    let destination: PathBuf = PathBuf::from(request.destination);
     if !state
         .0
         .grants
@@ -101,12 +102,12 @@ pub(super) async fn start_export(
             "Choose the export folder with the folder picker.".to_owned(),
         )));
     }
-    let exporter = state.0.exporter.clone();
-    let target = ExportTarget {
+    let exporter: Exporter = state.0.exporter.clone();
+    let target: ExportTarget = ExportTarget {
         folder: destination,
         clean_photos: request.clean_photos,
     };
-    let starter = state.clone();
+    let starter: AppState = state.clone();
     blocking(move || starter.start_job(|| exporter.enqueue(&vault, &request.ids, target))).await?;
     Ok(Json(state.0.exporter.progress()?))
 }
@@ -125,7 +126,7 @@ pub(super) async fn cancel_export(
 
 /// The vault, for a job that may not run during a re-key.
 fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
@@ -137,7 +138,7 @@ fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
 pub(super) async fn start_check(
     State(state): State<AppState>,
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let vault = unlocked_vault(&state)?;
+    let vault: Arc<Vault> = unlocked_vault(&state)?;
     state.start_job(|| state.0.checker.start(move |task| vault.check(task)))?;
     Ok(Json(state.0.checker.progress()?))
 }
@@ -176,8 +177,9 @@ async fn backup_target(
         take_backup_grant(state, GrantKind::Backup, &destination)?;
         return blocking(move || vault.backup_target(&destination)).await;
     }
-    let known = state.0.config.backup_folder(vault.root())?;
-    let folder = known.ok_or_else(|| ApiError(VaultError::Rejected(PICK_BACKUP.to_owned())))?;
+    let known: Option<PathBuf> = state.0.config.backup_folder(vault.root())?;
+    let folder: PathBuf =
+        known.ok_or_else(|| ApiError(VaultError::Rejected(PICK_BACKUP.to_owned())))?;
     blocking(move || vault.known_backup_target(&folder)).await
 }
 
@@ -187,9 +189,10 @@ pub(super) async fn start_backup(
     State(state): State<AppState>,
     Json(request): Json<BackupRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let vault = unlocked_vault(&state)?;
-    let target = backup_target(&state, Arc::clone(&vault), request.destination).await?;
-    let config = state.clone();
+    let vault: Arc<Vault> = unlocked_vault(&state)?;
+    let target: BackupTarget =
+        backup_target(&state, Arc::clone(&vault), request.destination).await?;
+    let config: AppState = state.clone();
     state.start_job(|| {
         state.0.backup.start(move |task| {
             vault.back_up(&target, task)?;
@@ -216,12 +219,12 @@ pub(super) async fn start_repair(
     State(state): State<AppState>,
     Json(request): Json<RepairRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let vault = unlocked_vault(&state)?;
-    let folder = PathBuf::from(request.source);
+    let vault: Arc<Vault> = unlocked_vault(&state)?;
+    let folder: PathBuf = PathBuf::from(request.source);
     take_backup_grant(&state, GrantKind::Repair, &folder)?;
-    let checked = Arc::clone(&vault);
-    let source = blocking(move || checked.repair_source(&folder)).await?;
-    let repair = &state.0.repair;
+    let checked: Arc<Vault> = Arc::clone(&vault);
+    let source: BackupTarget = blocking(move || checked.repair_source(&folder)).await?;
+    let repair: &Task = &state.0.repair;
     state.start_job(|| repair.start(move |task| vault.repair_from(&source, task)))?;
     Ok(Json(repair.progress()?))
 }

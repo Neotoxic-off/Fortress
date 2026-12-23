@@ -14,11 +14,11 @@ use crate::grants::GrantKind;
 use fortress_core::exporter::check_destination;
 use fortress_core::importer::ImportProgress;
 use fortress_core::index::{NodeId, validate_name};
-use fortress_core::share::{self, SealJob};
+use fortress_core::share::{self, Package, SealJob};
 use fortress_core::vault::{Vault, VaultError};
 
 fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     if !vault.is_unlocked()? {
         return Err(ApiError(VaultError::Locked));
     }
@@ -49,22 +49,22 @@ pub(super) async fn start_seal(
     State(state): State<AppState>,
     Json(request): Json<SealRequest>,
 ) -> Result<Json<SealStarted>, ApiError> {
-    let vault = unlocked_vault(&state)?;
-    let folder = PathBuf::from(request.destination);
+    let vault: Arc<Vault> = unlocked_vault(&state)?;
+    let folder: PathBuf = PathBuf::from(request.destination);
     if !state.0.grants.contains(GrantKind::Export, &folder)? {
         return Err(ApiError(VaultError::Rejected(
             "Choose the folder with the folder picker.".to_owned(),
         )));
     }
     check_destination(&folder, vault.root())?;
-    let job = SealJob {
+    let job: SealJob = SealJob {
         items: vault.export_plan(&request.ids)?,
         vault,
         kdf: state.0.kdf,
         folder: folder.clone(),
         passphrase: share::new_passphrase()?,
     };
-    let passphrase = job.passphrase.clone();
+    let passphrase: Zeroizing<String> = job.passphrase.clone();
     state.start_job(|| state.0.sharing.start(move |task| job.run(task)))?;
     state
         .0
@@ -90,18 +90,18 @@ pub(super) async fn start_open(
     State(state): State<AppState>,
     Json(request): Json<OpenRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let vault = unlocked_vault(&state)?;
-    let path = PathBuf::from(request.path);
+    let vault: Arc<Vault> = unlocked_vault(&state)?;
+    let path: PathBuf = PathBuf::from(request.path);
     if !state.0.grants.contains(GrantKind::Package, &path)? {
         return Err(ApiError(VaultError::Rejected(
             "Choose the package with the file picker.".to_owned(),
         )));
     }
     validate_name(&request.folder).map_err(VaultError::from)?;
-    let passphrase = Zeroizing::new(request.passphrase);
-    let opened = path.clone();
-    let package = blocking(move || share::open(&opened, &passphrase)).await?;
-    let folder = request.folder;
+    let passphrase: Zeroizing<String> = Zeroizing::new(request.passphrase);
+    let opened: PathBuf = path.clone();
+    let package: Package = blocking(move || share::open(&opened, &passphrase)).await?;
+    let folder: String = request.folder;
     state.start_job(|| {
         state
             .0

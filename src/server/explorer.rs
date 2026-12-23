@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use super::transfer::{ImportRequest, start_import};
 use super::{ApiError, AppState, blocking};
 use crate::explorer::ExplorerMenu;
-use crate::grants::GrantKind;
-use crate::handoff::{Batch, Item};
+use crate::grants::{GrantKind, Grants};
+use crate::handoff::{Batch, Item, Target};
+use fortress_core::config::ConfigStore;
 use fortress_core::importer::{ImportFailure, ImportProgress};
 use fortress_core::index::NodeId;
 use fortress_core::path_text::plain_path;
@@ -32,7 +33,7 @@ pub(super) struct MenuSetting {
 pub(super) async fn read_menu(
     State(state): State<AppState>,
 ) -> Result<Json<MenuSetting>, ApiError> {
-    let enabled = ExplorerMenu::is_shown(&state.0.config)?;
+    let enabled: bool = ExplorerMenu::is_shown(&state.0.config)?;
     Ok(Json(MenuSetting { enabled }))
 }
 
@@ -41,7 +42,8 @@ pub(super) async fn store_menu(
     Json(wanted): Json<MenuSetting>,
 ) -> Result<Json<MenuSetting>, ApiError> {
     blocking(move || {
-        let (menu, config) = (&state.0.explorer_menu, &state.0.config);
+        let (menu, config): (&ExplorerMenu, &ConfigStore) =
+            (&state.0.explorer_menu, &state.0.config);
         if wanted.enabled {
             menu.show(config)?;
         } else {
@@ -72,7 +74,7 @@ pub(super) struct Offer {
 }
 
 fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     if vault.is_unlocked()? {
         Ok(vault)
     } else {
@@ -82,18 +84,19 @@ fn unlocked_vault(state: &AppState) -> Result<Arc<Vault>, ApiError> {
 
 /// The vault folder, links resolved, written like the paths of the items.
 fn vault_folder(vault: &Vault) -> Result<PathBuf, VaultError> {
-    let root = vault.root().canonicalize().map_err(anyhow::Error::from)?;
-    let plain = plain_path(&root).ok_or_else(|| anyhow!("the vault path is not valid Unicode"))?;
+    let root: PathBuf = vault.root().canonicalize().map_err(anyhow::Error::from)?;
+    let plain: String =
+        plain_path(&root).ok_or_else(|| anyhow!("the vault path is not valid Unicode"))?;
     Ok(PathBuf::from(plain))
 }
 
 fn offered(item: &Item, vault_folder: &Path) -> Result<OfferedItem, String> {
-    let target = item.target.clone()?;
-    let real = Path::new(&target.path);
+    let target: Target = item.target.clone()?;
+    let real: &Path = Path::new(&target.path);
     if real.starts_with(vault_folder) || vault_folder.starts_with(real) {
         return Err(TOUCHES_THE_VAULT.to_owned());
     }
-    let elsewhere = item.path.to_lowercase() != target.path.to_lowercase();
+    let elsewhere: bool = item.path.to_lowercase() != target.path.to_lowercase();
     Ok(OfferedItem {
         path: target.path,
         sent_as: elsewhere.then(|| item.path.clone()),
@@ -102,7 +105,7 @@ fn offered(item: &Item, vault_folder: &Path) -> Result<OfferedItem, String> {
 }
 
 fn offer(batch: &Batch, vault_folder: &Path) -> Offer {
-    let mut offer = Offer {
+    let mut offer: Offer = Offer {
         id: batch.id.clone(),
         items: Vec::new(),
         refused: Vec::new(),
@@ -124,11 +127,11 @@ fn offer(batch: &Batch, vault_folder: &Path) -> Offer {
 pub(super) async fn next_handoff(
     State(state): State<AppState>,
 ) -> Result<Json<Option<Offer>>, ApiError> {
-    let vault = unlocked_vault(&state)?;
+    let vault: Arc<Vault> = unlocked_vault(&state)?;
     let Some(batch) = state.0.handoffs.next()? else {
         return Ok(Json(None));
     };
-    let offer = blocking(move || Ok(offer(&batch, &vault_folder(&vault)?))).await?;
+    let offer: Offer = blocking(move || Ok(offer(&batch, &vault_folder(&vault)?))).await?;
     Ok(Json(Some(offer)))
 }
 
@@ -151,15 +154,15 @@ pub(super) async fn confirm_handoff(
     State(state): State<AppState>,
     Json(answer): Json<HandoffAnswer>,
 ) -> Result<Json<Confirmed>, ApiError> {
-    let vault = unlocked_vault(&state)?;
+    let vault: Arc<Vault> = unlocked_vault(&state)?;
     // Before Unsorted is made; `start_import` checks again.
     state.ensure_not_rekeying()?;
-    let batch = state
+    let batch: Batch = state
         .0
         .handoffs
         .take(&answer.id)?
         .ok_or_else(|| ApiError(VaultError::Rejected(NOT_WAITING.to_owned())))?;
-    let confirmed = import_batch(&state, vault, batch.clone()).await;
+    let confirmed: Result<Confirmed, ApiError> = import_batch(&state, vault, batch.clone()).await;
     if confirmed.is_err() {
         state.0.handoffs.put_back(batch)?;
     }
@@ -172,8 +175,8 @@ async fn import_batch(
     vault: Arc<Vault>,
     batch: Batch,
 ) -> Result<Confirmed, ApiError> {
-    let checked = Arc::clone(&vault);
-    let (items, left_out) =
+    let checked: Arc<Vault> = Arc::clone(&vault);
+    let (items, left_out): (Vec<OfferedItem>, Vec<ImportFailure>) =
         blocking(move || Ok(still_offered(&batch, &vault_folder(&checked)?))).await?;
     if items.is_empty() {
         return Ok(Confirmed {
@@ -181,8 +184,8 @@ async fn import_batch(
             left_out,
         });
     }
-    let parent = blocking(move || unsorted_folder(&vault)).await?;
-    let Json(progress) = import_items(state, parent, &items).await?;
+    let parent: Option<NodeId> = blocking(move || unsorted_folder(&vault)).await?;
+    let Json(progress): Json<ImportProgress> = import_items(state, parent, &items).await?;
     Ok(Confirmed {
         progress: Some(progress),
         left_out,
@@ -190,7 +193,8 @@ async fn import_batch(
 }
 
 fn still_offered(batch: &Batch, vault_folder: &Path) -> (Vec<OfferedItem>, Vec<ImportFailure>) {
-    let (mut items, mut left_out) = (Vec::new(), Vec::new());
+    let (mut items, mut left_out): (Vec<OfferedItem>, Vec<ImportFailure>) =
+        (Vec::new(), Vec::new());
     for item in &batch.items {
         // One refused in the question was never agreed to.
         let Ok(offered) = offered(item, vault_folder) else {
@@ -225,9 +229,10 @@ async fn import_items(
 ) -> Result<Json<ImportProgress>, ApiError> {
     let paths: Vec<String> = items.iter().map(|item| item.path.clone()).collect();
     let granted: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-    let grants = &state.0.grants;
+    let grants: &Grants = &state.0.grants;
     grants.allow(GrantKind::Import, granted.iter().cloned())?;
-    let started = start_import(State(state.clone()), Json(ImportRequest { parent, paths })).await;
+    let started: Result<Json<ImportProgress>, ApiError> =
+        start_import(State(state.clone()), Json(ImportRequest { parent, paths })).await;
     if started.is_err() {
         grants.take_all(GrantKind::Import, &granted)?;
         return started;

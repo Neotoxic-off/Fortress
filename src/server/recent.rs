@@ -16,7 +16,7 @@ pub(super) struct ShortcutCount {
 
 /// Windows Recent and the items imported since unlock; `None` without a Recent folder.
 fn cleanup_scope(state: &AppState) -> Result<Option<(PathBuf, Vec<PathBuf>)>, ApiError> {
-    let sources = state.imported_sources()?.clone();
+    let sources: Vec<PathBuf> = state.imported_sources()?.clone();
     Ok(state
         .0
         .recent_folder
@@ -30,7 +30,8 @@ pub(super) async fn count_shortcuts(
     let Some((folder, sources)) = cleanup_scope(&state)? else {
         return Ok(Json(ShortcutCount { count: 0 }));
     };
-    let count = blocking(move || Ok(recent::stale_shortcuts(&folder, &sources)?.len())).await?;
+    let count: usize =
+        blocking(move || Ok(recent::stale_shortcuts(&folder, &sources)?.len())).await?;
     Ok(Json(ShortcutCount { count }))
 }
 
@@ -41,7 +42,8 @@ pub(super) async fn remove_shortcuts(
     let Some((folder, sources)) = cleanup_scope(&state)? else {
         return Ok(Json(ShortcutCount { count: 0 }));
     };
-    let count = blocking(move || Ok(recent::remove_stale_shortcuts(&folder, &sources)?)).await?;
+    let count: usize =
+        blocking(move || Ok(recent::remove_stale_shortcuts(&folder, &sources)?)).await?;
     state.imported_sources()?.clear();
     Ok(Json(ShortcutCount { count }))
 }

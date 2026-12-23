@@ -1,5 +1,7 @@
 //! Show Only These: the window may read the chosen files and nothing else until the vault locks.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
@@ -18,7 +20,7 @@ pub(super) async fn show_only(
     State(state): State<AppState>,
     Json(request): Json<ShowRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || {
         state.while_idle(|| {
             if request.ids.is_empty() {
@@ -73,7 +75,7 @@ pub(super) fn shown_nodes(vault: &Vault, ids: &[NodeId]) -> Result<Vec<Node>, Va
 
 /// What the page needs to show `shown` and to lock; whatever is not listed is refused.
 pub(super) fn allows(shown: &[NodeId], request: &Request) -> bool {
-    let path = request.uri().path();
+    let path: &str = request.uri().path();
     let of_shown = |prefix: &str| {
         path.strip_prefix(prefix)
             .is_some_and(|id| shown.iter().any(|shown| shown.as_str() == id))

@@ -1,5 +1,7 @@
 //! The vault's tree: listing, creating, renaming, moving, trashing, restoring and purging items.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -11,7 +13,7 @@ use fortress_core::index::{Node, NodeId};
 use fortress_core::vault::{Vault, VaultError};
 
 pub(super) async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<Node>>, ApiError> {
-    let (vault, shown) = (state.vault()?, state.shown()?);
+    let (vault, shown): (Arc<Vault>, Vec<NodeId>) = (state.vault()?, state.shown()?);
     Ok(Json(if shown.is_empty() {
         vault.nodes()?
     } else {
@@ -29,7 +31,7 @@ pub(super) async fn create_folder(
     State(state): State<AppState>,
     Json(request): Json<CreateFolderRequest>,
 ) -> Result<Json<Node>, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     Ok(Json(
         blocking(move || vault.create_folder(request.parent.as_ref(), &request.name)).await?,
     ))
@@ -45,7 +47,7 @@ pub(super) async fn rename(
     Path(id): Path<NodeId>,
     Json(request): Json<RenameRequest>,
 ) -> Result<Json<Node>, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     Ok(Json(
         blocking(move || vault.rename(&id, &request.name)).await?,
     ))
@@ -61,7 +63,7 @@ pub(super) async fn move_nodes(
     State(state): State<AppState>,
     Json(request): Json<MoveRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || vault.move_nodes(&request.ids, request.parent.as_ref())).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -78,7 +80,7 @@ async fn change_items(
     request: ItemsRequest,
     change: ItemsChange,
 ) -> Result<StatusCode, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || change(&vault, &request.ids)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -101,7 +103,7 @@ pub(super) async fn purge_nodes(
     State(state): State<AppState>,
     Json(request): Json<ItemsRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || state.start_job(|| vault.purge(&request.ids))).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -83,7 +83,7 @@ impl Updater {
 
     /// Marks a check as started; false while one runs, or once an update is being installed.
     fn begin_check(&self) -> Result<bool, ApiError> {
-        let mut progress = self.progress()?;
+        let mut progress: MutexGuard<'_, Progress> = self.progress()?;
         if matches!(
             progress.status,
             UpdateStatus::Checking
@@ -97,8 +97,8 @@ impl Updater {
     }
 
     async fn check(&self) {
-        let outcome = update::latest_release(self.source.as_ref()).await;
-        let next = match outcome {
+        let outcome: anyhow::Result<Release> = update::latest_release(self.source.as_ref()).await;
+        let next: Progress = match outcome {
             Ok(release) if release.version > self.current => Progress {
                 status: UpdateStatus::Available {
                     version: release.version.to_string(),
@@ -117,7 +117,7 @@ impl Updater {
 
     /// The release to install, now marked as installing; none unless one is available.
     fn begin_install(&self) -> Result<Option<Release>, ApiError> {
-        let mut progress = self.progress()?;
+        let mut progress: MutexGuard<'_, Progress> = self.progress()?;
         let (UpdateStatus::Available { version, notes }, Some(release)) =
             (progress.status.clone(), progress.offer.clone())
         else {
@@ -128,7 +128,7 @@ impl Updater {
     }
 
     async fn install(&self, release: Release) {
-        let next = match self.download_and_replace(&release).await {
+        let next: Progress = match self.download_and_replace(&release).await {
             Ok(()) => Progress {
                 status: UpdateStatus::Installed {
                     version: release.version.to_string(),
@@ -142,8 +142,9 @@ impl Updater {
     }
 
     async fn download_and_replace(&self, release: &Release) -> anyhow::Result<()> {
-        let executable = update::download(self.source.as_ref(), release, &self.keys).await?;
-        let path = self.executable.clone();
+        let executable: Vec<u8> =
+            update::download(self.source.as_ref(), release, &self.keys).await?;
+        let path: PathBuf = self.executable.clone();
         tokio::task::spawn_blocking(move || update::install(&path, &executable)).await??;
         Ok(())
     }
@@ -175,7 +176,7 @@ impl AppState {
     }
 
     fn start_update_check(&self) -> Result<(), ApiError> {
-        let updater = Arc::clone(&self.0.updater);
+        let updater: Arc<Updater> = Arc::clone(&self.0.updater);
         if updater.begin_check()? {
             tokio::spawn(async move { updater.check().await });
         }
@@ -199,7 +200,7 @@ pub(super) async fn check_update(
 pub(super) async fn install_update(
     State(state): State<AppState>,
 ) -> Result<Json<UpdateStatus>, ApiError> {
-    let updater = Arc::clone(&state.0.updater);
+    let updater: Arc<Updater> = Arc::clone(&state.0.updater);
     let Some(release) = updater.begin_install()? else {
         return Err(ApiError(VaultError::Rejected(
             "No update is waiting to be installed.".to_owned(),
@@ -229,9 +230,9 @@ mod tests {
 
     #[tokio::test]
     async fn check_of_the_running_version_is_up_to_date() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
-        let updater = updater(FakeSource::offering(&tag, EXECUTABLE), &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let tag: String = format!("v{}", env!("CARGO_PKG_VERSION"));
+        let updater: Updater = updater(FakeSource::offering(&tag, EXECUTABLE), &scratch)?;
         assert!(updater.begin_check().map_err(VaultError::from)?);
         updater.check().await;
         assert_eq!(
@@ -244,8 +245,8 @@ mod tests {
 
     #[tokio::test]
     async fn check_of_an_older_release_is_up_to_date() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let updater = updater(FakeSource::offering("v0.0.1", EXECUTABLE), &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let updater: Updater = updater(FakeSource::offering("v0.0.1", EXECUTABLE), &scratch)?;
         updater.begin_check().map_err(VaultError::from)?;
         updater.check().await;
         assert_eq!(
@@ -257,12 +258,12 @@ mod tests {
 
     #[tokio::test]
     async fn install_that_cannot_write_fails_and_drops_the_offer() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let mut updater = updater(FakeSource::offering("v99.0.0", EXECUTABLE), &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let mut updater: Updater = updater(FakeSource::offering("v99.0.0", EXECUTABLE), &scratch)?;
         updater.executable = scratch.0.join("missing").join("fortress.exe");
         updater.begin_check().map_err(VaultError::from)?;
         updater.check().await;
-        let release = updater
+        let release: Release = updater
             .begin_install()
             .map_err(VaultError::from)?
             .ok_or("no offer")?;
@@ -277,8 +278,8 @@ mod tests {
 
     #[tokio::test]
     async fn check_without_an_answer_fails_with_a_message() -> TestResult {
-        let scratch = ScratchDir::new()?;
-        let updater = updater(FakeSource(HashMap::new()), &scratch)?;
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let updater: Updater = updater(FakeSource(HashMap::new()), &scratch)?;
         updater.begin_check().map_err(VaultError::from)?;
         updater.check().await;
         assert!(matches!(
@@ -290,12 +291,12 @@ mod tests {
 
     #[tokio::test]
     async fn no_check_starts_once_an_update_is_installed() -> TestResult {
-        let scratch = ScratchDir::new()?;
+        let scratch: ScratchDir = ScratchDir::new()?;
         std::fs::write(scratch.0.join("fortress.exe"), b"old")?;
-        let updater = updater(FakeSource::offering("v99.0.0", EXECUTABLE), &scratch)?;
+        let updater: Updater = updater(FakeSource::offering("v99.0.0", EXECUTABLE), &scratch)?;
         updater.begin_check().map_err(VaultError::from)?;
         updater.check().await;
-        let release = updater
+        let release: Release = updater
             .begin_install()
             .map_err(VaultError::from)?
             .ok_or("no offer")?;

@@ -7,13 +7,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::task::JoinError;
 
 use super::{ApiError, AppState, blocking, internal};
 use crate::range::{self, RangeRequest};
 use fortress_core::crypto::BlobReader;
 use fortress_core::index::NodeId;
-use fortress_core::vault::{FileInfo, VaultError};
+use fortress_core::vault::{FileInfo, Vault, VaultError};
 
 const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
 /// Each thumbnail decode may take up to its source (96 MiB) and the decoder's limit (256 MiB).
@@ -27,7 +28,7 @@ const PDF_POLICY: &str = "frame-ancestors 'self'";
 /// Media and PDF keep their type; text is shown as plain text; anything else
 /// (HTML, SVG, scripts) is served as opaque bytes so it can never run here.
 fn safe_content_type(mime: &str) -> String {
-    let media = (mime.starts_with("image/") && mime != "image/svg+xml")
+    let media: bool = (mime.starts_with("image/") && mime != "image/svg+xml")
         || mime.starts_with("video/")
         || mime.starts_with("audio/")
         || mime == PDF;
@@ -67,13 +68,14 @@ pub(super) async fn read_file(
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let vault = state.vault()?;
-    let (reader, info) = blocking(move || vault.open_file(&id)).await?;
-    let range = headers
+    let vault: Arc<Vault> = state.vault()?;
+    let (reader, info): (BlobReader<std::fs::File>, FileInfo) =
+        blocking(move || vault.open_file(&id)).await?;
+    let range: RangeRequest = headers
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok())
         .map_or(RangeRequest::Full, |value| range::parse(value, info.size));
-    let mut response = match range {
+    let mut response: Response<Body> = match range {
         RangeRequest::Full => full_response(reader, info.size),
         RangeRequest::Partial { start, end } => {
             partial_response(reader, info.size, start, end).await?
@@ -93,9 +95,9 @@ fn add_file_headers(
     info: &FileInfo,
     download: bool,
 ) -> Result<(), ApiError> {
-    let invalid = |_| internal("invalid response header");
-    let content_type = safe_content_type(&info.mime);
-    let policy = if content_type == PDF {
+    let invalid = |_: header::InvalidHeaderValue| internal("invalid response header");
+    let content_type: String = safe_content_type(&info.mime);
+    let policy: &str = if content_type == PDF {
         PDF_POLICY
     } else {
         FILE_POLICY
@@ -125,8 +127,8 @@ async fn partial_response(
     end: u64,
 ) -> Result<Response, ApiError> {
     // Media elements ask for "bytes=0-"; answering in slices keeps memory bounded.
-    let end = end.min(start + MAX_RANGE_BYTES - 1);
-    let bytes = blocking(move || Ok(reader.read_range(start, end)?)).await?;
+    let end: u64 = end.min(start + MAX_RANGE_BYTES - 1);
+    let bytes: Vec<u8> = blocking(move || Ok(reader.read_range(start, end)?)).await?;
     Ok((
         StatusCode::PARTIAL_CONTENT,
         [(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))],
@@ -136,16 +138,17 @@ async fn partial_response(
 }
 
 fn full_response(reader: BlobReader<std::fs::File>, size: u64) -> Response {
-    let chunk_count = reader.chunk_count();
+    let chunk_count: u64 = reader.chunk_count();
     let chunks =
         futures_util::stream::unfold((Some(reader), 0_u64), move |(reader, index)| async move {
-            let reader = reader.filter(|_| index < chunk_count)?;
-            let read = tokio::task::spawn_blocking(move || {
-                let mut reader = reader;
-                let chunk = reader.read_chunk(index);
-                (reader, chunk)
-            })
-            .await;
+            let reader: BlobReader<std::fs::File> = reader.filter(|_| index < chunk_count)?;
+            let read: Result<(BlobReader<std::fs::File>, anyhow::Result<Vec<u8>>), JoinError> =
+                tokio::task::spawn_blocking(move || {
+                    let mut reader: BlobReader<std::fs::File> = reader;
+                    let chunk: anyhow::Result<Vec<u8>> = reader.read_chunk(index);
+                    (reader, chunk)
+                })
+                .await;
             Some(match read {
                 Ok((reader, Ok(chunk))) => (Ok(Bytes::from(chunk)), (Some(reader), index + 1)),
                 Ok((_, Err(error))) => (Err(std::io::Error::other(error)), (None, index)),
@@ -165,12 +168,12 @@ async fn gated<T: Send + 'static>(
     gate: &'static Semaphore,
     work: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
 ) -> Result<T, ApiError> {
-    let permit = gate
+    let permit: SemaphorePermit<'_> = gate
         .acquire()
         .await
         .map_err(|_| internal("the thumbnail queue is closed"))?;
     blocking(move || {
-        let _held = permit;
+        let _held: SemaphorePermit<'_> = permit;
         work()
     })
     .await
@@ -180,11 +183,12 @@ pub(super) async fn read_thumbnail(
     State(state): State<AppState>,
     Path(id): Path<NodeId>,
 ) -> Result<Response, ApiError> {
-    let vault = state.vault()?;
-    let (cached_vault, cached_id) = (Arc::clone(&vault), id.clone());
+    let vault: Arc<Vault> = state.vault()?;
+    let (cached_vault, cached_id): (Arc<Vault>, NodeId) = (Arc::clone(&vault), id.clone());
     // A thumbnail made earlier only needs decrypting, so only making one waits for the gate.
-    let cached = blocking(move || cached_vault.cached_thumbnail(&cached_id)).await?;
-    let jpeg = match cached {
+    let cached: Option<Vec<u8>> =
+        blocking(move || cached_vault.cached_thumbnail(&cached_id)).await?;
+    let jpeg: Option<Vec<u8>> = match cached {
         Some(jpeg) => Some(jpeg),
         None => gated(&THUMBNAIL_DECODES, move || vault.thumbnail(&id)).await?,
     };
@@ -199,7 +203,7 @@ pub(super) async fn store_thumbnail(
     Path(id): Path<NodeId>,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     gated(&THUMBNAIL_DECODES, move || {
         vault.store_thumbnail(&id, &body)
     })

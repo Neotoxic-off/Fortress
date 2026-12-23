@@ -41,7 +41,7 @@ struct ErrorBody {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = match &self.0 {
+        let status: StatusCode = match &self.0 {
             VaultError::Index(IndexError::NotFound) => StatusCode::NOT_FOUND,
             VaultError::NotInitialized
             | VaultError::AlreadyInitialized
@@ -76,7 +76,7 @@ impl IntoResponse for ApiError {
 pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
 ) -> Result<T, ApiError> {
-    let outcome = tokio::task::spawn_blocking(work)
+    let outcome: Result<T, VaultError> = tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| ApiError(VaultError::Internal(anyhow!("worker failed: {error}"))))?;
     Ok(outcome?)

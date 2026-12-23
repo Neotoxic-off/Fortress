@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::{ApiError, AppState, SESSION_COOKIE, blocking, constant_time_eq};
 use crate::grants::GrantKind;
 use fortress_core::config::vault_root;
-use fortress_core::importer::ImportProgress;
+use fortress_core::importer::{ImportProgress, Importer};
 use fortress_core::share;
 use fortress_core::vault::{MIN_PASSWORD_CHARS, Vault, VaultError};
 
@@ -30,7 +30,7 @@ pub(super) async fn launch(
     if !constant_time_eq(query.token.as_bytes(), state.0.token.as_bytes()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let cookie = format!(
+    let cookie: String = format!(
         "{SESSION_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
         state.0.token
     );
@@ -113,13 +113,13 @@ fn as_text(path: &std::path::Path) -> String {
 }
 
 pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>, ApiError> {
-    let vault = state.vault().ok();
-    let unlocked = match &vault {
+    let vault: Option<Arc<Vault>> = state.vault().ok();
+    let unlocked: bool = match &vault {
         Some(vault) => vault.is_unlocked()?,
         None => false,
     };
-    let showing = !state.shown()?.is_empty();
-    let open = match &vault {
+    let showing: bool = !state.shown()?.is_empty();
+    let open: OpenStatus = match &vault {
         Some(vault) if unlocked && !showing => open_status(&state, vault)?,
         _ => OpenStatus::default(),
     };
@@ -155,7 +155,7 @@ pub(super) struct PickRequest {
 }
 
 fn show_picker(mode: PickMode) -> Vec<PathBuf> {
-    let dialog = rfd::FileDialog::new();
+    let dialog: rfd::FileDialog = rfd::FileDialog::new();
     match mode {
         PickMode::Files => dialog.set_title("Import Files").pick_files(),
         PickMode::Folders => dialog.set_title("Import Folders").pick_folders(),
@@ -190,8 +190,8 @@ pub(super) async fn pick(
     State(state): State<AppState>,
     Json(request): Json<PickRequest>,
 ) -> Result<Json<Vec<String>>, ApiError> {
-    let mode = request.mode;
-    let kind = match mode {
+    let mode: PickMode = request.mode;
+    let kind: GrantKind = match mode {
         PickMode::Location => GrantKind::Location,
         PickMode::Export => GrantKind::Export,
         PickMode::Backup => GrantKind::Backup,
@@ -199,7 +199,7 @@ pub(super) async fn pick(
         PickMode::Package => GrantKind::Package,
         PickMode::Files | PickMode::Folders => GrantKind::Import,
     };
-    let picked = blocking(move || Ok(show_picker(mode))).await?;
+    let picked: Vec<PathBuf> = blocking(move || Ok(show_picker(mode))).await?;
     let usable: Vec<PathBuf> = picked
         .into_iter()
         .filter(|path| path.to_str().is_some())
@@ -252,7 +252,7 @@ struct ReplacedKeyReply<'a> {
 /// Serialized from the borrowed key, so no unwiped copy is made before the body itself.
 /// The guard marks it `no-store` like every response.
 fn recovery_key_response(reply: &impl Serialize) -> Result<Response, ApiError> {
-    let body = serde_json::to_vec(reply).map_err(|error| ApiError(error.into()))?;
+    let body: Vec<u8> = serde_json::to_vec(reply).map_err(|error| ApiError(error.into()))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -261,13 +261,13 @@ pub(super) async fn setup(
     State(state): State<AppState>,
     Json(request): Json<SetupRequest>,
 ) -> Result<Response, ApiError> {
-    let password = Zeroizing::new(request.password);
-    let location = PathBuf::from(request.location);
+    let password: Zeroizing<String> = Zeroizing::new(request.password);
+    let location: PathBuf = PathBuf::from(request.location);
     require_granted(&state, &location)?;
-    let recovery_key = blocking(move || {
+    let recovery_key: Zeroizing<String> = blocking(move || {
         state.while_idle(|| {
-            let vault = Vault::new(vault_root(&location), state.0.kdf);
-            let recovery_key = vault.create(&password)?;
+            let vault: Vault = Vault::new(vault_root(&location), state.0.kdf);
+            let recovery_key: Zeroizing<String> = vault.create(&password)?;
             state.switch_vault(vault)?;
             Ok(recovery_key)
         })
@@ -287,10 +287,10 @@ pub(super) async fn open_existing(
     State(state): State<AppState>,
     Json(request): Json<OpenRequest>,
 ) -> Result<Json<Status>, ApiError> {
-    let picked = PathBuf::from(request.path);
+    let picked: PathBuf = PathBuf::from(request.path);
     require_granted(&state, &picked)?;
     // The user may pick the vault folder itself or the folder that holds it.
-    let path = [picked.clone(), vault_root(&picked)]
+    let path: PathBuf = [picked.clone(), vault_root(&picked)]
         .into_iter()
         .find(|candidate| Vault::exists_at(candidate))
         .ok_or_else(|| {
@@ -298,9 +298,9 @@ pub(super) async fn open_existing(
                 "There is no Fortress vault in that folder.".to_owned(),
             ))
         })?;
-    let switching = state.clone();
+    let switching: AppState = state.clone();
     blocking(move || {
-        let vault = Vault::new(path, switching.0.kdf);
+        let vault: Vault = Vault::new(path, switching.0.kdf);
         switching.while_idle(|| switching.switch_vault(vault))
     })
     .await?;
@@ -316,8 +316,8 @@ pub(super) async fn unlock(
     State(state): State<AppState>,
     Json(request): Json<PasswordRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let password = Zeroizing::new(request.password);
-    let vault = state.vault()?;
+    let password: Zeroizing<String> = Zeroizing::new(request.password);
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || vault.unlock(&password)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -339,10 +339,11 @@ pub(super) async fn change_password(
     State(state): State<AppState>,
     Json(request): Json<ChangePasswordRequest>,
 ) -> Result<Json<PasswordReply>, ApiError> {
-    let current = Zeroizing::new(request.current);
-    let password = Zeroizing::new(request.password);
-    let vault = state.vault()?;
-    let stale_copy = blocking(move || vault.change_password(&current, &password)).await?;
+    let current: Zeroizing<String> = Zeroizing::new(request.current);
+    let password: Zeroizing<String> = Zeroizing::new(request.password);
+    let vault: Arc<Vault> = state.vault()?;
+    let stale_copy: Option<PathBuf> =
+        blocking(move || vault.change_password(&current, &password)).await?;
     Ok(Json(PasswordReply {
         stale_backup: stale_copy.as_deref().map(as_text),
     }))
@@ -352,11 +353,11 @@ pub(super) async fn replace_recovery_key(
     State(state): State<AppState>,
     Json(request): Json<PasswordRequest>,
 ) -> Result<Response, ApiError> {
-    let password = Zeroizing::new(request.password);
-    let vault = state.vault()?;
+    let password: Zeroizing<String> = Zeroizing::new(request.password);
+    let vault: Arc<Vault> = state.vault()?;
     // A running re-key ends with its own new recovery key, which would replace this one unseen.
-    let starter = state.clone();
-    let (recovery_key, stale_copy) =
+    let starter: AppState = state.clone();
+    let (recovery_key, stale_copy): (Zeroizing<String>, Option<PathBuf>) =
         blocking(move || starter.start_job(|| vault.replace_recovery_key(&password))).await?;
     // A key a re-key made and the page never took no longer works.
     state.rekey_recovery_key()?.take();
@@ -378,9 +379,9 @@ pub(super) async fn recover(
     State(state): State<AppState>,
     Json(request): Json<RecoverRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let recovery_key = Zeroizing::new(request.recovery_key);
-    let password = Zeroizing::new(request.password);
-    let vault = state.vault()?;
+    let recovery_key: Zeroizing<String> = Zeroizing::new(request.recovery_key);
+    let password: Zeroizing<String> = Zeroizing::new(request.password);
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || vault.recover_password(&recovery_key, &password)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -396,17 +397,17 @@ pub(super) async fn test_recovery_key(
     State(state): State<AppState>,
     Json(request): Json<TestKeyRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let recovery_key = Zeroizing::new(request.recovery_key);
-    let vault = state.vault()?;
+    let recovery_key: Zeroizing<String> = Zeroizing::new(request.recovery_key);
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || vault.test_recovery_key(&recovery_key)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// An import waiting for "Skip them?" skips them, so an idle page can lock.
 pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
-    let importer = state.0.importer.clone();
+    let importer: Importer = state.0.importer.clone();
     blocking(move || Ok(importer.skip_question()?)).await?;
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || state.lock_vault(&vault)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -415,7 +416,7 @@ pub(super) async fn lock(State(state): State<AppState>) -> Result<StatusCode, Ap
 pub(super) async fn confirm_recovery_key(
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
-    let vault = state.vault()?;
+    let vault: Arc<Vault> = state.vault()?;
     blocking(move || vault.confirm_recovery_key()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -427,19 +428,19 @@ pub(super) async fn start_rekey(
     State(state): State<AppState>,
     Json(request): Json<PasswordRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
-    let password = Zeroizing::new(request.password);
-    let vault = state.vault()?;
+    let password: Zeroizing<String> = Zeroizing::new(request.password);
+    let vault: Arc<Vault> = state.vault()?;
     // From here no other job may start, so none can write with the key the re-key drops.
-    let reserving = state.clone();
+    let reserving: AppState = state.clone();
     blocking(move || reserving.while_idle(|| reserving.0.rekey.reserve())).await?;
-    let started = Arc::clone(&vault);
+    let started: Arc<Vault> = Arc::clone(&vault);
     if let Err(error) = blocking(move || started.begin_rekey(&password)).await {
         state.0.rekey.release()?;
         return Err(error);
     }
-    let shared = state.clone();
+    let shared: AppState = state.clone();
     state.0.rekey.spawn(move |task| {
-        let recovery_key = vault.rekey(task)?;
+        let recovery_key: Zeroizing<String> = vault.rekey(task)?;
         *shared
             .rekey_recovery_key()
             .map_err(|ApiError(error)| error)? = Some(recovery_key);
@@ -453,7 +454,7 @@ pub(super) async fn start_rekey(
 pub(super) async fn take_rekey_recovery_key(
     State(state): State<AppState>,
 ) -> Result<Response, ApiError> {
-    let recovery_key = state.rekey_recovery_key()?.take();
+    let recovery_key: Option<Zeroizing<String>> = state.rekey_recovery_key()?.take();
     recovery_key_response(&RekeyKeyReply {
         recovery_key: recovery_key.as_deref().map(String::as_str),
     })

@@ -14,7 +14,7 @@ mod transfer;
 mod update;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, LockResult, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -198,7 +198,7 @@ pub struct AppState(Arc<Shared>);
 
 impl AppState {
     pub fn new(settings: Settings) -> Self {
-        let vault = settings
+        let vault: Option<Arc<Vault>> = settings
             .vault_path
             .map(|path| Arc::new(Vault::new(path, settings.kdf)));
         Self(Arc::new(Shared {
@@ -245,17 +245,17 @@ impl AppState {
     /// running import or export is cancelled, and a later check locks once it has stopped; any
     /// other job keeps the vault open.
     fn lock_if_abandoned(&self, now: Instant) -> Result<bool, ApiError> {
-        let last = *self
+        let last: Instant = *self
             .0
             .last_request
             .lock()
             .map_err(|_| internal("request clock lock poisoned"))?;
-        let limit = self.preferences()?.auto_lock_minutes.delay() + ABANDON_GRACE;
+        let limit: Duration = self.preferences()?.auto_lock_minutes.delay() + ABANDON_GRACE;
         if now.saturating_duration_since(last) < limit {
             return Ok(false);
         }
         self.0.importer.skip_question()?;
-        let vault = match self.vault() {
+        let vault: Arc<Vault> = match self.vault() {
             Err(ApiError(VaultError::NotInitialized)) => return Ok(false),
             other => other?,
         };
@@ -321,7 +321,7 @@ impl AppState {
     }
 
     fn vault(&self) -> Result<Arc<Vault>, ApiError> {
-        let current = self
+        let current: RwLockReadGuard<'_, Option<Arc<Vault>>> = self
             .0
             .vault
             .read()
@@ -331,7 +331,7 @@ impl AppState {
 
     /// Locking or switching vaults mid-job would stop it halfway, or leave the key in memory.
     fn ensure_idle(&self) -> Result<(), ApiError> {
-        let busy = if self.0.importer.is_running()? {
+        let busy: &str = if self.0.importer.is_running()? {
             "import"
         } else if self.0.exporter.is_running()? {
             "export"
@@ -366,10 +366,10 @@ impl AppState {
 
     /// The backup itself succeeded: a reminder that cannot be saved must not report it failed.
     fn record_backup(&self, vault: &std::path::Path, folder: &std::path::Path) {
-        let recorded = self
-            .0
-            .config
-            .record_backup(vault, folder, SystemTime::now());
+        let recorded: anyhow::Result<()> =
+            self.0
+                .config
+                .record_backup(vault, folder, SystemTime::now());
         if let Err(error) = recorded {
             journal::error(&format!("could not record the backup time: {error:#}"));
         }
@@ -398,9 +398,9 @@ impl AppState {
     /// so a re-key can never begin between this check and the start. Call it on a blocking thread
     /// when `start` takes long.
     fn start_job<T>(&self, start: impl FnOnce() -> Result<T, VaultError>) -> Result<T, VaultError> {
-        let _starting = self.job_start()?;
+        let _starting: MutexGuard<'_, ()> = self.job_start()?;
         self.ensure_not_rekeying()?;
-        let shown = self.0.shown.read();
+        let shown: LockResult<RwLockReadGuard<'_, Vec<NodeId>>> = self.0.shown.read();
         if !shown
             .map_err(|_| internal("shown files lock poisoned"))?
             .is_empty()
@@ -416,7 +416,7 @@ impl AppState {
     /// switching to another. The lock is taken before any other, and `work` must not start a job.
     /// It may wait for a long `start_job`, so call it on a blocking thread.
     fn while_idle<T>(&self, work: impl FnOnce() -> Result<T, VaultError>) -> Result<T, VaultError> {
-        let _starting = self.job_start()?;
+        let _starting: MutexGuard<'_, ()> = self.job_start()?;
         self.ensure_idle()?;
         work()
     }
@@ -432,7 +432,7 @@ impl AppState {
 
     /// Remembers `vault` as the one to open from now on, then shows it.
     fn switch_vault(&self, vault: Vault) -> Result<(), VaultError> {
-        let root = vault.root().to_path_buf();
+        let root: PathBuf = vault.root().to_path_buf();
         self.0
             .config
             .update(|config| config.vault_path = Some(root))?;
@@ -441,7 +441,7 @@ impl AppState {
 
     /// Locks the previous vault, so its key leaves memory, before showing the new one.
     fn replace_vault(&self, vault: Vault) -> Result<(), ApiError> {
-        let mut slot = self
+        let mut slot: RwLockWriteGuard<'_, Option<Arc<Vault>>> = self
             .0
             .vault
             .write()
@@ -493,7 +493,7 @@ fn has_session(state: &AppState, headers: &HeaderMap) -> bool {
 /// Rejects other hosts (DNS rebinding), any request without the session cookie, and during Show
 /// Only These all that is not one of the shown files.
 async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let mut response = if let Some(rejected) = rejection(&state, &request) {
+    let mut response: Response = if let Some(rejected) = rejection(&state, &request) {
         rejected
     } else {
         if has_session(&state, request.headers()) {
@@ -501,7 +501,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
         }
         next.run(request).await
     };
-    let headers = response.headers_mut();
+    let headers: &mut HeaderMap = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -515,7 +515,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
 }
 
 fn rejection(state: &AppState, request: &Request) -> Option<Response> {
-    let host = request
+    let host: Option<&str> = request
         .headers()
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
@@ -523,13 +523,13 @@ fn rejection(state: &AppState, request: &Request) -> Option<Response> {
         return Some(StatusCode::FORBIDDEN.into_response());
     }
     if request.uri().path() != LAUNCH_PATH && !has_session(state, request.headers()) {
-        let message = "Open Fortress from its own window.";
+        let message: &str = "Open Fortress from its own window.";
         return Some((StatusCode::UNAUTHORIZED, message).into_response());
     }
     match state.shown() {
         Ok(shown) if shown.is_empty() || showing::allows(&shown, request) => None,
         Ok(_) => {
-            let message = "Lock the vault and unlock it to see everything again.";
+            let message: &str = "Lock the vault and unlock it to see everything again.";
             Some((StatusCode::FORBIDDEN, message).into_response())
         }
         Err(error) => Some(error.into_response()),
@@ -681,7 +681,7 @@ fn themed_index(preferences: Preferences) -> String {
 }
 
 async fn index(State(state): State<AppState>) -> Result<Response, ApiError> {
-    let mut page = themed_index(state.preferences()?);
+    let mut page: String = themed_index(state.preferences()?);
     if state.0.menu_is_off {
         page = page.replacen("<html ", "<html data-menu-off ", 1);
     }
@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn session_cookie_is_found_among_other_cookies() {
-        let mut headers = HeaderMap::new();
+        let mut headers: HeaderMap = HeaderMap::new();
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("theme=dark; fortress_session=abc123"),
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn session_cookie_with_a_longer_name_is_ignored() {
-        let mut headers = HeaderMap::new();
+        let mut headers: HeaderMap = HeaderMap::new();
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("fortress_session_old=abc123"),
@@ -744,7 +744,7 @@ mod tests {
 
     #[test]
     fn themed_index_sets_the_theme_on_the_html_tag() {
-        let preferences = Preferences {
+        let preferences: Preferences = Preferences {
             theme: fortress_core::config::Theme::Rose,
             ..Preferences::default()
         };
@@ -753,7 +753,7 @@ mod tests {
 
     #[test]
     fn themed_index_sets_the_version_on_the_html_tag() {
-        let expected = format!("data-version=\"{}", env!("CARGO_PKG_VERSION"));
+        let expected: String = format!("data-version=\"{}", env!("CARGO_PKG_VERSION"));
         assert!(themed_index(Preferences::default()).contains(&expected));
     }
 

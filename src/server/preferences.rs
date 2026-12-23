@@ -1,5 +1,7 @@
 //! The saved preferences, which also apply screen-capture protection to the window.
 
+use std::sync::RwLockWriteGuard;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -27,9 +29,9 @@ pub(super) async fn store_preferences(
     State(state): State<AppState>,
     body: Bytes,
 ) -> Result<Json<Preferences>, ApiError> {
-    let preferences = parse_preferences(&body)?;
+    let preferences: Preferences = parse_preferences(&body)?;
     // One lock over file, memory and window, so concurrent saves cannot end up disagreeing.
-    let mut current = state
+    let mut current: RwLockWriteGuard<'_, Preferences> = state
         .0
         .preferences
         .write()
