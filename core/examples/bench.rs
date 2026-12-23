@@ -11,7 +11,7 @@
 use std::env;
 use std::error::Error;
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
@@ -443,11 +443,21 @@ fn run_memory(scratch: &Path, mib: usize) -> Fallible<()> {
     Ok(())
 }
 
+/// A new folder for this run, removed at the end: one already there is never used, as removing
+/// it would delete files the bench did not make.
 fn scratch_in(parent: Option<&String>) -> Fallible<PathBuf> {
     let base: PathBuf = parent.map_or_else(env::temp_dir, PathBuf::from);
     let scratch: PathBuf = base.join(format!("fortress-bench-{}", std::process::id()));
-    fs::create_dir_all(&scratch)?;
-    Ok(scratch)
+    fs::create_dir_all(&base)?;
+    match fs::create_dir(&scratch) {
+        Ok(()) => Ok(scratch),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(format!(
+            "{} already exists: remove it or pick another folder",
+            scratch.display()
+        )
+        .into()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn main() -> Fallible<()> {

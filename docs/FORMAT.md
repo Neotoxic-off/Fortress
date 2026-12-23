@@ -215,9 +215,10 @@ The steps, each safe to interrupt:
    `blobs/<id>.meta`, `thumbs/<id>` and `exports.bin` is handled on its own, several at once but
    never two that share a `.rekey` name (`each_file`): a file whose first chunk opens with the
    new key is done; any other is decrypted with the old key into `<stem>.rekey` (section 12),
-   which is flushed to disk, decrypted whole with the new key, then renamed over the file. A file that fails is listed and the run stops before step 3: one that
-   could not be read or written (another program holds it, a drive went away), or one of which
-   the old key still opens some chunk but not all. A file whose content was read and of which
+   which is flushed to disk, decrypted whole with the new key, then renamed over the file. A
+   file that fails is listed and the run stops before step 3: one that could not be read or
+   written (another program holds it, a drive went away), or one of which the old key still
+   opens some chunk but not all. A file whose content was read and of which
    neither key opens any chunk gains nothing from the old key, so it does not stop the run
    (`rekey_or_settle`):
    - `thumbs/<id>` is deleted: it is a cache, made again when the item is next shown.
@@ -618,11 +619,12 @@ Optional. An FTB1 container holding compact JSON (`core/src/export_list.rs`, `en
 | `entries[].placeholder` | path of the empty file that reserves the final name, in the same folder    | `core/src/export_list.rs` (`PendingExport::start`) |
 
 Entries that do not match that pattern are ignored when read (`PendingExport::is_valid`). The
-list is rewritten with every change (`core/src/vault/pending_exports.rs`, `change_pending_exports`).
-An export lists up to 256 files in one change before writing the first of them, and forgets them in
-one change after the last (`core/src/exporter.rs`, `LISTED_AT_ONCE`, `list_from`, `forget_listed`):
-an entry whose partial copy does not exist is cleaned without touching anything. At unlock, listed leftovers are wiped and the list is saved again with only the entries that could
-not be cleaned (`clean_interrupted_exports`); a list that does not decrypt or parse is renamed
+list is rewritten with every change (`core/src/vault/pending_exports.rs`,
+`change_pending_exports`). An export lists up to 256 files in one change before writing the
+first of them, and forgets them in one change after the last (`core/src/exporter.rs`,
+`LISTED_AT_ONCE`, `list_from`, `forget_listed`): an entry whose partial copy does not exist is
+cleaned without touching anything. At unlock, listed leftovers are wiped and the list is saved
+again with only the entries that could not be cleaned (`clean_interrupted_exports`); a list that does not decrypt or parse is renamed
 `exports.bin.bad` (`load_pending_exports`, `set_aside`). It holds no file content; a decryptor
 does not need it.
 
