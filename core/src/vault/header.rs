@@ -19,7 +19,7 @@ use crate::crypto::{
     wrap_key, wrap_key_with,
 };
 use crate::journal;
-use crate::oplog::VaultId;
+use crate::oplog::{DeviceId, Origin, VaultId};
 use crate::password;
 use crate::recovery;
 
@@ -32,6 +32,10 @@ struct Header {
     /// Names the vault in its logs: present in format 2 only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vault_id: Option<VaultId>,
+    /// The device that created the vault, whose log alone may open with `Genesis`: present in
+    /// format 2 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    genesis_device: Option<DeviceId>,
     #[serde(flatten)]
     password: KeySlot,
     /// Absent in vaults made before recovery keys existed.
@@ -57,6 +61,15 @@ struct Rekey {
 }
 
 impl Header {
+    /// What the header says of the vault's logs; `None` unless it names both the vault and its
+    /// creator.
+    fn origin(&self) -> Option<Origin> {
+        Some(Origin {
+            vault: self.vault_id?,
+            genesis: self.genesis_device.clone()?,
+        })
+    }
+
     /// The key that opens the vault's files, from the old key a slot opened: during a re-key
     /// the new key, which falls back to the old one for files not re-encrypted yet.
     fn files_key(&self, old: &MasterKey) -> Result<MasterKey, VaultError> {
@@ -217,44 +230,47 @@ impl Vault {
         if header.version > LOG_FORMAT_VERSION {
             return Err(VaultError::NewerFormat);
         }
-        match (header.version, header.vault_id) {
-            (FORMAT_VERSION, None) | (LOG_FORMAT_VERSION, Some(_)) => Ok(header),
-            (LOG_FORMAT_VERSION, None) => Err(VaultError::Internal(anyhow!(
-                "vault.json is of format {LOG_FORMAT_VERSION} but has no vaultId"
+        let origin: Option<Origin> = header.origin();
+        let any_log_field: bool = header.vault_id.is_some() || header.genesis_device.is_some();
+        match (header.version, origin.is_some(), any_log_field) {
+            (FORMAT_VERSION, _, false) | (LOG_FORMAT_VERSION, true, _) => Ok(header),
+            (LOG_FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
+                "vault.json is of format {LOG_FORMAT_VERSION} but lacks vaultId or genesisDevice"
             ))),
-            (FORMAT_VERSION, Some(_)) => Err(VaultError::Internal(anyhow!(
-                "vault.json is of format {FORMAT_VERSION} but has a vaultId"
+            (FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
+                "vault.json is of format {FORMAT_VERSION} but has vaultId or genesisDevice"
             ))),
-            (version, _) => Err(VaultError::Internal(anyhow!(
+            (version, ..) => Err(VaultError::Internal(anyhow!(
                 "vault format {version} is not supported"
             ))),
         }
     }
 
-    /// The key that opens the vault's files, from the password, with the vault's id when its
-    /// index is kept in logs (format 2); see `Header::files_key`.
+    /// The key that opens the vault's files, from the password, with what the header says of
+    /// the vault's logs when its index is kept in them (format 2); see `Header::files_key`.
     pub(super) fn open_with_password(
         &self,
         password: &str,
-    ) -> Result<(MasterKey, Option<VaultId>), VaultError> {
+    ) -> Result<(MasterKey, Option<Origin>), VaultError> {
         let header: Header = self.read_header()?;
         let key: MasterKey = header.files_key(&header.password.open(password)?)?;
-        Ok((key, header.vault_id))
+        Ok((key, header.origin()))
     }
 
     /// Wraps a new master key with the password and a new recovery key, and writes the header:
-    /// of format 2 when the vault has an id, else of format 1.
+    /// of format 2 when `origin` describes the vault's logs, else of format 1.
     pub(super) fn write_new_header(
         &self,
         password: &str,
         key: &MasterKey,
-        vault_id: Option<VaultId>,
+        origin: Option<&Origin>,
     ) -> Result<Zeroizing<String>, VaultError> {
         let (recovery, recovery_key): (KeySlot, Zeroizing<String>) = self.new_recovery_slot(key)?;
         // A stale copy left in the folder is reported by the status once unlocked.
         self.write_header(&Header {
-            version: vault_id.map_or(FORMAT_VERSION, |_| LOG_FORMAT_VERSION),
-            vault_id,
+            version: origin.map_or(FORMAT_VERSION, |_| LOG_FORMAT_VERSION),
+            vault_id: origin.map(|origin| origin.vault),
+            genesis_device: origin.map(|origin| origin.genesis.clone()),
             password: KeySlot::seal(password, key, self.kdf)?,
             recovery: Some(recovery),
             rekey: None,
@@ -482,42 +498,75 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn read_header_of_format_2_gives_its_vault_id() -> TestResult {
+    fn origin_fields() -> Result<[(&'static str, serde_json::Value); 2], Box<dyn std::error::Error>>
+    {
+        Ok([
+            ("vaultId", serde_json::to_value(VaultId::generate()?)?),
+            ("genesisDevice", serde_json::to_value("c".repeat(64))?),
+        ])
+    }
+
+    /// The error reading the header gives once `version` and `fields` are set on it.
+    fn header_error(
+        version: u32,
+        fields: &[(&str, serde_json::Value)],
+    ) -> Result<String, Box<dyn std::error::Error>> {
         let dir: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_vault(&dir)?;
-        let id: VaultId = VaultId::generate()?;
-        set_header_version(&vault, LOG_FORMAT_VERSION)?;
-        set_header_field(&vault, "vaultId", serde_json::to_value(id)?)?;
-        assert_eq!(vault.read_header()?.vault_id, Some(id));
-        Ok(())
+        set_header_version(&vault, version)?;
+        for (field, value) in fields {
+            set_header_field(&vault, field, value.clone())?;
+        }
+        Ok(vault
+            .read_header()
+            .err()
+            .map_or_else(String::new, |error| error.to_string()))
     }
 
     #[test]
-    fn read_header_of_format_2_without_a_vault_id_is_refused() -> TestResult {
+    fn read_header_of_format_2_gives_the_vault_id_and_its_creator() -> TestResult {
         let dir: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_vault(&dir)?;
+        let origin: Origin = Origin {
+            vault: VaultId::generate()?,
+            genesis: DeviceId::try_from("c".repeat(64))?,
+        };
         set_header_version(&vault, LOG_FORMAT_VERSION)?;
-        assert!(matches!(
-            vault.read_header(),
-            Err(VaultError::Internal(ref error)) if error.to_string() == "vault.json is of format 2 but has no vaultId"
-        ));
-        Ok(())
-    }
-
-    #[test]
-    fn read_header_of_format_1_with_a_vault_id_is_refused() -> TestResult {
-        let dir: ScratchDir = ScratchDir::new()?;
-        let vault: Vault = new_vault(&dir)?;
+        set_header_field(&vault, "vaultId", serde_json::to_value(origin.vault)?)?;
         set_header_field(
             &vault,
-            "vaultId",
-            serde_json::to_value(VaultId::generate()?)?,
+            "genesisDevice",
+            serde_json::to_value(&origin.genesis)?,
         )?;
-        assert!(matches!(
-            vault.read_header(),
-            Err(VaultError::Internal(ref error)) if error.to_string() == "vault.json is of format 1 but has a vaultId"
-        ));
+        assert_eq!(vault.read_header()?.origin(), Some(origin));
+        Ok(())
+    }
+
+    #[test]
+    fn read_header_of_format_2_without_its_vault_id_or_creator_is_refused() -> TestResult {
+        let [vault_id, genesis]: [(&str, serde_json::Value); 2] = origin_fields()?;
+        let errors: Vec<String> = [vec![], vec![vault_id], vec![genesis]]
+            .iter()
+            .map(|fields| header_error(LOG_FORMAT_VERSION, fields))
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            errors,
+            ["vault.json is of format 2 but lacks vaultId or genesisDevice"; 3]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn read_header_of_format_1_with_a_vault_id_or_creator_is_refused() -> TestResult {
+        let [vault_id, genesis]: [(&str, serde_json::Value); 2] = origin_fields()?;
+        let errors: Vec<String> = [vec![vault_id], vec![genesis]]
+            .iter()
+            .map(|fields| header_error(FORMAT_VERSION, fields))
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            errors,
+            ["vault.json is of format 1 but has vaultId or genesisDevice"; 2]
+        );
         Ok(())
     }
 

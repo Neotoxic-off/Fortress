@@ -103,7 +103,7 @@ mod tests {
 
     use super::*;
     use crate::index::NodeKind;
-    use crate::oplog::{DeviceId, Entry, Hlc, VaultId, merge};
+    use crate::oplog::{DeviceId, Entry, Hlc, Origin, VaultId, merge};
     use crate::testing::TestResult;
 
     fn id(number: u64) -> NodeId {
@@ -305,7 +305,11 @@ mod tests {
                 log.record(&index, &next).map_err(|error| TestCaseError::fail(error.to_string()))?;
                 index = next;
             }
-            let merged: Index = merge(&VAULT, &log.entries);
+            let origin: Origin = Origin {
+                vault: VAULT,
+                genesis: DeviceId::try_from("a".repeat(64)).map_err(|error| TestCaseError::fail(error.to_string()))?,
+            };
+            let merged: Index = merge(&origin, &log.entries);
             let nodes: Vec<&Node> = index.nodes().collect();
             prop_assert_eq!(merged.nodes().collect::<Vec<_>>(), nodes);
             prop_assert!(index.purged().all(|id| merged.is_purged(id)));

@@ -20,7 +20,7 @@ use crate::crypto::{
 use crate::export_list::PendingExport;
 use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
 use crate::journal;
-use crate::oplog::VaultId;
+use crate::oplog::Origin;
 use crate::thumbnail;
 use crate::{exif, index};
 
@@ -535,7 +535,7 @@ impl Vault {
 
     /// Unlocking an unlocked vault changes nothing: an import may be running in it.
     pub fn unlock(&self, password: &str) -> Result<(), VaultError> {
-        let (key, vault_id): (MasterKey, Option<VaultId>) = self.open_with_password(password)?;
+        let (key, origin): (MasterKey, Option<Origin>) = self.open_with_password(password)?;
         if self.is_unlocked()? {
             return Ok(());
         }
@@ -543,7 +543,7 @@ impl Vault {
         let changing: MutexGuard<'_, ()> = self.header_change()?;
         self.heal_header_copy();
         drop(changing);
-        let (index, log): (Index, Option<LogSession>) = self.load(&key, vault_id)?;
+        let (index, log): (Index, Option<LogSession>) = self.load(&key, origin)?;
         let pending_exports: Option<Vec<PendingExport>> = self.clean_interrupted_exports(&key);
         *self.session()? = Some(Session {
             key,
@@ -555,18 +555,18 @@ impl Vault {
         Ok(())
     }
 
-    /// The repaired index: from `index.bin`, or merged from the logs of the vault `vault_id`
+    /// The repaired index: from `index.bin`, or merged from the logs of the vault `origin`
     /// names, with this device's place in its own log.
     fn load(
         &self,
         key: &MasterKey,
-        vault_id: Option<VaultId>,
+        origin: Option<Origin>,
     ) -> Result<(Index, Option<LogSession>), VaultError> {
-        let Some(vault): Option<VaultId> = vault_id else {
+        let Some(origin): Option<Origin> = origin else {
             let loaded: Index = self.read_index(key)?;
             return Ok((self.repair(key, loaded), None));
         };
-        let (index, log): (Index, LogSession) = self.open_logs(key, vault)?;
+        let (index, log): (Index, LogSession) = self.open_logs(key, &origin)?;
         self.repair_files(&index);
         Ok((index, Some(log)))
     }

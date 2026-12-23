@@ -129,19 +129,20 @@ field `recovery`).
 }
 ```
 
-| Field                    | Type                 | Meaning                                                                       | Source                                         |
-| ------------------------ | -------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------- |
-| `version`                | integer              | Format version: `1`, or `2` (no release writes it yet)                        | `core/src/vault/header.rs` (`read_header`)     |
-| `vaultId`                | string or absent     | 64 hex digits naming the vault in its logs: required in format 2, absent in 1 | `core/src/vault/header.rs` (`Header`)          |
-| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                                     | `core/src/crypto.rs` (`KdfParams`)             |
-| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                                     | `core/src/crypto.rs` (`KdfParams`)             |
-| `kdf.parallelism`        | integer              | Argon2 lanes                                                                  | `core/src/crypto.rs` (`KdfParams`)             |
-| `salt`                   | array of byte values | 16 random bytes, new for every slot written                                   | `core/src/vault/header.rs` (`KeySlot::seal`)   |
-| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                                               | `core/src/crypto.rs` (`wrap_key`)              |
-| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes                 | `core/src/crypto.rs` (`wrap_key`)              |
-| `recovery`               | object or absent     | the same three fields for the recovery key                                    | `core/src/vault/header.rs` (`Header`)          |
-| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                                  | `core/src/vault/header.rs` (`Header`, `Rekey`) |
-| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)                   | `core/src/vault/header.rs` (`Header`)          |
+| Field                    | Type                 | Meaning                                                                             | Source                                         |
+| ------------------------ | -------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `version`                | integer              | Format version: `1`, or `2` (no release writes it yet)                              | `core/src/vault/header.rs` (`read_header`)     |
+| `vaultId`                | string or absent     | 64 hex digits naming the vault in its logs: required in format 2, absent in 1       | `core/src/vault/header.rs` (`Header`)          |
+| `genesisDevice`          | string or absent     | 64 hex digits: the device that created the vault; required in format 2, absent in 1 | `core/src/vault/header.rs` (`Header`)          |
+| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                                           | `core/src/crypto.rs` (`KdfParams`)             |
+| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                                           | `core/src/crypto.rs` (`KdfParams`)             |
+| `kdf.parallelism`        | integer              | Argon2 lanes                                                                        | `core/src/crypto.rs` (`KdfParams`)             |
+| `salt`                   | array of byte values | 16 random bytes, new for every slot written                                         | `core/src/vault/header.rs` (`KeySlot::seal`)   |
+| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                                                     | `core/src/crypto.rs` (`wrap_key`)              |
+| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes                       | `core/src/crypto.rs` (`wrap_key`)              |
+| `recovery`               | object or absent     | the same three fields for the recovery key                                          | `core/src/vault/header.rs` (`Header`)          |
+| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                                        | `core/src/vault/header.rs` (`Header`, `Rekey`) |
+| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)                         | `core/src/vault/header.rs` (`Header`)          |
 
 **Byte arrays are JSON arrays of integers**, one per byte. That is `serde_json`'s default
 encoding of `Vec<u8>`; the structs `KeySlot` and `WrappedKey` carry no attribute that would

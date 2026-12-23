@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Entry, Op, Place, Stamp, VaultId, roster};
+use super::{Entry, Op, Origin, Place, Stamp, roster};
 use crate::index::{Index, Node, NodeId, NodeKind, Trashed, name_key, numbered_name};
 
 const MILLIS_PER_SECOND: u64 = 1000;
@@ -21,10 +21,10 @@ struct Draft<'a> {
 
 type Drafts<'a> = BTreeMap<NodeId, Draft<'a>>;
 
-/// The index the entries of `vault` describe. Any set of entries gives one, in any order, with
-/// repeats; only the entries of logs that count (`roster`) are applied.
+/// The index the entries of the vault `origin` describes. Any set of entries gives one, in any
+/// order, with repeats; only the entries of logs that count (`roster`) are applied.
 #[must_use]
-pub fn merge(vault: &VaultId, entries: &[Entry]) -> Index {
+pub fn merge(origin: &Origin, entries: &[Entry]) -> Index {
     let mut ordered: Vec<&Entry> = entries.iter().collect();
     // The op settles ties, which only a device that forked its log can make, so no order of
     // arrival can change the result.
@@ -32,7 +32,7 @@ pub fn merge(vault: &VaultId, entries: &[Entry]) -> Index {
         (left.stamp(), left.seq, &left.op).cmp(&(right.stamp(), right.seq, &right.op))
     });
     ordered.dedup();
-    let counted: Vec<&Entry> = roster::counted(vault, &ordered);
+    let counted: Vec<&Entry> = roster::counted(origin, &ordered);
     let (mut drafts, purged): (BTreeMap<NodeId, Draft<'_>>, BTreeSet<NodeId>) = replay(&counted);
     drafts.retain(|id, _| !purged.contains(id));
     rehome_orphans(&mut drafts);
@@ -210,7 +210,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::oplog::{DeviceId, Hlc};
+    use crate::oplog::{DeviceId, Hlc, VaultId};
     use crate::testing::TestResult;
 
     const IDS: u8 = 6;
@@ -226,6 +226,13 @@ mod tests {
     }
 
     const VAULT: VaultId = VaultId([7; 32]);
+    fn origin() -> Origin {
+        Origin {
+            vault: VAULT,
+            genesis: device(1),
+        }
+    }
+
     /// Devices whose logs `merged` opens.
     const MEMBERS: u8 = 3;
 
@@ -252,7 +259,7 @@ mod tests {
         let mut all: Vec<Entry> = vec![opening(1, 0, Op::Genesis { vault: VAULT })];
         all.extend((2..=MEMBERS).map(|from| opening(from, 0, Op::DeviceJoin)));
         all.extend_from_slice(entries);
-        merge(&VAULT, &all)
+        merge(&origin(), &all)
     }
 
     fn create(number: u8, name: &str, place: Place, kind: NodeKind) -> Op {
@@ -431,13 +438,13 @@ mod tests {
     }
 
     #[test]
-    fn the_earliest_genesis_of_the_vault_wins_whatever_the_device() {
+    fn only_the_creator_named_by_the_header_may_open_its_log_with_genesis() {
         let index: Index = merge(
-            &VAULT,
+            &origin(),
             &[
-                opening(2, 1, Op::Genesis { vault: VAULT }),
-                entry(2, 1, 10, file(2, "second.txt", None)),
-                opening(1, 0, Op::Genesis { vault: VAULT }),
+                opening(2, 0, Op::Genesis { vault: VAULT }),
+                entry(2, 1, 10, file(2, "taken over.txt", None)),
+                opening(1, 5, Op::Genesis { vault: VAULT }),
                 entry(1, 1, 10, file(1, "first.txt", None)),
             ],
         );
@@ -483,6 +490,47 @@ mod tests {
         let index: Index = merged(&[
             entry(2, 1, 10, file(1, "kept.txt", None)),
             entry(4, 1, 30, remove),
+        ]);
+        assert!(node(&index, 1).is_ok());
+    }
+
+    #[test]
+    fn a_removed_device_cannot_remove_another_after_its_cut() {
+        let index: Index = merged(&[
+            entry(2, 1, 10, file(1, "by two.txt", None)),
+            entry(
+                2,
+                2,
+                20,
+                Op::DeviceRemove {
+                    device: device(3),
+                    last_seq: 3,
+                },
+            ),
+            entry(
+                3,
+                9,
+                30,
+                Op::DeviceRemove {
+                    device: device(2),
+                    last_seq: 0,
+                },
+            ),
+            entry(2, 3, 40, file(2, "later by two.txt", None)),
+        ]);
+        assert!(node(&index, 1).is_ok());
+        assert!(node(&index, 2).is_ok());
+    }
+
+    #[test]
+    fn a_removal_of_the_creator_is_ignored() {
+        let remove: Op = Op::DeviceRemove {
+            device: device(1),
+            last_seq: 1,
+        };
+        let index: Index = merged(&[
+            entry(2, 1, 10, remove),
+            entry(1, 1, 20, file(1, "by the creator.txt", None)),
         ]);
         assert!(node(&index, 1).is_ok());
     }

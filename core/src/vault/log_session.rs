@@ -13,9 +13,9 @@ use crate::crypto::MasterKey;
 use crate::index::Index;
 use crate::journal;
 use crate::oplog::{
-    Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, Op, Position,
-    VaultId, append_frame, create_log_folder, diff, log_folder, log_path, merge, open_frame,
-    read_log_file, seal_frame,
+    Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, Op, Origin,
+    Position, VaultId, append_frame, create_log_folder, diff, log_folder, log_path, merge,
+    open_frame, read_log_file, seal_frame,
 };
 
 /// Frames are sealed under key epoch 0 until re-keying reaches this format.
@@ -132,7 +132,7 @@ impl Tail {
 }
 
 /// The index `logs` give, and the latest stamp in them, after which this device stamps.
-fn merged(vault: &VaultId, logs: &BTreeMap<DeviceId, Log>) -> (Index, Hlc) {
+fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> (Index, Hlc) {
     let entries: Vec<Entry> = logs
         .iter()
         .flat_map(|(device, log)| entries_of(device, log))
@@ -142,7 +142,7 @@ fn merged(vault: &VaultId, logs: &BTreeMap<DeviceId, Log>) -> (Index, Hlc) {
         .map(|entry| entry.hlc)
         .max()
         .unwrap_or_default();
-    (merge(vault, &entries), latest)
+    (merge(origin, &entries), latest)
 }
 
 impl LogSession {
@@ -233,14 +233,16 @@ impl Vault {
         Ok(Devices::new(folder.clone()))
     }
 
-    /// The index merged from every log of `vault`, and this device's session in its own log.
+    /// The index merged from every log of the vault `origin` describes, and this device's
+    /// session in its own log.
     pub(super) fn open_logs(
         &self,
         key: &MasterKey,
-        vault: VaultId,
+        origin: &Origin,
     ) -> Result<(Index, LogSession), VaultError> {
         let devices: Devices = self.devices()?;
         create_log_folder(&self.root)?;
+        let vault: VaultId = origin.vault;
         let loaded: Option<Device> = devices.load(&vault)?;
         let own: Option<DeviceId> = loaded.as_ref().map(Device::id);
         let logs: BTreeMap<DeviceId, Log> = read_logs(&self.root, &vault, key, own.as_ref())?;
@@ -254,7 +256,7 @@ impl Vault {
             );
         }
         let mut session: LogSession = LogSession::new(&self.root, vault, devices, tail);
-        let (index, clock): (Index, Hlc) = merged(&vault, &logs);
+        let (index, clock): (Index, Hlc) = merged(origin, &logs);
         session.clock = clock;
         Ok((index, session))
     }
@@ -280,9 +282,13 @@ impl Vault {
         let vault: VaultId = VaultId::generate()?;
         create_log_folder(&self.root)?;
         let tail: Tail = Tail::fresh(&self.root, &vault, &key)?;
+        let origin: Origin = Origin {
+            vault,
+            genesis: tail.device.id(),
+        };
         let mut session: LogSession = LogSession::new(&self.root, vault, self.devices()?, tail);
         session.append(&key, vec![Op::Genesis { vault }])?;
-        self.write_new_header(password, &key, Some(vault))
+        self.write_new_header(password, &key, Some(&origin))
     }
 }
 

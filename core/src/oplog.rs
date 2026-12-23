@@ -87,6 +87,14 @@ impl DeviceId {
     }
 }
 
+/// What the header of a vault of format 2 says of its logs: the vault's id, and the device
+/// that created it, whose log alone may open with `Genesis`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub vault: VaultId,
+    pub genesis: DeviceId,
+}
+
 /// Names one vault among all, so a log can never be read as part of another vault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
