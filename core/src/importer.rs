@@ -24,6 +24,7 @@ const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
 const REPLACED_BEFORE_DELETION: &str = "It is safe in the vault, and its original was overwritten with zeros, but another file took the original's name before it was deleted. That file was left as it is.";
+const NOT_WIPED: &str = "It is safe in the vault, and its original was deleted, but not overwritten with zeros first: Windows keeps that file compressed, sparse or through another program (OneDrive, say), so zeros would not reach its old bytes. Encrypt the drive with BitLocker to protect what is left there.";
 #[cfg(windows)]
 const FILE_SHARE_READ: u32 = 0x1;
 const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
@@ -700,8 +701,10 @@ impl Importer {
             let outcome = result
                 .map_err(|error| error.to_string())
                 .and_then(|_| remove_original(file, size));
-            if let Err(reason) = outcome {
-                self.fail(&file.source, &reason)?;
+            match outcome {
+                Ok(Removal::Deleted) => {}
+                Ok(Removal::DeletedNotWiped) => self.fail(&file.source, &NOT_WIPED)?,
+                Err(reason) => self.fail(&file.source, &reason)?,
             }
         }
         Ok(())
@@ -733,18 +736,30 @@ fn not_deleted(error: &io::Error) -> String {
     format!("Encrypted, but the original could not be deleted: {error}")
 }
 
-fn remove_original(file: &PlannedFile, encrypted_size: u64) -> Result<(), String> {
+/// How an original left once its file was in the vault.
+#[derive(Debug, PartialEq, Eq)]
+enum Removal {
+    /// Overwritten with zeros first, unless other names share its bytes.
+    Deleted,
+    /// Windows keeps its bytes where zeros written over it would not reach them.
+    DeletedNotWiped,
+}
+
+fn remove_original(file: &PlannedFile, encrypted_size: u64) -> Result<Removal, String> {
     let _folder = hold_folder(&file.source).map_err(|error| not_deleted(&error))?;
-    let original = wipe_original(file, encrypted_size)?;
+    let (original, removal) = wipe_original(file, encrypted_size)?;
     if delete_if_same(&file.source, original).map_err(|error| not_deleted(&error))? {
-        Ok(())
+        Ok(removal)
     } else {
         Err(REPLACED_BEFORE_DELETION.to_owned())
     }
 }
 
 /// Checks and wipes the original through one handle, which no one can rename or write meanwhile.
-fn wipe_original(file: &PlannedFile, encrypted_size: u64) -> Result<FileIdentity, String> {
+fn wipe_original(
+    file: &PlannedFile,
+    encrypted_size: u64,
+) -> Result<(FileIdentity, Removal), String> {
     let original = open_original(&file.source).map_err(|error| not_deleted(&error))?;
     if !file
         .is_unchanged(&original, encrypted_size)
@@ -752,15 +767,47 @@ fn wipe_original(file: &PlannedFile, encrypted_size: u64) -> Result<FileIdentity
     {
         return Err(CHANGED_DURING_IMPORT.to_owned());
     }
+    let removal = wipe(&original, file.size)?;
+    let identity = FileIdentity::of(&original).map_err(|error| not_deleted(&error))?;
+    Ok((identity, removal))
+}
+
+fn wipe(original: &File, size: u64) -> Result<Removal, String> {
     // Other hard links share these bytes outside the vault: removing this name leaves them intact.
-    if link_count(&original).map_err(|error| not_deleted(&error))? <= 1 {
-        overwrite_with_zeros(&original, file.size).map_err(|error| {
-            format!(
-                "It is safe in the vault, but the original could not be wiped or deleted: {error}"
-            )
-        })?;
+    if link_count(original).map_err(|error| not_deleted(&error))? > 1 {
+        return Ok(Removal::Deleted);
     }
-    FileIdentity::of(&original).map_err(|error| not_deleted(&error))
+    if !stored_in_place(original).map_err(|error| not_deleted(&error))? {
+        return Ok(Removal::DeletedNotWiped);
+    }
+    overwrite_with_zeros(original, size).map_err(|error| {
+        format!("It is safe in the vault, but the original could not be wiped or deleted: {error}")
+    })?;
+    Ok(Removal::Deleted)
+}
+
+#[cfg(windows)]
+fn stored_in_place(file: &File) -> io::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    Ok(overwrites_in_place(file.metadata()?.file_attributes()))
+}
+
+#[cfg(not(windows))]
+fn stored_in_place(_file: &File) -> io::Result<bool> {
+    Ok(true)
+}
+
+/// Zeros written over a sparse or compressed file go to new clusters, and those written over a
+/// reparse point (a cloud or deduplicated file) go through another program's store: the
+/// old bytes stay on the drive either way.
+#[cfg(windows)]
+fn overwrites_in_place(attributes: u32) -> bool {
+    const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x200;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x800;
+    attributes
+        & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_COMPRESSED)
+        == 0
 }
 
 /// Others may still read the original, but no other program can write, rename or delete it
@@ -1125,7 +1172,37 @@ mod tests {
             vec!["photo.jpg".to_owned()],
             &fs::metadata(&source)?,
         );
-        assert_eq!(remove_original(&planned, 4), Ok(()));
+        assert_eq!(remove_original(&planned, 4), Ok(Removal::Deleted));
+        assert!(!source.exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn overwrites_in_place_only_without_the_sparse_reparse_point_or_compressed_attribute() {
+        let attributes = [0x20, 0x80, 0x200, 0x400, 0x800, 0x820];
+        assert_eq!(
+            attributes.map(overwrites_in_place),
+            [true, true, false, false, false, false]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn process_of_a_compressed_file_imports_it_deletes_the_original_and_says_it_was_not_wiped()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("notes.txt");
+        fs::write(&source, b"notes")?;
+        let compressed = std::process::Command::new("compact")
+            .arg("/c")
+            .arg(&source)
+            .output()?;
+        assert!(compressed.status.success());
+        let vault = unlocked_vault(scratch.0.join("vault"))?;
+        let progress = import(&vault, source.clone())?;
+        assert_eq!(names(&vault)?, ["notes.txt"]);
+        assert_eq!(reasons(&progress), [NOT_WIPED]);
         assert!(!source.exists());
         Ok(())
     }
@@ -1198,7 +1275,7 @@ mod tests {
             vec!["index.js".to_owned()],
             &fs::metadata(&source)?,
         );
-        assert_eq!(remove_original(&planned, 12), Ok(()));
+        assert_eq!(remove_original(&planned, 12), Ok(Removal::Deleted));
         assert!(!source.exists());
         assert_eq!(fs::read(&other_link)?, b"shared bytes");
         Ok(())
