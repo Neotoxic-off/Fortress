@@ -109,6 +109,7 @@
 
   /* Shape */
   --radius-window: 26px;
+  --radius-sheet: 16px;
   --radius-dialog: 28px;
   --radius-panel: 18px;
   --radius-menu: 14px;
@@ -139,6 +140,10 @@
   --stage-grid-step: 24px;
   --stage-sweep-width: 28vw;
   --stage-fortress-opacity: 0.6;
+  --stage-sheet: #111113;
+  --stage-sheet-border: rgba(255, 255, 255, 0.08);
+  --stage-tile: #1c1c1f;
+  --stage-well: #0a0a0b;
 
   /* Layers */
   --layer-float: 10;

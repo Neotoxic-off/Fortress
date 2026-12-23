@@ -361,21 +361,27 @@
         </p>
         <ul class="feature-list">
           <li>
-            <svg class="icon feature-icon" aria-hidden="true"><use href="#i-lock" /></svg>
+            <span class="feature-tile"
+              ><svg class="icon feature-icon" aria-hidden="true"><use href="#i-lock" /></svg
+            ></span>
             <span
               ><strong>Encrypted on your device</strong>Each file is sealed with a key only your
               password unlocks.</span
             >
           </li>
           <li>
-            <svg class="icon feature-icon" aria-hidden="true"><use href="#i-folder" /></svg>
+            <span class="feature-tile"
+              ><svg class="icon feature-icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ></span>
             <span
               ><strong>Moved in, not copied</strong>Imported files are encrypted, verified, then
               removed from where they were.</span
             >
           </li>
           <li>
-            <svg class="icon feature-icon" aria-hidden="true"><use href="#i-photos" /></svg>
+            <span class="feature-tile"
+              ><svg class="icon feature-icon" aria-hidden="true"><use href="#i-photos" /></svg
+            ></span>
             <span
               ><strong>Private previews</strong>Thumbnails and playback never leave the vault.</span
             >
@@ -412,7 +418,13 @@
       </section>
 
       <section id="step-location" class="sheet" aria-labelledby="location-title" hidden>
-        <p class="eyebrow">Step 1 of 2</p>
+        <div class="steps">
+          <div class="step-bar" aria-hidden="true">
+            <span class="step-segment is-done"></span>
+            <span class="step-segment"></span>
+          </div>
+          <p class="eyebrow">Step 1 of 2</p>
+        </div>
         <h1 id="location-title" class="title">Choose where to keep your vault</h1>
         <p class="lede">
           Fortress creates a folder named “Fortress Vault” here. Pick a drive with room for
@@ -439,7 +451,13 @@
       </section>
 
       <section id="step-password" class="sheet" aria-labelledby="password-title" hidden>
-        <p class="eyebrow">Step 2 of 2</p>
+        <div class="steps">
+          <div class="step-bar" aria-hidden="true">
+            <span class="step-segment is-done"></span>
+            <span class="step-segment is-done"></span>
+          </div>
+          <p class="eyebrow">Step 2 of 2</p>
+        </div>
         <h1 id="password-title" class="title">Create a master password</h1>
         <p class="lede">
           This one password unlocks everything. Fortress cannot recover your files without it.
