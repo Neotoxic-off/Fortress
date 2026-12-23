@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 
-use super::{Call, Reply, Server, VaultState};
-use fortress_core::config::{Config, ConfigStore, Theme};
+use super::{Call, Fallible, Reply, Server, VaultState};
+use fortress_core::config::{Config, ConfigStore, Preferences, Protection, Theme};
 use fortress_core::testing::{PASSWORD, TestResult};
 
 #[tokio::test]
@@ -163,5 +163,123 @@ async fn setup_keeps_the_saved_preferences() -> TestResult {
         .ok_or("no config")?;
     assert_eq!(saved.preferences.theme, Theme::Rose);
     assert!(saved.vault_path.is_some());
+    Ok(())
+}
+
+/// Preferences with weak protection and the rose theme.
+fn weak() -> Value {
+    json!({
+        "theme": "rose",
+        "viewMode": "grid",
+        "contentProtection": false,
+        "sort": { "key": "name", "direction": "ascending" },
+        "autoLockMinutes": 30,
+        "checkUpdates": false,
+        "animatedBackground": true
+    })
+}
+
+impl Server {
+    fn config(&self) -> ConfigStore {
+        ConfigStore::new(self.scratch.0.join("config.json"))
+    }
+
+    /// Writes `preferences` into `config.json`, as anyone running as the user could.
+    fn edit_config(&self, preferences: Value) -> Fallible<()> {
+        let preferences: Preferences = serde_json::from_value(preferences)?;
+        self.config()
+            .update(|config| config.preferences = preferences)?;
+        Ok(())
+    }
+
+    async fn served_protection(&self) -> Fallible<Protection> {
+        let served: Preferences = self.get("/api/preferences").await?.json()?;
+        Ok(served.protection())
+    }
+
+    async fn relock(&self) -> Fallible<()> {
+        self.post("/api/lock", json!({})).await?;
+        let reply: Reply = self
+            .post("/api/unlock", json!({ "password": PASSWORD }))
+            .await?;
+        if reply.status != 204 {
+            return Err(format!("unlock answered {}", reply.status).into());
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn first_unlock_moves_the_protection_from_config_into_the_vault() -> TestResult {
+    let server: Server = Server::start(VaultState::Locked).await?;
+    server.edit_config(weak())?;
+    server
+        .post("/api/unlock", json!({ "password": PASSWORD }))
+        .await?;
+    let weak_protection: Protection = serde_json::from_value::<Preferences>(weak())?.protection();
+    let config: Config = server.config().load()?.ok_or("no config")?;
+    assert_eq!(server.served_protection().await?, weak_protection);
+    assert!(server.scratch.0.join("vault").join("settings.bin").exists());
+    assert_eq!(
+        config.preferences.protection(),
+        Preferences::default().protection()
+    );
+    assert_eq!(config.preferences.theme, Theme::Rose);
+    assert_eq!(server.protections()?, [false]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_edited_after_the_move_changes_nothing() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.edit_config(weak())?;
+    server.relock().await?;
+    assert_eq!(
+        server.served_protection().await?,
+        Preferences::default().protection()
+    );
+    assert_eq!(server.protections()?, [true, true]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn protection_changed_while_unlocked_lives_in_the_vault_only() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let mut stronger: Value = weak();
+    stronger["contentProtection"] = json!(true);
+    stronger["autoLockMinutes"] = json!(1);
+    stronger["checkUpdates"] = json!(true);
+    let reply: Reply = server.put("/api/preferences", stronger.clone()).await?;
+    let config: Config = server.config().load()?.ok_or("no config")?;
+    server.relock().await?;
+    let expected: Protection = serde_json::from_value::<Preferences>(stronger)?.protection();
+    assert_eq!(reply.status, 200);
+    assert_eq!(server.served_protection().await?, expected);
+    assert_eq!(
+        config.preferences.protection(),
+        Preferences::default().protection()
+    );
+    assert_eq!(config.preferences.theme, Theme::Rose);
+    Ok(())
+}
+
+#[tokio::test]
+async fn protection_cannot_change_while_the_vault_is_locked_but_the_rest_can() -> TestResult {
+    let server: Server = Server::start(VaultState::Locked).await?;
+    let mut stronger: Value = weak();
+    stronger["contentProtection"] = json!(true);
+    stronger["autoLockMinutes"] = json!(1);
+    stronger["checkUpdates"] = json!(true);
+    let mut themed: Value = json!(Preferences::default());
+    themed["theme"] = json!("rose");
+    let refused: Reply = server.put("/api/preferences", stronger).await?;
+    let saved: Reply = server.put("/api/preferences", themed).await?;
+    let config: Config = server.config().load()?.ok_or("no config")?;
+    assert_eq!((refused.status, saved.status), (423, 200));
+    assert_eq!(config.preferences.theme, Theme::Rose);
+    assert_eq!(
+        server.served_protection().await?,
+        Preferences::default().protection()
+    );
     Ok(())
 }

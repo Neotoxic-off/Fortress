@@ -30,7 +30,7 @@ use axum::routing::{MethodRouter, get, post};
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
 use crate::handoff::Handoffs;
-use fortress_core::config::{ConfigStore, Preferences};
+use fortress_core::config::{ConfigStore, Preferences, Protection};
 use fortress_core::crypto::KdfParams;
 use fortress_core::exporter::Exporter;
 use fortress_core::importer::Importer;
@@ -466,6 +466,41 @@ impl AppState {
         if let Err(error) = self.0.explorer_menu.refresh(&self.0.config) {
             journal::error(&format!("Explorer menu entry not updated: {error:#}"));
         }
+    }
+    /// Puts the protection the unlocked `vault` keeps in force.
+    fn adopt_protection(&self, vault: &Vault) -> Result<(), VaultError> {
+        let mut current: RwLockWriteGuard<'_, Preferences> = self
+            .0
+            .preferences
+            .write()
+            .map_err(|_| VaultError::Internal(anyhow::anyhow!("preferences lock poisoned")))?;
+        let protection: Protection = self.kept_protection(vault)?;
+        *current = current.with_protection(protection);
+        (self.0.protect_window)(protection.content_protection);
+        Ok(())
+    }
+
+    /// What `vault` keeps. The first time, it takes over the values `config.json` held, which
+    /// return there to the defaults: from then on an edit of `config.json` changes nothing, and an
+    /// older Fortress reading it gets the defaults.
+    fn kept_protection(&self, vault: &Vault) -> Result<Protection, VaultError> {
+        if let Some(kept) = vault.protection()? {
+            return Ok(kept);
+        }
+        let saved: Protection = self
+            .0
+            .config
+            .load()?
+            .unwrap_or_default()
+            .preferences
+            .protection();
+        vault.save_protection(saved)?;
+        self.0.config.update(|config| {
+            config.preferences = config
+                .preferences
+                .with_protection(Preferences::default().protection());
+        })?;
+        Ok(saved)
     }
 
     fn preferences(&self) -> Result<Preferences, ApiError> {

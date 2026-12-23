@@ -215,18 +215,22 @@ async fn weaker_preferences_need_a_confirmation_once_a_vault_exists() -> TestRes
     let kept: Value = server.get("/api/preferences").await?.json()?;
     assert_eq!((status, code), (403, json!("reauth")));
     assert_eq!(kept["contentProtection"], true);
-    assert_eq!(server.protections()?, Vec::<bool>::new());
+    // The unlock put the vault's protection in force: capture hidden.
+    assert_eq!(server.protections()?, vec![true]);
     server.confirm().await?;
     let saved: Reply = server
         .put("/api/preferences", without_capture_protection())
         .await?;
-    assert_eq!((saved.status, server.protections()?), (200, vec![false]));
+    assert_eq!(
+        (saved.status, server.protections()?),
+        (200, vec![true, false])
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn weaker_preferences_include_a_longer_auto_lock_and_update_checks_off() -> TestResult {
-    let server: Server = Server::start(VaultState::Locked).await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
     let mut longer: Value = without_capture_protection();
     longer["contentProtection"] = json!(true);
     let mut unchecked: Value = longer.clone();

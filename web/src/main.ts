@@ -199,6 +199,9 @@ class Shell {
   }
 
   private async showApp(status: Status): Promise<void> {
+    // The unlocked vault's own protection settings are in force now, so the idle timer and
+    // Settings read them again.
+    await loadPreferences();
     this.show("app");
     await this.browser.reload();
     await this.showNotices(status);

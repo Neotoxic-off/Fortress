@@ -175,6 +175,48 @@ impl Default for Preferences {
     }
 }
 
+/// The preferences that protect the vault, which the vault keeps encrypted (`settings.bin`) so
+/// that editing `config.json` cannot relax them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Protection {
+    pub content_protection: bool,
+    pub auto_lock_minutes: AutoLockMinutes,
+    pub check_updates: bool,
+}
+
+impl Protection {
+    /// In force until a vault's own settings are read: capture hidden, the shortest auto-lock
+    /// and update checks on.
+    pub const STRICTEST: Self = Self {
+        content_protection: true,
+        auto_lock_minutes: AutoLockMinutes(AUTO_LOCK_CHOICES[0]),
+        check_updates: true,
+    };
+}
+
+impl Preferences {
+    #[must_use]
+    pub const fn protection(&self) -> Protection {
+        Protection {
+            content_protection: self.content_protection,
+            auto_lock_minutes: self.auto_lock_minutes,
+            check_updates: self.check_updates,
+        }
+    }
+
+    /// These preferences with `protection` in place of their own.
+    #[must_use]
+    pub const fn with_protection(self, protection: Protection) -> Self {
+        Self {
+            content_protection: protection.content_protection,
+            auto_lock_minutes: protection.auto_lock_minutes,
+            check_updates: protection.check_updates,
+            ..self
+        }
+    }
+}
+
 /// Files written before preferences existed load with the defaults.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -230,6 +272,19 @@ fn parse_saved_preferences(saved: serde_json::Value) -> Preferences {
 pub struct ConfigStore {
     path: PathBuf,
     writing: Mutex<()>,
+}
+
+impl Config {
+    /// The preferences at start: with a vault, the strictest protection until it unlocks and
+    /// its own settings apply; without one, the saved ones, which the first vault takes over.
+    #[must_use]
+    pub const fn starting_preferences(&self) -> Preferences {
+        if self.vault_path.is_some() {
+            self.preferences.with_protection(Protection::STRICTEST)
+        } else {
+            self.preferences
+        }
+    }
 }
 
 impl ConfigStore {
@@ -368,6 +423,52 @@ mod tests {
     use super::*;
     use crate::testing::{ScratchDir, TestResult};
 
+    /// Weak protection, as a `config.json` edited behind Fortress's back would hold.
+    const WEAK: Protection = Protection {
+        content_protection: false,
+        auto_lock_minutes: AutoLockMinutes(30),
+        check_updates: false,
+    };
+
+    #[test]
+    fn starting_preferences_are_strictest_with_a_vault_and_saved_without_one() {
+        let saved: Preferences = Preferences {
+            theme: Theme::Midnight,
+            ..Preferences::default()
+        }
+        .with_protection(WEAK);
+        let with_vault: Config = Config {
+            vault_path: Some(PathBuf::from("D:/Vaults/Fortress Vault")),
+            preferences: saved,
+            ..Config::default()
+        };
+        let without: Config = Config {
+            vault_path: None,
+            ..with_vault.clone()
+        };
+        assert_eq!(
+            with_vault.starting_preferences(),
+            saved.with_protection(Protection::STRICTEST)
+        );
+        assert_eq!(with_vault.starting_preferences().theme, Theme::Midnight);
+        assert_eq!(without.starting_preferences(), saved);
+    }
+
+    #[test]
+    fn strictest_protection_hides_capture_locks_soonest_and_checks_updates() {
+        assert_eq!(
+            Protection::STRICTEST,
+            Protection {
+                content_protection: true,
+                auto_lock_minutes: AutoLockMinutes(1),
+                check_updates: true,
+            }
+        );
+        assert_eq!(
+            Preferences::default().with_protection(WEAK).protection(),
+            WEAK
+        );
+    }
     #[test]
     fn last_backup_and_its_folder_are_recorded_for_that_vault_only() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;

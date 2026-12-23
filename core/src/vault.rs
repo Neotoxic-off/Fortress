@@ -34,6 +34,7 @@ mod pending_exports;
 mod rekey;
 mod repair;
 mod restore;
+mod settings;
 
 pub use backup::BackupTarget;
 

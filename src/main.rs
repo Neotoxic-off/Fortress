@@ -29,7 +29,7 @@ use crate::handoff::{Handoffs, Spool, Watcher};
 use crate::protection::{Dpapi, RamKeyMemory, WindowsHello};
 use crate::server::{AppState, Settings, Updater, VaultGuards};
 use crate::window::{CaptureSwitch, Launch, LockSignal, NativeWindow};
-use fortress_core::config::{self, Config, ConfigStore};
+use fortress_core::config::{self, Config, ConfigStore, Preferences};
 use fortress_core::crypto::{KdfParams, random_bytes, to_hex};
 use fortress_core::journal;
 
@@ -110,6 +110,7 @@ fn watch_explorer(mut watcher: Watcher, state: &AppState, signal: impl Fn()) {
 fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     window::check_webview_environment(env::vars_os())?;
     let saved: Config = config.load()?.unwrap_or_default();
+    let preferences: Preferences = saved.starting_preferences();
     let token: String = to_hex(&random_bytes::<32>()?);
     let runtime: Runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -145,7 +146,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
             key_memory: Some(Arc::new(RamKeyMemory)),
         },
         vault_path: saved.vault_path,
-        preferences: saved.preferences,
+        preferences,
         grants: grants.clone(),
         handoffs,
         explorer_menu,
@@ -170,7 +171,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     thread::spawn(move || server::watch_unattended(&watched, &|| watch_signal.send()));
     protection::lock_when_the_user_leaves(state.clone(), signal);
     let may_save: AppState = state.clone();
-    if saved.preferences.check_updates {
+    if preferences.check_updates {
         let _entered: EnterGuard<'_> = runtime.enter();
         state.check_for_update();
     }
@@ -180,7 +181,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         start_url: format!("{origin}/launch?token={token}"),
         origin,
         grants,
-        content_protection: saved.preferences.content_protection,
+        content_protection: preferences.content_protection,
         webview_folder: config::webview_folder()?,
         window_handle,
         may_save: Box::new(move || may_save.may_download()),

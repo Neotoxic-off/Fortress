@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail};
 use zeroize::Zeroizing;
 
 use super::pending_exports::{EXPORTS_FILE, set_aside};
+use super::settings::SETTINGS_FILE;
 use super::{
     BLOBS_DIR, INDEX_FILE, META_EXTENSION, STAGING_EXTENSION, Session, THUMBS_DIR, Vault,
     VaultError, backup_of, create_replacing, load_index, remove_leftover, save_index, write_atomic,
@@ -36,6 +37,7 @@ const UNLISTED: &str = "The vault does not list this encrypted file and no key o
 #[derive(Clone, Copy)]
 enum Role {
     ExportList,
+    Settings,
     Blob,
     Sidecar,
     Thumbnail,
@@ -165,8 +167,8 @@ fn rekey_or_settle(
     match (file.role, node) {
         // The next view of the item makes a new one.
         (Role::Thumbnail, _) => fs::remove_file(&file.path)?,
-        (Role::ExportList, _) if set_aside(&file.path) => {}
-        (Role::ExportList, _) => bail!(INCOMPLETE),
+        (Role::ExportList | Role::Settings, _) if set_aside(&file.path) => {}
+        (Role::ExportList | Role::Settings, _) => bail!(INCOMPLETE),
         (Role::Sidecar, Some(node)) => write_atomic(&file.path, &sidecar_of(key, node)?)?,
         (_, Some(_)) => return Ok(Some(DAMAGED)),
         (_, None) => return Ok(Some(UNLISTED)),
@@ -274,8 +276,10 @@ impl Vault {
     fn encrypted_files(&self) -> io::Result<Vec<EncryptedFile>> {
         let blobs: PathBuf = self.root.join(BLOBS_DIR);
         let thumbs: PathBuf = self.root.join(THUMBS_DIR);
-        let mut paths: Vec<(Role, PathBuf)> =
-            vec![(Role::ExportList, self.root.join(EXPORTS_FILE))];
+        let mut paths: Vec<(Role, PathBuf)> = vec![
+            (Role::ExportList, self.root.join(EXPORTS_FILE)),
+            (Role::Settings, self.root.join(SETTINGS_FILE)),
+        ];
         for (role, directory, extension) in [
             (Role::Blob, &blobs, ""),
             (Role::Blob, &blobs, STAGING_EXTENSION),
@@ -321,6 +325,7 @@ mod tests {
     use std::os::windows::fs::OpenOptionsExt;
 
     use super::*;
+    use crate::config::Protection;
     use crate::crypto::{CHUNK_SIZE, decrypt_bytes, encrypt_bytes};
     use crate::importer::ImportFailure;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
@@ -709,6 +714,21 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn rekey_keeps_the_vault_protection_readable_under_the_new_key() -> TestResult {
+        let fixture: Fixture = Fixture::new()?;
+        let kept: Protection = Protection {
+            check_updates: false,
+            ..Protection::STRICTEST
+        };
+        fixture.vault.save_protection(kept)?;
+        fixture.vault.begin_rekey(PASSWORD)?;
+        fixture.vault.rekey(&Task::new("rekey"))?;
+        fixture.vault.lock()?;
+        fixture.vault.unlock(PASSWORD)?;
+        assert_eq!(fixture.vault.protection()?, Some(kept));
+        Ok(())
+    }
     #[test]
     fn rekey_keeps_the_old_key_while_it_still_opens_part_of_a_damaged_file() -> TestResult {
         let fixture: Fixture = Fixture::new()?;

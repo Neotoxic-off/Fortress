@@ -284,7 +284,8 @@ pub(super) async fn setup(
         state.while_idle(|| {
             let vault: Arc<Vault> = Arc::new(state.vault_at(vault_root(&location)));
             let recovery_key: Zeroizing<String> = vault.create(&password)?;
-            state.switch_vault(vault)?;
+            state.switch_vault(Arc::clone(&vault))?;
+            state.adopt_protection(&vault)?;
             Ok(recovery_key)
         })
     })
@@ -334,7 +335,11 @@ pub(super) async fn unlock(
 ) -> Result<StatusCode, ApiError> {
     let password: Zeroizing<String> = Zeroizing::new(request.password);
     let vault: Arc<Vault> = state.vault()?;
-    blocking(move || vault.unlock(&password)).await?;
+    blocking(move || {
+        vault.unlock(&password)?;
+        state.adopt_protection(&vault)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

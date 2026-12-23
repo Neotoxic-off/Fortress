@@ -75,6 +75,8 @@ Fortress Vault/
   index.bin.bak         previous save of index.bin
   exports.bin           encrypted list of exports in progress (optional)
   exports.bin.bad       a damaged exports.bin set aside (optional)
+  settings.bin          encrypted protection settings (optional)
+  settings.bin.bad      a settings.bin that did not open, set aside (optional)
   backup.mark           only in a backup: BLAKE3 (hex) of the index.bin the backup wrote
   vault.lock            empty file, locked while a window has the vault open
   index.bin.v1          format 2 only: the format 1 index the upgrade kept (section 20)
@@ -103,6 +105,7 @@ Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 | `exports.bin`     | `core/src/vault/pending_exports.rs` (`EXPORTS_FILE`) |
 | `<name>.bak`      | `core/src/vault.rs` (`backup_of`)                    |
 | `exports.bin.bad` | `core/src/vault/pending_exports.rs` (`set_aside`)    |
+| `settings.bin`    | `core/src/vault/settings.rs` (`SETTINGS_FILE`)       |
 | `.rekey`          | `core/src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
 | `index.bin.v1`    | `core/src/vault/migrate.rs` (`FORMAT_1_INDEX`)       |
 | `log/<id>.log`    | `core/src/oplog/log.rs` (`log_folder`, `log_path`)   |
@@ -618,6 +621,34 @@ not be cleaned (`clean_interrupted_exports`); a list that does not decrypt or pa
 `exports.bin.bad` (`load_pending_exports`, `set_aside`). It holds no file content; a decryptor
 does not need it.
 
+### Protection settings: `settings.bin`
+
+Optional. An FTB1 container holding compact JSON (`core/src/vault/settings.rs`, `Stored`,
+`encode`), with the settings that protect the vault (`core/src/config.rs`, `Protection`):
+
+```json
+{
+  "kind": "fortress-settings",
+  "version": 1,
+  "protection": { "contentProtection": true, "autoLockMinutes": 5, "checkUpdates": true }
+}
+```
+
+`autoLockMinutes` is one of 1, 5, 15 or 30. The first unlock by a Fortress that knows this file
+writes it with the values `config.json` held, and puts the defaults back in `config.json`
+(`src/server.rs`, `adopt_protection`); from then on the file's values apply and those of
+`config.json` are ignored while this vault is open. Until a vault unlocks, the app runs with the
+strictest values: capture hidden, auto-lock after 1 minute, update checks on
+(`core/src/config.rs`, `Protection::STRICTEST`, `Config::starting_preferences`). A file that does
+not open with the vault key is renamed `settings.bin.bad` and the next unlock writes it again from
+`config.json` (`Vault::protection`). Deleting the file and editing `config.json` together therefore still relaxes the protection at the next unlock: nothing tells a deleted file from one never written. A re-key encrypts it again with the new key, or sets it aside
+when no key opens it.
+
+An older Fortress ignores the file: the vault opens as before, with the protection `config.json`
+holds, which is the defaults once a newer Fortress moved it. A re-key by an older Fortress leaves
+the file under the previous key; a newer Fortress then sets it aside. A format 2 vault keeps the
+same file. A decryptor does not need it.
+
 ## 11. The writer lock: `vault.lock`
 
 An empty file in the vault folder. It is created if missing and never truncated, written to
@@ -632,14 +663,15 @@ but should not run while Fortress has the vault open, because files may be mid-r
 
 ## 12. Temporary and backup files
 
-| File              | Written by                                                                                                | Meaning                                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `<stem>.tmp`      | `core/src/vault.rs` (`write_atomic`, `write_keeping_backup`), `core/src/vault/backup.rs` (`copy_checked`) | an interrupted write: the file is written here, flushed, then renamed over the target |
-| `<stem>.rekey`    | `core/src/vault/rekey.rs` (`rekey_file`)                                                                  | a re-encrypted copy not yet checked and renamed; unlock removes it                    |
-| `blobs/<id>.part` | `core/src/vault.rs` (`stage_stream`)                                                                      | a blob not yet committed, or committed but not yet renamed (section 7)                |
-| `index.bin.bak`   | `core/src/vault.rs` (`write_keeping_backup`)                                                              | the previous index                                                                    |
-| `vault.json.bak`  | `core/src/vault/header.rs` (`write_header`)                                                               | a byte copy of the header                                                             |
-| `exports.bin.bad` | `core/src/vault/pending_exports.rs` (`set_aside`)                                                         | a damaged export list set aside                                                       |
+| File               | Written by                                                                                                | Meaning                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `<stem>.tmp`       | `core/src/vault.rs` (`write_atomic`, `write_keeping_backup`), `core/src/vault/backup.rs` (`copy_checked`) | an interrupted write: the file is written here, flushed, then renamed over the target |
+| `<stem>.rekey`     | `core/src/vault/rekey.rs` (`rekey_file`)                                                                  | a re-encrypted copy not yet checked and renamed; unlock removes it                    |
+| `blobs/<id>.part`  | `core/src/vault.rs` (`stage_stream`)                                                                      | a blob not yet committed, or committed but not yet renamed (section 7)                |
+| `index.bin.bak`    | `core/src/vault.rs` (`write_keeping_backup`)                                                              | the previous index                                                                    |
+| `vault.json.bak`   | `core/src/vault/header.rs` (`write_header`)                                                               | a byte copy of the header                                                             |
+| `exports.bin.bad`  | `core/src/vault/pending_exports.rs` (`set_aside`)                                                         | a damaged export list set aside                                                       |
+| `settings.bin.bad` | `core/src/vault/settings.rs` (`Vault::protection`)                                                        | protection settings that did not open, set aside                                      |
 
 `.tmp` and `.rekey` **replace** the last extension (`std::path::Path::with_extension`):
 `vault.json` uses `vault.tmp`, `vault.json.bak` uses `vault.json.tmp`, `index.bin` uses
@@ -697,7 +729,7 @@ already holds one that decrypts with the vault key (`copy_item`). A sidecar or t
 does not decrypt is removed when the vault has none to replace it (`copy_unless_open`). Then the
 index is saved there (re-encrypted, so its bytes differ from the vault's), `vault.json` and
 `vault.json.bak` are written as byte copies of the vault's header, and blobs, sidecars and
-thumbnails the index does not list are wiped (`back_up`, `remove_unlisted`). `exports.bin` is not
+thumbnails the index does not list are wiped (`back_up`, `remove_unlisted`). `exports.bin` and `settings.bin` are not
 copied.
 
 A backup made while a re-key is unfinished may hold files under both keys and has a header with
@@ -715,6 +747,7 @@ finished, replaces every file that only the old key opens.
 | Key wrap          | the AAD string `fortress/master-key/v1`                       | `core/src/crypto.rs` (`KEY_WRAP_AAD`)                        |
 | Sidecar           | `kind` + `version` 1                                          | `core/src/blob_meta.rs` (`KIND`, `VERSION`)                  |
 | Export list       | `kind` + `version` 1                                          | `core/src/export_list.rs` (`KIND`, `VERSION`)                |
+| Settings          | `kind` + `version` 1                                          | `core/src/vault/settings.rs` (`KIND`, `VERSION`)             |
 | Share package     | the magic `FTSP` + `version` 1                                | `core/src/share.rs` (`MAGIC`, `VERSION`)                     |
 | Index             | `version`, at most 2; missing means 1 (and the bare array)    | `core/src/index.rs` (`INDEX_VERSION`, `check_version`)       |
 | Recovery slot     | optional; older vaults lack it                                | `core/src/vault/header.rs` (`Header`)                        |
