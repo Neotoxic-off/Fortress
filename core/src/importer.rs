@@ -1072,6 +1072,27 @@ mod tests {
         Ok(())
     }
 
+    /// A folder from a download or an archive may hold a junction to the user's documents:
+    /// importing it must neither take nor erase what the junction points to.
+    #[cfg(windows)]
+    #[test]
+    fn process_folder_holding_a_junction_leaves_what_it_points_to() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let documents: PathBuf = scratch.0.join("Documents");
+        fs::create_dir(&documents)?;
+        fs::write(documents.join("thesis.docx"), b"years of work")?;
+        let dropped: PathBuf = scratch.0.join("Dropped");
+        fs::create_dir(&dropped)?;
+        fs::write(dropped.join("photo.jpg"), b"jpeg")?;
+        crate::testing::junction(&dropped.join("shortcut"), &documents)?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let progress: ImportProgress = import(&vault, dropped)?;
+        assert_eq!(names(&vault)?, ["Dropped", "photo.jpg"]);
+        assert_eq!(fs::read(documents.join("thesis.docx"))?, b"years of work");
+        assert_eq!(progress.done_files, 1);
+        Ok(())
+    }
+
     #[test]
     fn process_single_file_keeps_its_size() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
