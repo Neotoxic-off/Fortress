@@ -99,6 +99,13 @@ export async function agreeToFirstImport(
   return true;
 }
 
+/** The first-import sheet as the app shows it, remembered in the preferences. */
+export async function firstImportAgreed(): Promise<boolean> {
+  return agreeToFirstImport(preferences().importExplained, confirmFirstImport, () =>
+    updatePreferences({ importExplained: true }),
+  );
+}
+
 export function exportedMessage(files: number): string {
   return `Exported ${formatCount(files, "file")}.`;
 }
@@ -333,12 +340,7 @@ export class ImportMonitor implements ImportControl {
 
   public async start(parent: NodeId | null, paths: readonly string[]): Promise<void> {
     if (paths.length === 0) return;
-    const agreed: boolean = await agreeToFirstImport(
-      preferences().importExplained,
-      confirmFirstImport,
-      () => updatePreferences({ importExplained: true }),
-    );
-    if (!agreed) return;
+    if (!(await firstImportAgreed())) return;
     this.follow(await startImport(parent, paths), paths);
   }
 

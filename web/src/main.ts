@@ -9,7 +9,13 @@ import {
 import { Browser } from "./browser.js";
 import { dismissHandoff, dismissImportDuplicates, installDialogs } from "./dialogs.js";
 import { cloneTemplate, required } from "./dom.js";
-import { askHandoff, HandoffPrompt, leftOutMessage, showMenuOff } from "./explorer.js";
+import {
+  afterFirstImportNote,
+  askHandoff,
+  HandoffPrompt,
+  leftOutMessage,
+  showMenuOff,
+} from "./explorer.js";
 import {
   documentMediaPlaying,
   IdleLock,
@@ -17,7 +23,7 @@ import {
   repeatInWindow,
   startHeartbeat,
 } from "./idle.js";
-import { ExportMonitor, ImportMonitor } from "./imports.js";
+import { ExportMonitor, firstImportAgreed, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
 import { type FileNode, isFile, shortcutName, startScreen } from "./model.js";
 import { Onboarding } from "./onboarding.js";
@@ -84,7 +90,7 @@ class Shell {
   private readonly imports: ImportMonitor;
   private readonly handoffs: HandoffPrompt = new HandoffPrompt({
     fetchNext: fetchHandoff,
-    ask: askHandoff,
+    ask: afterFirstImportNote(firstImportAgreed, askHandoff),
     accept: async (offer: HandoffOffer): Promise<void> => {
       const { progress, leftOut }: HandoffStarted = await confirmHandoff(offer.id);
       const paths: string[] = offer.items.map((item: HandoffItem) => item.path);

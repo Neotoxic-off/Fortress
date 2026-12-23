@@ -179,6 +179,18 @@ function itemRow(item: HandoffItem): HTMLLIElement {
   return row;
 }
 
+/**
+ * Items sent from Explorer are moved in too, so the first-import sheet comes before the question.
+ * Cancelling it leaves the batch waiting (null), as closing the question does.
+ */
+export function afterFirstImportNote(
+  agree: () => Promise<boolean>,
+  ask: (offer: HandoffOffer) => Promise<boolean | null>,
+): (offer: HandoffOffer) => Promise<boolean | null> {
+  return async (offer: HandoffOffer): Promise<boolean | null> =>
+    (await agree()) ? ask(offer) : null;
+}
+
 /** Shows the items with their full paths, which leave the page with the answer. */
 export async function askHandoff(offer: HandoffOffer): Promise<boolean | null> {
   const list: HTMLUListElement = required("handoff-items", HTMLUListElement);

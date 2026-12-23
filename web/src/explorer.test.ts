@@ -1,6 +1,7 @@
 import { describe, expect, it, type Mock, vi } from "vitest";
 
 import {
+  afterFirstImportNote,
   handoffDetail,
   HandoffPrompt,
   handoffQuestion,
@@ -224,5 +225,31 @@ describe("saveToggle", () => {
     const refused = (): Promise<boolean> => Promise.reject(new Error("no registry"));
     await expect(saveToggle(toggle, refused)).rejects.toThrow("no registry");
     expect(toggle).toEqual({ checked: false, disabled: false });
+  });
+});
+
+describe("afterFirstImportNote", () => {
+  it("asks about the batch once the first-import sheet is agreed to", async () => {
+    const ask: Mock<(offer: HandoffOffer) => Promise<boolean | null>> = vi.fn(() =>
+      Promise.resolve(true),
+    );
+    const answer: boolean | null = await afterFirstImportNote(
+      () => Promise.resolve(true),
+      ask,
+    )(offer("a"));
+    expect(answer).toBe(true);
+    expect(ask).toHaveBeenCalledWith(offer("a"));
+  });
+
+  it("leaves the batch waiting without asking when the sheet is cancelled", async () => {
+    const ask: Mock<(offer: HandoffOffer) => Promise<boolean | null>> = vi.fn(() =>
+      Promise.resolve(true),
+    );
+    const answer: boolean | null = await afterFirstImportNote(
+      () => Promise.resolve(false),
+      ask,
+    )(offer("a"));
+    expect(answer).toBeNull();
+    expect(ask).not.toHaveBeenCalled();
   });
 });
