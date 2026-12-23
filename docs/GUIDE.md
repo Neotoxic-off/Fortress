@@ -151,7 +151,13 @@ independent decryptor.
   is `%LOCALAPPDATA%\Fortress\WebView2`; Fortress deletes WebView2's crash dumps there
   (`EBWebView\Crashpad\reports`) at each start, lock and exit, since a dump can hold decrypted
   content. Edge's context menu, its shortcuts (Save, Print, View source, developer tools) and the
-  PDF viewer's toolbar are turned off.
+  PDF viewer's toolbar are turned off, and so are the developer tools in release builds. The
+  window loads only pages of its own server and opens no other window. Fortress does not start
+  while a `WEBVIEW2_*` environment variable is set (such as `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`
+  or `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`): WebView2 would let it load another browser build or
+  add switches, and the message names the variable to remove. The same settings can come from
+  the `Software\Policies\Microsoft\Edge\WebView2` registry policies; Fortress does not check
+  those, since only an administrator can write them, and an administrator controls the PC anyway.
 - **Items from Explorer:** each selected item starts `fortress.exe --add "<path>"`, which leaves the
   path in `%LOCALAPPDATA%\Fortress\handoff` for the open window, or becomes the window when none is
   open. The path is in plain text there until the window reads it and deletes the file, normally

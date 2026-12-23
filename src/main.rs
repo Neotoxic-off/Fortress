@@ -102,6 +102,7 @@ fn watch_explorer(mut watcher: Watcher, state: &AppState, signal: impl Fn()) {
 }
 
 fn start(config: ConfigStore, opening: Opening) -> Result<()> {
+    window::check_webview_environment(env::vars_os())?;
     let saved: Config = config.load()?.unwrap_or_default();
     let token: String = to_hex(&random_bytes::<32>()?);
     let runtime: Runtime = tokio::runtime::Builder::new_multi_thread()

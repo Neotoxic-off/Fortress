@@ -1,11 +1,12 @@
 //! The native window: a system webview showing the local UI, plus file drops.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use image::{ImageBuffer, ImageFormat, Rgba};
 use tao::dpi::LogicalSize;
 use tao::error::ExternalError;
@@ -24,6 +25,7 @@ const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 const SAVE_TITLE: &str = "Save an unencrypted copy";
 /// Where `WebView2` keeps crash dumps inside its user data folder.
 const CRASH_REPORTS: [&str; 3] = ["EBWebView", "Crashpad", "reports"];
+const WEBVIEW_VARIABLE_PREFIX: &str = "WEBVIEW2_";
 
 /// What the page is told while files are dragged over the window.
 #[derive(Debug)]
@@ -206,6 +208,32 @@ fn accept_choice(choice: Option<PathBuf>, path: &mut PathBuf) -> bool {
         }
         None => false,
     }
+}
+
+/// Refuses to go on while a `WEBVIEW2_*` variable is set: `WebView2` reads them over the options
+/// Fortress sets, and they can load another browser build, add command-line switches, move its
+/// data folder or open a script debugger. Removing them would need `unsafe` (`env::remove_var`).
+pub fn check_webview_environment(
+    variables: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Result<()> {
+    let names: Vec<String> = variables
+        .into_iter()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| {
+            name.to_ascii_uppercase()
+                .starts_with(WEBVIEW_VARIABLE_PREFIX)
+        })
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "Fortress does not start while {} is set: it changes the WebView2 browser that shows your \
+         vault. Remove it in Windows (search Start for \"Edit environment variables for your \
+         account\", or \"Edit the system environment variables\" if it is set for all users), \
+         then start Fortress again.",
+        names.join(", ")
+    )
 }
 
 /// Only pages of the local server may load; a bare prefix test would also let
@@ -420,6 +448,48 @@ mod tests {
         is_own_page_rejects_userinfo_tricks: "http://127.0.0.1:5123@evil.example/" => false,
         is_own_page_rejects_a_longer_port: "http://127.0.0.1:51234/" => false,
         is_own_page_rejects_other_sites: "https://example.com/" => false,
+    }
+
+    fn variables(names: &[&str]) -> Vec<(OsString, OsString)> {
+        names
+            .iter()
+            .map(|name| (OsString::from(name), OsString::from("C:\\elsewhere")))
+            .collect()
+    }
+
+    macro_rules! webview_environment_tests {
+        ($($name:ident: $names:expr => $allowed:expr,)*) => {$(
+            #[test]
+            fn $name() {
+                assert_eq!(check_webview_environment(variables(&$names)).is_ok(), $allowed);
+            }
+        )*};
+    }
+
+    webview_environment_tests! {
+        check_webview_environment_without_variables_allows_the_start: [] => true,
+        check_webview_environment_with_other_variables_allows_the_start: ["PATH", "MY_WEBVIEW2_FOLDER"] => true,
+        check_webview_environment_refuses_additional_arguments: ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] => false,
+        check_webview_environment_refuses_a_browser_folder: ["WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"] => false,
+        check_webview_environment_refuses_a_user_data_folder: ["WEBVIEW2_USER_DATA_FOLDER"] => false,
+        check_webview_environment_refuses_a_release_channel: ["WEBVIEW2_RELEASE_CHANNEL_PREFERENCE"] => false,
+        check_webview_environment_refuses_a_debugger_pipe: ["WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"] => false,
+        check_webview_environment_refuses_a_name_in_lower_case: ["webview2_user_data_folder"] => false,
+    }
+
+    #[test]
+    fn check_webview_environment_names_every_variable_set() {
+        let refusal: String = check_webview_environment(variables(&[
+            "WEBVIEW2_USER_DATA_FOLDER",
+            "PATH",
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        ]))
+        .err()
+        .map_or_default(|error| error.to_string());
+        assert!(refusal.starts_with(
+            "Fortress does not start while WEBVIEW2_USER_DATA_FOLDER, \
+             WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS is set:"
+        ));
     }
 
     #[test]
