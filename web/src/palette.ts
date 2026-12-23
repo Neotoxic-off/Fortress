@@ -5,6 +5,7 @@ import {
   ancestry,
   compareNames,
   fileKind,
+  type FolderNode,
   indexById,
   type NodeId,
   type VaultNode,
@@ -14,13 +15,13 @@ import { ROOT_NAME } from "./sidebar.js";
 import { THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
 
 /** Opens the palette while the browser is on screen and no dialog is open. */
-export const PALETTE_SHORTCUT = "mod+k";
+export const PALETTE_SHORTCUT: string = "mod+k";
 /** The most folders and files listed, so a short query on a large vault renders at once. */
-export const MATCH_LIMIT = 50;
-export const PATH_SEPARATOR = " › ";
+export const MATCH_LIMIT: number = 50;
+export const PATH_SEPARATOR: string = " › ";
 
-const WORD_START_BONUS = 4;
-const CONSECUTIVE_BONUS = 2;
+const WORD_START_BONUS: number = 4;
+const CONSECUTIVE_BONUS: number = 2;
 const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 
 /** Browser actions the palette runs through the browser's own handlers. */
@@ -90,8 +91,11 @@ interface Entry {
  * Folded names and id maps, computed once per palette snapshot instead of on every keystroke.
  * Weak keys let them go with the snapshot, so no name outlives a lock.
  */
-const foldedNames = new WeakMap<object, string>();
-const snapshotIndexes = new WeakMap<readonly VaultNode[], Map<NodeId, VaultNode>>();
+const foldedNames: WeakMap<object, string> = new WeakMap<object, string>();
+const snapshotIndexes: WeakMap<readonly VaultNode[], Map<NodeId, VaultNode>> = new WeakMap<
+  readonly VaultNode[],
+  Map<NodeId, VaultNode>
+>();
 
 /** Lowercase and without accents: "Été" becomes "ete". */
 export function foldText(text: string): string {
@@ -110,22 +114,26 @@ export function searchKey(query: string): string {
  */
 export function matchScore(key: string, name: string): number | null {
   if (key === "") return null;
-  const first = key.charAt(0);
+  const first: string = key.charAt(0);
   let best: number | null = null;
-  for (let start = name.indexOf(first); start >= 0; start = name.indexOf(first, start + 1)) {
-    const score = scoreFrom(key, name, start);
+  for (
+    let start: number = name.indexOf(first);
+    start >= 0;
+    start = name.indexOf(first, start + 1)
+  ) {
+    const score: number | null = scoreFrom(key, name, start);
     if (score !== null && (best === null || score > best)) best = score;
   }
   return best;
 }
 
 function scoreFrom(key: string, name: string, start: number): number | null {
-  let score = 0;
-  let from = start;
+  let score: number = 0;
+  let from: number = start;
   for (const letter of key) {
-    const index = name.indexOf(letter, from);
+    const index: number = name.indexOf(letter, from);
     if (index < 0) return null;
-    const consecutive = index === from && index > start ? CONSECUTIVE_BONUS : 0;
+    const consecutive: number = index === from && index > start ? CONSECUTIVE_BONUS : 0;
     score += 1 + consecutive + (startsWord(name, index) ? WORD_START_BONUS : 0);
     from = index + letter.length;
   }
@@ -133,7 +141,7 @@ function scoreFrom(key: string, name: string, start: number): number | null {
 }
 
 function startsWord(name: string, index: number): boolean {
-  const before = name.charAt(index - 1);
+  const before: string = name.charAt(index - 1);
   return index === 0 || !/[\p{L}\p{N}]/u.test(before);
 }
 
@@ -143,12 +151,12 @@ export function rankMatches<T extends object>(
   items: readonly T[],
   nameOf: (item: T) => string,
 ): T[] {
-  const key = searchKey(query);
+  const key: string = searchKey(query);
   if (key === "") return [];
   return items
     .flatMap((item: T): Scored<T>[] => {
-      const name = nameOf(item);
-      const score = matchScore(key, foldedName(item, name));
+      const name: string = nameOf(item);
+      const score: number | null = matchScore(key, foldedName(item, name));
       return score === null ? [] : [{ item, name, score }];
     })
     .sort((left: Scored<T>, right: Scored<T>) => {
@@ -158,17 +166,17 @@ export function rankMatches<T extends object>(
 }
 
 function foldedName(item: object, name: string): string {
-  const cached = foldedNames.get(item);
+  const cached: string | undefined = foldedNames.get(item);
   if (cached !== undefined) return cached;
-  const folded = foldText(name);
+  const folded: string = foldText(name);
   foldedNames.set(item, folded);
   return folded;
 }
 
 function snapshotIndex(nodes: readonly VaultNode[]): Map<NodeId, VaultNode> {
-  const cached = snapshotIndexes.get(nodes);
+  const cached: Map<NodeId, VaultNode> | undefined = snapshotIndexes.get(nodes);
   if (cached !== undefined) return cached;
-  const created = indexById(nodes);
+  const created: Map<NodeId, VaultNode> = indexById(nodes);
   snapshotIndexes.set(nodes, created);
   return created;
 }
@@ -176,7 +184,7 @@ function snapshotIndex(nodes: readonly VaultNode[]): Map<NodeId, VaultNode> {
 /** Every action that applies now, in the order an empty query lists them. */
 export function paletteActions(view: Omit<PaletteView, "nodes">): PaletteAction[] {
   const other: ViewMode = view.viewMode === "grid" ? "list" : "grid";
-  const exportAction = browserAction("Export Selection…", "export", "export");
+  const exportAction: PaletteAction = browserAction("Export Selection…", "export", "export");
   return [
     ...(view.hasPhotos ? [browserAction("Photos", "photos", "photos")] : []),
     browserAction("New Folder", "folder-plus", "new-folder"),
@@ -212,10 +220,10 @@ function themeAction(theme: ThemeName): PaletteAction {
 
 /** The actions and the folders and files matching `query`; an empty query lists only actions. */
 export function paletteResults(query: string, view: PaletteView): PaletteResults {
-  const actions = paletteActions(view);
+  const actions: PaletteAction[] = paletteActions(view);
   if (searchKey(query) === "") return { actions, nodes: [] };
-  const byId = snapshotIndex(view.nodes);
-  const nodes = rankMatches(query, view.nodes, (node: VaultNode) => node.name);
+  const byId: Map<NodeId, VaultNode> = snapshotIndex(view.nodes);
+  const nodes: VaultNode[] = rankMatches(query, view.nodes, (node: VaultNode) => node.name);
   return {
     actions: rankMatches(query, actions, (action: PaletteAction) => action.label),
     nodes: nodes.slice(0, MATCH_LIMIT).map((node: VaultNode) => ({
@@ -227,7 +235,7 @@ export function paletteResults(query: string, view: PaletteView): PaletteResults
 
 /** The folders above `node`, or the vault's name for what is at the root. */
 export function nodePath(byId: ReadonlyMap<NodeId, VaultNode>, node: VaultNode): string {
-  const folders = ancestry(byId, node.parent);
+  const folders: FolderNode[] = ancestry(byId, node.parent);
   if (folders.length === 0) return ROOT_NAME;
   return folders.map((folder: VaultNode) => folder.name).join(PATH_SEPARATOR);
 }
@@ -237,10 +245,10 @@ function nodeGlyph(node: VaultNode): IconName {
 }
 
 function optionElement(art: Element, name: string, path: string): HTMLElement {
-  const option = element("div", "palette-option");
+  const option: HTMLDivElement = element("div", "palette-option");
   option.setAttribute("role", "option");
   option.setAttribute("aria-selected", "false");
-  const text = element("span", "palette-text");
+  const text: HTMLSpanElement = element("span", "palette-text");
   text.append(element("span", "palette-name", name));
   if (path !== "") text.append(element("span", "palette-path", path));
   option.append(art, text);
@@ -248,7 +256,7 @@ function optionElement(art: Element, name: string, path: string): HTMLElement {
 }
 
 function actionArt(action: PaletteAction): Element {
-  const { command } = action;
+  const { command }: PaletteAction = action;
   if (command.kind !== "theme") return icon(action.icon);
   return element("span", `theme-swatch theme-swatch-${command.theme}`);
 }
@@ -256,10 +264,10 @@ function actionArt(action: PaletteAction): Element {
 /** A labelled group of options, or nothing when it has none. */
 function group(label: string, entries: readonly Entry[]): HTMLElement[] {
   if (entries.length === 0) return [];
-  const created = element("div", "palette-group");
+  const created: HTMLDivElement = element("div", "palette-group");
   created.setAttribute("role", "group");
   created.setAttribute("aria-label", label);
-  const heading = element("div", "palette-heading", label);
+  const heading: HTMLDivElement = element("div", "palette-heading", label);
   heading.setAttribute("aria-hidden", "true");
   created.append(heading, ...entries.map((entry: Entry) => entry.option));
   return [created];
@@ -312,13 +320,13 @@ export class CommandPalette {
   }
 
   private render(): void {
-    const found = paletteResults(this.input.value, this.view);
-    const actions = found.actions.map((action: PaletteAction) =>
+    const found: PaletteResults = paletteResults(this.input.value, this.view);
+    const actions: Entry[] = found.actions.map((action: PaletteAction) =>
       this.entry(optionElement(actionArt(action), action.label, ""), () => {
         this.runAction(action.command);
       }),
     );
-    const nodes = found.nodes.map((match: NodeMatch) =>
+    const nodes: Entry[] = found.nodes.map((match: NodeMatch) =>
       this.entry(optionElement(icon(nodeGlyph(match.node)), match.node.name, match.path), () => {
         this.host.reveal(match.node.id);
       }),
@@ -347,7 +355,7 @@ export class CommandPalette {
   }
 
   private onKey(event: KeyboardEvent): void {
-    const step = ARROW_STEPS[event.key];
+    const step: number | undefined = ARROW_STEPS[event.key];
     if (step !== undefined) {
       event.preventDefault();
       this.setActive(nextIndex(this.active, step, this.entries.length));
@@ -357,14 +365,14 @@ export class CommandPalette {
     // The browser must not act on this Enter too once the palette has closed.
     event.preventDefault();
     event.stopPropagation();
-    const entry = this.entries[this.active];
+    const entry: Entry | undefined = this.entries[this.active];
     if (entry !== undefined) this.choose(entry);
   }
 
   private setActive(index: number): void {
     this.entries[this.active]?.option.setAttribute("aria-selected", "false");
     this.active = index;
-    const option = this.entries[index]?.option;
+    const option: HTMLElement | undefined = this.entries[index]?.option;
     if (option === undefined) {
       this.input.removeAttribute("aria-activedescendant");
       return;

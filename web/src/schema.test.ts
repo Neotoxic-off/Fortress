@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import type { FileNode, FolderNode } from "./model.js";
+import type { FileNode, FolderNode, VaultNode } from "./model.js";
 import {
+  type NewRecoveryKey,
   parseErrorMessage,
   parseExplorerMenu,
   parseHandoffOffer,
   parseHandoffStarted,
   parseImportProgress,
-  parseNode,
   parseNewRecoveryKey,
+  parseNode,
   parseNodes,
   parsePasswordChange,
   parsePreferences,
   parseRecoveryKey,
   parseRekeyedKey,
-  parseShortcutCount,
   parseSealStarted,
+  parseShortcutCount,
   parseStatus,
   parseStringList,
   parseUpdateStatus,
@@ -70,13 +71,13 @@ describe("parseNode", () => {
     ["a file", FILE],
     ["a file with no date taken", { ...FILE, taken: null }],
   ])("parses %s", (_: string, node: FolderNode | FileNode): void => {
-    const parsed = parseNode(node);
+    const parsed: VaultNode = parseNode(node);
 
     expect(parsed).toEqual(node);
   });
 
   it("drops fields that do not belong to the kind", () => {
-    const parsed = parseNode({ ...FOLDER, size: 5, mime: "text/plain" });
+    const parsed: VaultNode = parseNode({ ...FOLDER, size: 5, mime: "text/plain" });
 
     expect(parsed).toEqual(FOLDER);
   });
@@ -126,13 +127,13 @@ describe("parseNode", () => {
 
 describe("parseNodes", () => {
   it("parses a list of nodes", () => {
-    const parsed = parseNodes([FOLDER, FILE]);
+    const parsed: VaultNode[] = parseNodes([FOLDER, FILE]);
 
     expect(parsed).toEqual([FOLDER, FILE]);
   });
 
   it("parses an empty list", () => {
-    const parsed = parseNodes([]);
+    const parsed: VaultNode[] = parseNodes([]);
 
     expect(parsed).toEqual([]);
   });
@@ -154,7 +155,7 @@ describe("parseNodes", () => {
 
 describe("parseStringList", () => {
   it("parses a list of text", () => {
-    const parsed = parseStringList(["C:\\a.txt", "/b.txt"]);
+    const parsed: string[] = parseStringList(["C:\\a.txt", "/b.txt"]);
 
     expect(parsed).toEqual(["C:\\a.txt", "/b.txt"]);
   });
@@ -183,7 +184,7 @@ describe("parseStatus", () => {
     ["a status with a backup time", { ...STATUS, lastBackup: 1_800_000_000, holdsFiles: true }],
     ["a status with an unfinished re-key", { ...STATUS, rekeyPending: true }],
   ])("parses %s", (_: string, status: Status): void => {
-    const parsed = parseStatus(status);
+    const parsed: Status = parseStatus(status);
 
     expect(parsed).toEqual(status);
   });
@@ -241,7 +242,7 @@ describe("parseRekeyedKey", () => {
 
 describe("parseRecoveryKey", () => {
   it("returns the key of a reply", () => {
-    const parsed = parseRecoveryKey({ recoveryKey: "ABCD-EFGH" });
+    const parsed: string = parseRecoveryKey({ recoveryKey: "ABCD-EFGH" });
 
     expect(parsed).toBe("ABCD-EFGH");
   });
@@ -258,7 +259,7 @@ describe("parseNewRecoveryKey", () => {
     ["no stale backup", null],
     ["a stale backup", "C:\\Vault\\vault.json.bak"],
   ])("parses a reply with %s", (_: string, staleBackup: string | null): void => {
-    const parsed = parseNewRecoveryKey({ recoveryKey: "ABCD-EFGH", staleBackup });
+    const parsed: NewRecoveryKey = parseNewRecoveryKey({ recoveryKey: "ABCD-EFGH", staleBackup });
 
     expect(parsed).toEqual({ recoveryKey: "ABCD-EFGH", staleBackup });
   });
@@ -279,7 +280,7 @@ describe("parsePasswordChange", () => {
     ["no stale backup", null],
     ["a stale backup", "C:\\Vault\\vault.json.bak"],
   ])("returns %s", (_: string, staleBackup: string | null): void => {
-    const parsed = parsePasswordChange({ staleBackup });
+    const parsed: string | null = parsePasswordChange({ staleBackup });
 
     expect(parsed).toBe(staleBackup);
   });
@@ -296,7 +297,10 @@ describe("parsePasswordChange", () => {
 
 describe("parseSealStarted", () => {
   it("parses the passphrase and the progress", () => {
-    const reply = { passphrase: "0123-4567", progress: PROGRESS };
+    const reply: { passphrase: string; progress: ImportProgress } = {
+      passphrase: "0123-4567",
+      progress: PROGRESS,
+    };
 
     expect(parseSealStarted(reply)).toEqual(reply);
   });
@@ -320,7 +324,11 @@ describe("parseExplorerMenu", () => {
 });
 
 describe("parseHandoffOffer", () => {
-  const offer = {
+  const offer: {
+    id: string;
+    items: { path: string; sentAs: string; folder: boolean }[];
+    refused: { path: string; reason: string }[];
+  } = {
     id: "h1",
     items: [{ path: "D:\\it's a.txt", sentAs: "Z:\\a.txt", folder: false }],
     refused: [{ path: "C:\\Vault", reason: "It is the vault." }],
@@ -363,7 +371,7 @@ describe("parseHandoffStarted", () => {
 
 describe("parseImportProgress", () => {
   it("parses the progress and its failures", () => {
-    const parsed = parseImportProgress(PROGRESS);
+    const parsed: ImportProgress = parseImportProgress(PROGRESS);
 
     expect(parsed).toEqual(PROGRESS);
   });
@@ -371,7 +379,7 @@ describe("parseImportProgress", () => {
   it("parses a progress without current file or failures", () => {
     const progress: ImportProgress = { ...PROGRESS, current: null, failures: [] };
 
-    const parsed = parseImportProgress(progress);
+    const parsed: ImportProgress = parseImportProgress(progress);
 
     expect(parsed).toEqual(progress);
   });
@@ -433,14 +441,21 @@ describe("parseErrorMessage", () => {
     ["is null for text", "Wrong password.", null],
     ["is null for an array", ["Wrong password."], null],
   ])("%s", (_: string, body: unknown, expected: string | null): void => {
-    const message = parseErrorMessage(body);
+    const message: string | null = parseErrorMessage(body);
 
     expect(message).toBe(expected);
   });
 });
 
 describe("parsePreferences", () => {
-  const valid = {
+  const valid: {
+    theme: string;
+    viewMode: string;
+    contentProtection: boolean;
+    autoLockMinutes: number;
+    sort: { key: string; direction: string };
+    checkUpdates: boolean;
+  } = {
     theme: "midnight",
     viewMode: "list",
     contentProtection: false,

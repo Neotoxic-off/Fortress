@@ -22,6 +22,9 @@ export default defineConfig(
       "@typescript-eslint/explicit-member-accessibility": "error",
       // Off: the project types every parameter explicitly (typedef below), defaults included.
       "@typescript-eslint/no-inferrable-types": "off",
+      // The variable's annotation carries the type (typedef below), not the constructor or `as const`.
+      "@typescript-eslint/consistent-generic-constructors": ["error", "type-annotation"],
+      "@typescript-eslint/prefer-as-const": "off",
       "@typescript-eslint/typedef": [
         "error",
         {
@@ -29,6 +32,11 @@ export default defineConfig(
           parameter: true,
           memberVariableDeclaration: true,
           propertyDeclaration: true,
+          variableDeclaration: true,
+          arrayDestructuring: true,
+          objectDestructuring: true,
+          // A function's own signature already types it (parameter and return rules above).
+          variableDeclarationIgnoreFunction: true,
         },
       ],
     },

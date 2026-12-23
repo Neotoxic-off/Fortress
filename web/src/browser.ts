@@ -16,6 +16,7 @@ import {
   confirmDelete,
   confirmExport,
   confirmShowOnly,
+  type Destination,
   exportCleansPhotos,
 } from "./dialogs.js";
 import { cloneTemplate, element, isTyping, required } from "./dom.js";
@@ -39,35 +40,37 @@ import {
   describeItems,
   EMPTY_SELECTION,
   fileKind,
+  type FileKind,
+  type FileNode,
+  type FolderNode,
   formatCount,
   groupByParent,
   indexById,
   isFile,
-  outermost,
   isPreviewable,
   liveNodes,
+  type Location,
+  type NodeId,
+  outermost,
   PHOTOS,
   retainSelection,
   searchNodes,
   selectAll,
+  type Selection,
   selectOnly,
   shortcutName,
   TRASH,
   trashItems,
-  type FileNode,
-  type FolderNode,
-  type Location,
-  type NodeId,
-  type Selection,
   type VaultNode,
 } from "./model.js";
 import {
   columnCount,
   keyMove,
+  type KeyMove,
   selectionAfterKey,
   targetIndex,
-  verticalNeighbor,
   type TilePosition,
+  verticalNeighbor,
 } from "./navigation.js";
 import type { BrowserCommand, PaletteHost, PaletteView } from "./palette.js";
 import {
@@ -82,7 +85,7 @@ import {
   type PhotoSection,
 } from "./photos.js";
 import { preferences, updatePreferences } from "./preferences.js";
-import { renderSidebar, ROOT_NAME, rowLocation, TRASH_NAME } from "./sidebar.js";
+import { renderSidebar, ROOT_NAME, rowLocation, type SidebarView, TRASH_NAME } from "./sidebar.js";
 import {
   ariaSort,
   DEFAULT_SORT,
@@ -164,10 +167,10 @@ type Origins = ReadonlyMap<NodeId | null, readonly VaultNode[]>;
 
 /** Keys a focused button handles itself. */
 const BUTTON_KEYS: ReadonlySet<string> = new Set(["Enter", " "]);
-const UNDO_LABEL = "Undo";
+const UNDO_LABEL: string = "Undo";
 
-const NEW_FOLDER_NAME = "untitled folder";
-const MENU_GAP = 6;
+const NEW_FOLDER_NAME: string = "untitled folder";
+const MENU_GAP: number = 6;
 
 const FOLDER_EMPTY: EmptyCopy = {
   title: "This folder is empty",
@@ -187,7 +190,7 @@ const PHOTOS_EMPTY: EmptyCopy = {
 /** Vertical arrows in Photos: rows there are cut short by the section headers. */
 const VERTICAL_KEYS: Readonly<Record<string, boolean>> = { ArrowUp: false, ArrowDown: true };
 
-export const TRASH_LABEL = "Move to Trash";
+export const TRASH_LABEL: string = "Move to Trash";
 
 /**
  * Search and folders show only what is outside the Trash; the Trash shows what was moved there.
@@ -202,8 +205,8 @@ export function visibleItems(view: ItemsView): VaultNode[] {
 
 /** Toolbar title and subtitle for what is on screen. */
 export function locationHeading(view: HeadingView): Heading {
-  const query = view.query.trim();
-  const results = `${formatCount(view.items.length, "result")} for “${query}”`;
+  const query: string = view.query.trim();
+  const results: string = `${formatCount(view.items.length, "result")} for “${query}”`;
   if (view.location === PHOTOS) {
     return {
       name: PHOTOS_NAME,
@@ -211,17 +214,17 @@ export function locationHeading(view: HeadingView): Heading {
     };
   }
   if (query !== "") return { name: "Search", detail: results };
-  const summary = describeItems(view.items);
+  const summary: string = describeItems(view.items);
   if (view.location === TRASH) return { name: TRASH_NAME, detail: summary };
-  const chain = ancestry(view.byId, view.location);
-  const folder = chain.pop();
+  const chain: FolderNode[] = ancestry(view.byId, view.location);
+  const folder: FolderNode | undefined = chain.pop();
   if (folder === undefined) return { name: ROOT_NAME, detail: summary };
-  const path = [ROOT_NAME, ...chain.map((parent: FolderNode) => parent.name)].join(" › ");
+  const path: string = [ROOT_NAME, ...chain.map((parent: FolderNode) => parent.name)].join(" › ");
   return { name: folder.name, detail: `${path} · ${summary}` };
 }
 
 export function emptyCopy(query: string, location: Location): EmptyCopy {
-  const needle = query.trim();
+  const needle: string = query.trim();
   if (location === PHOTOS && needle !== "") {
     return { title: "No results", detail: `No photo or video name matches “${needle}”.` };
   }
@@ -234,10 +237,10 @@ export function emptyCopy(query: string, location: Location): EmptyCopy {
 
 /** A section of the Photos timeline: its header, sticky while it scrolls; its tiles follow. */
 function sectionGroup(section: PhotoSection): HTMLElement {
-  const group = element("div", "photo-section");
+  const group: HTMLDivElement = element("div", "photo-section");
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", section.label);
-  const header = element("div", "photo-header");
+  const header: HTMLDivElement = element("div", "photo-header");
   header.setAttribute("aria-hidden", "true");
   header.append(
     element("span", "photo-title", section.label),
@@ -259,7 +262,7 @@ function insertKept(parent: Element, child: Element, before: Element | null): vo
 /** Makes `children` the children of `parent`, in order, touching only those out of place. */
 function placeChildren(parent: Element, children: readonly Element[]): void {
   children.forEach((child: Element, index: number) => {
-    const at = parent.children.item(index);
+    const at: Element | null = parent.children.item(index);
     if (child !== at) insertKept(parent, child, at);
   });
   while (parent.children.length > children.length) parent.lastElementChild?.remove();
@@ -276,7 +279,7 @@ function crossFade(update: () => void): void {
 
 /** "“beach.jpg”" for one item, "3 items" for more. */
 function itemsName(nodes: readonly VaultNode[]): string {
-  const [only] = nodes;
+  const [only]: readonly VaultNode[] = nodes;
   return nodes.length === 1 && only !== undefined
     ? `“${only.name}”`
     : formatCount(nodes.length, "item");
@@ -309,12 +312,12 @@ export function movedMessage(nodes: readonly VaultNode[], folder: string): strin
 
 /** What the label under the pointer says while items are dragged. */
 export function dragLabel(nodes: readonly VaultNode[]): string {
-  const [only] = nodes;
+  const [only]: readonly VaultNode[] = nodes;
   return nodes.length === 1 && only !== undefined ? only.name : formatCount(nodes.length, "item");
 }
 
 export function moveTitle(nodes: readonly VaultNode[]): string {
-  const [only] = nodes;
+  const [only]: readonly VaultNode[] = nodes;
   if (nodes.length === 1 && only !== undefined) return `Move “${only.name}”`;
   return `Move ${formatCount(nodes.length, "Item")}`;
 }
@@ -328,7 +331,7 @@ function attempt(work: Promise<void>): void {
 }
 
 function download(file: FileNode): void {
-  const link = element("a");
+  const link: HTMLAnchorElement = element("a");
   link.href = downloadUrl(file.id);
   link.download = file.name;
   link.click();
@@ -336,7 +339,7 @@ function download(file: FileNode): void {
 
 /** Named and with a tooltip, because a narrow window shows only its icon. */
 function actionButton(item: MenuItem): HTMLButtonElement {
-  const created = itemButton(item, "action-button", item.run);
+  const created: HTMLButtonElement = itemButton(item, "action-button", item.run);
   created.ariaLabel = item.label;
   created.title = item.hint === undefined ? item.label : `${item.label}\n${item.hint}`;
   return created;
@@ -506,7 +509,7 @@ export class Browser implements BrowserControl, PaletteHost {
     // Enter or Space on a focused button presses it instead of acting on the selection.
     if (BUTTON_KEYS.has(event.key) && event.target instanceof HTMLButtonElement) return;
     if (this.moveActive(event)) return;
-    const action = this.shortcuts[shortcutName(event)];
+    const action: (() => void) | undefined = this.shortcuts[shortcutName(event)];
     if (action === undefined) return;
     event.preventDefault();
     action();
@@ -535,7 +538,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** A folder opens; a file opens from its folder, as a double-click there would. */
   public reveal(id: NodeId): void {
-    const node = this.byId.get(id);
+    const node: VaultNode | undefined = this.byId.get(id);
     if (node === undefined) return;
     if (isFile(node)) {
       this.navigate(node.parent);
@@ -546,7 +549,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private wireToolbar(): void {
-    const { back, forward, search, newFolder, importButton, lock } = this.elements;
+    const { back, forward, search, newFolder, importButton, lock }: BrowserElements = this.elements;
     back.addEventListener("click", () => {
       this.travel(this.backStack, this.forwardStack);
     });
@@ -566,7 +569,7 @@ export class Browser implements BrowserControl, PaletteHost {
       attempt(this.newFolder());
     });
     importButton.addEventListener("click", () => {
-      const box = importButton.getBoundingClientRect();
+      const box: DOMRect = importButton.getBoundingClientRect();
       openMenu(this.importItems(), box.left, box.bottom + MENU_GAP);
     });
     lock.addEventListener("click", () => {
@@ -578,7 +581,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private wireViewToggle(): void {
-    const { viewGrid, viewList } = this.elements;
+    const { viewGrid, viewList }: BrowserElements = this.elements;
     viewGrid.addEventListener("click", () => {
       this.setViewMode("grid");
     });
@@ -596,7 +599,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** Both views share the same tiles: CSS lays them out as rows under `.is-list`. */
   private showViewMode(mode: ViewMode): void {
-    const { grid, viewGrid, viewList } = this.elements;
+    const { grid, viewGrid, viewList }: BrowserElements = this.elements;
     grid.classList.toggle("is-list", mode === "list");
     this.elements.listHeader.hidden = mode !== "list";
     viewGrid.setAttribute("aria-pressed", String(mode === "grid"));
@@ -604,7 +607,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private wireGrid(): void {
-    const { grid } = this.elements;
+    const { grid }: BrowserElements = this.elements;
     grid.addEventListener("click", (event: MouseEvent) => {
       this.onGridClick(event);
     });
@@ -621,24 +624,24 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private wireSort(): void {
-    const { listHeader, sortButton } = this.elements;
+    const { listHeader, sortButton }: BrowserElements = this.elements;
     for (const column of listHeader.querySelectorAll<HTMLElement>("[data-sort-key]")) {
-      const key = sortKeyNamed(column.dataset["sortKey"]);
+      const key: SortKey | undefined = sortKeyNamed(column.dataset["sortKey"]);
       column.querySelector("button")?.addEventListener("click", () => {
         if (key !== undefined) this.setSort(nextSort(this.sort, key));
       });
     }
     sortButton.addEventListener("click", () => {
-      const box = sortButton.getBoundingClientRect();
+      const box: DOMRect = sortButton.getBoundingClientRect();
       openMenu(this.sortItems(), box.left, box.bottom + MENU_GAP);
     });
   }
 
   private sortItems(): MenuItem[] {
-    const keys = SORT_KEYS.map((key: SortKey) =>
+    const keys: MenuItem[] = SORT_KEYS.map((key: SortKey) =>
       this.sortItem(SORT_LABELS[key], key === this.sort.key, { ...this.sort, key }),
     );
-    const directions = SORT_DIRECTIONS.map((direction: SortDirection) =>
+    const directions: MenuItem[] = SORT_DIRECTIONS.map((direction: SortDirection) =>
       this.sortItem(SORT_LABELS[direction], direction === this.sort.direction, {
         ...this.sort,
         direction,
@@ -666,15 +669,15 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** Photos keeps its own order, the date, so its columns do not sort. */
   private renderSortHeader(): void {
-    const photos = this.location === PHOTOS;
+    const photos: boolean = this.location === PHOTOS;
     this.elements.sortButton.hidden = photos;
     for (const column of this.elements.listHeader.querySelectorAll<HTMLElement>(
       "[data-sort-key]",
     )) {
-      const key = sortKeyNamed(column.dataset["sortKey"]);
-      const sorted = key === undefined || photos ? "none" : ariaSort(this.sort, key);
+      const key: SortKey | undefined = sortKeyNamed(column.dataset["sortKey"]);
+      const sorted: string = key === undefined || photos ? "none" : ariaSort(this.sort, key);
       column.setAttribute("aria-sort", sorted);
-      const button = column.querySelector("button");
+      const button: HTMLButtonElement | null = column.querySelector("button");
       if (button !== null) button.disabled = photos;
     }
   }
@@ -683,7 +686,7 @@ export class Browser implements BrowserControl, PaletteHost {
     for (const button of this.elements.photoGrouping.querySelectorAll<HTMLButtonElement>(
       "[data-grouping]",
     )) {
-      const grouping = PHOTO_GROUPINGS.find((name: PhotoGrouping) => {
+      const grouping: PhotoGrouping | undefined = PHOTO_GROUPINGS.find((name: PhotoGrouping) => {
         return name === button.dataset["grouping"];
       });
       button.addEventListener("click", () => {
@@ -695,7 +698,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private renderGrouping(): void {
-    const { photoGrouping } = this.elements;
+    const { photoGrouping }: BrowserElements = this.elements;
     photoGrouping.hidden = this.location !== PHOTOS;
     for (const button of photoGrouping.querySelectorAll<HTMLElement>("[data-grouping]")) {
       button.setAttribute("aria-pressed", String(button.dataset["grouping"] === this.grouping));
@@ -717,23 +720,24 @@ export class Browser implements BrowserControl, PaletteHost {
   private dragStart(id: NodeId): DragItems | null {
     if (this.inTrash()) return null;
     if (!this.selection.ids.has(id)) this.select(selectOnly(id));
-    const nodes = this.selectedNodes();
+    const nodes: VaultNode[] = this.selectedNodes();
     return { ids: new Set(nodes.map((node: VaultNode) => node.id)), label: dragLabel(nodes) };
   }
 
   private dropSpot(target: Element, moving: ReadonlySet<NodeId>): DropSpot | null {
-    const spot = this.spotUnder(target);
+    const spot: DropSpot | null = this.spotUnder(target);
     if (spot === null) return null;
     return canDrop({ nodes: this.live, moving, target: spot.location }) ? spot : null;
   }
 
   /** A folder tile in the grid, or a row of the sidebar. */
   private spotUnder(target: Element): DropSpot | null {
-    const row = target.closest<HTMLElement>(".folder-row");
-    const location = row === null ? undefined : rowLocation(row.dataset["location"]);
+    const row: HTMLElement | null = target.closest<HTMLElement>(".folder-row");
+    const location: Location | undefined =
+      row === null ? undefined : rowLocation(row.dataset["location"]);
     if (row !== null && location !== undefined) return { element: row, location };
-    const id = tileIdAt(target);
-    const tile = id === null ? undefined : this.tiles.get(id);
+    const id: NodeId | null = tileIdAt(target);
+    const tile: HTMLElement | undefined = id === null ? undefined : this.tiles.get(id);
     if (id === null || tile === undefined || this.byId.get(id)?.kind !== "folder") return null;
     return { element: tile, location: id };
   }
@@ -743,7 +747,7 @@ export class Browser implements BrowserControl, PaletteHost {
       attempt(this.trash([...ids]));
       return;
     }
-    const nodes = this.live.filter((node: VaultNode) => ids.has(node.id));
+    const nodes: VaultNode[] = this.live.filter((node: VaultNode) => ids.has(node.id));
     attempt(this.move(nodes, location));
   }
 
@@ -767,7 +771,8 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** The folder new items go into: the one on screen, or the root elsewhere. */
   private targetFolder(): NodeId | null {
-    const elsewhere = this.searching() || this.location === TRASH || this.location === PHOTOS;
+    const elsewhere: boolean =
+      this.searching() || this.location === TRASH || this.location === PHOTOS;
     return elsewhere ? null : this.location;
   }
 
@@ -794,12 +799,12 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private render(): void {
     if (!this.exists(this.location)) this.location = null;
-    const visible = visibleItems({
+    const visible: VaultNode[] = visibleItems({
       nodes: this.nodes,
       location: this.location,
       query: this.query,
     });
-    const photos = this.location === PHOTOS;
+    const photos: boolean = this.location === PHOTOS;
     this.items = photos ? visible : sortNodes(visible, this.sort);
     this.sections = photos ? photoSections(visible.filter(isFile), this.grouping) : [];
     this.selection = retainSelection(this.selection, this.order());
@@ -812,7 +817,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private renderSidebar(): void {
-    const view = {
+    const view: SidebarView = {
       nodes: this.nodes,
       byId: this.byId,
       location: this.location,
@@ -824,9 +829,10 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private renderToolbar(): void {
-    const { back, forward, locationName, locationDetail, emptyTrash } = this.elements;
-    const { newFolder, importButton } = this.elements;
-    const heading = locationHeading({
+    const { back, forward, locationName, locationDetail, emptyTrash }: BrowserElements =
+      this.elements;
+    const { newFolder, importButton }: BrowserElements = this.elements;
+    const heading: Heading = locationHeading({
       location: this.location,
       query: this.query,
       items: this.items,
@@ -836,7 +842,7 @@ export class Browser implements BrowserControl, PaletteHost {
     forward.disabled = this.forwardStack.length === 0;
     locationName.textContent = heading.name;
     locationDetail.textContent = heading.detail;
-    const trash = this.inTrash();
+    const trash: boolean = this.inTrash();
     emptyTrash.hidden = !trash;
     emptyTrash.disabled = this.items.length === 0;
     newFolder.hidden = trash;
@@ -844,18 +850,18 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private renderGrid(): void {
-    const previous = new Map(this.tiles);
+    const previous: Map<NodeId, HTMLElement> = new Map(this.tiles);
     this.tiles.clear();
-    const now = new Date();
-    const { grid } = this.elements;
+    const now: Date = new Date();
+    const { grid }: BrowserElements = this.elements;
     if (this.sections.length === 0) {
       placeChildren(
         grid,
         this.items.map((node: VaultNode) => this.renderTile(node, now, previous)),
       );
     } else {
-      const groups = this.sections.map((section: PhotoSection) => {
-        const group = sectionGroup(section);
+      const groups: HTMLElement[] = this.sections.map((section: PhotoSection) => {
+        const group: HTMLElement = sectionGroup(section);
         // On the page first, so the tiles kept move into it without being taken off.
         grid.append(group);
         for (const file of section.files) {
@@ -865,12 +871,12 @@ export class Browser implements BrowserControl, PaletteHost {
       });
       placeChildren(grid, groups);
     }
-    const kept = new Set(this.tiles.values());
+    const kept: Set<HTMLElement> = new Set(this.tiles.values());
     forgetTiles([...previous.values()].filter((tile: HTMLElement) => !kept.has(tile)));
     if (this.active !== null && !this.tiles.has(this.active)) this.active = null;
     this.markActive(this.active);
-    const { emptyState, emptyTitle, emptyDetail } = this.elements;
-    const copy = emptyCopy(this.query, this.location);
+    const { emptyState, emptyTitle, emptyDetail }: BrowserElements = this.elements;
+    const copy: EmptyCopy = emptyCopy(this.query, this.location);
     emptyState.hidden = this.items.length > 0;
     emptyTitle.textContent = copy.title;
     emptyDetail.textContent = copy.detail;
@@ -882,10 +888,11 @@ export class Browser implements BrowserControl, PaletteHost {
     now: Date,
     shown: ReadonlyMap<NodeId, HTMLElement>,
   ): HTMLElement {
-    const meta = tileMeta(node, this.childCount.get(node.id) ?? 0);
-    const signature = tileSignature(node, meta, now);
-    const old = shown.get(node.id);
-    const tile = old?.dataset["signature"] === signature ? old : createTile(node, meta, now);
+    const meta: string = tileMeta(node, this.childCount.get(node.id) ?? 0);
+    const signature: string = tileSignature(node, meta, now);
+    const old: HTMLElement | undefined = shown.get(node.id);
+    const tile: HTMLElement =
+      old?.dataset["signature"] === signature ? old : createTile(node, meta, now);
     tile.dataset["signature"] = signature;
     setSelected(tile, this.selection.ids.has(node.id));
     this.tiles.set(node.id, tile);
@@ -893,8 +900,8 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private renderActionBar(): void {
-    const { actionBar, selectionCount, selectionActions } = this.elements;
-    const count = this.selection.ids.size;
+    const { actionBar, selectionCount, selectionActions }: BrowserElements = this.elements;
+    const count: number = this.selection.ids.size;
     actionBar.hidden = count === 0;
     // An emptied bar would shrink while it fades out: it keeps its last buttons instead.
     if (count === 0) return;
@@ -913,20 +920,20 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private paint(id: NodeId, selected: boolean): void {
-    const tile = this.tiles.get(id);
+    const tile: HTMLElement | undefined = this.tiles.get(id);
     if (tile !== undefined) setSelected(tile, selected);
   }
 
   /** Arrows, Home and End move the active item; true when the key was one of them. */
   private moveActive(event: KeyboardEvent): boolean {
-    const { grid } = this.elements;
+    const { grid }: BrowserElements = this.elements;
     if (event.altKey || (event.target !== grid && event.target !== document.body)) return false;
-    const index = this.keyTarget(event.key);
-    const target = index === null ? undefined : this.items[index];
+    const index: number | null = this.keyTarget(event.key);
+    const target: VaultNode | undefined = index === null ? undefined : this.items[index];
     if (target === undefined) return false;
     event.preventDefault();
-    const move = keyMove(event);
-    const order = this.order();
+    const move: KeyMove = keyMove(event);
+    const order: NodeId[] = this.order();
     this.select(selectionAfterKey({ selection: this.selection, order, target: target.id, move }));
     this.setActive(target.id);
     return true;
@@ -934,9 +941,9 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** The index `key` moves the active item to; null when it does not navigate. */
   private keyTarget(key: string): number | null {
-    const index = this.items.findIndex((node: VaultNode) => node.id === this.active);
-    const list = this.elements.grid.classList.contains("is-list");
-    const down = VERTICAL_KEYS[key];
+    const index: number = this.items.findIndex((node: VaultNode) => node.id === this.active);
+    const list: boolean = this.elements.grid.classList.contains("is-list");
+    const down: boolean | undefined = VERTICAL_KEYS[key];
     if (this.sections.length > 0 && !list && down !== undefined && index >= 0) {
       return verticalNeighbor(this.tilePositions(), index, down);
     }
@@ -945,7 +952,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private tilePositions(): TilePosition[] {
     return this.items.map((node: VaultNode): TilePosition => {
-      const tile = this.tiles.get(node.id);
+      const tile: HTMLElement | undefined = this.tiles.get(node.id);
       return { top: tile?.offsetTop ?? 0, left: tile?.offsetLeft ?? 0 };
     });
   }
@@ -958,7 +965,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** Makes `id` the active item from the keyboard: focused, ringed and scrolled into view. */
   private setActive(id: NodeId): void {
-    const { grid } = this.elements;
+    const { grid }: BrowserElements = this.elements;
     this.markActive(id);
     grid.classList.add("is-keyboard");
     if (document.activeElement !== grid) grid.focus({ preventScroll: true });
@@ -966,10 +973,10 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private markActive(id: NodeId | null): void {
-    const { grid } = this.elements;
+    const { grid }: BrowserElements = this.elements;
     if (this.active !== null) this.tiles.get(this.active)?.classList.remove("is-active");
     this.active = id;
-    const tile = id === null ? undefined : this.tiles.get(id);
+    const tile: HTMLElement | undefined = id === null ? undefined : this.tiles.get(id);
     tile?.classList.add("is-active");
     if (tile === undefined) grid.removeAttribute("aria-activedescendant");
     else grid.setAttribute("aria-activedescendant", tile.id);
@@ -978,22 +985,22 @@ export class Browser implements BrowserControl, PaletteHost {
   /** Ctrl+Space adds or removes the active item, after Ctrl+arrows moved to it. */
   private toggleActive(): void {
     if (this.active === null) return;
-    const modifiers = { toggle: true, range: false };
+    const modifiers: { toggle: boolean; range: boolean } = { toggle: true, range: false };
     this.select(clickSelection(this.selection, this.order(), this.active, modifiers));
   }
 
   /** Space previews the active file, as Quick Look does; folders and other files stay put. */
   private quickLook(): void {
-    const id = this.active ?? this.selectedIds()[0];
-    const node = id === undefined ? undefined : this.byId.get(id);
+    const id: NodeId | undefined = this.active ?? this.selectedIds()[0];
+    const node: VaultNode | undefined = id === undefined ? undefined : this.byId.get(id);
     if (node === undefined || this.inTrash() || !isFile(node)) return;
     if (isPreviewable(fileKind(node.mime))) this.open(node);
   }
 
   /** Updates location and search without rendering; true when anything changed. */
   private moveTo(location: Location): boolean {
-    const moved = location !== this.location;
-    const searched = this.query !== "";
+    const moved: boolean = location !== this.location;
+    const searched: boolean = this.query !== "";
     if (moved) {
       this.backStack.push(this.location);
       this.forwardStack.length = 0;
@@ -1020,7 +1027,7 @@ export class Browser implements BrowserControl, PaletteHost {
   private travel(from: Location[], to: Location[]): void {
     if (from.length === 0) return;
     crossFade(() => {
-      const next = from.pop();
+      const next: Location | undefined = from.pop();
       if (next === undefined) return;
       to.push(this.location);
       this.location = next;
@@ -1072,27 +1079,30 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private onGridClick(event: MouseEvent): void {
     if (isTyping(event.target)) return;
-    const id = tileIdAt(event.target);
+    const id: NodeId | null = tileIdAt(event.target);
     if (id === null) {
       this.select(EMPTY_SELECTION);
       return;
     }
-    const modifiers = { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey };
+    const modifiers: { toggle: boolean; range: boolean } = {
+      toggle: event.ctrlKey || event.metaKey,
+      range: event.shiftKey,
+    };
     this.select(clickSelection(this.selection, this.order(), id, modifiers));
     this.markActive(id);
   }
 
   private onGridOpen(event: MouseEvent): void {
     if (isTyping(event.target)) return;
-    const id = tileIdAt(event.target);
-    const node = id === null ? undefined : this.byId.get(id);
+    const id: NodeId | null = tileIdAt(event.target);
+    const node: VaultNode | undefined = id === null ? undefined : this.byId.get(id);
     if (node !== undefined) this.open(node);
   }
 
   private onContextMenu(event: MouseEvent): void {
     if (isTyping(event.target)) return;
     event.preventDefault();
-    const id = tileIdAt(event.target);
+    const id: NodeId | null = tileIdAt(event.target);
     if (id === null) {
       openMenu(this.backgroundMenu(), event.clientX, event.clientY);
       return;
@@ -1103,8 +1113,8 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private itemMenu(): MenuItem[] {
     if (this.inTrash()) return this.trashMenu();
-    const selected = this.selectedNodes();
-    const [only] = selected;
+    const selected: VaultNode[] = this.selectedNodes();
+    const [only]: VaultNode[] = selected;
     return [
       {
         label: "Open",
@@ -1248,7 +1258,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private pickAndImport(mode: ImportMode): void {
-    const target = this.targetFolder();
+    const target: NodeId | null = this.targetFolder();
     attempt(
       pickPaths(mode).then(async (paths: readonly string[]) => {
         if (paths.length > 0) await this.services.imports.start(target, paths);
@@ -1258,7 +1268,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private openSelection(): void {
     if (this.inTrash()) return;
-    const [first] = this.selectedNodes();
+    const [first]: VaultNode[] = this.selectedNodes();
     if (first !== undefined) this.open(first);
   }
 
@@ -1267,12 +1277,12 @@ export class Browser implements BrowserControl, PaletteHost {
       this.goTo(node.id);
       return;
     }
-    const kind = fileKind(node.mime);
+    const kind: FileKind = fileKind(node.mime);
     if (!isPreviewable(kind)) {
       download(node);
       return;
     }
-    const siblings = this.items
+    const siblings: FileNode[] = this.items
       .filter(isFile)
       .filter((file: FileNode) => fileKind(file.mime) === kind);
     this.services.viewer.open(siblings, node.id);
@@ -1280,34 +1290,38 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** The page reloads, so nothing it knew of the rest of the vault stays in memory. */
   private async showOnlySelection(): Promise<void> {
-    const files = previewableFiles(this.selectedNodes(), groupByParent(this.live), this.sort);
+    const files: FileNode[] = previewableFiles(
+      this.selectedNodes(),
+      groupByParent(this.live),
+      this.sort,
+    );
     if (files.length === 0) {
       showToast("Nothing in the selection has a preview to show.", "error");
       return;
     }
     // A search can select a folder and a file inside it.
-    const ids = [...new Set(files.map((file: FileNode) => file.id))];
+    const ids: NodeId[] = [...new Set(files.map((file: FileNode) => file.id))];
     if (!(await confirmShowOnly(`Show only ${formatCount(ids.length, "file")}?`))) return;
     await showOnly(ids);
     window.location.reload();
   }
 
   private renameSelection(): void {
-    const selected = this.selectedNodes();
-    const [only] = selected;
+    const selected: VaultNode[] = this.selectedNodes();
+    const [only]: VaultNode[] = selected;
     if (selected.length === 1 && only !== undefined) this.rename(only.id);
   }
 
   private rename(id: NodeId): void {
-    const tile = this.tiles.get(id);
-    const node = this.byId.get(id);
+    const tile: HTMLElement | undefined = this.tiles.get(id);
+    const node: VaultNode | undefined = this.byId.get(id);
     if (tile === undefined || node === undefined) return;
     tile.scrollIntoView({ block: "nearest" });
     attempt(this.renameFrom(tile, node));
   }
 
   private async renameFrom(tile: HTMLElement, node: VaultNode): Promise<void> {
-    const name = await editTileName(tile, node.name, isFile(node));
+    const name: string | null = await editTileName(tile, node.name, isFile(node));
     if (name === null) return;
     try {
       await renameNode(node.id, name);
@@ -1317,8 +1331,8 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private async newFolder(): Promise<void> {
-    const parent = this.targetFolder();
-    const folder = await createFolder(parent, NEW_FOLDER_NAME);
+    const parent: NodeId | null = this.targetFolder();
+    const folder: VaultNode = await createFolder(parent, NEW_FOLDER_NAME);
     this.moveTo(parent);
     this.selection = selectOnly(folder.id);
     await this.reload();
@@ -1326,16 +1340,16 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private async createFolderIn(parent: NodeId | null, name: string): Promise<NodeId> {
-    const folder = await createFolder(parent, name);
+    const folder: VaultNode = await createFolder(parent, name);
     await this.reload();
     return folder.id;
   }
 
   private async moveSelection(): Promise<void> {
-    const selected = this.selectedNodes();
+    const selected: VaultNode[] = this.selectedNodes();
     if (selected.length === 0) return;
-    const moving = new Set(selected.map((node: VaultNode) => node.id));
-    const destination = await chooseDestination({
+    const moving: Set<NodeId> = new Set(selected.map((node: VaultNode) => node.id));
+    const destination: Destination | null = await chooseDestination({
       title: moveTitle(selected),
       nodes: (): readonly VaultNode[] => this.live,
       moving,
@@ -1348,13 +1362,13 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** Moves `nodes` into `parent`; the toast after it can move each back where it was. */
   private async move(selected: readonly VaultNode[], parent: NodeId | null): Promise<void> {
-    const top = new Set(
+    const top: Set<NodeId> = new Set(
       outermost(
         this.live,
         selected.map((node: VaultNode) => node.id),
       ),
     );
-    const nodes = selected.filter((node: VaultNode) => top.has(node.id));
+    const nodes: VaultNode[] = selected.filter((node: VaultNode) => top.has(node.id));
     if (nodes.length === 0) return;
     await moveNodes(
       nodes.map((node: VaultNode) => node.id),
@@ -1382,7 +1396,7 @@ export class Browser implements BrowserControl, PaletteHost {
   private offerUndo(message: string, run: () => Promise<void>): void {
     // Only the last action can be undone: an older toast would undo the wrong one.
     this.dropUndo();
-    const dismiss = showToast(message, "info", {
+    const dismiss: () => void = showToast(message, "info", {
       label: UNDO_LABEL,
       run: (): void => {
         this.undo();
@@ -1397,7 +1411,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private undo(): void {
-    const undo = this.undoSlot.take();
+    const undo: Undo | null = this.undoSlot.take();
     if (undo === null) return;
     undo.dismiss();
     attempt(undo.run());
@@ -1420,7 +1434,7 @@ export class Browser implements BrowserControl, PaletteHost {
   /** Moves `ids` to the Trash; the toast after it can put them back. */
   private async trash(selected: readonly NodeId[]): Promise<void> {
     // Put Back takes only what was moved to the Trash itself, not what was inside it.
-    const ids = outermost(this.live, selected);
+    const ids: NodeId[] = outermost(this.live, selected);
     if (ids.length === 0) return;
     await trashNodes(ids);
     await this.afterChange();
@@ -1434,7 +1448,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private async restoreSelection(): Promise<void> {
-    const ids = this.selectedIds();
+    const ids: NodeId[] = this.selectedIds();
     if (ids.length === 0) return;
     await restoreNodes(ids);
     this.dropUndo();
@@ -1443,7 +1457,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private async purgeSelection(): Promise<void> {
-    const selected = this.selectedNodes();
+    const selected: VaultNode[] = this.selectedNodes();
     if (selected.length === 0) return;
     if (!(await confirmDelete(deleteQuestion(selected)))) return;
     await purgeNodes(selected.map((node: VaultNode) => node.id));
@@ -1452,7 +1466,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private async emptyTrash(): Promise<void> {
-    const trashed = trashItems(this.nodes);
+    const trashed: VaultNode[] = trashItems(this.nodes);
     if (trashed.length === 0) return;
     if (!(await confirmDelete(emptyTrashQuestion(trashed.length)))) return;
     await purgeNodes(trashed.map((node: VaultNode) => node.id));
@@ -1462,11 +1476,11 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** Warns, lets the user pick a folder in a native dialog, then exports into it. */
   private async exportSelection(): Promise<void> {
-    const selected = this.selectedNodes();
+    const selected: VaultNode[] = this.selectedNodes();
     if (selected.length === 0) return;
     if (!(await confirmExport(exportQuestion(selected)))) return;
-    const cleanPhotos = exportCleansPhotos();
-    const [destination] = await pickPaths("export");
+    const cleanPhotos: boolean = exportCleansPhotos();
+    const [destination]: string[] = await pickPaths("export");
     if (destination === undefined) return;
     await this.services.exports.start(
       selected.map((node: VaultNode) => node.id),

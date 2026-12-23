@@ -17,6 +17,7 @@ import {
   formatBytes,
   formatCount,
   groupByParent,
+  type ImportSummary,
   indexById,
   isFile,
   isFolder,
@@ -115,7 +116,7 @@ describe("fileKind", () => {
     ["application/zip", "other"],
     ["", "other"],
   ])("classifies %j as %s", (mime: string, expected: FileKind): void => {
-    const kind = fileKind(mime);
+    const kind: string = fileKind(mime);
 
     expect(kind).toBe(expected);
   });
@@ -136,8 +137,8 @@ describe("isPreviewable", () => {
 
 describe("isFolder and isFile", () => {
   it("tells folders from files", () => {
-    const docs = folder("d", null, "Docs");
-    const note = file("n", null, "note.txt");
+    const docs: FolderNode = folder("d", null, "Docs");
+    const note: FileNode = file("n", null, "note.txt");
 
     expect([isFolder(docs), isFile(docs), isFolder(note), isFile(note)]).toEqual([
       true,
@@ -150,46 +151,50 @@ describe("isFolder and isFile", () => {
 
 describe("compareNodes", () => {
   it("puts a folder before a file whatever their names", () => {
-    const nodes = [file("a", null, "a.txt"), folder("z", null, "zzz")];
+    const nodes: (FileNode | FolderNode)[] = [file("a", null, "a.txt"), folder("z", null, "zzz")];
 
-    const sorted = [...nodes].sort(compareNodes);
+    const sorted: (FileNode | FolderNode)[] = [...nodes].sort(compareNodes);
 
     expect(idsOf(sorted)).toEqual(["z", "a"]);
   });
 
   it("sorts numbers inside names in natural order", () => {
-    const nodes = [file("10", null, "file10"), file("2", null, "file2"), file("1", null, "file1")];
+    const nodes: FileNode[] = [
+      file("10", null, "file10"),
+      file("2", null, "file2"),
+      file("1", null, "file1"),
+    ];
 
-    const sorted = [...nodes].sort(compareNodes);
+    const sorted: FileNode[] = [...nodes].sort(compareNodes);
 
     expect(idsOf(sorted)).toEqual(["1", "2", "10"]);
   });
 
   it("ignores letter case", () => {
-    const upper = file("upper", null, "Apple");
-    const lower = file("lower", null, "apple");
+    const upper: FileNode = file("upper", null, "Apple");
+    const lower: FileNode = file("lower", null, "apple");
 
-    const order = compareNodes(upper, lower);
+    const order: number = compareNodes(upper, lower);
 
     expect(order).toBe(0);
   });
 
   it("sorts names alphabetically regardless of case", () => {
-    const nodes = [file("b", null, "banana"), file("a", null, "Apple")];
+    const nodes: FileNode[] = [file("b", null, "banana"), file("a", null, "Apple")];
 
-    const sorted = [...nodes].sort(compareNodes);
+    const sorted: FileNode[] = [...nodes].sort(compareNodes);
 
     expect(idsOf(sorted)).toEqual(["a", "b"]);
   });
 });
 
 describe("indexById and groupByParent", () => {
-  const docs = folder("docs", null, "Docs");
-  const note = file("note", "docs", "note.txt");
-  const top = file("top", null, "top.txt");
+  const docs: FolderNode = folder("docs", null, "Docs");
+  const note: FileNode = file("note", "docs", "note.txt");
+  const top: FileNode = file("top", null, "top.txt");
 
   it("indexes nodes by id", () => {
-    const byId = indexById([docs, note]);
+    const byId: Map<NodeId, VaultNode> = indexById([docs, note]);
 
     expect(byId).toEqual(
       new Map<NodeId, VaultNode>([
@@ -200,7 +205,7 @@ describe("indexById and groupByParent", () => {
   });
 
   it("groups nodes under their parent id, the root under null", () => {
-    const groups = groupByParent([docs, note, top]);
+    const groups: Map<NodeId | null, (FileNode | FolderNode)[]> = groupByParent([docs, note, top]);
 
     expect(groups).toEqual(
       new Map<NodeId | null, VaultNode[]>([
@@ -212,25 +217,25 @@ describe("indexById and groupByParent", () => {
 });
 
 describe("childrenOf", () => {
-  const docs = folder("docs", null, "Docs");
-  const top = file("top", null, "a.txt");
-  const inner = folder("inner", "docs", "Inner");
-  const nodes = [top, inner, docs];
+  const docs: FolderNode = folder("docs", null, "Docs");
+  const top: FileNode = file("top", null, "a.txt");
+  const inner: FolderNode = folder("inner", "docs", "Inner");
+  const nodes: (FileNode | FolderNode)[] = [top, inner, docs];
 
   it("lists the root children sorted, folders first", () => {
-    const children = childrenOf(nodes, null);
+    const children: VaultNode[] = childrenOf(nodes, null);
 
     expect(idsOf(children)).toEqual(["docs", "top"]);
   });
 
   it("lists the children of a folder", () => {
-    const children = childrenOf(nodes, "docs");
+    const children: VaultNode[] = childrenOf(nodes, "docs");
 
     expect(idsOf(children)).toEqual(["inner"]);
   });
 
   it("returns nothing for an unknown parent", () => {
-    const children = childrenOf(nodes, "missing");
+    const children: VaultNode[] = childrenOf(nodes, "missing");
 
     expect(children).toEqual([]);
   });
@@ -238,7 +243,7 @@ describe("childrenOf", () => {
 
 describe("childCounts", () => {
   it("counts the direct children of each folder, not the root", () => {
-    const nodes = [
+    const nodes: (FileNode | FolderNode)[] = [
       folder("docs", null, "Docs"),
       file("a", "docs", "a.txt"),
       folder("inner", "docs", "Inner"),
@@ -246,7 +251,7 @@ describe("childCounts", () => {
       file("top", null, "top.txt"),
     ];
 
-    const counts = childCounts(nodes);
+    const counts: Map<NodeId, number> = childCounts(nodes);
 
     expect(counts).toEqual(
       new Map<NodeId, number>([
@@ -257,74 +262,74 @@ describe("childCounts", () => {
   });
 
   it("returns an empty map for no nodes", () => {
-    const counts = childCounts([]);
+    const counts: Map<NodeId, number> = childCounts([]);
 
     expect(counts).toEqual(new Map<NodeId, number>());
   });
 });
 
 describe("searchNodes", () => {
-  const nodes = [
+  const nodes: (FileNode | FolderNode)[] = [
     file("report", null, "report.pdf"),
     folder("q1", "x", "Q1 Report"),
     file("photo", null, "photo.png"),
   ];
 
   it.each<[string]>([[""], ["   "]])("returns nothing for the blank query %j", (query: string) => {
-    const found = searchNodes(nodes, query);
+    const found: VaultNode[] = searchNodes(nodes, query);
 
     expect(found).toEqual([]);
   });
 
   it("matches names case-insensitively, folders first", () => {
-    const found = searchNodes(nodes, "REPORT");
+    const found: VaultNode[] = searchNodes(nodes, "REPORT");
 
     expect(idsOf(found)).toEqual(["q1", "report"]);
   });
 
   it("trims the query", () => {
-    const found = searchNodes(nodes, "  photo  ");
+    const found: VaultNode[] = searchNodes(nodes, "  photo  ");
 
     expect(idsOf(found)).toEqual(["photo"]);
   });
 });
 
 describe("ancestry", () => {
-  const top = folder("top", null, "Top");
-  const middle = folder("middle", "top", "Middle");
-  const bottom = folder("bottom", "middle", "Bottom");
-  const byId = indexById([top, middle, bottom]);
+  const top: FolderNode = folder("top", null, "Top");
+  const middle: FolderNode = folder("middle", "top", "Middle");
+  const bottom: FolderNode = folder("bottom", "middle", "Bottom");
+  const byId: Map<NodeId, VaultNode> = indexById([top, middle, bottom]);
 
   it("is empty for the root", () => {
-    const chain = ancestry(byId, null);
+    const chain: FolderNode[] = ancestry(byId, null);
 
     expect(chain).toEqual([]);
   });
 
   it("lists the folders from the root down to the given one", () => {
-    const chain = ancestry(byId, "bottom");
+    const chain: FolderNode[] = ancestry(byId, "bottom");
 
     expect(chain).toEqual([top, middle, bottom]);
   });
 
   it("is empty for a missing id", () => {
-    const chain = ancestry(byId, "missing");
+    const chain: FolderNode[] = ancestry(byId, "missing");
 
     expect(chain).toEqual([]);
   });
 
   it("lists each folder once when the parents form a cycle", () => {
-    const left = folder("left", "right", "Left");
-    const right = folder("right", "left", "Right");
+    const left: FolderNode = folder("left", "right", "Left");
+    const right: FolderNode = folder("right", "left", "Right");
 
-    const chain = ancestry(indexById([left, right]), "left");
+    const chain: FolderNode[] = ancestry(indexById([left, right]), "left");
 
     expect(chain).toEqual([right, left]);
   });
 });
 
 describe("withDescendants", () => {
-  const nodes = [
+  const nodes: (FileNode | FolderNode)[] = [
     folder("top", null, "Top"),
     folder("inner", "top", "Inner"),
     file("deep", "inner", "deep.txt"),
@@ -332,27 +337,33 @@ describe("withDescendants", () => {
   ];
 
   it("adds everything nested inside the given ids", () => {
-    const ids = withDescendants(nodes, ["top"]);
+    const ids: Set<NodeId> = withDescendants(nodes, ["top"]);
 
     expect(ids).toEqual(new Set(["top", "inner", "deep"]));
   });
 
   it("keeps an unknown id", () => {
-    const ids = withDescendants(nodes, ["ghost"]);
+    const ids: Set<NodeId> = withDescendants(nodes, ["ghost"]);
 
     expect(ids).toEqual(new Set(["ghost"]));
   });
 });
 
 describe("folderRows", () => {
-  const alpha = folder("alpha", null, "alpha");
-  const beta = folder("beta", null, "Beta");
-  const child = folder("child", "alpha", "Child");
-  const grand = folder("grand", "child", "Grand");
-  const nodes = [beta, grand, child, alpha, file("note", "beta", "note.txt")];
+  const alpha: FolderNode = folder("alpha", null, "alpha");
+  const beta: FolderNode = folder("beta", null, "Beta");
+  const child: FolderNode = folder("child", "alpha", "Child");
+  const grand: FolderNode = folder("grand", "child", "Grand");
+  const nodes: (FileNode | FolderNode)[] = [
+    beta,
+    grand,
+    child,
+    alpha,
+    file("note", "beta", "note.txt"),
+  ];
 
   it("shows only the roots when nothing is expanded, sorted by name", () => {
-    const rows = folderRows(nodes, new Set());
+    const rows: TreeRow[] = folderRows(nodes, new Set());
 
     expect(rows).toEqual<TreeRow[]>([
       { folder: alpha, depth: 0, hasChildren: true, expanded: false },
@@ -361,7 +372,7 @@ describe("folderRows", () => {
   });
 
   it("shows the children of an expanded folder one level deeper", () => {
-    const rows = folderRows(nodes, new Set(["alpha", "beta"]));
+    const rows: TreeRow[] = folderRows(nodes, new Set(["alpha", "beta"]));
 
     expect(rows).toEqual<TreeRow[]>([
       { folder: alpha, depth: 0, hasChildren: true, expanded: true },
@@ -371,7 +382,7 @@ describe("folderRows", () => {
   });
 
   it('expands every folder with "all"', () => {
-    const rows = folderRows(nodes, "all");
+    const rows: TreeRow[] = folderRows(nodes, "all");
 
     expect(rows).toEqual<TreeRow[]>([
       { folder: alpha, depth: 0, hasChildren: true, expanded: true },
@@ -382,7 +393,7 @@ describe("folderRows", () => {
   });
 
   it("leaves out a hidden folder and its subtree", () => {
-    const rows = folderRows(nodes, "all", new Set(["child"]));
+    const rows: TreeRow[] = folderRows(nodes, "all", new Set(["child"]));
 
     expect(rows).toEqual<TreeRow[]>([
       { folder: alpha, depth: 0, hasChildren: false, expanded: false },
@@ -392,7 +403,7 @@ describe("folderRows", () => {
 });
 
 describe("clickSelection", () => {
-  const order = ["a", "b", "c", "d", "e"];
+  const order: string[] = ["a", "b", "c", "d", "e"];
   const plain: ClickModifiers = { toggle: false, range: false };
   const toggle: ClickModifiers = { toggle: true, range: false };
   const range: ClickModifiers = { toggle: false, range: true };
@@ -488,7 +499,7 @@ describe("clickSelection", () => {
       modifiers: ClickModifiers;
       after: Selection;
     }): void => {
-      const result = clickSelection(before, order, id, modifiers);
+      const result: Selection = clickSelection(before, order, id, modifiers);
 
       expect(result).toEqual(after);
     },
@@ -497,31 +508,31 @@ describe("clickSelection", () => {
 
 describe("selectOnly, selectAll and retainSelection", () => {
   it("selects one item and anchors on it", () => {
-    const result = selectOnly("a");
+    const result: Selection = selectOnly("a");
 
     expect(result).toEqual(selection(["a"], "a"));
   });
 
   it("selects every item and anchors on the first", () => {
-    const result = selectAll(["a", "b"]);
+    const result: Selection = selectAll(["a", "b"]);
 
     expect(result).toEqual(selection(["a", "b"], "a"));
   });
 
   it("selects nothing in an empty order", () => {
-    const result = selectAll([]);
+    const result: Selection = selectAll([]);
 
     expect(result).toEqual(EMPTY_SELECTION);
   });
 
   it("drops ids that are no longer listed and keeps a listed anchor", () => {
-    const result = retainSelection(selection(["a", "b", "c"], "a"), ["a", "c"]);
+    const result: Selection = retainSelection(selection(["a", "b", "c"], "a"), ["a", "c"]);
 
     expect(result).toEqual(selection(["a", "c"], "a"));
   });
 
   it("clears an anchor that is no longer listed", () => {
-    const result = retainSelection(selection(["a", "b"], "b"), ["a"]);
+    const result: Selection = retainSelection(selection(["a", "b"], "b"), ["a"]);
 
     expect(result).toEqual(selection(["a"], null));
   });
@@ -543,7 +554,7 @@ describe("formatBytes", () => {
     [1_000_000_000_000, "1.0 TB"],
     [5_000_000_000_000_000_000, "5000000 TB"],
   ])("formats %i bytes as %s", (bytes: number, expected: string): void => {
-    const text = formatBytes(bytes);
+    const text: string = formatBytes(bytes);
 
     expect(text).toBe(expected);
   });
@@ -555,7 +566,7 @@ describe("formatCount", () => {
     [1, "1 item"],
     [1284, "1,284 items"],
   ])("formats %i as %s", (count: number, expected: string): void => {
-    const text = formatCount(count, "item");
+    const text: string = formatCount(count, "item");
 
     expect(text).toBe(expected);
   });
@@ -563,19 +574,19 @@ describe("formatCount", () => {
 
 describe("totalSize", () => {
   it("sums the file sizes and ignores folders", () => {
-    const nodes = [
+    const nodes: (FileNode | FolderNode)[] = [
       folder("dir", null, "Folder"),
       file("a", null, "a.txt", { size: 1000 }),
       file("b", null, "b.txt", { size: 500 }),
     ];
 
-    const size = totalSize(nodes);
+    const size: number = totalSize(nodes);
 
     expect(size).toBe(1500);
   });
 
   it("is zero for no nodes", () => {
-    const size = totalSize([]);
+    const size: number = totalSize([]);
 
     expect(size).toBe(0);
   });
@@ -592,7 +603,7 @@ describe("describeItems", () => {
       "2 items · 1.5 KB",
     ],
   ])("describes %s", (_: string, nodes: VaultNode[], expected: string): void => {
-    const text = describeItems(nodes);
+    const text: string = describeItems(nodes);
 
     expect(text).toBe(expected);
   });
@@ -607,7 +618,7 @@ describe("extensionLabel", () => {
     ["notes.", ""],
     ["", ""],
   ])("labels %j as %j", (name: string, expected: string): void => {
-    const label = extensionLabel(name);
+    const label: string = extensionLabel(name);
 
     expect(label).toBe(expected);
   });
@@ -615,21 +626,21 @@ describe("extensionLabel", () => {
 
 describe("paletteIndex", () => {
   it("is the character code sum modulo the palette size", () => {
-    const index = paletteIndex("abc", 5);
+    const index: number = paletteIndex("abc", 5);
 
     expect(index).toBe(4);
   });
 
   it("is stable for the same id", () => {
-    const first = paletteIndex("some-id", 7);
+    const first: number = paletteIndex("some-id", 7);
 
-    const second = paletteIndex("some-id", 7);
+    const second: number = paletteIndex("some-id", 7);
 
     expect(second).toBe(first);
   });
 
   it("is zero for an empty palette", () => {
-    const index = paletteIndex("abc", 0);
+    const index: number = paletteIndex("abc", 0);
 
     expect(index).toBe(0);
   });
@@ -643,15 +654,15 @@ describe("joinPath", () => {
     ["/home/neo/", "Vault", "/home/neo/Vault"],
     ["/", "Vault", "/Vault"],
   ])("joins %j and %j as %j", (parent: string, child: string, expected: string): void => {
-    const path = joinPath(parent, child);
+    const path: string = joinPath(parent, child);
 
     expect(path).toBe(expected);
   });
 });
 
 describe("checkPassword", () => {
-  const minimum = 10;
-  const enough = "tulip-moon";
+  const minimum: number = 10;
+  const enough: string = "tulip-moon";
 
   it.each<{ name: string; password: string; confirmation: string; expected: PasswordCheck }>([
     {
@@ -725,7 +736,7 @@ describe("checkPassword", () => {
       confirmation: string;
       expected: PasswordCheck;
     }): void => {
-      const check = checkPassword(password, confirmation, minimum);
+      const check: PasswordCheck = checkPassword(password, confirmation, minimum);
 
       expect(check).toEqual(expected);
     },
@@ -734,7 +745,7 @@ describe("checkPassword", () => {
 
 describe("describeImport", () => {
   it("measures progress in bytes while running", () => {
-    const summary = describeImport(
+    const summary: ImportSummary = describeImport(
       progress({
         running: true,
         totalFiles: 2000,
@@ -752,7 +763,9 @@ describe("describeImport", () => {
   });
 
   it("falls back to files when there are no bytes", () => {
-    const summary = describeImport(progress({ running: true, totalFiles: 4, doneFiles: 1 }));
+    const summary: ImportSummary = describeImport(
+      progress({ running: true, totalFiles: 4, doneFiles: 1 }),
+    );
 
     expect(summary).toEqual({
       title: "Encrypting into your vault",
@@ -762,7 +775,7 @@ describe("describeImport", () => {
   });
 
   it("is at zero when there is nothing yet", () => {
-    const summary = describeImport(progress({}));
+    const summary: ImportSummary = describeImport(progress({}));
 
     expect(summary).toEqual({
       title: "Import finished",
@@ -779,7 +792,7 @@ describe("describeImport", () => {
   });
 
   it("clamps the ratio at 1", () => {
-    const summary = describeImport(
+    const summary: ImportSummary = describeImport(
       progress({ totalFiles: 1, doneFiles: 1, totalBytes: 1000, doneBytes: 3000 }),
     );
 
@@ -798,7 +811,7 @@ describe("describeExport", () => {
   });
 
   it("measures progress in bytes and says the copies are unencrypted", () => {
-    const summary = describeExport(
+    const summary: ImportSummary = describeExport(
       progress({ running: true, totalFiles: 2, doneFiles: 1, totalBytes: 2000, doneBytes: 500 }),
     );
 
@@ -811,11 +824,11 @@ describe("describeExport", () => {
 });
 
 describe("trash filtering", () => {
-  const trips = folder("trips", null, "Trips");
+  const trips: FolderNode = folder("trips", null, "Trips");
   const old: FolderNode = { ...folder("old", null, "Old"), trashedAt: 5 };
-  const inside = file("inside", "old", "inside.txt");
+  const inside: FileNode = file("inside", "old", "inside.txt");
   const loose: FileNode = { ...file("loose", null, "loose.txt"), trashedAt: 6 };
-  const kept = file("kept", "trips", "kept.txt");
+  const kept: FileNode = file("kept", "trips", "kept.txt");
   const nodes: readonly VaultNode[] = [trips, old, inside, loose, kept];
 
   it("keeps only what is outside the Trash", () => {
@@ -845,7 +858,7 @@ describe("stripWindow", () => {
   ])(
     "keeps the window inside the strip %s",
     (_: string, length: number, index: number, expected: [number, number]): void => {
-      const window = stripWindow(length, index, 2);
+      const window: [number, number] = stripWindow(length, index, 2);
 
       expect(window).toEqual(expected);
     },
@@ -864,14 +877,14 @@ describe("shortcutName", () => {
     ],
     ["lowercases a plain key", press("Escape"), "escape"],
   ])("%s", (_: string, keyPress: KeyPress, expected: string): void => {
-    const name = shortcutName(keyPress);
+    const name: string = shortcutName(keyPress);
 
     expect(name).toBe(expected);
   });
 });
 
 describe("startScreen", () => {
-  const locked = {
+  const locked: { vaultPath: string; initialized: boolean; unlocked: boolean; showing: boolean } = {
     vaultPath: "E:\\Fortress Vault",
     initialized: true,
     unlocked: false,

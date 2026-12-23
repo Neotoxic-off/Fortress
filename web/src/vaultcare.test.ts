@@ -95,8 +95,8 @@ describe("backedUpMessage", () => {
   });
 });
 
-const DAY = 86_400;
-const NOW = 1_800_000_000;
+const DAY: number = 86_400;
+const NOW: number = 1_800_000_000;
 
 describe("lastBackupLabel", () => {
   it.each<[string, number | null, string]>([

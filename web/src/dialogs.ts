@@ -29,17 +29,23 @@ interface MoveElements {
   readonly confirm: HTMLButtonElement;
 }
 
-const CONFIRM = "confirm";
+const CONFIRM: string = "confirm";
 /** The return value of a question closed by the app, not by the user. */
-const DISMISSED = "dismissed";
-const CANCEL = "cancel";
+const DISMISSED: string = "dismissed";
+const CANCEL: string = "cancel";
 /** Alert dialogs in index.html, each with `<name>-dialog`, `-title`, `-cancel` and `-confirm`. */
-const ALERTS = ["delete", "export-warning", "duplicates", "handoff", "show-only"] as const;
+const ALERTS: readonly ["delete", "export-warning", "duplicates", "handoff", "show-only"] = [
+  "delete",
+  "export-warning",
+  "duplicates",
+  "handoff",
+  "show-only",
+];
 
 type AlertName = (typeof ALERTS)[number];
 const TREE_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 
-let installed = false;
+let installed: boolean = false;
 
 /** True when moving into `target` would change nothing. */
 export function alreadyInside(
@@ -56,7 +62,7 @@ export function installDialogs(): void {
   if (installed) return;
   installed = true;
   for (const name of ALERTS) {
-    const dialog = required(`${name}-dialog`, HTMLDialogElement);
+    const dialog: HTMLDialogElement = required(`${name}-dialog`, HTMLDialogElement);
     required(`${name}-cancel`, HTMLButtonElement).addEventListener("click", () => {
       dialog.close(CANCEL);
     });
@@ -102,12 +108,12 @@ export function dismissHandoff(): void {
 
 /** The user's answer, or null when the app closed the question without one. */
 export async function askUnlessDismissed(name: AlertName, title: string): Promise<boolean | null> {
-  const confirmed = await ask(name, title);
+  const confirmed: boolean = await ask(name, title);
   return required(`${name}-dialog`, HTMLDialogElement).returnValue === DISMISSED ? null : confirmed;
 }
 
 function dismiss(name: AlertName): void {
-  const dialog = required(`${name}-dialog`, HTMLDialogElement);
+  const dialog: HTMLDialogElement = required(`${name}-dialog`, HTMLDialogElement);
   if (dialog.open) dialog.close(DISMISSED);
 }
 
@@ -117,7 +123,7 @@ export function exportCleansPhotos(): boolean {
 }
 
 function ask(name: AlertName, title: string): Promise<boolean> {
-  const dialog = required(`${name}-dialog`, HTMLDialogElement);
+  const dialog: HTMLDialogElement = required(`${name}-dialog`, HTMLDialogElement);
   required(`${name}-title`, HTMLElement).textContent = title;
   dialog.returnValue = "";
   dialog.showModal();
@@ -136,7 +142,7 @@ function ask(name: AlertName, title: string): Promise<boolean> {
 /** Lets the user pick a folder to move items into; null when cancelled. */
 export function chooseDestination(request: MoveRequest): Promise<Destination | null> {
   return new Promise((resolve: (destination: Destination | null) => void) => {
-    const session = new MoveSession(request, resolve);
+    const session: MoveSession = new MoveSession(request, resolve);
     session.open();
   });
 }
@@ -175,7 +181,7 @@ class MoveSession {
   }
 
   public open(): void {
-    const { dialog, title, nameRow, name, create, error } = this.elements;
+    const { dialog, title, nameRow, name, create, error }: MoveElements = this.elements;
     title.textContent = this.request.title;
     nameRow.hidden = true;
     name.value = "";
@@ -188,7 +194,7 @@ class MoveSession {
   }
 
   private wire(): void {
-    const { dialog, tree, newFolder, create, name, cancel, confirm } = this.elements;
+    const { dialog, tree, newFolder, create, name, cancel, confirm }: MoveElements = this.elements;
     const options: AddEventListenerOptions = { signal: this.listening.signal };
     dialog.addEventListener(
       "close",
@@ -242,8 +248,8 @@ class MoveSession {
   }
 
   private render(): void {
-    const nodes = this.request.nodes();
-    const rows = folderRows(nodes, "all", withDescendants(nodes, this.request.moving));
+    const nodes: readonly VaultNode[] = this.request.nodes();
+    const rows: TreeRow[] = folderRows(nodes, "all", withDescendants(nodes, this.request.moving));
     this.rows.clear();
     this.elements.tree.replaceChildren(
       this.treeRow(null, ROOT_NAME, 0),
@@ -253,7 +259,7 @@ class MoveSession {
   }
 
   private treeRow(id: NodeId | null, name: string, depth: number): HTMLButtonElement {
-    const row = button("tree-row", "", () => {
+    const row: HTMLButtonElement = button("tree-row", "", () => {
       this.choose(id);
     });
     row.setAttribute("role", "option");
@@ -274,7 +280,7 @@ class MoveSession {
   }
 
   private paint(row: HTMLButtonElement): void {
-    const selected = this.rows.get(row) === this.target;
+    const selected: boolean = this.rows.get(row) === this.target;
     row.classList.toggle("is-selected", selected);
     row.setAttribute("aria-selected", String(selected));
     row.tabIndex = selected ? 0 : -1;
@@ -287,7 +293,7 @@ class MoveSession {
   }
 
   private focusTarget(): void {
-    const row = this.targetRow();
+    const row: HTMLButtonElement | undefined = this.targetRow();
     row?.focus();
     row?.scrollIntoView({ block: "nearest" });
   }
@@ -298,12 +304,15 @@ class MoveSession {
       this.confirm();
       return;
     }
-    const step = TREE_STEPS[event.key];
+    const step: number | undefined = TREE_STEPS[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const rows = [...this.rows.keys()];
-    const current = rows.findIndex((row: HTMLButtonElement) => this.rows.get(row) === this.target);
-    const next = rows[Math.min(rows.length - 1, Math.max(0, current + step))];
+    const rows: HTMLButtonElement[] = [...this.rows.keys()];
+    const current: number = rows.findIndex(
+      (row: HTMLButtonElement) => this.rows.get(row) === this.target,
+    );
+    const next: HTMLButtonElement | undefined =
+      rows[Math.min(rows.length - 1, Math.max(0, current + step))];
     if (next === undefined) return;
     this.choose(this.rows.get(next) ?? null);
     this.focusTarget();
@@ -322,8 +331,8 @@ class MoveSession {
   }
 
   private create(): void {
-    const { name, create } = this.elements;
-    const folderName = name.value.trim();
+    const { name, create }: MoveElements = this.elements;
+    const folderName: string = name.value.trim();
     if (folderName === "") {
       this.showError("Enter a name for the new folder.");
       return;

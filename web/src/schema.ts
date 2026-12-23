@@ -127,7 +127,7 @@ function isObject(value: unknown): value is JsonObject {
 function fields(value: unknown, what: string): FieldReader {
   if (!isObject(value)) throw new SchemaError(`${what} is not an object.`);
   return <T>(key: string, guard: Guard<T>): T => {
-    const field = value[key];
+    const field: unknown = value[key];
     if (!guard(field)) throw new SchemaError(`${what} has no valid "${key}".`);
     return field;
   };
@@ -141,21 +141,27 @@ function parseList<T>(value: unknown, what: string, parse: (item: unknown) => T)
 
 /** `trashedAt` for an item moved to the Trash; nothing for any other. */
 function parseTrashed(value: unknown): { trashedAt?: number } {
-  const trashed = isObject(value) ? value["trashed"] : undefined;
+  const trashed: unknown = isObject(value) ? value["trashed"] : undefined;
   if (trashed === undefined) return {};
   return { trashedAt: fields(trashed, "A trashed item")("at", isNumber) };
 }
 
 export function parseNode(value: unknown): VaultNode {
-  const read = fields(value, "A vault item");
-  const base = {
+  const read: FieldReader = fields(value, "A vault item");
+  const base: {
+    trashedAt?: number;
+    id: string;
+    parent: string | null;
+    name: string;
+    modified: number;
+  } = {
     id: read("id", isString),
     parent: read("parent", isNullableString),
     name: read("name", isString),
     modified: read("modified", isNumber),
     ...parseTrashed(value),
   };
-  const kind = read("kind", isString);
+  const kind: string = read("kind", isString);
   if (kind === "folder") return { ...base, kind } satisfies FolderNode;
   if (kind === "file") {
     return {
@@ -181,7 +187,7 @@ export function parseStringList(value: unknown): string[] {
 }
 
 export function parseStatus(value: unknown): Status {
-  const read = fields(value, "The vault status");
+  const read: FieldReader = fields(value, "The vault status");
   return {
     vaultPath: read("vaultPath", isNullableString),
     defaultLocation: read("defaultLocation", isString),
@@ -210,7 +216,7 @@ export function parseRekeyedKey(value: unknown): string | null {
 }
 
 export function parseNewRecoveryKey(value: unknown): NewRecoveryKey {
-  const read = fields(value, "The recovery key reply");
+  const read: FieldReader = fields(value, "The recovery key reply");
   return {
     recoveryKey: read("recoveryKey", isString),
     staleBackup: read("staleBackup", isNullableString),
@@ -228,13 +234,13 @@ export function parsePasswordChange(value: unknown): string | null {
 }
 
 function parseFailure(value: unknown): ImportFailure {
-  const read = fields(value, "An import failure");
+  const read: FieldReader = fields(value, "An import failure");
   return { path: read("path", isString), reason: read("reason", isString) };
 }
 
 export function parseImportProgress(value: unknown): ImportProgress {
-  const read = fields(value, "The import progress");
-  const failures = isObject(value) ? value["failures"] : undefined;
+  const read: FieldReader = fields(value, "The import progress");
+  const failures: unknown = isObject(value) ? value["failures"] : undefined;
   return {
     running: read("running", isBoolean),
     totalFiles: read("totalFiles", isNumber),
@@ -255,7 +261,7 @@ export function parseExplorerMenu(value: unknown): boolean {
 }
 
 function parseHandoffItem(value: unknown): HandoffItem {
-  const read = fields(value, "An offered item");
+  const read: FieldReader = fields(value, "An offered item");
   return {
     path: read("path", isString),
     sentAs: read("sentAs", isNullableString),
@@ -265,7 +271,7 @@ function parseHandoffItem(value: unknown): HandoffItem {
 
 export function parseHandoffStarted(value: unknown): HandoffStarted {
   if (!isObject(value)) throw new SchemaError("The reply about the items is not an object.");
-  const progress = value["progress"];
+  const progress: unknown = value["progress"];
   return {
     progress: progress === null ? null : parseImportProgress(progress),
     leftOut: parseList(value["leftOut"], "The items left out", parseFailure),
@@ -274,8 +280,8 @@ export function parseHandoffStarted(value: unknown): HandoffStarted {
 
 export function parseHandoffOffer(value: unknown): HandoffOffer | null {
   if (value === null) return null;
-  const id = fields(value, "The items from Explorer")("id", isString);
-  const lists = isObject(value) ? value : {};
+  const id: string = fields(value, "The items from Explorer")("id", isString);
+  const lists: Readonly<Record<string, unknown>> = isObject(value) ? value : {};
   return {
     id,
     items: parseList(lists["items"], "The offered items", parseHandoffItem),
@@ -284,7 +290,7 @@ export function parseHandoffOffer(value: unknown): HandoffOffer | null {
 }
 
 export function parseSealStarted(value: unknown): SealStarted {
-  const passphrase = fields(value, "The share package reply")("passphrase", isString);
+  const passphrase: string = fields(value, "The share package reply")("passphrase", isString);
   return {
     passphrase,
     progress: parseImportProgress(isObject(value) ? value["progress"] : undefined),
@@ -292,7 +298,7 @@ export function parseSealStarted(value: unknown): SealStarted {
 }
 
 export function parsePreferences(value: unknown): Preferences {
-  const read = fields(value, "The preferences");
+  const read: FieldReader = fields(value, "The preferences");
   return {
     theme: read("theme", oneOf(THEMES)),
     viewMode: read("viewMode", oneOf(VIEW_MODES)),
@@ -304,7 +310,7 @@ export function parsePreferences(value: unknown): Preferences {
 }
 
 function parseSort(value: unknown): SortOrder {
-  const read = fields(value, "The sort order");
+  const read: FieldReader = fields(value, "The sort order");
   return {
     key: read("key", oneOf(SORT_KEYS)),
     direction: read("direction", oneOf(SORT_DIRECTIONS)),
@@ -321,7 +327,7 @@ export type UpdateStatus =
     }
   | { readonly state: "failed"; readonly message: string };
 
-const UPDATE_STATES = [
+const UPDATE_STATES: readonly UpdateStatus["state"][] = [
   "idle",
   "checking",
   "upToDate",
@@ -329,11 +335,11 @@ const UPDATE_STATES = [
   "installing",
   "installed",
   "failed",
-] as const;
+];
 
 export function parseUpdateStatus(value: unknown): UpdateStatus {
-  const read = fields(value, "The update status");
-  const state = read("state", oneOf(UPDATE_STATES));
+  const read: FieldReader = fields(value, "The update status");
+  const state: UpdateStatus["state"] = read("state", oneOf(UPDATE_STATES));
   switch (state) {
     case "available":
     case "installing":
@@ -349,6 +355,6 @@ export function parseUpdateStatus(value: unknown): UpdateStatus {
 /** The `error` text of an API error body, if it has one. */
 export function parseErrorMessage(value: unknown): string | null {
   if (!isObject(value)) return null;
-  const message = value["error"];
+  const message: unknown = value["error"];
   return isString(message) ? message : null;
 }

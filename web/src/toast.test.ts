@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { NoticeBoard } from "./toast.js";
+import { NoticeBoard, type NoticeChange } from "./toast.js";
 
 describe("NoticeBoard", () => {
   it("keeps a notice until it is cleared", () => {
-    const board = new NoticeBoard<string>();
+    const board: NoticeBoard<string> = new NoticeBoard<string>();
     board.show("stale-backup", "first");
 
     expect([board.clear("stale-backup"), board.clear("stale-backup")]).toEqual([
@@ -14,7 +14,7 @@ describe("NoticeBoard", () => {
   });
 
   it("replaces the notice of the same topic instead of stacking a copy", () => {
-    const board = new NoticeBoard<string>();
+    const board: NoticeBoard<string> = new NoticeBoard<string>();
 
     expect([board.show("stale-backup", "first"), board.show("stale-backup", "second")]).toEqual([
       undefined,
@@ -24,7 +24,7 @@ describe("NoticeBoard", () => {
   });
 
   it("keeps each topic apart", () => {
-    const board = new NoticeBoard<string>();
+    const board: NoticeBoard<string> = new NoticeBoard<string>();
     board.show("stale-backup", "backup");
     board.show("unconfirmed-recovery-key", "key");
 
@@ -33,11 +33,11 @@ describe("NoticeBoard", () => {
   });
 
   it("hides every notice off the app screen and drops those the status reports again", () => {
-    const board = new NoticeBoard<string>();
+    const board: NoticeBoard<string> = new NoticeBoard<string>();
     board.show("stale-backup", "backup");
     board.show("unconfirmed-recovery-key", "key");
 
-    const change = board.setOnApp(false);
+    const change: NoticeChange<string> = board.setOnApp(false);
 
     expect(change).toEqual({ dropped: ["backup"], kept: ["key"] });
     expect(board.visible).toBe(false);
@@ -45,18 +45,18 @@ describe("NoticeBoard", () => {
   });
 
   it("shows the kept notices again back on the app screen", () => {
-    const board = new NoticeBoard<string>();
+    const board: NoticeBoard<string> = new NoticeBoard<string>();
     board.show("unconfirmed-recovery-key", "key");
     board.setOnApp(false);
 
-    const change = board.setOnApp(true);
+    const change: NoticeChange<string> = board.setOnApp(true);
 
     expect(change).toEqual({ dropped: [], kept: ["key"] });
     expect(board.visible).toBe(true);
   });
 
   it("clears nothing when no notice is shown", () => {
-    const board = new NoticeBoard<string>();
+    const board: NoticeBoard<string> = new NoticeBoard<string>();
 
     expect(board.clear("unconfirmed-recovery-key")).toBeUndefined();
   });

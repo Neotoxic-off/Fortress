@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, type Mock, vi } from "vitest";
 
 import {
   handoffDetail,
@@ -28,7 +28,7 @@ function sources(
   offers: readonly HandoffOffer[],
   answer: () => Promise<boolean | null>,
 ): { readonly sources: HandoffSources; readonly log: string[] } {
-  const waiting = [...offers];
+  const waiting: HandoffOffer[] = [...offers];
   const log: string[] = [];
   return {
     log,
@@ -146,56 +146,63 @@ describe("HandoffPrompt", () => {
   ])(
     "%s each waiting batch in turn",
     async (_: string, answer: boolean, expected: readonly string[]) => {
-      const { sources: from, log } = sources([offer("1"), offer("2")], () =>
-        Promise.resolve(answer),
-      );
+      const { sources: from, log }: { readonly sources: HandoffSources; readonly log: string[] } =
+        sources([offer("1"), offer("2")], () => Promise.resolve(answer));
       await new HandoffPrompt(from).open();
       expect(log).toEqual(expected);
     },
   );
 
   it("asks nothing before the vault is on screen", async () => {
-    const { sources: from, log } = sources([offer("1")], () => Promise.resolve(true));
+    const { sources: from, log }: { readonly sources: HandoffSources; readonly log: string[] } =
+      sources([offer("1")], () => Promise.resolve(true));
     await new HandoffPrompt(from).ask();
     expect(log).toEqual([]);
   });
 
   it("stops without an answer when the vault locks during the question", async () => {
-    const { sources: from, log } = sources([offer("1"), offer("2")], () => {
-      prompt.close();
-      return Promise.resolve(null);
-    });
-    const prompt = new HandoffPrompt(from);
+    const { sources: from, log }: { readonly sources: HandoffSources; readonly log: string[] } =
+      sources([offer("1"), offer("2")], () => {
+        prompt.close();
+        return Promise.resolve(null);
+      });
+    const prompt: HandoffPrompt = new HandoffPrompt(from);
     await prompt.open();
     expect(log).toEqual(["ask 1"]);
   });
 
   it("shows no question when the vault locks while the batch is being fetched", async () => {
-    const { sources: from, log } = sources([offer("1")], () => Promise.resolve(true));
-    const prompt = new HandoffPrompt(from);
-    const opened = prompt.open();
+    const { sources: from, log }: { readonly sources: HandoffSources; readonly log: string[] } =
+      sources([offer("1")], () => Promise.resolve(true));
+    const prompt: HandoffPrompt = new HandoffPrompt(from);
+    const opened: Promise<void> = prompt.open();
     prompt.close();
     await opened;
     expect(log).toEqual([]);
   });
 
   it("looks again when a batch arrives while it is finishing", async () => {
-    const { sources: from, log } = sources([], () => Promise.resolve(true));
-    const fetchNext = vi
+    const { sources: from, log }: { readonly sources: HandoffSources; readonly log: string[] } =
+      sources([], () => Promise.resolve(true));
+    const fetchNext: Mock<() => Promise<HandoffOffer | null>> = vi
       .fn<HandoffSources["fetchNext"]>()
       .mockResolvedValue(null)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(offer("late"));
-    const prompt = new HandoffPrompt({ ...from, fetchNext });
-    const opened = prompt.open();
+    const prompt: HandoffPrompt = new HandoffPrompt({ ...from, fetchNext });
+    const opened: Promise<void> = prompt.open();
     await prompt.ask();
     await opened;
     expect(log).toEqual(["ask late", "accept late"]);
   });
 
   it("reports a batch that holds nothing to add, then drops it", async () => {
-    const refused = { ...offer("1", []), refused: [VAULT] };
-    const { sources: from, log } = sources([refused], () => Promise.resolve(true));
+    const refused: { refused: ImportFailure[]; id: string; items: readonly HandoffItem[] } = {
+      ...offer("1", []),
+      refused: [VAULT],
+    };
+    const { sources: from, log }: { readonly sources: HandoffSources; readonly log: string[] } =
+      sources([refused], () => Promise.resolve(true));
     await new HandoffPrompt(from).open();
     expect(log).toEqual(["“\u2068Vault\u2069” can’t be added. It is the vault.", "decline 1"]);
   });
@@ -204,7 +211,9 @@ describe("HandoffPrompt", () => {
 describe("saveToggle", () => {
   it("is disabled while saving, then shows what was saved", async () => {
     const toggle: Toggle = { checked: true, disabled: false };
-    const saving = saveToggle(toggle, (enabled: boolean) => Promise.resolve(enabled));
+    const saving: Promise<void> = saveToggle(toggle, (enabled: boolean) =>
+      Promise.resolve(enabled),
+    );
     expect(toggle.disabled).toBe(true);
     await saving;
     expect(toggle).toEqual({ checked: true, disabled: false });

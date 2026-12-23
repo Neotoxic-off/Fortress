@@ -38,10 +38,10 @@ export interface SidebarView {
 
 type Go = (location: Location) => void;
 
-export const ROOT_NAME = "Fortress";
-export const TRASH_NAME = "Trash";
+export const ROOT_NAME: string = "Fortress";
+export const TRASH_NAME: string = "Trash";
 /** The vault root in a row's `data-location`, which holds a folder id or the Trash otherwise. */
-const ROOT_LOCATION = "";
+const ROOT_LOCATION: string = "";
 
 /** The location a sidebar row's `data-location` names; undefined when it names none. */
 export function rowLocation(value: string | undefined): Location | undefined {
@@ -57,14 +57,14 @@ export function storageSummary(bytes: number, items: number): string {
 /** The vault root, its folders in tree order opened down to the one on screen, then the Trash. */
 export function navEntries(view: SidebarView): NavEntry[] {
   const root: NavEntry = { label: ROOT_NAME, icon: "all", target: null, depth: 0 };
-  const rows = folderRows(liveNodes(view.nodes), expandedFolders(view));
-  const folders = rows.map((row: TreeRow): NavEntry => ({
+  const rows: TreeRow[] = folderRows(liveNodes(view.nodes), expandedFolders(view));
+  const folders: NavEntry[] = rows.map((row: TreeRow): NavEntry => ({
     label: row.folder.name,
     icon: "folder",
     target: row.folder.id,
     depth: row.depth + 1,
   }));
-  const count = view.nodes.filter(isTrashed).length;
+  const count: number = view.nodes.filter(isTrashed).length;
   return [root, ...folders, { label: TRASH_NAME, icon: "trash", target: TRASH, depth: 0, count }];
 }
 
@@ -76,7 +76,7 @@ export function libraryEntries(nodes: readonly VaultNode[]): NavEntry[] {
 
 export function renderSidebar(view: SidebarView, go: Go): void {
   const row = (entry: NavEntry): HTMLButtonElement => navRow(entry, isActive(entry, view), go);
-  const library = libraryEntries(view.nodes).map(row);
+  const library: HTMLButtonElement[] = libraryEntries(view.nodes).map(row);
   required("library-nav", HTMLElement).replaceChildren(...library);
   required("library-section", HTMLElement).hidden = library.length === 0;
   required("folder-tree", HTMLElement).replaceChildren(...navEntries(view).map(row));
@@ -96,7 +96,7 @@ function isActive(entry: NavEntry, view: SidebarView): boolean {
 }
 
 function navRow(entry: NavEntry, active: boolean, go: Go): HTMLButtonElement {
-  const row = button("nav-row folder-row", "", () => {
+  const row: HTMLButtonElement = button("nav-row folder-row", "", () => {
     go(entry.target);
   });
   row.classList.toggle("is-active", active);

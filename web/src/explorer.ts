@@ -6,14 +6,14 @@ import { formatCount } from "./model.js";
 import type { HandoffItem, HandoffOffer, ImportFailure } from "./schema.js";
 import { reportError, showToast } from "./toast.js";
 
-const MENU_IS_OFF = "Add to Fortress is turned off in Settings, so nothing was added.";
-const FOLDER_NOTE = "Folder, with everything inside";
+const MENU_IS_OFF: string = "Add to Fortress is turned off in Settings, so nothing was added.";
+const FOLDER_NOTE: string = "Folder, with everything inside";
 /** Control characters, and those that reorder the text around them. */
-const DECEPTIVE = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
-const FIRST_STRONG_ISOLATE = "\u2068";
-const POP_ISOLATE = "\u2069";
-const HEX = 16;
-const CODE_DIGITS = 4;
+const DECEPTIVE: RegExp = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+const FIRST_STRONG_ISOLATE: string = "\u2068";
+const POP_ISOLATE: string = "\u2069";
+const HEX: number = 16;
+const CODE_DIGITS: number = 4;
 
 /** The parts of a checkbox the menu setting uses. */
 export interface Toggle {
@@ -45,7 +45,7 @@ export interface HandoffRow {
 /** Writes characters that could disguise a name as their code: "[U+202E]". */
 export function visibleText(text: string): string {
   return text.replace(DECEPTIVE, (character: string) => {
-    const code = (character.codePointAt(0) ?? 0).toString(HEX).toUpperCase();
+    const code: string = (character.codePointAt(0) ?? 0).toString(HEX).toUpperCase();
     return `[U+${code.padStart(CODE_DIGITS, "0")}]`;
   });
 }
@@ -60,23 +60,23 @@ function folderCount(offer: HandoffOffer): number {
 }
 
 export function handoffQuestion(offer: HandoffOffer): string {
-  const count = offer.items.length;
+  const count: number = offer.items.length;
   return `Add ${formatCount(count, folderCount(offer) === count ? "folder" : "item")} to Unsorted?`;
 }
 
 /** Says which items stay out and why; empty when all can be added. */
 export function leftOutMessage(refused: readonly ImportFailure[]): string {
-  const [first] = refused;
+  const [first]: readonly ImportFailure[] = refused;
   if (first === undefined) return "";
-  const name = quoted(first.path);
+  const name: string = quoted(first.path);
   return refused.length === 1
     ? `${name} can’t be added. ${first.reason}`
     : `${formatCount(refused.length, "item")} can’t be added, such as ${name}. ${first.reason}`;
 }
 
 export function handoffDetail(offer: HandoffOffer): string {
-  const folders = folderCount(offer);
-  const oneFile = offer.items.length === 1 && folders === 0;
+  const folders: number = folderCount(offer);
+  const oneFile: boolean = offer.items.length === 1 && folders === 0;
   return [
     folders === 0
       ? ""
@@ -138,7 +138,7 @@ export class HandoffPrompt {
 
   private async askEach(): Promise<void> {
     while (this.opened) {
-      const offer = await this.sources.fetchNext();
+      const offer: HandoffOffer | null = await this.sources.fetchNext();
       if (offer === null || !this.isOpen() || !(await this.settle(offer))) return;
     }
   }
@@ -155,7 +155,7 @@ export class HandoffPrompt {
       await this.sources.decline(offer.id);
       return true;
     }
-    const accepted = await this.sources.ask(offer);
+    const accepted: boolean | null = await this.sources.ask(offer);
     if (accepted === null) return false;
     await (accepted ? this.sources.accept(offer) : this.sources.decline(offer.id));
     return true;
@@ -164,15 +164,15 @@ export class HandoffPrompt {
 
 /** `<bdi>` keeps each name and path from reordering what is next to it. */
 function itemRow(item: HandoffItem): HTMLLIElement {
-  const { name, path, note, sentAs } = handoffRow(item);
-  const row = element("li", "handoff-item");
-  const title = element("strong");
+  const { name, path, note, sentAs }: HandoffRow = handoffRow(item);
+  const row: HTMLLIElement = element("li", "handoff-item");
+  const title: HTMLElement = element("strong");
   title.append(element("bdi", "", name));
   row.append(icon(item.folder ? "folder" : "file"), title);
   if (note !== "") row.append(element("span", "", note));
   row.append(element("bdi", "handoff-path", path));
   if (sentAs !== "") {
-    const sent = element("span", "handoff-path", "Sent as ");
+    const sent: HTMLSpanElement = element("span", "handoff-path", "Sent as ");
     sent.append(element("bdi", "", sentAs));
     row.append(sent);
   }
@@ -181,7 +181,7 @@ function itemRow(item: HandoffItem): HTMLLIElement {
 
 /** Shows the items with their full paths, which leave the page with the answer. */
 export async function askHandoff(offer: HandoffOffer): Promise<boolean | null> {
-  const list = required("handoff-items", HTMLUListElement);
+  const list: HTMLUListElement = required("handoff-items", HTMLUListElement);
   required("handoff-detail", HTMLElement).textContent = handoffDetail(offer);
   list.replaceChildren(...offer.items.map(itemRow));
   try {
@@ -201,7 +201,7 @@ export async function saveToggle(
   toggle: Toggle,
   save: (enabled: boolean) => Promise<boolean>,
 ): Promise<void> {
-  const wanted = toggle.checked;
+  const wanted: boolean = toggle.checked;
   toggle.disabled = true;
   try {
     toggle.checked = await save(wanted);
@@ -215,7 +215,7 @@ export async function saveToggle(
 
 /** Wires the Explorer setting; the returned function shows its saved state. */
 export function installExplorerSetting(): () => Promise<void> {
-  const toggle = required("explorer-menu", HTMLInputElement);
+  const toggle: HTMLInputElement = required("explorer-menu", HTMLInputElement);
   toggle.addEventListener("change", () => {
     void saveToggle(toggle, saveExplorerMenu).catch(reportError);
   });

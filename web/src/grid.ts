@@ -19,8 +19,8 @@ interface ArtKind {
   readonly load?: (art: HTMLElement, file: FileNode) => Promise<void>;
 }
 
-const LAZY_MARGIN = "200px";
-const AUDIO_HUES = 6;
+const LAZY_MARGIN: string = "200px";
+const AUDIO_HUES: number = 6;
 
 const ART_KINDS: Readonly<Record<FileKind, ArtKind>> = {
   image: { load: showThumbnail },
@@ -50,12 +50,12 @@ const KIND_NOUNS: Readonly<Record<FileKind, string>> = {
   other: "file",
 };
 
-const MILLISECONDS_PER_SECOND = 1000;
+const MILLISECONDS_PER_SECOND: number = 1000;
 
 /** Keys that end inline renaming: true commits, false cancels. */
 const RENAME_KEYS: Readonly<Record<string, boolean>> = { Enter: true, Escape: false };
 
-const loaders = new Map<Element, () => Promise<void>>();
+const loaders: Map<Element, () => Promise<void>> = new Map<Element, () => Promise<void>>();
 let observer: IntersectionObserver | null = null;
 
 export type ViewMode = "grid" | "list";
@@ -72,13 +72,13 @@ export function dateFormats(locale: string | undefined): DateFormats {
   };
 }
 
-const LOCAL_DATES = dateFormats(undefined);
+const LOCAL_DATES: DateFormats = dateFormats(undefined);
 
 /** "Folder", "JPEG image", or "Image" when the name has no extension. */
 export function kindLabel(node: VaultNode): string {
   if (node.kind === "folder") return "Folder";
-  const noun = KIND_NOUNS[fileKind(node.mime)];
-  const extension = extensionLabel(node.name);
+  const noun: string = KIND_NOUNS[fileKind(node.mime)];
+  const extension: string = extensionLabel(node.name);
   if (extension !== "") return `${extension} ${noun}`;
   return `${noun.charAt(0).toUpperCase()}${noun.slice(1)}`;
 }
@@ -89,7 +89,7 @@ export function formatModified(
   now: Date,
   formats: DateFormats = LOCAL_DATES,
 ): string {
-  const modified = new Date(seconds * MILLISECONDS_PER_SECOND);
+  const modified: Date = new Date(seconds * MILLISECONDS_PER_SECOND);
   if (modified.toDateString() === now.toDateString()) {
     return `Today, ${formats.time.format(modified)}`;
   }
@@ -109,8 +109,8 @@ export function tileMeta(node: VaultNode, childCount: number): string {
 
 /** Everything a tile shows: a tile whose signature is unchanged can stay on screen as it is. */
 export function tileSignature(node: VaultNode, meta: string, now: Date): string {
-  const file = node.kind === "file" ? [node.mime, node.size] : [];
-  const date = formatModified(node.modified, now);
+  const file: (string | number)[] = node.kind === "file" ? [node.mime, node.size] : [];
+  const date: string = formatModified(node.modified, now);
   return JSON.stringify([node.kind, node.name, node.modified, date, meta, ...file]);
 }
 
@@ -121,7 +121,7 @@ export function nameStemLength(name: string, isFile: boolean): number {
 
 /** A grid tile, which is also a list row: the kind and date cells show only in list view. */
 export function createTile(node: VaultNode, meta: string, now: Date): HTMLElement {
-  const tile = element("div", "tile");
+  const tile: HTMLDivElement = element("div", "tile");
   tile.setAttribute("role", "option");
   tile.setAttribute("aria-selected", "false");
   tile.id = tileElementId(node.id);
@@ -144,14 +144,14 @@ export function setSelected(tile: HTMLElement, selected: boolean): void {
 
 /** The id of the tile an event happened in, or null outside every tile. */
 export function tileIdAt(target: EventTarget | null): NodeId | null {
-  const tile = target instanceof Element ? target.closest(".tile") : null;
+  const tile: Element | null = target instanceof Element ? target.closest(".tile") : null;
   return tile instanceof HTMLElement ? (tile.dataset["id"] ?? null) : null;
 }
 
 /** Stops loading previews for tiles that are no longer shown. */
 export function forgetTiles(tiles: Iterable<HTMLElement>): void {
   for (const tile of tiles) {
-    const art = tile.querySelector(".art");
+    const art: Element | null = tile.querySelector(".art");
     if (art === null) continue;
     observer?.unobserve(art);
     loaders.delete(art);
@@ -164,19 +164,19 @@ export function editTileName(
   name: string,
   isFile: boolean,
 ): Promise<string | null> {
-  const label = tile.querySelector(".tile-name");
+  const label: Element | null = tile.querySelector(".tile-name");
   if (label === null) return Promise.resolve(null);
-  const field = renameField(name);
+  const field: HTMLInputElement = renameField(name);
   label.replaceWith(field);
   field.focus();
   field.setSelectionRange(0, nameStemLength(name, isFile));
   return new Promise((resolve: (renamed: string | null) => void) => {
-    let done = false;
+    let done: boolean = false;
     const finish = (commit: boolean): void => {
       if (done) return;
       done = true;
-      const typed = field.value.trim();
-      const renamed = commit && typed !== "" && typed !== name ? typed : null;
+      const typed: string = field.value.trim();
+      const renamed: string | null = commit && typed !== "" && typed !== name ? typed : null;
       label.textContent = renamed ?? name;
       field.replaceWith(label);
       resolve(renamed);
@@ -191,7 +191,7 @@ export function editTileName(
 }
 
 function renameField(name: string): HTMLInputElement {
-  const field = element("input", "rename-field");
+  const field: HTMLInputElement = element("input", "rename-field");
   field.type = "text";
   field.value = name;
   field.spellcheck = false;
@@ -201,7 +201,7 @@ function renameField(name: string): HTMLInputElement {
 }
 
 function onRenameKey(event: KeyboardEvent, finish: (commit: boolean) => void): void {
-  const commit = RENAME_KEYS[event.key];
+  const commit: boolean | undefined = RENAME_KEYS[event.key];
   if (commit === undefined) return;
   event.preventDefault();
   event.stopPropagation();
@@ -210,13 +210,13 @@ function onRenameKey(event: KeyboardEvent, finish: (commit: boolean) => void): v
 
 function createArt(node: VaultNode): HTMLElement {
   if (node.kind === "folder") {
-    const art = element("div", "art art-folder");
+    const art: HTMLDivElement = element("div", "art art-folder");
     art.append(cloneTemplate("tpl-folder-art"), checkMark());
     return art;
   }
-  const kind = fileKind(node.mime);
-  const art = element("div", `art art-${kind}`);
-  const { draw, load } = ART_KINDS[kind];
+  const kind: FileKind = fileKind(node.mime);
+  const art: HTMLDivElement = element("div", `art art-${kind}`);
+  const { draw, load }: ArtKind = ART_KINDS[kind];
   draw?.(art, node);
   art.append(checkMark());
   if (load !== undefined) {
@@ -244,7 +244,9 @@ function watch(art: HTMLElement, load: () => Promise<void>): void {
 
 function loadVisible(entries: IntersectionObserverEntry[], watcher: IntersectionObserver): void {
   for (const entry of entries) {
-    const load = entry.isIntersecting ? loaders.get(entry.target) : undefined;
+    const load: (() => Promise<void>) | undefined = entry.isIntersecting
+      ? loaders.get(entry.target)
+      : undefined;
     if (load === undefined) continue;
     loaders.delete(entry.target);
     watcher.unobserve(entry.target);
@@ -263,7 +265,7 @@ function showPreviewFailure(art: Element, error: unknown): void {
 }
 
 function drawVideo(art: HTMLElement): void {
-  const badge = element("span", "play-badge");
+  const badge: HTMLSpanElement = element("span", "play-badge");
   badge.append(icon("play"));
   art.append(badge);
 }
@@ -279,7 +281,7 @@ function drawPdf(art: HTMLElement): void {
 
 function drawOther(art: HTMLElement, file: FileNode): void {
   art.append(glyph("other"));
-  const extension = extensionLabel(file.name);
+  const extension: string = extensionLabel(file.name);
   if (extension !== "") art.append(element("span", "badge", extension));
 }
 
@@ -289,13 +291,13 @@ function glyph(kind: FileKind): SVGSVGElement {
 
 async function showThumbnail(art: HTMLElement, file: FileNode): Promise<void> {
   try {
-    const url = await thumbnailUrl(file);
+    const url: string | null = await thumbnailUrl(file);
     if (url === null) {
       art.classList.add("no-thumb");
       art.prepend(glyph(fileKind(file.mime)));
       return;
     }
-    const image = element("img", "thumb");
+    const image: HTMLImageElement = element("img", "thumb");
     image.alt = "";
     image.src = url;
     // Decoded first, so it fades in whole instead of after an empty frame. One that does not
@@ -308,7 +310,7 @@ async function showThumbnail(art: HTMLElement, file: FileNode): Promise<void> {
 }
 
 async function showSnippet(art: HTMLElement, file: FileNode): Promise<void> {
-  const text = await fetchTextPreview(file.id).finally(() => {
+  const text: string = await fetchTextPreview(file.id).finally(() => {
     art.classList.remove("is-loading");
   });
   art.prepend(element("pre", "snippet", text));

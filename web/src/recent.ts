@@ -12,14 +12,14 @@ export function removedShortcutsMessage(count: number): string {
 }
 
 async function removeShortcuts(): Promise<void> {
-  const removed = await removeRecentShortcuts();
+  const removed: number = await removeRecentShortcuts();
   clearNotice("recent-shortcuts");
   showToast(removedShortcutsMessage(removed));
 }
 
 /** After an import, offers to remove the Windows Recent shortcuts to the originals it erased. */
 export async function offerRecentCleanup(): Promise<void> {
-  const count = await countRecentShortcuts();
+  const count: number = await countRecentShortcuts();
   if (count === 0) return;
   showNotice("recent-shortcuts", recentShortcutsMessage(count), {
     label: "Remove",

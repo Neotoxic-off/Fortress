@@ -10,10 +10,10 @@ export interface MenuItem {
   readonly checked?: boolean;
 }
 
-const VIEWPORT_MARGIN = 8;
+const VIEWPORT_MARGIN: number = 8;
 const FOCUS_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 
-let installed = false;
+let installed: boolean = false;
 let restoreFocus: HTMLElement | null = null;
 
 /** Keeps a menu edge starting at `start` with this `size` inside the viewport. */
@@ -39,7 +39,11 @@ export function itemButton(
   className: string,
   onClick: () => void,
 ): HTMLButtonElement {
-  const created = button(item.danger === true ? `${className} danger` : className, "", onClick);
+  const created: HTMLButtonElement = button(
+    item.danger === true ? `${className} danger` : className,
+    "",
+    onClick,
+  );
   if (item.hint !== undefined) created.title = item.hint;
   created.append(icon(item.icon), element("span", "", item.label));
   return created;
@@ -57,7 +61,7 @@ export function installMenu(): void {
 export function openMenu(items: readonly MenuItem[], x: number, y: number): void {
   closeMenu();
   if (items.length === 0) return;
-  const menu = menuElement();
+  const menu: HTMLElement = menuElement();
   restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   menu.replaceChildren(...menuChildren(items));
   menu.hidden = false;
@@ -68,7 +72,7 @@ export function openMenu(items: readonly MenuItem[], x: number, y: number): void
 }
 
 export function closeMenu(): void {
-  const menu = menuElement();
+  const menu: HTMLElement = menuElement();
   if (menu.hidden) return;
   // Its items stay while it fades out; the next opening replaces them.
   menu.hidden = true;
@@ -82,7 +86,7 @@ function menuElement(): HTMLElement {
 
 function menuChildren(items: readonly MenuItem[]): HTMLElement[] {
   return items.flatMap((item: MenuItem, index: number) => {
-    const entry = itemButton(item, "menu-item", () => {
+    const entry: HTMLButtonElement = itemButton(item, "menu-item", () => {
       closeMenu();
       item.run();
     });
@@ -97,7 +101,7 @@ function menuChildren(items: readonly MenuItem[]): HTMLElement[] {
 }
 
 function separator(): HTMLElement {
-  const line = element("div", "menu-separator");
+  const line: HTMLDivElement = element("div", "menu-separator");
   line.setAttribute("role", "separator");
   return line;
 }
@@ -114,10 +118,12 @@ function onMenuKey(event: KeyboardEvent): void {
     closeMenu();
     return;
   }
-  const step = FOCUS_STEPS[event.key];
+  const step: number | undefined = FOCUS_STEPS[event.key];
   if (step === undefined) return;
   event.preventDefault();
-  const entries = [...menuElement().querySelectorAll("button")];
-  const current = entries.findIndex((entry: HTMLButtonElement) => entry === document.activeElement);
+  const entries: HTMLButtonElement[] = [...menuElement().querySelectorAll("button")];
+  const current: number = entries.findIndex(
+    (entry: HTMLButtonElement) => entry === document.activeElement,
+  );
   entries[nextIndex(current, step, entries.length)]?.focus();
 }

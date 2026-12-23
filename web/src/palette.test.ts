@@ -10,17 +10,18 @@ import {
 import {
   foldText,
   MATCH_LIMIT,
-  PALETTE_SHORTCUT,
   matchScore,
+  PALETTE_SHORTCUT,
+  type PaletteAction,
   paletteActions,
   paletteResults,
+  type PaletteResults,
+  type PaletteView,
   rankMatches,
   searchKey,
-  type PaletteAction,
-  type PaletteView,
 } from "./palette.js";
 
-const NOW = 1_000_000_000;
+const NOW: number = 1_000_000_000;
 
 function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
   return { kind: "folder", id, parent, name, modified: NOW };
@@ -39,10 +40,10 @@ function file(id: NodeId, parent: NodeId | null, name: string): FileNode {
   };
 }
 
-const travel = folder("travel", null, "Travel");
-const iceland = folder("iceland", "travel", "Iceland 2026");
-const geyser = file("geyser", "iceland", "Geyser.jpg");
-const summer = folder("summer", null, "Été à Nice");
+const travel: FolderNode = folder("travel", null, "Travel");
+const iceland: FolderNode = folder("iceland", "travel", "Iceland 2026");
+const geyser: FileNode = file("geyser", "iceland", "Geyser.jpg");
+const summer: FolderNode = folder("summer", null, "Été à Nice");
 const nodes: readonly VaultNode[] = [travel, iceland, geyser, summer];
 
 function view(overrides: Partial<PaletteView> = {}): PaletteView {
@@ -57,7 +58,13 @@ const byName = (node: VaultNode): string => node.name;
 
 describe("PALETTE_SHORTCUT", () => {
   it("is Ctrl+K", () => {
-    const press = { key: "k", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
+    const press: {
+      key: string;
+      ctrlKey: boolean;
+      metaKey: boolean;
+      shiftKey: boolean;
+      altKey: boolean;
+    } = { key: "k", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
     expect(shortcutName(press)).toBe(PALETTE_SHORTCUT);
   });
 });
@@ -87,8 +94,8 @@ describe("matchScore", () => {
   });
 
   it("scores a word start above the same letters inside a word", () => {
-    const start = matchScore("ice", "trip iceland");
-    const inside = matchScore("ice", "notice");
+    const start: number | null = matchScore("ice", "trip iceland");
+    const inside: number | null = matchScore("ice", "notice");
     expect(start).toBeGreaterThan(inside ?? Infinity);
   });
 
@@ -115,7 +122,7 @@ describe("rankMatches", () => {
   });
 
   it("breaks ties by name in natural order", () => {
-    const tied = [file("b", null, "photo 10.jpg"), file("a", null, "photo 2.jpg")];
+    const tied: FileNode[] = [file("b", null, "photo 10.jpg"), file("a", null, "photo 2.jpg")];
     expect(rankMatches("photo", tied, byName).map(byName)).toEqual(["photo 2.jpg", "photo 10.jpg"]);
   });
 });
@@ -157,13 +164,13 @@ describe("paletteActions", () => {
 
 describe("paletteResults", () => {
   it("lists every action and no item for an empty query", () => {
-    const results = paletteResults("", view());
+    const results: PaletteResults = paletteResults("", view());
     expect(results.actions).toEqual(paletteActions(view()));
     expect(results.nodes).toEqual([]);
   });
 
   it("shows the folders above each item", () => {
-    const results = paletteResults("geyser", view());
+    const results: PaletteResults = paletteResults("geyser", view());
     expect(results.nodes).toEqual([{ node: geyser, path: "Travel › Iceland 2026" }]);
   });
 
@@ -180,7 +187,7 @@ describe("paletteResults", () => {
   });
 
   it("caps the folders and files listed", () => {
-    const many = Array.from({ length: MATCH_LIMIT + 20 }, (_: unknown, index: number) =>
+    const many: FileNode[] = Array.from({ length: MATCH_LIMIT + 20 }, (_: unknown, index: number) =>
       file(`f${String(index)}`, null, `scan ${String(index)}.jpg`),
     );
     expect(paletteResults("scan", view({ nodes: many })).nodes).toHaveLength(MATCH_LIMIT);

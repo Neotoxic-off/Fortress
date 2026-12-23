@@ -102,7 +102,7 @@ describe("keyMove", () => {
 });
 
 describe("selectionAfterKey", () => {
-  const order = ["a", "b", "c", "d"];
+  const order: string[] = ["a", "b", "c", "d"];
   const selection: Selection = { ids: new Set(["b", "d"]), anchor: "b" };
 
   it.each<[string, KeyMove, Selection, string, string[], string | null]>([
@@ -121,7 +121,7 @@ describe("selectionAfterKey", () => {
       ids: string[],
       anchor: string | null,
     ) => {
-      const next = selectionAfterKey({ selection: from, order, target, move });
+      const next: Selection = selectionAfterKey({ selection: from, order, target, move });
 
       expect([[...next.ids].sort(), next.anchor]).toEqual([ids, anchor]);
     },

@@ -4,13 +4,14 @@ import { UndoSlot } from "./undo.js";
 
 /** A slot on a clock the test sets by hand. */
 function slotAt(): { readonly slot: UndoSlot<string>; readonly clock: { now: number } } {
-  const clock = { now: 1000 };
+  const clock: { now: number } = { now: 1000 };
   return { slot: new UndoSlot<string>(() => clock.now), clock };
 }
 
 describe("UndoSlot", () => {
   it("gives back what it holds while it is valid", () => {
-    const { slot, clock } = slotAt();
+    const { slot, clock }: { readonly slot: UndoSlot<string>; readonly clock: { now: number } } =
+      slotAt();
     slot.offer("put back", 500);
     clock.now = 1499;
 
@@ -18,7 +19,8 @@ describe("UndoSlot", () => {
   });
 
   it("gives nothing once its lifetime is over", () => {
-    const { slot, clock } = slotAt();
+    const { slot, clock }: { readonly slot: UndoSlot<string>; readonly clock: { now: number } } =
+      slotAt();
     slot.offer("put back", 500);
     clock.now = 1500;
 
@@ -26,7 +28,7 @@ describe("UndoSlot", () => {
   });
 
   it("gives a value only once", () => {
-    const { slot } = slotAt();
+    const { slot }: { readonly slot: UndoSlot<string>; readonly clock: { now: number } } = slotAt();
     slot.offer("put back", 500);
     slot.take();
 
@@ -34,7 +36,7 @@ describe("UndoSlot", () => {
   });
 
   it("keeps only the last action", () => {
-    const { slot } = slotAt();
+    const { slot }: { readonly slot: UndoSlot<string>; readonly clock: { now: number } } = slotAt();
     slot.offer("put back", 500);
     slot.offer("move back", 500);
 
@@ -42,13 +44,14 @@ describe("UndoSlot", () => {
   });
 
   it("gives nothing when empty", () => {
-    const { slot } = slotAt();
+    const { slot }: { readonly slot: UndoSlot<string>; readonly clock: { now: number } } = slotAt();
 
     expect(slot.take()).toBeNull();
   });
 
   it("clears to whatever it held, even expired, and is empty after", () => {
-    const { slot, clock } = slotAt();
+    const { slot, clock }: { readonly slot: UndoSlot<string>; readonly clock: { now: number } } =
+      slotAt();
     slot.offer("put back", 500);
     clock.now = 9000;
 

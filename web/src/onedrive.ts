@@ -1,9 +1,9 @@
 import { clearNotice, showNotice } from "./toast.js";
 
-export const ONEDRIVE_VAULT_WARNING =
+export const ONEDRIVE_VAULT_WARNING: string =
   "Your vault is inside OneDrive. Sync conflicts can damage it, and OneDrive keeps its own copies of the vault’s files. Keep the vault in a folder OneDrive does not sync: see “Backup and moving to another PC” in the README.";
 
-export const ONEDRIVE_IMPORT_WARNING =
+export const ONEDRIVE_IMPORT_WARNING: string =
   "Some imported originals were in OneDrive. Fortress deleted them from this PC without overwriting them: OneDrive stores their bytes itself and may keep copies in its version history and online recycle bin. Delete them there too if they must be gone.";
 
 /** Lowercase with backslashes and no trailing separator, as Windows compares paths. */
@@ -13,7 +13,7 @@ function comparable(path: string): string {
 
 /** True when `path` is one of `folders` or inside one of them. */
 export function isInOneDrive(path: string, folders: readonly string[]): boolean {
-  const target = comparable(path);
+  const target: string = comparable(path);
   return folders
     .map(comparable)
     .some((folder: string) => target === folder || target.startsWith(`${folder}\\`));

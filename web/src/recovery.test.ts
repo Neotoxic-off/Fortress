@@ -1,3 +1,4 @@
+import type { PasswordCheck } from "./model.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -9,10 +10,10 @@ import {
   staleBackupMessage,
 } from "./recovery.js";
 
-const KEY = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-GHJ0";
-const SYMBOLS = KEY.replaceAll("-", "");
-const PASSWORD = "correct horse battery staple";
-const MINIMUM = 15;
+const KEY: string = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-GHJ0";
+const SYMBOLS: string = KEY.replaceAll("-", "");
+const PASSWORD: string = "correct horse battery staple";
+const MINIMUM: number = 15;
 
 describe("recoverySymbols", () => {
   it.each<[string, string]>([
@@ -62,7 +63,7 @@ describe("checkRecovery", () => {
   ])(
     "is not ready with %s",
     (_: string, key: string, password: string, confirmation: string, hint: string): void => {
-      const check = checkRecovery(key, password, confirmation, MINIMUM);
+      const check: PasswordCheck = checkRecovery(key, password, confirmation, MINIMUM);
 
       expect(check).toMatchObject({ ready: false, hint });
     },
@@ -75,13 +76,13 @@ describe("checkPasswordChange", () => {
   });
 
   it("asks for the current password first", () => {
-    const check = checkPasswordChange("", PASSWORD, PASSWORD, MINIMUM);
+    const check: PasswordCheck = checkPasswordChange("", PASSWORD, PASSWORD, MINIMUM);
 
     expect(check).toMatchObject({ ready: false, hint: "Enter your current password." });
   });
 
   it("checks the new password like setup does", () => {
-    const check = checkPasswordChange("old", "short", "short", MINIMUM);
+    const check: PasswordCheck = checkPasswordChange("old", "short", "short", MINIMUM);
 
     expect(check).toMatchObject({ ready: false, hint: "10 more characters needed." });
   });
@@ -89,14 +90,14 @@ describe("checkPasswordChange", () => {
 
 describe("KeyDisplay", () => {
   it("keeps a shown key until it is confirmed", () => {
-    const display = new KeyDisplay();
+    const display: KeyDisplay = new KeyDisplay();
     display.show();
 
     expect([display.mustStay(false), display.mustStay(true)]).toEqual([true, false]);
   });
 
   it("lets nothing stay once the key is closed", () => {
-    const display = new KeyDisplay();
+    const display: KeyDisplay = new KeyDisplay();
     display.show();
     display.closed();
 
@@ -104,19 +105,19 @@ describe("KeyDisplay", () => {
   });
 
   it("dismisses a shown key and reports it unconfirmed once", () => {
-    const display = new KeyDisplay();
+    const display: KeyDisplay = new KeyDisplay();
     display.show();
 
-    const dismissed = display.dismiss();
+    const dismissed: boolean = display.dismiss();
 
     expect([dismissed, display.mustStay(false)]).toEqual([true, false]);
     expect([display.takeUnconfirmed(), display.takeUnconfirmed()]).toEqual([true, false]);
   });
 
   it("tells a confirmed close from one a lock forced", () => {
-    const confirmed = new KeyDisplay();
+    const confirmed: KeyDisplay = new KeyDisplay();
     confirmed.show();
-    const locked = new KeyDisplay();
+    const locked: KeyDisplay = new KeyDisplay();
     locked.show();
     locked.dismiss();
 
@@ -124,13 +125,13 @@ describe("KeyDisplay", () => {
   });
 
   it("dismisses nothing when no key is shown", () => {
-    const display = new KeyDisplay();
+    const display: KeyDisplay = new KeyDisplay();
 
     expect([display.dismiss(), display.takeUnconfirmed()]).toEqual([false, false]);
   });
 
   it("reports a confirmed key as confirmed", () => {
-    const display = new KeyDisplay();
+    const display: KeyDisplay = new KeyDisplay();
     display.show();
     display.closed();
 
@@ -140,7 +141,7 @@ describe("KeyDisplay", () => {
 
 describe("staleBackupMessage", () => {
   it("names the copy to delete by hand", () => {
-    const message = staleBackupMessage("C:\\Vault\\vault.json.bak");
+    const message: string = staleBackupMessage("C:\\Vault\\vault.json.bak");
 
     expect(message).toBe(
       "Fortress couldn't update vault.json.bak. It still opens with your old password or recovery key. Delete it by hand: C:\\Vault\\vault.json.bak.",

@@ -23,9 +23,9 @@ import { offerRecentCleanup } from "./recent.js";
 import type { ImportFailure, ImportProgress } from "./schema.js";
 import { reportError, showNotice, showToast } from "./toast.js";
 
-const POLL_MILLISECONDS = 600;
+const POLL_MILLISECONDS: number = 600;
 /** Reload the vault every few polls so imported items show up while the import runs. */
-const POLLS_PER_REFRESH = 4;
+const POLLS_PER_REFRESH: number = 4;
 
 /** What a progress panel says about its kind of job. */
 export interface PanelCopy {
@@ -67,15 +67,15 @@ const EXPORT_COPY: PanelCopy = {
 
 /** The last part of a Windows or POSIX path: "b.jpg" for "C:\a\b.jpg". */
 export function baseName(path: string): string {
-  const parts = path.split(/[\\/]/).filter((part: string) => part !== "");
+  const parts: string[] = path.split(/[\\/]/).filter((part: string) => part !== "");
   return parts.at(-1) ?? path;
 }
 
 /** Files skipped because the vault already held them were handled, not encrypted. */
 export function importedMessage(progress: ImportProgress): string {
-  const imported = progress.doneFiles - progress.skipped;
-  const encrypted = `Encrypted ${formatCount(imported, "item")} into your vault.`;
-  const skipped = `${formatCount(progress.skipped, "file")} already in the vault, skipped.`;
+  const imported: number = progress.doneFiles - progress.skipped;
+  const encrypted: string = `Encrypted ${formatCount(imported, "item")} into your vault.`;
+  const skipped: string = `${formatCount(progress.skipped, "file")} already in the vault, skipped.`;
   if (progress.skipped === 0) return encrypted;
   return imported === 0 ? skipped : `${encrypted} ${skipped}`;
 }
@@ -110,13 +110,13 @@ export function duplicatesQuestion(progress: ImportProgress): string | null {
  * unanswered when the server stops asking (it timed out) or the vault locks.
  */
 async function reviewDuplicates(progress: ImportProgress): Promise<void> {
-  const question = duplicatesQuestion(progress);
+  const question: string | null = duplicatesQuestion(progress);
   if (question === null) return;
-  const stopWatching = repeatInWindow((): void => {
+  const stopWatching: () => void = repeatInWindow((): void => {
     void closeUnaskedQuestion().catch(reportError);
   }, POLL_MILLISECONDS);
   try {
-    const importAnyway = await confirmImportDuplicates(question);
+    const importAnyway: boolean | null = await confirmImportDuplicates(question);
     if (importAnyway !== null) await answerDuplicates(importAnyway).catch(reportError);
   } finally {
     stopWatching();
@@ -124,7 +124,7 @@ async function reviewDuplicates(progress: ImportProgress): Promise<void> {
 }
 
 async function closeUnaskedQuestion(): Promise<void> {
-  const progress = await fetchImportProgress();
+  const progress: ImportProgress = await fetchImportProgress();
   if (progress.duplicates === 0) dismissImportDuplicates();
 }
 
@@ -144,7 +144,7 @@ export async function stopJob(
 
 /** The toast once every item went through: "Import cancelled. Encrypted 3 items…" after a cancel. */
 export function finishedMessage(copy: PanelCopy, progress: ImportProgress): string {
-  const done = copy.done(progress);
+  const done: string = copy.done(progress);
   return progress.cancelled ? `${copy.describe(progress).title}. ${done}` : done;
 }
 
@@ -155,9 +155,9 @@ async function delay(milliseconds: number): Promise<void> {
 }
 
 function failureRow(failure: ImportFailure): HTMLLIElement {
-  const name = element("span", "failure-name", baseName(failure.path));
+  const name: HTMLSpanElement = element("span", "failure-name", baseName(failure.path));
   name.title = failure.path;
-  const row = element("li", "failure");
+  const row: HTMLLIElement = element("li", "failure");
   row.append(name, element("span", "failure-reason", failure.reason));
   return row;
 }
@@ -197,7 +197,7 @@ export class ProgressPanel {
   }
 
   private bindCancel(prefix: string, request: () => Promise<ImportProgress>): HTMLButtonElement {
-    const button = required(`${prefix}-cancel`, HTMLButtonElement);
+    const button: HTMLButtonElement = required(`${prefix}-cancel`, HTMLButtonElement);
     button.addEventListener("click", () => {
       button.disabled = true;
       void request()
@@ -236,7 +236,7 @@ export class ProgressPanel {
   }
 
   private async poll(fetchProgress: () => Promise<ImportProgress>): Promise<void> {
-    let polls = 0;
+    let polls: number = 0;
     let progress: ImportProgress;
     do {
       await delay(POLL_MILLISECONDS);
@@ -261,7 +261,7 @@ export class ProgressPanel {
   }
 
   private render(progress: ImportProgress): void {
-    const summary = this.copy.describe(progress);
+    const summary: ImportSummary = this.copy.describe(progress);
     this.panel.hidden = false;
     this.dismiss.hidden = true;
     this.failures.hidden = true;

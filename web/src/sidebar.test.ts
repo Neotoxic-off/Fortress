@@ -11,9 +11,10 @@ import {
 import {
   libraryEntries,
   navEntries,
-  rowLocation,
-  storageSummary,
   type NavEntry,
+  rowLocation,
+  type SidebarView,
+  storageSummary,
 } from "./sidebar.js";
 
 function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
@@ -46,7 +47,7 @@ describe("navEntries", () => {
     ["the vault root, folders closed, then the Trash", null, [root, trips, trash]],
     ["the folders down to a nested one", "rome", [root, trips, rome, trash]],
   ])("lists %s", (_case: string, location: Location, expected: NavEntry[]) => {
-    const view = { nodes, byId: indexById(nodes), location, searching: false };
+    const view: SidebarView = { nodes, byId: indexById(nodes), location, searching: false };
     expect(navEntries(view)).toEqual(expected);
   });
 });

@@ -4,13 +4,14 @@ import { button, cloneTemplate, element, icon, required } from "./dom.js";
 import {
   extensionLabel,
   fileKind,
+  type FileKind,
+  type FileNode,
   formatBytes,
   isPreviewable,
-  paletteIndex,
-  stripWindow,
-  type FileNode,
   type NodeId,
+  paletteIndex,
   type PreviewKind,
+  stripWindow,
 } from "./model.js";
 import { parseMarkdown, renderMarkdown } from "./markdown.js";
 import { thumbnailUrl } from "./thumbs.js";
@@ -37,17 +38,17 @@ interface StageHooks {
 
 type StageBuilder = (file: FileNode, hooks: StageHooks) => HTMLElement;
 
-const STRIP_RADIUS = 12;
-const AUDIO_HUES = 6;
+const STRIP_RADIUS: number = 12;
+const AUDIO_HUES: number = 6;
 /** Text past this size is cut, so a huge log cannot freeze the page. */
-const TEXT_VIEW_BYTES = 512 * 1024;
-const TRUNCATED_NOTE = "Showing the first 512 KB.";
-const MARKDOWN_NAME = /\.(md|markdown)$/i;
+const TEXT_VIEW_BYTES: number = 512 * 1024;
+const TRUNCATED_NOTE: string = "Showing the first 512 KB.";
+const MARKDOWN_NAME: RegExp = /\.(md|markdown)$/i;
 const ARROW_STEPS: ReadonlyMap<string, number> = new Map([
   ["ArrowLeft", -1],
   ["ArrowRight", 1],
 ]);
-const SLIDE_MILLISECONDS = 4000;
+const SLIDE_MILLISECONDS: number = 4000;
 
 /** `index` brought back into 0..length-1, so stepping wraps around. */
 export function wrapIndex(index: number, length: number): number {
@@ -103,7 +104,7 @@ function playFrom(media: HTMLMediaElement, file: FileNode, hooks: StageHooks): v
 }
 
 function photoStage(file: FileNode, hooks: StageHooks): HTMLElement {
-  const photo = element("img", "viewer-photo");
+  const photo: HTMLImageElement = element("img", "viewer-photo");
   photo.alt = file.name;
   photo.decoding = "async";
   photo.addEventListener("load", () => {
@@ -115,19 +116,22 @@ function photoStage(file: FileNode, hooks: StageHooks): HTMLElement {
 }
 
 function videoStage(file: FileNode, hooks: StageHooks): HTMLElement {
-  const video = element("video", "viewer-video");
+  const video: HTMLVideoElement = element("video", "viewer-video");
   video.playsInline = true;
   playFrom(video, file, hooks);
   return video;
 }
 
 function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
-  const art = element("div", `audio-art hue-${String(paletteIndex(file.id, AUDIO_HUES))}`);
+  const art: HTMLDivElement = element(
+    "div",
+    `audio-art hue-${String(paletteIndex(file.id, AUDIO_HUES))}`,
+  );
   art.append(cloneTemplate("tpl-wave-art"));
-  const player = element("audio", "audio-player");
+  const player: HTMLAudioElement = element("audio", "audio-player");
   playFrom(player, file, hooks);
   player.addEventListener("ended", hooks.ended);
-  const card = element("div", "audio-card");
+  const card: HTMLDivElement = element("div", "audio-card");
   card.append(
     art,
     element("h3", "audio-title", file.name),
@@ -138,18 +142,19 @@ function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
 }
 
 function pdfStage(file: FileNode): HTMLElement {
-  const frame = element("iframe", "viewer-pdf");
+  const frame: HTMLIFrameElement = element("iframe", "viewer-pdf");
   frame.title = `PDF preview of ${file.name}`;
   frame.src = pdfUrl(file.id);
   return frame;
 }
 
 function textStage(file: FileNode): HTMLElement {
-  const sheet = element("div", "viewer-text is-loading");
+  const sheet: HTMLDivElement = element("div", "viewer-text is-loading");
   // Focusable so the keyboard can scroll it.
   sheet.tabIndex = 0;
   sheet.setAttribute("aria-label", file.name);
-  const loading = file.size === 0 ? Promise.resolve("") : fetchTextStart(file.id, TEXT_VIEW_BYTES);
+  const loading: Promise<string> =
+    file.size === 0 ? Promise.resolve("") : fetchTextStart(file.id, TEXT_VIEW_BYTES);
   loading.then(
     (text: string) => {
       fillText(sheet, file, text);
@@ -165,13 +170,13 @@ function textStage(file: FileNode): HTMLElement {
 
 function fillText(sheet: HTMLElement, file: FileNode, text: string): void {
   sheet.classList.remove("is-loading");
-  const note = truncationNote(file.size);
+  const note: string | null = truncationNote(file.size);
   if (note !== null) sheet.append(element("p", "text-note", note));
   if (!isMarkdown(file)) {
     sheet.append(element("pre", "plain-text", text));
     return;
   }
-  const article = element("article", "markdown");
+  const article: HTMLElement = element("article", "markdown");
   article.append(renderMarkdown(parseMarkdown(text)));
   sheet.append(article);
 }
@@ -185,7 +190,7 @@ const STAGE_BUILDERS: Readonly<Record<PreviewKind, StageBuilder>> = {
 };
 
 function unavailable(): HTMLElement {
-  const fallback = element("div", "viewer-fallback");
+  const fallback: HTMLDivElement = element("div", "viewer-fallback");
   fallback.append(
     icon("file"),
     element("h3", "", "Preview not available"),
@@ -203,13 +208,13 @@ function stripLabel(file: FileNode): HTMLElement {
 }
 
 function stripPdf(): HTMLElement {
-  const art = element("span", "strip-art");
+  const art: HTMLSpanElement = element("span", "strip-art");
   art.append(cloneTemplate("tpl-pdf-art"));
   return art;
 }
 
 function stripThumbnail(file: FileNode): HTMLElement {
-  const thumbnail = element("img");
+  const thumbnail: HTMLImageElement = element("img");
   thumbnail.alt = "";
   thumbnail.loading = "lazy";
   thumbnail.decoding = "async";
@@ -329,7 +334,7 @@ export class Viewer implements ViewerControl {
   }
 
   public open(files: readonly FileNode[], id: NodeId): void {
-    const index = files.findIndex((file: FileNode) => file.id === id);
+    const index: number = files.findIndex((file: FileNode) => file.id === id);
     if (index < 0) throw new Error(`The viewer was asked to open ${id}, which is not in its list.`);
     if (!this.isOpen) {
       this.returnFocus =
@@ -364,7 +369,7 @@ export class Viewer implements ViewerControl {
       this.stopSlideshow();
       return;
     }
-    const action = this.keyAction(event);
+    const action: (() => void) | undefined = this.keyAction(event);
     if (action === undefined) return;
     event.preventDefault();
     action();
@@ -382,10 +387,10 @@ export class Viewer implements ViewerControl {
   }
 
   private keyAction(event: KeyboardEvent): (() => void) | undefined {
-    const key = event.key.toLowerCase();
-    const tagName = event.target instanceof Element ? event.target.tagName : "";
+    const key: string = event.key.toLowerCase();
+    const tagName: string = event.target instanceof Element ? event.target.tagName : "";
     if (keepsOwnKey(key, tagName)) return undefined;
-    const delta = ARROW_STEPS.get(event.key);
+    const delta: number | undefined = ARROW_STEPS.get(event.key);
     if (delta !== undefined) {
       return (): void => {
         this.step(delta);
@@ -403,7 +408,7 @@ export class Viewer implements ViewerControl {
 
   /** Slideshows show photos only, so the play button is there only among photos. */
   private canPlay(): boolean {
-    const file = this.files[this.index];
+    const file: FileNode | undefined = this.files[this.index];
     return this.files.length > 1 && file !== undefined && fileKind(file.mime) === "image";
   }
 
@@ -416,7 +421,7 @@ export class Viewer implements ViewerControl {
   }
 
   private advanceSlide(): void {
-    const next = nextSlide(this.index, this.files.length);
+    const next: number | null = nextSlide(this.index, this.files.length);
     if (next === null) this.stopSlideshow();
     else this.show(next);
   }
@@ -433,7 +438,7 @@ export class Viewer implements ViewerControl {
   }
 
   private show(index: number): void {
-    const file = this.files[index];
+    const file: FileNode | undefined = this.files[index];
     if (file === undefined) return;
     this.index = index;
     this.renderBar(file);
@@ -442,7 +447,7 @@ export class Viewer implements ViewerControl {
   }
 
   private renderBar(file: FileNode): void {
-    const single = this.files.length < 2;
+    const single: boolean = this.files.length < 2;
     this.title.textContent = file.name;
     this.counter.textContent = counterText(this.index, this.files.length, file.size);
     this.download.href = downloadUrl(file.id);
@@ -453,9 +458,11 @@ export class Viewer implements ViewerControl {
   }
 
   private renderStage(file: FileNode): void {
-    const kind = fileKind(file.mime);
+    const kind: FileKind = fileKind(file.mime);
     this.root.dataset["kind"] = kind;
-    const shown = isPreviewable(kind) ? STAGE_BUILDERS[kind](file, this.hooks) : unavailable();
+    const shown: HTMLElement = isPreviewable(kind)
+      ? STAGE_BUILDERS[kind](file, this.hooks)
+      : unavailable();
     this.zoom = shown instanceof HTMLImageElement ? new PhotoZoom(shown, this.stage) : null;
     this.stage.replaceChildren(shown);
     if (this.showsOnly) {
@@ -470,30 +477,31 @@ export class Viewer implements ViewerControl {
   }
 
   private renderStrip(): void {
-    const many = this.files.length > 1;
+    const many: boolean = this.files.length > 1;
     this.strip.hidden = !many;
     if (!many) {
       this.strip.replaceChildren();
       return;
     }
-    const keepFocus = this.strip.contains(document.activeElement);
-    const [start, end] = this.stripShown;
-    const rebuilt = this.files !== this.stripFiles || this.index < start || this.index >= end;
+    const keepFocus: boolean = this.strip.contains(document.activeElement);
+    const [start, end]: readonly [number, number] = this.stripShown;
+    const rebuilt: boolean =
+      this.files !== this.stripFiles || this.index < start || this.index >= end;
     if (rebuilt) this.fillStrip();
     this.strip.querySelector('[aria-current="true"]')?.removeAttribute("aria-current");
-    const current = this.strip.children.item(this.index - this.stripShown[0]);
+    const current: Element | null = this.strip.children.item(this.index - this.stripShown[0]);
     if (!(current instanceof HTMLElement)) return;
     current.setAttribute("aria-current", "true");
     // A new strip jumps into place; within the same strip, the current item glides there.
-    const behavior = rebuilt ? "instant" : "auto";
+    const behavior: ScrollBehavior = rebuilt ? "instant" : "auto";
     current.scrollIntoView({ block: "nearest", inline: "center", behavior });
     if (keepFocus) current.focus();
   }
 
   /** Builds the strip anew, around the current file: a long list shows only part of it. */
   private fillStrip(): void {
-    const [start, end] = stripWindow(this.files.length, this.index, STRIP_RADIUS);
-    const items = this.files
+    const [start, end]: [number, number] = stripWindow(this.files.length, this.index, STRIP_RADIUS);
+    const items: HTMLButtonElement[] = this.files
       .slice(start, end)
       .map((file: FileNode, offset: number) => this.stripItem(file, start + offset));
     this.strip.replaceChildren(...items);
@@ -502,7 +510,7 @@ export class Viewer implements ViewerControl {
   }
 
   private stripItem(file: FileNode, index: number): HTMLButtonElement {
-    const item = button("strip-item", "", () => {
+    const item: HTMLButtonElement = button("strip-item", "", () => {
       this.show(index);
     });
     item.setAttribute("aria-label", file.name);
@@ -526,10 +534,10 @@ export class Viewer implements ViewerControl {
   }
 
   private stripSnippet(file: FileNode): HTMLElement {
-    const art = element("span", "strip-art");
-    const snippet = element("pre", "snippet");
+    const art: HTMLSpanElement = element("span", "strip-art");
+    const snippet: HTMLPreElement = element("pre", "snippet");
     art.append(snippet);
-    let loading = this.snippets.get(file.id);
+    let loading: Promise<string> | undefined = this.snippets.get(file.id);
     if (loading === undefined) {
       loading = fetchTextPreview(file.id);
       this.snippets.set(file.id, loading);

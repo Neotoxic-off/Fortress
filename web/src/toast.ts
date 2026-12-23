@@ -1,7 +1,7 @@
 import { button, element, icon, required } from "./dom.js";
 
 /** How long a toast, and the Undo it may offer, stays. */
-export const TOAST_MILLISECONDS = 4200;
+export const TOAST_MILLISECONDS: number = 4200;
 
 export type ToastTone = "info" | "error";
 
@@ -50,7 +50,7 @@ export class NoticeBoard<T> {
   /** Follows the visible screen; leaving the app drops the notices the status reports again. */
   public setOnApp(onApp: boolean): NoticeChange<T> {
     this.onApp = onApp;
-    const dropped = onApp
+    const dropped: NonNullable<T>[] = onApp
       ? []
       : REPORTED_AFTER_UNLOCK.flatMap((topic: NoticeTopic) => this.clear(topic) ?? []);
     return { dropped, kept: [...this.shown.values()] };
@@ -58,32 +58,34 @@ export class NoticeBoard<T> {
 
   /** Records `notice` for `topic`; returns the notice it replaces, which must leave the page. */
   public show(topic: NoticeTopic, notice: T): T | undefined {
-    const replaced = this.shown.get(topic);
+    const replaced: T | undefined = this.shown.get(topic);
     this.shown.set(topic, notice);
     return replaced;
   }
 
   /** Forgets the topic's notice; returns it, so it can leave the page. */
   public clear(topic: NoticeTopic): T | undefined {
-    const shown = this.shown.get(topic);
+    const shown: T | undefined = this.shown.get(topic);
     this.shown.delete(topic);
     return shown;
   }
 }
 
-const notices = new NoticeBoard<HTMLElement>();
+const notices: NoticeBoard<HTMLElement> = new NoticeBoard<HTMLElement>();
 
 /** Fades the toast out, then takes it off the page; at once when it is hidden or motion is off. */
 function leave(toast: HTMLElement): void {
   toast.classList.add("is-leaving");
-  const fading = toast.getAnimations().map((animation: Animation) => animation.finished);
+  const fading: Promise<Animation>[] = toast
+    .getAnimations()
+    .map((animation: Animation) => animation.finished);
   void Promise.allSettled(fading).then(() => {
     toast.remove();
   });
 }
 
 function toastElement(message: string, tone: ToastTone): HTMLDivElement {
-  const toast = element("div", `toast toast-${tone}`);
+  const toast: HTMLDivElement = element("div", `toast toast-${tone}`);
   toast.setAttribute("role", tone === "error" ? "alert" : "status");
   toast.append(icon(tone === "error" ? "warning" : "check"), element("span", "", message));
   return toast;
@@ -95,7 +97,7 @@ export function showToast(
   tone: ToastTone = "info",
   action?: ToastAction,
 ): () => void {
-  const toast = toastElement(message, tone);
+  const toast: HTMLDivElement = toastElement(message, tone);
   const dismiss = (): void => {
     leave(toast);
   };
@@ -115,12 +117,12 @@ export function showToast(
 
 /** An error toast that stays, across screens, until dismissed or cleared with `clearNotice`. */
 export function showNotice(topic: NoticeTopic, message: string, action?: ToastAction): void {
-  const toast = toastElement(message, "error");
+  const toast: HTMLDivElement = toastElement(message, "error");
   toast.classList.add("toast-notice");
   toast.hidden = !notices.visible;
   if (action !== undefined)
     toast.append(button("button secondary small", action.label, action.run));
-  const dismiss = button("round-button small", "", () => {
+  const dismiss: HTMLButtonElement = button("round-button small", "", () => {
     leave(toast);
   });
   dismiss.setAttribute("aria-label", "Dismiss");
@@ -132,7 +134,7 @@ export function showNotice(topic: NoticeTopic, message: string, action?: ToastAc
 
 /** Shows notices on the app screen and hides them on any other; see `NoticeBoard.setOnApp`. */
 export function showNoticesOnApp(onApp: boolean): void {
-  const change = notices.setOnApp(onApp);
+  const change: NoticeChange<HTMLElement> = notices.setOnApp(onApp);
   for (const notice of change.dropped) notice.remove();
   for (const notice of change.kept) notice.hidden = !onApp;
 }

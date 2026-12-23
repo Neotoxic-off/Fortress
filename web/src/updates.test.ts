@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { UpdateStatus } from "./schema.js";
 import { isRunning, noticeText, statusText } from "./updates.js";
 
-const OFFER = { version: "0.2.0", notes: "- Faster import" };
+const OFFER: { version: string; notes: string } = { version: "0.2.0", notes: "- Faster import" };
 
 describe("noticeText", () => {
   it.each<[UpdateStatus, string | null]>([

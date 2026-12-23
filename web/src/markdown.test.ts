@@ -214,13 +214,13 @@ describe("parseMarkdown with hostile input", () => {
   });
 
   it("stops nesting quotes at eight levels", () => {
-    const blocks = parseMarkdown(">".repeat(100_000));
+    const blocks: Block[] = parseMarkdown(">".repeat(100_000));
 
     expect(JSON.stringify(blocks)).toContain(`"text":"${">".repeat(100_000 - 8)}"`);
   });
 
   it("stops nesting inline marks at eight levels", () => {
-    const source = `${"[".repeat(50_000)}x${"](u)".repeat(50_000)}`;
+    const source: string = `${"[".repeat(50_000)}x${"](u)".repeat(50_000)}`;
 
     expect(() => parseMarkdown(source)).not.toThrow();
   });
@@ -231,7 +231,7 @@ describe("parseMarkdown with hostile input", () => {
     ["unclosed links", "[a ".repeat(100_000)],
     ["spaces in a heading", `# a${" ".repeat(100_000)}b`],
   ])("parses a large input of %s in linear time", (_name: string, source: string) => {
-    const started = performance.now();
+    const started: DOMHighResTimeStamp = performance.now();
 
     parseMarkdown(source);
 

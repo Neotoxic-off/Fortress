@@ -5,7 +5,7 @@ export function versionLabel(version: string | undefined): string {
 
 /** Fills every `[data-version-label]` element with the app version. */
 export function showVersion(): void {
-  const label = versionLabel(document.documentElement.dataset["version"]);
+  const label: string = versionLabel(document.documentElement.dataset["version"]);
   for (const element of document.querySelectorAll<HTMLElement>("[data-version-label]")) {
     element.textContent = label;
   }

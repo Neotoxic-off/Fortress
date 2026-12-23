@@ -22,45 +22,48 @@ interface Dated {
   readonly time: number;
 }
 
-export const PHOTOS_NAME = "Photos";
+export const PHOTOS_NAME: string = "Photos";
 export const PHOTO_GROUPINGS: readonly PhotoGrouping[] = ["years", "months", "all"];
 export const DEFAULT_GROUPING: PhotoGrouping = "months";
 
-const MILLISECONDS_PER_SECOND = 1000;
-const TAKEN_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/u;
-const MONTH_LABEL = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" });
+const MILLISECONDS_PER_SECOND: number = 1000;
+const TAKEN_PATTERN: RegExp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/u;
+const MONTH_LABEL: Intl.DateTimeFormat = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  year: "numeric",
+});
 
 /** Photos and videos; SVG drawings are not photos. */
 export function isPhoto(node: VaultNode): node is FileNode {
   if (!isFile(node)) return false;
-  const kind = fileKind(node.mime);
+  const kind: string = fileKind(node.mime);
   return kind === "image" || kind === "video";
 }
 
 /** A camera's "YYYY-MM-DDTHH:MM:SS", read in local time, in milliseconds; null when not a date. */
 export function parseTaken(taken: string): number | null {
   if (!TAKEN_PATTERN.test(taken)) return null;
-  const time = Date.parse(taken);
+  const time: number = Date.parse(taken);
   if (Number.isNaN(time)) return null;
   // Date.parse rolls "02-30" over into March: a real date reads back as the same day.
   return localDay(new Date(time)) === taken.slice(0, "YYYY-MM-DD".length) ? time : null;
 }
 
 function localDay(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+  const month: string = String(date.getMonth() + 1).padStart(2, "0");
+  const day: string = String(date.getDate()).padStart(2, "0");
   return `${String(date.getFullYear()).padStart(4, "0")}-${month}-${day}`;
 }
 
 /** When the photo was taken, else when the file was last modified, in milliseconds. */
 export function photoTime(file: FileNode): number {
-  const taken = file.taken === null ? null : parseTaken(file.taken);
+  const taken: number | null = file.taken === null ? null : parseTaken(file.taken);
   return taken ?? file.modified * MILLISECONDS_PER_SECOND;
 }
 
 /** Every photo and video outside the Trash whose name holds `query`, newest first, ties by name. */
 export function photoTimeline(nodes: readonly VaultNode[], query: string): FileNode[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const needle: string = query.trim().toLocaleLowerCase();
   return liveNodes(nodes)
     .filter(isPhoto)
     .filter((file: FileNode) => file.name.toLocaleLowerCase().includes(needle))
@@ -86,11 +89,11 @@ export function photoSections(
   grouping: PhotoGrouping,
 ): PhotoSection[] {
   if (grouping === "all") return [];
-  const label = grouping === "years" ? yearLabel : monthLabel;
+  const label: (time: number) => string = grouping === "years" ? yearLabel : monthLabel;
   const sections: { label: string; files: FileNode[] }[] = [];
   for (const file of timeline) {
-    const name = label(photoTime(file));
-    const last = sections.at(-1);
+    const name: string = label(photoTime(file));
+    const last: { label: string; files: FileNode[] } | undefined = sections.at(-1);
     if (last?.label === name) last.files.push(file);
     else sections.push({ label: name, files: [file] });
   }
@@ -99,9 +102,9 @@ export function photoSections(
 
 /** "12 photos · 2 videos", or "Empty". */
 export function photoCount(files: readonly FileNode[]): string {
-  const videos = files.filter((file: FileNode) => fileKind(file.mime) === "video").length;
-  const photos = files.length - videos;
-  const parts = [
+  const videos: number = files.filter((file: FileNode) => fileKind(file.mime) === "video").length;
+  const photos: number = files.length - videos;
+  const parts: string[] = [
     photos > 0 ? formatCount(photos, "photo") : "",
     videos > 0 ? formatCount(videos, "video") : "",
   ].filter((part: string) => part !== "");

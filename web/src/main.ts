@@ -19,12 +19,18 @@ import {
 } from "./idle.js";
 import { ExportMonitor, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
-import { isFile, shortcutName, startScreen } from "./model.js";
+import { type FileNode, isFile, shortcutName, startScreen } from "./model.js";
 import { Onboarding } from "./onboarding.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
 import { loadPreferences, preferences } from "./preferences.js";
-import { type HandoffItem, type HandoffOffer, parseStringList, type Status } from "./schema.js";
+import {
+  type HandoffItem,
+  type HandoffOffer,
+  type HandoffStarted,
+  parseStringList,
+  type Status,
+} from "./schema.js";
 import {
   dismissRecoveryKey,
   type SecuritySettings,
@@ -33,7 +39,7 @@ import {
 } from "./security.js";
 import { installSettings } from "./settings.js";
 import { lockThenHide, ShareMonitor } from "./share.js";
-import { shellShortcut } from "./shortcuts.js";
+import { shellShortcut, type ShellShortcut } from "./shortcuts.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { UpdateMonitor } from "./updates.js";
@@ -56,9 +62,9 @@ declare global {
 
 type Screen = "onboarding" | "lock" | "app";
 /** Show Only These: the viewer, with every screen hidden behind it. */
-const ONLY = "only";
+const ONLY: "only" = "only";
 
-const REKEY_UNFINISHED =
+const REKEY_UNFINISHED: string =
   "A re-key did not finish. Your files are safe and open as before. Keep your current recovery key: any new one shown by that run does not work. Run Re-key Vault again to finish it.";
 
 class Shell {
@@ -73,8 +79,8 @@ class Shell {
     fetchNext: fetchHandoff,
     ask: askHandoff,
     accept: async (offer: HandoffOffer): Promise<void> => {
-      const { progress, leftOut } = await confirmHandoff(offer.id);
-      const paths = offer.items.map((item: HandoffItem) => item.path);
+      const { progress, leftOut }: HandoffStarted = await confirmHandoff(offer.id);
+      const paths: string[] = offer.items.map((item: HandoffItem) => item.path);
       if (progress !== null) this.imports.follow(progress, paths);
       if (leftOut.length > 0) showToast(leftOutMessage(leftOut), "error");
     },
@@ -147,7 +153,7 @@ class Shell {
 
   /** Shows the screen the vault state calls for: see `startScreen`. */
   public async refresh(): Promise<void> {
-    const status = await fetchStatus();
+    const status: Status = await fetchStatus();
     switch (startScreen(status)) {
       case "setup":
         this.show("onboarding");
@@ -180,8 +186,8 @@ class Shell {
 
   private async showOnly(): Promise<void> {
     this.show(ONLY);
-    const files = (await fetchNodes()).filter(isFile);
-    const [first] = files;
+    const files: FileNode[] = (await fetchNodes()).filter(isFile);
+    const [first]: FileNode[] = files;
     if (first === undefined) throw new Error("Fortress has nothing to show.");
     this.viewer.openOnly(files, first.id, () => {
       this.requestLock();
@@ -194,7 +200,7 @@ class Shell {
     warnOneDriveVault(status.vaultPath, status.oneDriveFolders);
     this.imports.setOneDriveFolders(status.oneDriveFolders);
     this.care.showBackupAge(status);
-    const hiddenByLock = takeUnconfirmedRecoveryKey();
+    const hiddenByLock: boolean = takeUnconfirmedRecoveryKey();
     if (hiddenByLock || status.recoveryKeyUnconfirmed) this.security.warnUnconfirmedKey();
     await this.warnUnfinishedRekey(status.rekeyPending);
   }
@@ -246,7 +252,7 @@ class Shell {
 
   /** The server locks a vault whose window went silent (src/server.rs); show that here too. */
   private async lockIfServerLocked(): Promise<void> {
-    const status = await fetchStatus();
+    const status: Status = await fetchStatus();
     if (!status.unlocked && this.isOpen()) await this.lock();
   }
 
@@ -269,7 +275,7 @@ class Shell {
   }
 
   private handleKey(event: KeyboardEvent): void {
-    const shortcut = shellShortcut(event);
+    const shortcut: ShellShortcut | null = shellShortcut(event);
     if (shortcut !== null) {
       event.preventDefault();
       if (shortcut === "lock" && this.isOpen()) this.requestLock();
@@ -341,7 +347,7 @@ function boot(): void {
   installDialogs();
   showVersion();
   showMenuOff();
-  const shell = new Shell(installSettings());
+  const shell: Shell = new Shell(installSettings());
   shell.install();
   void start(shell).catch(reportError);
 }

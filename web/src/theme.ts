@@ -1,4 +1,9 @@
-export const THEMES = ["graphite", "rose", "midnight", "sage"] as const;
+export const THEMES: readonly ["graphite", "rose", "midnight", "sage"] = [
+  "graphite",
+  "rose",
+  "midnight",
+  "sage",
+];
 
 export type ThemeName = (typeof THEMES)[number];
 

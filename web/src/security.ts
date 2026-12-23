@@ -23,7 +23,7 @@ import {
   recoverySymbols,
   staleBackupMessage,
 } from "./recovery.js";
-import type { ImportProgress } from "./schema.js";
+import type { ImportProgress, NewRecoveryKey, Status } from "./schema.js";
 import { clearNotice, errorMessage, reportError, showNotice, showToast } from "./toast.js";
 import {
   describeRekey,
@@ -32,11 +32,11 @@ import {
   rekeyedMessage,
 } from "./vaultcare.js";
 
-const HTTP_UNAUTHORIZED = 401;
-const UNCONFIRMED_KEY =
+const HTTP_UNAUTHORIZED: number = 401;
+const UNCONFIRMED_KEY: string =
   "You did not confirm writing down your newest recovery key, the only one that works. Make another one now.";
-const WRONG_PASSWORD = "Wrong password. Try again.";
-const WRONG_KEY = "That recovery key does not open this vault.";
+const WRONG_PASSWORD: string = "Wrong password. Try again.";
+const WRONG_KEY: string = "That recovery key does not open this vault.";
 
 interface FormParts {
   readonly form: HTMLFormElement;
@@ -74,7 +74,7 @@ class GuardedForm {
   }
 
   public render(): void {
-    const check = this.parts.check();
+    const check: PasswordCheck = this.parts.check();
     if (this.parts.hint !== null) this.parts.hint.textContent = check.hint;
     this.parts.submit.disabled = this.busy || !check.ready;
   }
@@ -86,7 +86,7 @@ class GuardedForm {
     try {
       await work();
     } catch (error: unknown) {
-      const wrong = error instanceof ApiError && error.status === HTTP_UNAUTHORIZED;
+      const wrong: boolean = error instanceof ApiError && error.status === HTTP_UNAUTHORIZED;
       showMessage(this.parts.error, wrong ? this.parts.unauthorized : errorMessage(error));
     } finally {
       this.setBusy(false);
@@ -101,14 +101,14 @@ class GuardedForm {
   }
 }
 
-let keyDialogInstalled = false;
-const keyDisplay = new KeyDisplay();
+let keyDialogInstalled: boolean = false;
+const keyDisplay: KeyDisplay = new KeyDisplay();
 
 /** The dialog stays open until the user confirms writing the key down, even through Escape. */
 function installKeyDialog(dialog: HTMLDialogElement, written: HTMLInputElement): void {
   if (keyDialogInstalled) return;
   keyDialogInstalled = true;
-  const next = required("recovery-continue", HTMLButtonElement);
+  const next: HTMLButtonElement = required("recovery-continue", HTMLButtonElement);
   written.addEventListener("change", () => {
     next.disabled = !written.checked;
   });
@@ -125,9 +125,9 @@ function installKeyDialog(dialog: HTMLDialogElement, written: HTMLInputElement):
 
 /** Shows a new recovery key once; resolves to true when the user wrote it down, false when a lock hid it. */
 export function showRecoveryKey(recoveryKey: string): Promise<boolean> {
-  const dialog = required("recovery-dialog", HTMLDialogElement);
-  const written = required("recovery-written", HTMLInputElement);
-  const shown = required("recovery-key", HTMLElement);
+  const dialog: HTMLDialogElement = required("recovery-dialog", HTMLDialogElement);
+  const written: HTMLInputElement = required("recovery-written", HTMLInputElement);
+  const shown: HTMLElement = required("recovery-key", HTMLElement);
   installKeyDialog(dialog, written);
   shown.textContent = recoveryKey;
   written.checked = false;
@@ -139,7 +139,7 @@ export function showRecoveryKey(recoveryKey: string): Promise<boolean> {
     const finish = (): void => {
       if (keyDisplay.mustStay(written.checked)) return;
       dialog.removeEventListener("close", finish);
-      const confirmed = keyDisplay.closed();
+      const confirmed: boolean = keyDisplay.closed();
       shown.textContent = "";
       if (confirmed) clearNotice("unconfirmed-recovery-key");
       resolve(confirmed);
@@ -212,7 +212,10 @@ class ChangePasswordDialog {
   }
 
   private async save(): Promise<void> {
-    const staleBackup = await changePassword(this.current.value, this.password.value);
+    const staleBackup: string | null = await changePassword(
+      this.current.value,
+      this.password.value,
+    );
     this.dialog.close();
     showToast("Password changed.");
     showNotice("backup-advice", PASSWORD_CHANGED_ADVICE);
@@ -261,7 +264,7 @@ class RekeyDialog {
   }
 
   private async rekey(): Promise<void> {
-    const started = await startRekey(this.password.value);
+    const started: ImportProgress = await startRekey(this.password.value);
     this.dialog.close();
     required("settings-dialog", HTMLDialogElement).close();
     clearNotice("rekey-pending");
@@ -271,7 +274,7 @@ class RekeyDialog {
   /** Follows a re-key that runs already, as after a reload of the page; false when none does. */
   public async resume(): Promise<boolean> {
     if (this.running) return true;
-    const progress = await fetchRekeyProgress();
+    const progress: ImportProgress = await fetchRekeyProgress();
     if (progress.running) this.panel.follow(progress, fetchRekeyProgress);
     return progress.running;
   }
@@ -345,7 +348,7 @@ class RecoveryKeyDialog {
   }
 
   private async create(): Promise<void> {
-    const created = await replaceRecoveryKey(this.password.value);
+    const created: NewRecoveryKey = await replaceRecoveryKey(this.password.value);
     this.dialog.close();
     this.onCreated();
     warnStaleBackup(created.staleBackup);
@@ -395,7 +398,7 @@ class TestKeyDialog {
 /** Shows a typed recovery key the way Fortress writes it, once the field is left. */
 function groupOnChange(key: HTMLInputElement): void {
   key.addEventListener("change", () => {
-    const symbols = recoverySymbols(key.value);
+    const symbols: string | null = recoverySymbols(key.value);
     if (symbols !== null) key.value = groupRecoveryKey(symbols);
   });
 }
@@ -465,7 +468,7 @@ export class SecuritySettings {
   }
 
   public async refresh(): Promise<void> {
-    const status = await fetchStatus();
+    const status: Status = await fetchStatus();
     this.minimumLength = status.minPasswordLength;
     this.showHasKey(status.hasRecoveryKey);
   }

@@ -24,14 +24,14 @@ function jsonResponse(body: string): Response {
 
 /** Answers GET with `SAVED` (or 500) and echoes every PUT body after a delay that shrinks. */
 function stubServer(server: FakeServer): void {
-  let delay = 20;
+  let delay: number = 20;
   vi.stubGlobal("fetch", async (_path: string, init?: RequestInit): Promise<Response> => {
     if (init?.method !== "PUT") {
       return server.failGet
         ? new Response("", { status: 500 })
         : jsonResponse(JSON.stringify(SAVED));
     }
-    const body = typeof init.body === "string" ? init.body : "";
+    const body: string = typeof init.body === "string" ? init.body : "";
     delay = Math.max(0, delay - 10);
     await new Promise((resolve: (value: unknown) => void) => setTimeout(resolve, delay));
     server.sent.push(JSON.parse(body));
@@ -78,8 +78,11 @@ describe("preferences", () => {
 
   it("send queued saves in order, each keeping the earlier change", async () => {
     await module.loadPreferences();
-    const first = module.updatePreferences({ contentProtection: true });
-    const second = module.updatePreferences({ contentProtection: false, theme: "sage" });
+    const first: Promise<void> = module.updatePreferences({ contentProtection: true });
+    const second: Promise<void> = module.updatePreferences({
+      contentProtection: false,
+      theme: "sage",
+    });
     await Promise.all([first, second]);
     expect(server.sent).toEqual([
       { ...SAVED, contentProtection: true },

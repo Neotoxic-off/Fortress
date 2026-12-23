@@ -31,7 +31,7 @@ export type PickMode =
   "files" | "folders" | "location" | "export" | "backup" | "repair" | "package";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
-const TEXT_PREVIEW_BYTES = 2048;
+const TEXT_PREVIEW_BYTES: number = 2048;
 
 export class ApiError extends Error {
   public override readonly name: string = "ApiError";
@@ -44,15 +44,15 @@ export class ApiError extends Error {
 }
 
 async function failureMessage(response: Response): Promise<string> {
-  const fallback = `The request failed with status ${String(response.status)}.`;
-  const type = response.headers.get("Content-Type") ?? "";
+  const fallback: string = `The request failed with status ${String(response.status)}.`;
+  const type: string = response.headers.get("Content-Type") ?? "";
   if (!type.includes("application/json")) return fallback;
   const body: unknown = await response.json();
   return parseErrorMessage(body) ?? fallback;
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
-  const response = await fetch(path, init);
+  const response: Response = await fetch(path, init);
   if (!response.ok) throw new ApiError(response.status, await failureMessage(response));
   return response;
 }
@@ -108,7 +108,11 @@ export async function installUpdate(): Promise<UpdateStatus> {
 }
 
 export async function savePreferences(preferences: Preferences): Promise<Preferences> {
-  const init = { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(preferences) };
+  const init: { method: string; headers: HeadersInit; body: string } = {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(preferences),
+  };
   return parsePreferences(await readJson(await send("/api/preferences", init)));
 }
 
@@ -252,7 +256,11 @@ export async function startExport(
   destination: string,
   cleanPhotos: boolean,
 ): Promise<ImportProgress> {
-  const body = { ids, destination, cleanPhotos };
+  const body: { ids: readonly string[]; destination: string; cleanPhotos: boolean } = {
+    ids,
+    destination,
+    cleanPhotos,
+  };
   return parseImportProgress(await readJson(await post("/api/export", body)));
 }
 
@@ -303,7 +311,7 @@ export async function openPackage(
   passphrase: string,
   folder: string,
 ): Promise<ImportProgress> {
-  const body = { path, passphrase, folder };
+  const body: { path: string; passphrase: string; folder: string } = { path, passphrase, folder };
   return parseImportProgress(await readJson(await post("/api/share/open", body)));
 }
 
@@ -317,7 +325,11 @@ export async function fetchExplorerMenu(): Promise<boolean> {
 }
 
 export async function saveExplorerMenu(enabled: boolean): Promise<boolean> {
-  const init = { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ enabled }) };
+  const init: { method: string; headers: HeadersInit; body: string } = {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ enabled }),
+  };
   return parseExplorerMenu(await readJson(await send("/api/explorer-menu", init)));
 }
 
@@ -338,7 +350,7 @@ export async function declineHandoff(id: string): Promise<void> {
 
 /** The stored JPEG thumbnail, or null when the item has none yet. */
 export async function fetchThumbnail(id: NodeId): Promise<Blob | null> {
-  const response = await fetch(thumbnailPath(id));
+  const response: Response = await fetch(thumbnailPath(id));
   if (response.status === 404) return null;
   if (!response.ok) throw new ApiError(response.status, await failureMessage(response));
   return response.blob();
@@ -350,8 +362,8 @@ export async function storeThumbnail(id: NodeId, image: Blob): Promise<void> {
 
 /** The first `bytes` bytes of a non-empty file, decoded as UTF-8. */
 export async function fetchTextStart(id: NodeId, bytes: number): Promise<string> {
-  const range = `bytes=0-${String(bytes - 1)}`;
-  const response = await send(fileUrl(id), { headers: { Range: range } });
+  const range: string = `bytes=0-${String(bytes - 1)}`;
+  const response: Response = await send(fileUrl(id), { headers: { Range: range } });
   return new TextDecoder().decode(await response.arrayBuffer());
 }
 

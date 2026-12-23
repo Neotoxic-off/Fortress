@@ -24,7 +24,7 @@ export const SORT_LABELS: Readonly<Record<SortKey | SortDirection, string>> = {
   descending: "Descending",
 };
 
-const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+const collator: Intl.Collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 const byName: Comparator = (left: VaultNode, right: VaultNode): number =>
   collator.compare(left.name, right.name);
@@ -44,11 +44,11 @@ const COMPARATORS: Readonly<Record<SortKey, Comparator>> = {
 
 /** Folders first, then `order`; ties fall back to the name, A to Z. */
 export function compareBy(order: SortOrder): Comparator {
-  const sign = order.direction === "ascending" ? 1 : -1;
-  const compare = COMPARATORS[order.key];
+  const sign: number = order.direction === "ascending" ? 1 : -1;
+  const compare: Comparator = COMPARATORS[order.key];
   return (left: VaultNode, right: VaultNode): number => {
     if (left.kind !== right.kind) return left.kind === "folder" ? -1 : 1;
-    const primary = sign * compare(left, right);
+    const primary: number = sign * compare(left, right);
     return primary !== 0 ? primary : byName(left, right);
   };
 }

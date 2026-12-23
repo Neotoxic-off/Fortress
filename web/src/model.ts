@@ -76,23 +76,23 @@ export interface KeyPress {
   readonly altKey: boolean;
 }
 
-export const VAULT_FOLDER_NAME = "Fortress Vault";
+export const VAULT_FOLDER_NAME: string = "Fortress Vault";
 /** The Trash as a location; ids are 32 hex digits, so no folder has this one. */
 export const TRASH: Location = "trash";
 /** The Photos timeline as a location, which no folder id can be either. */
 export const PHOTOS: Location = "photos";
 export const EMPTY_SELECTION: Selection = { ids: new Set(), anchor: null };
 
-const BYTE_UNITS = ["KB", "MB", "GB", "TB"] as const;
-const STRONG_LENGTH_FACTOR = 1.6;
+const BYTE_UNITS: readonly ["KB", "MB", "GB", "TB"] = ["KB", "MB", "GB", "TB"];
+const STRONG_LENGTH_FACTOR: number = 1.6;
 
-const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+const collator: Intl.Collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 export function fileKind(mime: string): FileKind {
   if (mime === "application/pdf") return "pdf";
   if (mime === "application/json") return "text";
   if (mime === "image/svg+xml") return "other";
-  const [family] = mime.split("/");
+  const [family]: string[] = mime.split("/");
   switch (family) {
     case "image":
       return "image";
@@ -135,9 +135,9 @@ export function indexById(nodes: readonly VaultNode[]): Map<NodeId, VaultNode> {
 }
 
 export function groupByParent<T extends VaultNode>(nodes: readonly T[]): Map<NodeId | null, T[]> {
-  const groups = new Map<NodeId | null, T[]>();
+  const groups: Map<NodeId | null, T[]> = new Map<NodeId | null, T[]>();
   for (const node of nodes) {
-    const siblings = groups.get(node.parent);
+    const siblings: T[] | undefined = groups.get(node.parent);
     if (siblings === undefined) groups.set(node.parent, [node]);
     else siblings.push(node);
   }
@@ -150,7 +150,7 @@ export function childrenOf(nodes: readonly VaultNode[], parent: NodeId | null): 
 
 /** Number of direct children of every folder that has any. */
 export function childCounts(nodes: readonly VaultNode[]): Map<NodeId, number> {
-  const counts = new Map<NodeId, number>();
+  const counts: Map<NodeId, number> = new Map<NodeId, number>();
   for (const node of nodes) {
     if (node.parent !== null) counts.set(node.parent, (counts.get(node.parent) ?? 0) + 1);
   }
@@ -158,7 +158,7 @@ export function childCounts(nodes: readonly VaultNode[]): Map<NodeId, number> {
 }
 
 export function searchNodes(nodes: readonly VaultNode[], query: string): VaultNode[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const needle: string = query.trim().toLocaleLowerCase();
   if (needle === "") return [];
   return nodes
     .filter((node: VaultNode) => node.name.toLocaleLowerCase().includes(needle))
@@ -168,7 +168,7 @@ export function searchNodes(nodes: readonly VaultNode[], query: string): VaultNo
 /** The folders from the root down to `id`, both included; empty for the root. */
 export function ancestry(byId: ReadonlyMap<NodeId, VaultNode>, id: NodeId | null): FolderNode[] {
   const chain: FolderNode[] = [];
-  let cursor = id === null ? undefined : byId.get(id);
+  let cursor: VaultNode | undefined = id === null ? undefined : byId.get(id);
   while (cursor?.kind === "folder" && !chain.includes(cursor)) {
     chain.unshift(cursor);
     cursor = cursor.parent === null ? undefined : byId.get(cursor.parent);
@@ -181,19 +181,19 @@ export function ancestry(byId: ReadonlyMap<NodeId, VaultNode>, id: NodeId | null
  * these, and the vault keeps the rest where they are.
  */
 export function outermost(nodes: readonly VaultNode[], ids: readonly NodeId[]): NodeId[] {
-  const given = new Set(ids);
-  const byId = indexById(nodes);
+  const given: Set<NodeId> = new Set(ids);
+  const byId: Map<NodeId, VaultNode> = indexById(nodes);
   return ids.filter((id: NodeId) => {
-    const parent = byId.get(id)?.parent ?? null;
+    const parent: string | null = byId.get(id)?.parent ?? null;
     return !ancestry(byId, parent).some((folder: FolderNode) => given.has(folder.id));
   });
 }
 
 /** The given ids plus everything inside them. */
 export function withDescendants(nodes: readonly VaultNode[], ids: Iterable<NodeId>): Set<NodeId> {
-  const children = groupByParent(nodes);
-  const result = new Set(ids);
-  const queue = [...result];
+  const children: Map<NodeId | null, VaultNode[]> = groupByParent(nodes);
+  const result: Set<NodeId> = new Set(ids);
+  const queue: NodeId[] = [...result];
   for (const id of queue) {
     for (const child of children.get(id) ?? []) {
       if (!result.has(child.id)) {
@@ -211,9 +211,9 @@ export function isTrashed(node: VaultNode): boolean {
 
 /** Everything outside the Trash: trashed items and whatever is inside them are left out. */
 export function liveNodes(nodes: readonly VaultNode[]): VaultNode[] {
-  const trashed = nodes.filter(isTrashed).map((node: VaultNode) => node.id);
+  const trashed: NodeId[] = nodes.filter(isTrashed).map((node: VaultNode) => node.id);
   if (trashed.length === 0) return [...nodes];
-  const hidden = withDescendants(nodes, trashed);
+  const hidden: Set<NodeId> = withDescendants(nodes, trashed);
   return nodes.filter((node: VaultNode) => !hidden.has(node.id));
 }
 
@@ -231,14 +231,14 @@ export function folderRows(
   expanded: ReadonlySet<NodeId> | "all",
   hidden: ReadonlySet<NodeId> = new Set(),
 ): TreeRow[] {
-  const children = groupByParent(
+  const children: Map<NodeId | null, FolderNode[]> = groupByParent(
     nodes.filter(isFolder).filter((folder: FolderNode) => !hidden.has(folder.id)),
   );
   const rows: TreeRow[] = [];
   const visit = (parent: NodeId | null, depth: number): void => {
     for (const folder of (children.get(parent) ?? []).sort(compareNodes)) {
-      const isExpanded = expanded === "all" || expanded.has(folder.id);
-      const hasChildren = children.has(folder.id);
+      const isExpanded: boolean = expanded === "all" || expanded.has(folder.id);
+      const hasChildren: boolean = children.has(folder.id);
       rows.push({ folder, depth, hasChildren, expanded: isExpanded && hasChildren });
       if (isExpanded) visit(folder.id, depth + 1);
     }
@@ -254,11 +254,11 @@ export function clickSelection(
   modifiers: ClickModifiers,
 ): Selection {
   if (modifiers.range && selection.anchor !== null) {
-    const base = modifiers.toggle ? selection.ids : new Set<NodeId>();
+    const base: ReadonlySet<NodeId> = modifiers.toggle ? selection.ids : new Set<NodeId>();
     return { ids: rangeIds(order, selection.anchor, id, base), anchor: selection.anchor };
   }
   if (modifiers.toggle) {
-    const ids = new Set(selection.ids);
+    const ids: Set<NodeId> = new Set(selection.ids);
     if (ids.has(id)) ids.delete(id);
     else ids.add(id);
     return { ids, anchor: id };
@@ -272,10 +272,10 @@ function rangeIds(
   to: NodeId,
   base: ReadonlySet<NodeId>,
 ): Set<NodeId> {
-  const start = order.indexOf(from);
-  const end = order.indexOf(to);
+  const start: number = order.indexOf(from);
+  const end: number = order.indexOf(to);
   if (start < 0 || end < 0) return new Set([...base, to]);
-  const [low, high] = start <= end ? [start, end] : [end, start];
+  const [low, high]: [number, number] = start <= end ? [start, end] : [end, start];
   return new Set([...base, ...order.slice(low, high + 1)]);
 }
 
@@ -289,9 +289,9 @@ export function selectAll(order: readonly NodeId[]): Selection {
 
 /** Drops ids that are no longer listed. */
 export function retainSelection(selection: Selection, order: readonly NodeId[]): Selection {
-  const present = new Set(order);
-  const ids = new Set([...selection.ids].filter((id: NodeId) => present.has(id)));
-  const anchor =
+  const present: Set<NodeId> = new Set(order);
+  const ids: Set<NodeId> = new Set([...selection.ids].filter((id: NodeId) => present.has(id)));
+  const anchor: string | null =
     selection.anchor !== null && present.has(selection.anchor) ? selection.anchor : null;
   return { ids, anchor };
 }
@@ -299,8 +299,8 @@ export function retainSelection(selection: Selection, order: readonly NodeId[]):
 /** Sizes the way Finder shows them: powers of 1000, one decimal below 100. */
 export function formatBytes(bytes: number): string {
   if (bytes < 1000) return bytes === 1 ? "1 byte" : `${String(bytes)} bytes`;
-  let value = bytes / 1000;
-  let unit = 0;
+  let value: number = bytes / 1000;
+  let unit: number = 0;
   // 999.5 already prints as "1000" without decimals, so it belongs to the next unit.
   while (value >= 999.5 && unit < BYTE_UNITS.length - 1) {
     value /= 1000;
@@ -320,28 +320,28 @@ export function totalSize(nodes: readonly VaultNode[]): number {
 /** "18 items · 3.2 GB", or "Empty". */
 export function describeItems(nodes: readonly VaultNode[]): string {
   if (nodes.length === 0) return "Empty";
-  const size = totalSize(nodes);
-  const count = formatCount(nodes.length, "item");
+  const size: number = totalSize(nodes);
+  const count: string = formatCount(nodes.length, "item");
   return size === 0 ? count : `${count} · ${formatBytes(size)}`;
 }
 
 /** "PDF" for "report.pdf"; empty when the name has no extension. */
 export function extensionLabel(name: string): string {
-  const dot = name.lastIndexOf(".");
+  const dot: number = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return "";
   return name.slice(dot + 1).toUpperCase();
 }
 
 /** A stable palette slot for an item, so its color never changes. */
 export function paletteIndex(id: NodeId, size: number): number {
-  let sum = 0;
+  let sum: number = 0;
   for (const character of id) sum += character.charCodeAt(0);
   return size > 0 ? sum % size : 0;
 }
 
 /** Joins with the separator the parent already uses. */
 export function joinPath(parent: string, child: string): string {
-  const separator = parent.includes("\\") ? "\\" : "/";
+  const separator: string = parent.includes("\\") ? "\\" : "/";
   return parent.endsWith(separator) ? `${parent}${child}` : `${parent}${separator}${child}`;
 }
 
@@ -350,11 +350,11 @@ export function checkPassword(
   confirmation: string,
   minimum: number,
 ): PasswordCheck {
-  const length = Array.from(password).length;
-  const strength = Math.min(1, length / (minimum * STRONG_LENGTH_FACTOR));
+  const length: number = Array.from(password).length;
+  const strength: number = Math.min(1, length / (minimum * STRONG_LENGTH_FACTOR));
   if (length < minimum) {
-    const missing = minimum - length;
-    const hint =
+    const missing: number = minimum - length;
+    const hint: string =
       length === 0
         ? `Use at least ${String(minimum)} characters.`
         : `${formatCount(missing, "more character")} needed.`;
@@ -362,7 +362,7 @@ export function checkPassword(
   }
   if (isStraightRun(password)) return { ready: false, hint: PATTERN_HINT, strength: 0 };
   if (confirmation !== password) {
-    const hint =
+    const hint: string =
       confirmation === "" ? "Type the password again to confirm it." : "The passwords don’t match.";
     return { ready: false, hint, strength };
   }
@@ -371,7 +371,7 @@ export function checkPassword(
 
 /** From 0 to 1: bytes when there are any, else files. */
 export function progressRatio(progress: ImportProgress): number {
-  const ratio =
+  const ratio: number =
     progress.totalBytes > 0
       ? progress.doneBytes / progress.totalBytes
       : progress.totalFiles > 0
@@ -390,15 +390,15 @@ function importTitle(progress: ImportProgress): string {
 }
 
 export function describeImport(progress: ImportProgress): ImportSummary {
-  const title = importTitle(progress);
-  const counts = `${progress.doneFiles.toLocaleString("en-US")} of ${formatCount(progress.totalFiles, "item")}`;
+  const title: string = importTitle(progress);
+  const counts: string = `${progress.doneFiles.toLocaleString("en-US")} of ${formatCount(progress.totalFiles, "item")}`;
   return { title, detail: `${counts} · ${bytesDone(progress)}`, ratio: progressRatio(progress) };
 }
 
 /** "Exporting 12 of 40…" while running. */
 function exportTitle(progress: ImportProgress): string {
   if (progress.cancelled) return progress.running ? "Cancelling the export…" : "Export cancelled";
-  const done = progress.doneFiles.toLocaleString("en-US");
+  const done: string = progress.doneFiles.toLocaleString("en-US");
   return progress.running
     ? `Exporting ${done} of ${progress.totalFiles.toLocaleString("en-US")}…`
     : "Export finished";
@@ -425,13 +425,13 @@ export function startScreen(
 
 /** The visible slice of a filmstrip: `radius` items on each side of `index`. */
 export function stripWindow(length: number, index: number, radius: number): [number, number] {
-  const start = Math.max(0, Math.min(index - radius, length - (2 * radius + 1)));
+  const start: number = Math.max(0, Math.min(index - radius, length - (2 * radius + 1)));
   return [start, Math.min(length, start + 2 * radius + 1)];
 }
 
 /** "mod+shift+n" style name of a key press; Ctrl and Cmd both count as "mod". */
 export function shortcutName(press: KeyPress): string {
-  const parts = [
+  const parts: string[] = [
     press.ctrlKey || press.metaKey ? "mod" : "",
     press.altKey ? "alt" : "",
     press.shiftKey ? "shift" : "",

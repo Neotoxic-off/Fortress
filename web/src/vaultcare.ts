@@ -14,13 +14,13 @@ import { formatCount, type ImportSummary, progressRatio } from "./model.js";
 import type { ImportProgress, Status } from "./schema.js";
 import { reportError, showToast } from "./toast.js";
 
-const DAY_SECONDS = 86_400;
-const MILLISECONDS_PER_SECOND = 1000;
+const DAY_SECONDS: number = 86_400;
+const MILLISECONDS_PER_SECOND: number = 1000;
 /** Past this many days since the last backup, the sidebar reminds the user to back up. */
-export const BACKUP_REMINDER_DAYS = 14;
+export const BACKUP_REMINDER_DAYS: number = 14;
 
 /** Shown once a re-key finished: backups made before still open with the old secrets. */
-export const REKEYED_ADVICE =
+export const REKEYED_ADVICE: string =
   "The vault has a new key. Back it up into a new, empty folder and check that backup. Then delete the old backup folder yourself: it still opens with your old password and recovery key.";
 
 /** Shown once a re-key finished; `problems` counts what it could not re-encrypt. */
@@ -31,7 +31,7 @@ export function rekeyedAdvice(problems: number): string {
 }
 
 /** Shown once the password changed: backups made before still hold the old one. */
-export const PASSWORD_CHANGED_ADVICE =
+export const PASSWORD_CHANGED_ADVICE: string =
   "Back up the vault again: backups made before still open with your old password. Re-key Vault in Settings makes them stop opening this vault's files.";
 
 /** Seconds since 1970, as the server counts them. */
@@ -46,7 +46,7 @@ function daysSince(lastBackup: number, now: number): number {
 /** "Last backup: 12 days ago", "Last backup: today" or "Never backed up"; times in seconds. */
 export function lastBackupLabel(lastBackup: number | null, now: number): string {
   if (lastBackup === null) return "Never backed up";
-  const days = daysSince(lastBackup, now);
+  const days: number = daysSince(lastBackup, now);
   if (days === 0) return "Last backup: today";
   if (days === 1) return "Last backup: yesterday";
   return `Last backup: ${formatCount(days, "day")} ago`;
@@ -60,8 +60,8 @@ export function backupDue(status: Pick<Status, "lastBackup" | "holdsFiles">, now
 
 /** "Re-encrypting 12 of 40 files…" while running. */
 export function describeRekey(progress: ImportProgress): ImportSummary {
-  const done = progress.doneFiles.toLocaleString("en-US");
-  const title = progress.running
+  const done: string = progress.doneFiles.toLocaleString("en-US");
+  const title: string = progress.running
     ? `Re-encrypting ${done} of ${formatCount(progress.totalFiles, "file")}…`
     : "Re-key finished";
   return {
@@ -77,8 +77,8 @@ export function rekeyedMessage(files: number): string {
 
 /** "Checking 12 of 40 files…" while running. */
 export function describeCheck(progress: ImportProgress): ImportSummary {
-  const done = progress.doneFiles.toLocaleString("en-US");
-  const title = progress.running
+  const done: string = progress.doneFiles.toLocaleString("en-US");
+  const title: string = progress.running
     ? `Checking ${done} of ${formatCount(progress.totalFiles, "file")}…`
     : "Check finished";
   return {
@@ -90,8 +90,8 @@ export function describeCheck(progress: ImportProgress): ImportSummary {
 
 /** "Backing up 12 of 40 files…" while running. */
 export function describeBackup(progress: ImportProgress): ImportSummary {
-  const done = progress.doneFiles.toLocaleString("en-US");
-  const title = progress.running
+  const done: string = progress.doneFiles.toLocaleString("en-US");
+  const title: string = progress.running
     ? `Backing up ${done} of ${formatCount(progress.totalFiles, "file")}…`
     : "Backup finished";
   return {
@@ -111,8 +111,8 @@ export function backedUpMessage(files: number): string {
 
 /** "Repairing: 12 of 40 files checked…" while running. */
 export function describeRepair(progress: ImportProgress): ImportSummary {
-  const done = progress.doneFiles.toLocaleString("en-US");
-  const title = progress.running
+  const done: string = progress.doneFiles.toLocaleString("en-US");
+  const title: string = progress.running
     ? `Repairing: ${done} of ${formatCount(progress.totalFiles, "file")} checked…`
     : "Repair finished";
   return {
@@ -184,7 +184,8 @@ export class VaultCare {
       void this.backUp(null).catch(reportError);
     });
     required("backup-reminder-button", HTMLButtonElement).addEventListener("click", () => {
-      const started = this.backupFolder === null ? this.backUpElsewhere() : this.backUp(null);
+      const started: Promise<void> =
+        this.backupFolder === null ? this.backUpElsewhere() : this.backUp(null);
       void started.catch(reportError);
     });
     required("repair-vault-button", HTMLButtonElement).addEventListener("click", () => {
@@ -200,8 +201,8 @@ export class VaultCare {
 
   /** Says when the vault was last backed up, in Settings and, once one is due, in the sidebar. */
   public showBackupAge(status: Status): void {
-    const label = lastBackupLabel(status.lastBackup, nowInSeconds());
-    const folder = status.backupFolder;
+    const label: string = lastBackupLabel(status.lastBackup, nowInSeconds());
+    const folder: string | null = status.backupFolder;
     this.backupFolder = folder;
     required("last-backup", HTMLElement).textContent =
       folder === null ? label : `${label}, to ${folder}`;
@@ -224,26 +225,26 @@ export class VaultCare {
   }
 
   private async check(): Promise<void> {
-    const started = await startCheck();
+    const started: ImportProgress = await startCheck();
     this.settings.close();
     this.checkPanel.follow(started, fetchCheckProgress);
   }
 
   private async repair(): Promise<void> {
-    const [source] = await pickPaths("repair");
+    const [source]: string[] = await pickPaths("repair");
     if (source === undefined) return;
-    const started = await startRepair(source);
+    const started: ImportProgress = await startRepair(source);
     this.settings.close();
     this.repairPanel.follow(started, fetchRepairProgress);
   }
 
   private async backUpElsewhere(): Promise<void> {
-    const [destination] = await pickPaths("backup");
+    const [destination]: string[] = await pickPaths("backup");
     if (destination !== undefined) await this.backUp(destination);
   }
 
   private async backUp(destination: string | null): Promise<void> {
-    const started = await startBackup(destination);
+    const started: ImportProgress = await startBackup(destination);
     this.settings.close();
     this.backupPanel.follow(started, fetchBackupProgress);
   }

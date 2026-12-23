@@ -14,7 +14,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 };
 
 let current: Preferences = DEFAULT_PREFERENCES;
-let loaded = false;
+let loaded: boolean = false;
 let saving: Promise<void> = Promise.resolve();
 
 /** The preferences as last loaded or changed. */
@@ -33,7 +33,7 @@ export async function loadPreferences(): Promise<Preferences> {
  * succeeded a change loads first: saving on top of the defaults would overwrite the saved set.
  */
 export async function updatePreferences(change: Partial<Preferences>): Promise<void> {
-  const queued = saving
+  const queued: Promise<void> = saving
     .catch(() => undefined)
     .then(async () => {
       if (!loaded) await loadPreferences();

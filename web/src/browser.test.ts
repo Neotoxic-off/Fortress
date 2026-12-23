@@ -29,26 +29,26 @@ import {
   type VaultNode,
 } from "./model.js";
 
-const NOW = 1_000_000_000;
+const NOW: number = 1_000_000_000;
 
 function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
   return { kind: "folder", id, parent, name, modified: NOW };
 }
 
 function file(id: NodeId, parent: NodeId | null, name: string): FileNode {
-  const mime = name.endsWith(".jpg") ? "image/jpeg" : "text/plain";
+  const mime: string = name.endsWith(".jpg") ? "image/jpeg" : "text/plain";
   return { kind: "file", id, parent, name, modified: NOW, size: 1000, mime, taken: null };
 }
 
-const trips = folder("trips", null, "Trips");
-const rome = folder("rome", "trips", "Rome");
-const beach = file("beach", null, "beach.jpg");
-const notes = file("notes", "rome", "notes.txt");
+const trips: FolderNode = folder("trips", null, "Trips");
+const rome: FolderNode = folder("rome", "trips", "Rome");
+const beach: FileNode = file("beach", null, "beach.jpg");
+const notes: FileNode = file("notes", "rome", "notes.txt");
 const old: FolderNode = { ...folder("old", null, "Old"), trashedAt: NOW };
-const oldNote = file("old-note", "old", "old notes.txt");
+const oldNote: FileNode = file("old-note", "old", "old notes.txt");
 const bin: FileNode = { ...file("bin", "trips", "bonus.jpg"), trashedAt: NOW };
 const nodes: readonly VaultNode[] = [trips, rome, beach, notes, old, oldNote, bin];
-const byId = indexById(nodes);
+const byId: Map<NodeId, VaultNode> = indexById(nodes);
 
 describe("visibleItems", () => {
   it.each<[string, ItemsView, readonly NodeId[]]>([

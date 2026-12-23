@@ -30,11 +30,11 @@ interface Pan {
 
 export const FIT: Zoom = { scale: 1, x: 0, y: 0 };
 /** Zooming in stops at 8 times the fitted size, or at 100% when that is larger. */
-export const MAX_SCALE = 8;
+export const MAX_SCALE: number = 8;
 /** One press of + or -. */
-export const KEY_ZOOM_FACTOR = 1.25;
+export const KEY_ZOOM_FACTOR: number = 1.25;
 /** Per pixel of wheel travel. */
-const WHEEL_RATE = 0.002;
+const WHEEL_RATE: number = 0.002;
 const CENTER: Point = { x: 0, y: 0 };
 
 export function clampScale(scale: number, limit: number): number {
@@ -43,7 +43,7 @@ export function clampScale(scale: number, limit: number): number {
 
 /** Scales to `scale` while the photo point under `point` stays under it. */
 export function zoomAt(zoom: Zoom, scale: number, point: Point): Zoom {
-  const ratio = scale / zoom.scale;
+  const ratio: number = scale / zoom.scale;
   return {
     scale,
     x: point.x - ratio * (point.x - zoom.x),
@@ -52,7 +52,7 @@ export function zoomAt(zoom: Zoom, scale: number, point: Point): Zoom {
 }
 
 function clampAxis(offset: number, photo: number, view: number): number {
-  const limit = Math.max(0, (photo - view) / 2);
+  const limit: number = Math.max(0, (photo - view) / 2);
   if (limit === 0) return 0;
   return Math.min(limit, Math.max(-limit, offset));
 }
@@ -135,7 +135,7 @@ export class PhotoZoom {
 
   private panTo(event: PointerEvent): void {
     if (this.pan === null) return;
-    const { from, start } = this.pan;
+    const { from, start }: Pan = this.pan;
     this.apply({
       ...start,
       x: start.x + event.clientX - from.x,
@@ -151,7 +151,7 @@ export class PhotoZoom {
   }
 
   private zoomTo(scale: number, point: Point): void {
-    const limit = Math.max(MAX_SCALE, this.actualScale());
+    const limit: number = Math.max(MAX_SCALE, this.actualScale());
     this.apply(zoomAt(this.zoom, clampScale(scale, limit), point));
   }
 
@@ -161,7 +161,7 @@ export class PhotoZoom {
       view: { width: this.view.clientWidth, height: this.view.clientHeight },
     };
     this.zoom = clampPan(zoom, frame);
-    const { scale, x, y } = this.zoom;
+    const { scale, x, y }: Zoom = this.zoom;
     this.photo.style.setProperty(
       "transform",
       `translate(${String(x)}px, ${String(y)}px) scale(${String(scale)})`,
@@ -171,13 +171,13 @@ export class PhotoZoom {
 
   /** 100% as a multiple of the fitted size; 1 until the photo has loaded. */
   private actualScale(): number {
-    const fitted = this.photo.offsetWidth;
+    const fitted: number = this.photo.offsetWidth;
     return fitted > 0 && this.photo.naturalWidth > 0 ? this.photo.naturalWidth / fitted : 1;
   }
 
   /** The event's position from the center of the fitted photo, before the current move. */
   private pointAt(event: MouseEvent): Point {
-    const box = this.photo.getBoundingClientRect();
+    const box: DOMRect = this.photo.getBoundingClientRect();
     return {
       x: event.clientX - (box.left + box.width / 2) + this.zoom.x,
       y: event.clientY - (box.top + box.height / 2) + this.zoom.y,

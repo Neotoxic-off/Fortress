@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, type Mock, vi } from "vitest";
 
 import type { ImportProgress } from "./schema.js";
 import {
@@ -59,15 +59,15 @@ describe("sharedMessage", () => {
 
 describe("lockThenHide", () => {
   it("keeps the passphrase when the server refuses the lock", async () => {
-    const hide = vi.fn<() => void>();
-    const refused = lockThenHide(() => Promise.reject(new Error("Wait")), hide);
+    const hide: Mock<() => void> = vi.fn<() => void>();
+    const refused: Promise<void> = lockThenHide(() => Promise.reject(new Error("Wait")), hide);
 
     await expect(refused).rejects.toThrow("Wait");
     expect(hide).not.toHaveBeenCalled();
   });
 
   it("hides the passphrase once the vault locked", async () => {
-    const hide = vi.fn<() => void>();
+    const hide: Mock<() => void> = vi.fn<() => void>();
 
     await lockThenHide(() => Promise.resolve(), hide);
 
@@ -78,19 +78,19 @@ describe("lockThenHide", () => {
 describe("oneAtATime", () => {
   it("ignores a second call while the first one runs, then accepts the next", async () => {
     let finish: () => void = () => undefined;
-    const run = vi.fn<() => Promise<void>>(
+    const run: Mock<() => Promise<void>> = vi.fn<() => Promise<void>>(
       () =>
         new Promise<void>((resolve: () => void) => {
           finish = resolve;
         }),
     );
-    const once = oneAtATime(run);
+    const once: () => Promise<void> = oneAtATime(run);
 
-    const first = once();
+    const first: Promise<void> = once();
     await once();
     finish();
     await first;
-    const third = once();
+    const third: Promise<void> = once();
     finish();
     await third;
 

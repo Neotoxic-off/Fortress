@@ -31,10 +31,10 @@ describe("zoomAt", () => {
   });
 
   it("leaves the photo point under the pointer where it was", () => {
-    const point = { x: 120, y: -40 };
+    const point: { x: number; y: number } = { x: 120, y: -40 };
     const before: Zoom = { scale: 1.5, x: 30, y: 10 };
 
-    const after = zoomAt(before, 3, point);
+    const after: Zoom = zoomAt(before, 3, point);
 
     const photoPoint = (zoom: Zoom): Point => ({
       x: (point.x - zoom.x) / zoom.scale,

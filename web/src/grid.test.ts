@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   dateFormats,
+  type DateFormats,
   formatModified,
   kindLabel,
   nameStemLength,
   tileMeta,
   tileSignature,
 } from "./grid.js";
-import type { VaultNode } from "./model.js";
+import type { FileNode, VaultNode } from "./model.js";
 
 function fileNamed(name: string, mime: string): VaultNode {
   return { kind: "file", id: name, parent: null, name, modified: 0, size: 1, mime, taken: null };
@@ -42,9 +43,9 @@ describe("tileMeta", () => {
 });
 
 describe("tileSignature", () => {
-  const now = new Date(2026, 11, 20, 18, 30);
-  const tomorrow = new Date(2026, 11, 21, 18, 30);
-  const today = { ...file, modified: seconds(new Date(2026, 11, 20, 9, 0)) };
+  const now: Date = new Date(2026, 11, 20, 18, 30);
+  const tomorrow: Date = new Date(2026, 11, 21, 18, 30);
+  const today: FileNode = { ...file, modified: seconds(new Date(2026, 11, 20, 9, 0)) };
 
   it("stays the same for an unchanged item", () => {
     expect(tileSignature(today, "2.4 MB", now)).toBe(tileSignature({ ...today }, "2.4 MB", now));
@@ -102,8 +103,8 @@ describe("kindLabel", () => {
 });
 
 describe("formatModified", () => {
-  const now = new Date(2026, 11, 20, 18, 30);
-  const formats = dateFormats("en-GB");
+  const now: Date = new Date(2026, 11, 20, 18, 30);
+  const formats: DateFormats = dateFormats("en-GB");
 
   it.each<[string, Date, string]>([
     ["earlier today", new Date(2026, 11, 20, 14, 3), "Today, 14:03"],

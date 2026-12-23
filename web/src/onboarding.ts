@@ -8,7 +8,7 @@ import { errorMessage, reportError } from "./toast.js";
 
 type WizardStep = "welcome" | "missing" | "location" | "password";
 
-const HTTP_UNAUTHORIZED = 401;
+const HTTP_UNAUTHORIZED: number = 401;
 
 function onClick(id: string, action: () => void): void {
   required(id, HTMLButtonElement).addEventListener("click", action);
@@ -149,7 +149,7 @@ export class Onboarding {
   }
 
   private async openExisting(): Promise<void> {
-    const [path] = await pickPaths("location");
+    const [path]: string[] = await pickPaths("location");
     if (path === undefined) return;
     await openVault(path);
     this.onReady();
@@ -157,7 +157,7 @@ export class Onboarding {
 
   private async changeLocation(): Promise<void> {
     showMessage(this.locationError, "");
-    const [path] = await pickPaths("location");
+    const [path]: string[] = await pickPaths("location");
     if (path === undefined) return;
     this.location = path;
     this.renderLocation();
@@ -168,7 +168,7 @@ export class Onboarding {
   }
 
   private renderCheck(): void {
-    const check = this.check();
+    const check: PasswordCheck = this.check();
     this.passwordHint.textContent = check.hint;
     this.passwordMeter.style.setProperty("--ratio", String(check.strength));
     this.submitButton.disabled = this.busy || !check.ready;
@@ -192,7 +192,7 @@ export class Onboarding {
     showMessage(this.passwordError, "");
     this.setBusy(true);
     try {
-      const recoveryKey = await createVault(this.location, this.passwordField.value);
+      const recoveryKey: string = await createVault(this.location, this.passwordField.value);
       this.clearPasswords();
       await showRecoveryKey(recoveryKey);
       this.onReady();
@@ -209,7 +209,7 @@ export class Onboarding {
   }
 
   private unlockFailed(error: unknown): void {
-    const wrongPassword = error instanceof ApiError && error.status === HTTP_UNAUTHORIZED;
+    const wrongPassword: boolean = error instanceof ApiError && error.status === HTTP_UNAUTHORIZED;
     showMessage(
       this.unlockError,
       wrongPassword ? "Wrong password. Try again." : errorMessage(error),
@@ -217,7 +217,7 @@ export class Onboarding {
     if (!wrongPassword) return;
     // Ends with the animation, whatever its length, and at once when motion is off.
     this.lockPanel.classList.add("is-shaking");
-    const shaking = this.lockPanel
+    const shaking: Promise<Animation>[] = this.lockPanel
       .getAnimations()
       .map((animation: Animation) => animation.finished);
     void Promise.allSettled(shaking).then(() => {

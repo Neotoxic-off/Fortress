@@ -4,8 +4,8 @@ import { parseMarkdown, renderMarkdown } from "./markdown.js";
 import type { UpdateStatus } from "./schema.js";
 import { reportError } from "./toast.js";
 
-const POLL_MS = 1000;
-const NO_NOTES = "This release has no notes.";
+const POLL_MS: number = 1000;
+const NO_NOTES: string = "This release has no notes.";
 
 /** What the sidebar says about an update; null when there is nothing to say. */
 export function noticeText(status: UpdateStatus): string | null {
@@ -109,7 +109,7 @@ export class UpdateMonitor {
   }
 
   private render(): void {
-    const notice = noticeText(this.status);
+    const notice: string | null = noticeText(this.status);
     this.notice.hidden = notice === null;
     this.noticeLine.textContent = notice ?? "";
     this.settingsLine.textContent = statusText(this.status);

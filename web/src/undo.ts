@@ -20,14 +20,14 @@ export class UndoSlot<T> {
 
   /** The held value while it is valid, or null; either way the slot is empty after. */
   public take(): T | null {
-    const held = this.held;
+    const held: Held<T> | null = this.held;
     this.held = null;
     return held !== null && this.now() < held.until ? held.value : null;
   }
 
   /** Empties the slot; returns what it held, valid or not, so its toast can leave. */
   public clear(): T | null {
-    const held = this.held;
+    const held: Held<T> | null = this.held;
     this.held = null;
     return held === null ? null : held.value;
   }

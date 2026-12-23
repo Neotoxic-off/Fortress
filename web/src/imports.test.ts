@@ -101,10 +101,10 @@ describe("stopJob", () => {
   it("cancels a followed job and settles only once it has ended", async () => {
     const calls: string[] = [];
     let end = (): void => undefined;
-    const ended = new Promise<void>((resolve: () => void) => {
+    const ended: Promise<void> = new Promise<void>((resolve: () => void) => {
       end = resolve;
     });
-    const stopping = stopJob(
+    const stopping: Promise<number> = stopJob(
       true,
       () => {
         calls.push("cancel");

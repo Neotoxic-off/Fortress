@@ -16,7 +16,7 @@ export class KeyDisplay {
 
   /** Closes the display; true when the user confirmed the key, false when `dismiss` hid it first. */
   public closed(): boolean {
-    const confirmed = this.shown;
+    const confirmed: boolean = this.shown;
     this.shown = false;
     return confirmed;
   }
@@ -31,7 +31,7 @@ export class KeyDisplay {
 
   /** True once after a key was dismissed before the user confirmed writing it down. */
   public takeUnconfirmed(): boolean {
-    const unconfirmed = this.unconfirmed;
+    const unconfirmed: boolean = this.unconfirmed;
     this.unconfirmed = false;
     return unconfirmed;
   }
@@ -43,19 +43,21 @@ export function staleBackupMessage(path: string): string {
 }
 
 /** Crockford base32, as core/src/recovery.rs writes the key. */
-const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const ALPHABET: string = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SUBSTITUTES: Readonly<Record<string, string>> = { O: "0", I: "1", L: "1" };
-const SEPARATOR = /^[\s-]$/u;
-const GROUP = /.{1,4}/gu;
-export const RECOVERY_KEY_SYMBOLS = 52;
+const SEPARATOR: RegExp = /^[\s-]$/u;
+const GROUP: RegExp = /.{1,4}/gu;
+export const RECOVERY_KEY_SYMBOLS: number = 52;
 
 /** The key's symbols with case, spaces and dashes ignored, O read as 0 and I or L as 1; null when a character cannot be in a key. */
 export function recoverySymbols(text: string): string | null {
-  const symbols = Array.from(text)
+  const symbols: string[] = Array.from(text)
     .filter((character: string) => !SEPARATOR.test(character))
     .map((character: string) => character.toUpperCase())
     .map((character: string) => SUBSTITUTES[character] ?? character);
-  const valid = symbols.every((symbol: string) => symbol.length === 1 && ALPHABET.includes(symbol));
+  const valid: boolean = symbols.every(
+    (symbol: string) => symbol.length === 1 && ALPHABET.includes(symbol),
+  );
   return valid ? symbols.join("") : null;
 }
 
@@ -70,10 +72,10 @@ function notReady(hint: string): PasswordCheck {
 
 /** Ready once every character of a recovery key is typed. */
 export function checkRecoveryKey(key: string): PasswordCheck {
-  const symbols = recoverySymbols(key);
+  const symbols: string | null = recoverySymbols(key);
   if (symbols === null) return notReady("A recovery key holds only letters and digits.");
   if (symbols.length !== RECOVERY_KEY_SYMBOLS) {
-    const count = `${String(symbols.length)} of ${String(RECOVERY_KEY_SYMBOLS)}`;
+    const count: string = `${String(symbols.length)} of ${String(RECOVERY_KEY_SYMBOLS)}`;
     return notReady(`${count} recovery key characters.`);
   }
   return { ready: true, hint: "", strength: 0 };
@@ -86,7 +88,7 @@ export function checkRecovery(
   confirmation: string,
   minimum: number,
 ): PasswordCheck {
-  const typed = checkRecoveryKey(key);
+  const typed: PasswordCheck = checkRecoveryKey(key);
   return typed.ready ? checkPassword(password, confirmation, minimum) : typed;
 }
 

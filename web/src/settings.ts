@@ -9,13 +9,13 @@ import { reportError } from "./toast.js";
 
 /** Wires the Settings button and dialog: every change applies and is saved at once. */
 export function installSettings(): SecuritySettings {
-  const dialog = required("settings-dialog", HTMLDialogElement);
-  const options = required("theme-options", HTMLElement);
-  const capture = required("capture-protection", HTMLInputElement);
-  const autoLock = required("auto-lock", HTMLSelectElement);
-  const checkUpdates = required("check-updates", HTMLInputElement);
-  const security = new SecuritySettings();
-  const refreshExplorer = installExplorerSetting();
+  const dialog: HTMLDialogElement = required("settings-dialog", HTMLDialogElement);
+  const options: HTMLElement = required("theme-options", HTMLElement);
+  const capture: HTMLInputElement = required("capture-protection", HTMLInputElement);
+  const autoLock: HTMLSelectElement = required("auto-lock", HTMLSelectElement);
+  const checkUpdates: HTMLInputElement = required("check-updates", HTMLInputElement);
+  const security: SecuritySettings = new SecuritySettings();
+  const refreshExplorer: () => Promise<void> = installExplorerSetting();
   options.replaceChildren(...THEMES.map(themeOption));
   capture.addEventListener("change", () => {
     save({ contentProtection: capture.checked });
@@ -24,13 +24,13 @@ export function installSettings(): SecuritySettings {
     save({ checkUpdates: checkUpdates.checked });
   });
   autoLock.addEventListener("change", () => {
-    const minutes = AUTO_LOCK_MINUTES.find(
+    const minutes: 1 | 5 | 15 | 30 | undefined = AUTO_LOCK_MINUTES.find(
       (choice: AutoLockMinutes) => String(choice) === autoLock.value,
     );
     if (minutes !== undefined) save({ autoLockMinutes: minutes });
   });
   required("settings-button", HTMLButtonElement).addEventListener("click", () => {
-    const current = preferences();
+    const current: Preferences = preferences();
     checkTheme(options, current.theme);
     capture.checked = current.contentProtection;
     autoLock.value = String(current.autoLockMinutes);
@@ -56,8 +56,8 @@ function save(change: Partial<Preferences>): void {
 }
 
 function themeOption(name: ThemeName): HTMLLabelElement {
-  const option = element("label", "theme-option");
-  const input = element("input");
+  const option: HTMLLabelElement = element("label", "theme-option");
+  const input: HTMLInputElement = element("input");
   input.type = "radio";
   input.name = "theme";
   input.value = name;

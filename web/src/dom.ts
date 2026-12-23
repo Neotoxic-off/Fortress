@@ -1,4 +1,4 @@
-const SVG_NS = "http://www.w3.org/2000/svg";
+const SVG_NS: "http://www.w3.org/2000/svg" = "http://www.w3.org/2000/svg";
 
 /** Symbols of the sprite in index.html, each with the id `i-<name>`. */
 export type IconName =
@@ -37,24 +37,24 @@ export function element<K extends keyof HTMLElementTagNameMap>(
   className: string = "",
   text: string = "",
 ): HTMLElementTagNameMap[K] {
-  const created = document.createElement(tag);
+  const created: HTMLElementTagNameMap[K] = document.createElement(tag);
   if (className !== "") created.className = className;
   if (text !== "") created.textContent = text;
   return created;
 }
 
 export function button(className: string, label: string, onClick: () => void): HTMLButtonElement {
-  const created = element("button", className, label);
+  const created: HTMLButtonElement = element("button", className, label);
   created.type = "button";
   created.addEventListener("click", onClick);
   return created;
 }
 
 export function icon(name: IconName, className: string = "icon"): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
+  const svg: SVGSVGElement = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", className);
   svg.setAttribute("aria-hidden", "true");
-  const use = document.createElementNS(SVG_NS, "use");
+  const use: SVGUseElement = document.createElementNS(SVG_NS, "use");
   use.setAttribute("href", `#i-${name}`);
   svg.append(use);
   return svg;
@@ -62,7 +62,7 @@ export function icon(name: IconName, className: string = "icon"): SVGSVGElement 
 
 /** The element with this id, which the page must contain with this type. */
 export function required<T extends Element>(id: string, type: ElementType<T>): T {
-  const found = document.getElementById(id);
+  const found: HTMLElement | null = document.getElementById(id);
   if (!(found instanceof type)) throw new Error(`The page has no #${id} of the expected type.`);
   return found;
 }

@@ -1,16 +1,22 @@
 /** The auto-lock delays Settings offers, in minutes (src/config.rs holds the same list). */
-export const AUTO_LOCK_MINUTES = [1, 5, 15, 30] as const;
+export const AUTO_LOCK_MINUTES: readonly [1, 5, 15, 30] = [1, 5, 15, 30];
 export type AutoLockMinutes = (typeof AUTO_LOCK_MINUTES)[number];
 export const DEFAULT_AUTO_LOCK_MINUTES: AutoLockMinutes = 5;
-export const MINUTE_MILLISECONDS = 60_000;
+export const MINUTE_MILLISECONDS: number = 60_000;
 
 /** Compares wall-clock times, so a check after sleep or hibernation locks at once. */
-export const CHECK_MILLISECONDS = 10_000;
+export const CHECK_MILLISECONDS: number = 10_000;
 /** How much later than planned a check may run before it means the computer slept. */
-export const CLOCK_JUMP_MILLISECONDS = 30_000;
+export const CLOCK_JUMP_MILLISECONDS: number = 30_000;
 /** How often the page tells the server it is alive, on any screen (src/server.rs). */
-export const HEARTBEAT_MILLISECONDS = 30_000;
-const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
+export const HEARTBEAT_MILLISECONDS: number = 30_000;
+const ACTIVITY_EVENTS: readonly ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] = [
+  "pointerdown",
+  "pointermove",
+  "keydown",
+  "wheel",
+  "touchstart",
+];
 
 export interface IdleCheck {
   /** Milliseconds since the Unix epoch, as `Date.now()` gives them. */
@@ -30,7 +36,7 @@ export interface IdleCheck {
 
 /** The checks stopped for far longer than their interval: the computer slept or hibernated. */
 export function clockJumped(check: IdleCheck): boolean {
-  const late = check.now - check.lastCheck > CHECK_MILLISECONDS + CLOCK_JUMP_MILLISECONDS;
+  const late: boolean = check.now - check.lastCheck > CHECK_MILLISECONDS + CLOCK_JUMP_MILLISECONDS;
   return late && check.visible && check.lastCheckVisible;
 }
 
@@ -57,7 +63,7 @@ export interface IdleSources {
 }
 
 export const repeatInWindow: Repeat = (tick: () => void, milliseconds: number): (() => void) => {
-  const timer = window.setInterval(tick, milliseconds);
+  const timer: number = window.setInterval(tick, milliseconds);
   return (): void => {
     window.clearInterval(timer);
   };
@@ -72,7 +78,7 @@ export function startHeartbeat(beat: () => void, repeat: Repeat): () => void {
 }
 
 export function documentMediaPlaying(): boolean {
-  const players = [
+  const players: HTMLAudioElement[] = [
     ...document.getElementsByTagName("video"),
     ...document.getElementsByTagName("audio"),
   ];
@@ -106,7 +112,7 @@ export class IdleLock {
   }
 
   public start(): void {
-    const now = this.sources.now();
+    const now: number = this.sources.now();
     this.lastActivity = now;
     this.lastCheck = now;
     this.lastCheckVisible = this.sources.visible();

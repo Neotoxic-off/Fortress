@@ -6,16 +6,16 @@ export interface Size {
   readonly height: number;
 }
 
-const FRAME_SECONDS = 1;
-const MAX_EDGE = 480;
-const JPEG_QUALITY = 0.85;
-const CAPTURE_TIMEOUT_MILLISECONDS = 15_000;
+const FRAME_SECONDS: number = 1;
+const MAX_EDGE: number = 480;
+const JPEG_QUALITY: number = 0.85;
+const CAPTURE_TIMEOUT_MILLISECONDS: number = 15_000;
 
-const cache = new Map<NodeId, Promise<string | null>>();
-const createdUrls = new Set<string>();
+const cache: Map<NodeId, Promise<string | null>> = new Map<NodeId, Promise<string | null>>();
+const createdUrls: Set<string> = new Set<string>();
 let captures: Promise<void> = Promise.resolve();
 /** Bumped on lock, so work started before it never hands out a URL. */
-let generation = 0;
+let generation: number = 0;
 
 /** Where to grab a video frame: one second in, or the middle of shorter clips. */
 export function frameTime(duration: number): number {
@@ -24,7 +24,7 @@ export function frameTime(duration: number): number {
 
 /** Scales `size` down so its longer edge is at most `maxEdge`, never up. */
 export function fitWithin(size: Size, maxEdge: number): Size {
-  const scale = Math.min(1, maxEdge / Math.max(size.width, size.height));
+  const scale: number = Math.min(1, maxEdge / Math.max(size.width, size.height));
   return {
     width: Math.max(1, Math.round(size.width * scale)),
     height: Math.max(1, Math.round(size.height * scale)),
@@ -33,12 +33,14 @@ export function fitWithin(size: Size, maxEdge: number): Size {
 
 /** A blob: URL of the item's thumbnail, or null when it has none and none can be made. */
 export function thumbnailUrl(file: FileNode): Promise<string | null> {
-  const cached = cache.get(file.id);
+  const cached: Promise<string | null> | undefined = cache.get(file.id);
   if (cached !== undefined) return cached;
-  const pending = loadThumbnail(file, generation).catch((error: unknown) => {
-    if (cache.get(file.id) === pending) cache.delete(file.id);
-    throw error;
-  });
+  const pending: Promise<string | null> = loadThumbnail(file, generation).catch(
+    (error: unknown) => {
+      if (cache.get(file.id) === pending) cache.delete(file.id);
+      throw error;
+    },
+  );
   cache.set(file.id, pending);
   return pending;
 }
@@ -52,16 +54,17 @@ export function forgetThumbnails(): void {
 }
 
 async function loadThumbnail(file: FileNode, startedIn: number): Promise<string | null> {
-  const image = (await fetchThumbnail(file.id)) ?? (await captureIfVideo(file, startedIn));
+  const image: Blob | null =
+    (await fetchThumbnail(file.id)) ?? (await captureIfVideo(file, startedIn));
   if (image === null || startedIn !== generation) return null;
-  const url = URL.createObjectURL(image);
+  const url: string = URL.createObjectURL(image);
   createdUrls.add(url);
   return url;
 }
 
 function captureIfVideo(file: FileNode, startedIn: number): Promise<Blob | null> {
   if (fileKind(file.mime) !== "video") return Promise.resolve(null);
-  const capture = captures.then(() => captureAndStore(file, startedIn));
+  const capture: Promise<Blob | null> = captures.then(() => captureAndStore(file, startedIn));
   // The queue only runs captures one at a time; each caller still receives its own failure.
   captures = capture.then(
     () => undefined,
@@ -72,13 +75,13 @@ function captureIfVideo(file: FileNode, startedIn: number): Promise<Blob | null>
 
 async function captureAndStore(file: FileNode, startedIn: number): Promise<Blob | null> {
   if (startedIn !== generation) return null;
-  const frame = await captureFrame(fileUrl(file.id));
+  const frame: Blob | null = await captureFrame(fileUrl(file.id));
   if (frame !== null) await storeThumbnail(file.id, frame);
   return frame;
 }
 
 async function captureFrame(source: string): Promise<Blob | null> {
-  const video = document.createElement("video");
+  const video: HTMLVideoElement = document.createElement("video");
   video.muted = true;
   video.preload = "auto";
   video.src = source;
@@ -101,7 +104,7 @@ async function firstFrame(video: HTMLVideoElement): Promise<Blob | null> {
 /** True once `type` fires, false if the video fails first (unsupported codec, bad file). */
 function nextEvent(video: HTMLVideoElement, type: "loadedmetadata" | "seeked"): Promise<boolean> {
   return new Promise((resolve: (happened: boolean) => void) => {
-    const listening = new AbortController();
+    const listening: AbortController = new AbortController();
     const settle = (happened: boolean): void => {
       listening.abort();
       resolve(happened);
@@ -124,8 +127,8 @@ function nextEvent(video: HTMLVideoElement, type: "loadedmetadata" | "seeked"): 
 }
 
 function withTimeout<T>(work: Promise<T>, milliseconds: number): Promise<T | null> {
-  let timer = 0;
-  const timeout = new Promise<null>((resolve: (value: null) => void) => {
+  let timer: number = 0;
+  const timeout: Promise<null> = new Promise<null>((resolve: (value: null) => void) => {
     timer = window.setTimeout(() => {
       resolve(null);
     }, milliseconds);
@@ -136,11 +139,11 @@ function withTimeout<T>(work: Promise<T>, milliseconds: number): Promise<T | nul
 }
 
 function drawFrame(video: HTMLVideoElement): Promise<Blob | null> {
-  const size = fitWithin({ width: video.videoWidth, height: video.videoHeight }, MAX_EDGE);
-  const canvas = document.createElement("canvas");
+  const size: Size = fitWithin({ width: video.videoWidth, height: video.videoHeight }, MAX_EDGE);
+  const canvas: HTMLCanvasElement = document.createElement("canvas");
   canvas.width = size.width;
   canvas.height = size.height;
-  const context = canvas.getContext("2d");
+  const context: CanvasRenderingContext2D | null = canvas.getContext("2d");
   if (context === null) return Promise.resolve(null);
   context.drawImage(video, 0, 0, size.width, size.height);
   return new Promise((resolve: (blob: Blob | null) => void) => {

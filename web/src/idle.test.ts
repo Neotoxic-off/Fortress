@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, type Mock, vi } from "vitest";
 
 import {
   CHECK_MILLISECONDS,
@@ -11,15 +11,15 @@ import {
   type Repeat,
 } from "./idle.js";
 
-const LAST_ACTIVITY = 1_800_000_000_000;
-const HOUR = 60 * 60 * 1000;
-const LIMIT = 5 * 60 * 1000;
+const LAST_ACTIVITY: number = 1_800_000_000_000;
+const HOUR: number = 60 * 60 * 1000;
+const LIMIT: number = 5 * 60 * 1000;
 /** The latest a check may run after the previous one without counting as sleep. */
-const LATEST_CHECK = CHECK_MILLISECONDS + CLOCK_JUMP_MILLISECONDS;
+const LATEST_CHECK: number = CHECK_MILLISECONDS + CLOCK_JUMP_MILLISECONDS;
 
 /** A visible page, checked on time, idle for `elapsed`. */
 function idleFor(elapsed: number): IdleCheck {
-  const now = LAST_ACTIVITY + elapsed;
+  const now: number = LAST_ACTIVITY + elapsed;
   return {
     now,
     lastActivity: LAST_ACTIVITY,
@@ -34,7 +34,7 @@ function idleFor(elapsed: number): IdleCheck {
 
 /** A check that ran `late` after the previous one, a minute after the last activity. */
 function checkedAfter(late: number, change: Partial<IdleCheck> = {}): IdleCheck {
-  const now = LAST_ACTIVITY + 60_000;
+  const now: number = LAST_ACTIVITY + 60_000;
   return { ...idleFor(60_000), lastCheck: now - late, ...change };
 }
 
@@ -88,7 +88,7 @@ function idleLock(onIdle: () => Promise<void>): { world: World; lock: IdleLock }
     idleCalls: 0,
     errors: [],
   };
-  const lock = new IdleLock({
+  const lock: IdleLock = new IdleLock({
     onIdle: (): Promise<void> => {
       world.idleCalls += 1;
       return onIdle();
@@ -121,17 +121,17 @@ const locks = (): Promise<void> => Promise.resolve();
 
 describe("IdleLock", () => {
   it("start twice reuses one interval, and start after stop begins a new one", () => {
-    const { world, lock } = idleLock(locks);
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
     lock.start();
     lock.start();
     lock.stop();
-    const stoppedTick = world.tick;
+    const stoppedTick: (() => void) | null = world.tick;
     lock.start();
     expect([world.intervalsStarted, stoppedTick]).toEqual([2, null]);
   });
 
   it("activity after the limit, as on wake from sleep, locks at once", () => {
-    const { world, lock } = idleLock(locks);
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
     lock.start();
     world.time += 8 * HOUR;
     lock.recordActivity();
@@ -139,7 +139,7 @@ describe("IdleLock", () => {
   });
 
   it("a visible page whose check comes a minute late, as after sleep, locks before the limit", () => {
-    const { world, lock } = idleLock(locks);
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
     world.visible = true;
     lock.start();
     world.time += 60_000;
@@ -148,7 +148,7 @@ describe("IdleLock", () => {
   });
 
   it("a visible page checked on time stays open", () => {
-    const { world, lock } = idleLock(locks);
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
     world.visible = true;
     lock.start();
     world.time += CHECK_MILLISECONDS;
@@ -162,7 +162,7 @@ describe("IdleLock", () => {
   ])(
     "%s counts as activity, so the limit starts over when it ends",
     (_case: string, busy: Partial<World>) => {
-      const { world, lock } = idleLock(locks);
+      const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
       lock.start();
       Object.assign(world, busy, { time: world.time + LIMIT });
       fire(world);
@@ -177,7 +177,7 @@ describe("IdleLock", () => {
   );
 
   it("onIdle fires once and stops the timer, even with activity afterwards", () => {
-    const { world, lock } = idleLock(locks);
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
     lock.start();
     world.time += LIMIT;
     fire(world);
@@ -186,8 +186,10 @@ describe("IdleLock", () => {
   });
 
   it("a failed onIdle restarts the timer and reports the error", async () => {
-    const refused = new Error("Wait for the import to finish first.");
-    const { world, lock } = idleLock(() => Promise.reject(refused));
+    const refused: Error = new Error("Wait for the import to finish first.");
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(() =>
+      Promise.reject(refused),
+    );
     lock.start();
     world.time += LIMIT;
     fire(world);
@@ -198,7 +200,7 @@ describe("IdleLock", () => {
   });
 
   it("a page hidden for long, then visible, does not count its throttled gap as sleep", () => {
-    const { world, lock } = idleLock(locks);
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
     lock.start();
     world.time += 60_000;
     fire(world);
@@ -211,9 +213,9 @@ describe("IdleLock", () => {
 
 describe("startHeartbeat", () => {
   it("beats on the heartbeat interval until stopped", () => {
-    const beat = vi.fn<() => void>();
-    const stop = vi.fn<() => void>();
-    const repeat = vi.fn<Repeat>(() => stop);
+    const beat: Mock<() => void> = vi.fn<() => void>();
+    const stop: Mock<() => void> = vi.fn<() => void>();
+    const repeat: Mock<Repeat> = vi.fn<Repeat>(() => stop);
     startHeartbeat(beat, repeat)();
     expect(repeat).toHaveBeenCalledWith(beat, HEARTBEAT_MILLISECONDS);
     expect(stop).toHaveBeenCalledOnce();

@@ -25,12 +25,12 @@ function file(name: string, size: number, modified: number, mime: string): FileN
   return { kind: "file", id: name, parent: null, name, modified, size, mime, taken: null };
 }
 
-const photos = folder("Photos", 30);
-const archive = folder("archive", 10);
-const beach = file("beach.jpg", 3000, 20, "image/jpeg");
-const notes = file("notes.txt", 10, 40, "text/plain");
-const report = file("report 10.pdf", 500, 5, "application/pdf");
-const report2 = file("report 2.pdf", 500, 5, "application/pdf");
+const photos: FolderNode = folder("Photos", 30);
+const archive: FolderNode = folder("archive", 10);
+const beach: FileNode = file("beach.jpg", 3000, 20, "image/jpeg");
+const notes: FileNode = file("notes.txt", 10, 40, "text/plain");
+const report: FileNode = file("report 10.pdf", 500, 5, "application/pdf");
+const report2: FileNode = file("report 2.pdf", 500, 5, "application/pdf");
 const nodes: readonly VaultNode[] = [notes, photos, report, beach, archive, report2];
 
 function names(order: SortOrder): NodeId[] {
@@ -87,7 +87,7 @@ describe("sortNodes", () => {
   );
 
   it("leaves its input in place", () => {
-    const input = [notes, beach];
+    const input: FileNode[] = [notes, beach];
 
     sortNodes(input, { key: "name", direction: "ascending" });
 
@@ -140,7 +140,7 @@ describe("previewableFiles", () => {
   const order: SortOrder = { key: "name", direction: "ascending" };
 
   it("opens folders in their order and leaves out what has no preview", () => {
-    const files = previewableFiles([notes, photos], groupByParent(inside), order);
+    const files: FileNode[] = previewableFiles([notes, photos], groupByParent(inside), order);
 
     expect(files.map((found: FileNode) => found.id)).toEqual(["notes.txt", "r", "a", "b"]);
   });

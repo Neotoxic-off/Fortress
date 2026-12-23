@@ -3,10 +3,10 @@ import { tileIdAt } from "./grid.js";
 import { TRASH, withDescendants, type Location, type NodeId, type VaultNode } from "./model.js";
 
 /** Pixels the pointer travels before a press becomes a drag, so clicks stay clicks. */
-const DRAG_THRESHOLD = 6;
+const DRAG_THRESHOLD: number = 6;
 /** Keeps the drag label clear of the pointer. */
-const GHOST_OFFSET = 14;
-const DROP_TARGET_CLASS = "is-drop-target";
+const GHOST_OFFSET: number = 14;
+const DROP_TARGET_CLASS: string = "is-drop-target";
 
 export interface DropCheck {
   /** What is outside the Trash. */
@@ -46,11 +46,13 @@ interface Press {
  * a folder takes items from elsewhere but never itself or a folder holding it.
  */
 export function canDrop(check: DropCheck): boolean {
-  const { nodes, moving, target } = check;
+  const { nodes, moving, target }: DropCheck = check;
   if (moving.size === 0) return false;
   if (target === TRASH) return true;
   if (target !== null) {
-    const isFolder = nodes.some((node: VaultNode) => node.id === target && node.kind === "folder");
+    const isFolder: boolean = nodes.some(
+      (node: VaultNode) => node.id === target && node.kind === "folder",
+    );
     if (!isFolder || withDescendants(nodes, moving).has(target)) return false;
   }
   return nodes.some((node: VaultNode) => moving.has(node.id) && node.parent !== target);
@@ -107,7 +109,8 @@ export class PointerDrag {
 
   private onDown(event: PointerEvent): void {
     this.swallowClick = false;
-    const id = event.button === 0 && !isTyping(event.target) ? tileIdAt(event.target) : null;
+    const id: NodeId | null =
+      event.button === 0 && !isTyping(event.target) ? tileIdAt(event.target) : null;
     this.press = id === null ? null : { id, x: event.clientX, y: event.clientY };
   }
 
@@ -117,7 +120,7 @@ export class PointerDrag {
   }
 
   private begin(event: PointerEvent): void {
-    const press = this.press;
+    const press: Press | null = this.press;
     if (press === null) return;
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_THRESHOLD) return;
     this.press = null;
@@ -132,11 +135,11 @@ export class PointerDrag {
   }
 
   private follow(event: PointerEvent): void {
-    const x = String(event.clientX + GHOST_OFFSET);
-    const y = String(event.clientY + GHOST_OFFSET);
+    const x: string = String(event.clientX + GHOST_OFFSET);
+    const y: string = String(event.clientY + GHOST_OFFSET);
     this.ghost?.style.setProperty("translate", `${x}px ${y}px`);
-    const under = document.elementFromPoint(event.clientX, event.clientY);
-    const moving = this.moving;
+    const under: Element | null = document.elementFromPoint(event.clientX, event.clientY);
+    const moving: DragItems | null = this.moving;
     this.highlight(under === null || moving === null ? null : this.hooks.spotAt(under, moving.ids));
   }
 
@@ -150,7 +153,7 @@ export class PointerDrag {
 
   private onUp(): void {
     this.press = null;
-    const { moving, spot } = this;
+    const { moving, spot }: this = this;
     if (moving === null) return;
     this.swallowClick = true;
     this.end();

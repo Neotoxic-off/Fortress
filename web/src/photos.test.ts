@@ -14,7 +14,7 @@ import {
 } from "./photos.js";
 
 /** Local midnight of 1 June 2026, in seconds, the way the vault stores `modified`. */
-const JUNE = new Date(2026, 5, 1).getTime() / 1000;
+const JUNE: number = new Date(2026, 5, 1).getTime() / 1000;
 
 function photo(name: string, taken: string | null, mime: string = "image/jpeg"): FileNode {
   return { kind: "file", id: name, parent: null, name, modified: JUNE, size: 1, mime, taken };
@@ -31,10 +31,10 @@ const folder: FolderNode = {
   name: "Trips",
   modified: 0,
 };
-const lastOfYear = photo("party.jpg", "2026-12-31T23:59:00");
-const firstOfYear = photo("fireworks.jpg", "2027-01-01T00:00:00");
-const clip = photo("clip.mp4", "2026-12-31T20:00:00", "video/mp4");
-const undated = photo("scan.png", null, "image/png");
+const lastOfYear: FileNode = photo("party.jpg", "2026-12-31T23:59:00");
+const firstOfYear: FileNode = photo("fireworks.jpg", "2027-01-01T00:00:00");
+const clip: FileNode = photo("clip.mp4", "2026-12-31T20:00:00", "video/mp4");
+const undated: FileNode = photo("scan.png", null, "image/png");
 
 describe("isPhoto", () => {
   it.each<[string, VaultNode, boolean]>([
@@ -78,7 +78,7 @@ describe("photoTime", () => {
 
 describe("photoTimeline", () => {
   const trashed: FileNode = { ...photo("gone.jpg", "2030-01-01T00:00:00"), trashedAt: 1 };
-  const note = photo("notes.txt", null, "text/plain");
+  const note: FileNode = photo("notes.txt", null, "text/plain");
   const vault: readonly VaultNode[] = [
     undated,
     lastOfYear,
@@ -99,7 +99,11 @@ describe("photoTimeline", () => {
   });
 
   it("orders photos of the same moment by name", () => {
-    const tied = [photo("IMG 10.jpg", null), photo("IMG 2.jpg", null), photo("a.jpg", null)];
+    const tied: FileNode[] = [
+      photo("IMG 10.jpg", null),
+      photo("IMG 2.jpg", null),
+      photo("a.jpg", null),
+    ];
     expect(names(photoTimeline(tied, ""))).toEqual(["a.jpg", "IMG 2.jpg", "IMG 10.jpg"]);
   });
 
@@ -109,7 +113,7 @@ describe("photoTimeline", () => {
 });
 
 describe("photoSections", () => {
-  const timeline = [firstOfYear, lastOfYear, clip, undated];
+  const timeline: FileNode[] = [firstOfYear, lastOfYear, clip, undated];
 
   type Cut = readonly (readonly [string, number])[];
 
@@ -131,8 +135,11 @@ describe("photoSections", () => {
     ],
     ["all", []],
   ])("cuts the timeline by %s at local midnight", (grouping: PhotoGrouping, expected: Cut) => {
-    const sections = photoSections(timeline, grouping);
-    const cut = sections.map((section: PhotoSection) => [section.label, section.files.length]);
+    const sections: PhotoSection[] = photoSections(timeline, grouping);
+    const cut: (string | number)[][] = sections.map((section: PhotoSection) => [
+      section.label,
+      section.files.length,
+    ]);
     expect(cut).toEqual(expected);
   });
 

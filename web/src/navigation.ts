@@ -51,8 +51,8 @@ const STEPS: Readonly<Record<string, Step>> = {
 
 /** Items in the first row of a grid, from the top offset of every item in order. */
 export function columnCount(tops: readonly number[]): number {
-  const [first] = tops;
-  const firstOutside = tops.findIndex((top: number) => top !== first);
+  const [first]: readonly number[] = tops;
+  const firstOutside: number = tops.findIndex((top: number) => top !== first);
   return Math.max(1, firstOutside < 0 ? tops.length : firstOutside);
 }
 
@@ -72,13 +72,13 @@ export function verticalNeighbor(
   index: number,
   down: boolean,
 ): number {
-  const from = positions[index];
+  const from: TilePosition | undefined = positions[index];
   if (from === undefined) return index;
-  let best = index;
+  let best: number = index;
   let bestRank: readonly [number, number] = [Infinity, Infinity];
   positions.forEach((position: TilePosition, candidate: number) => {
-    const rowGap = down ? position.top - from.top : from.top - position.top;
-    const rank = [rowGap, Math.abs(position.left - from.left)] as const;
+    const rowGap: number = down ? position.top - from.top : from.top - position.top;
+    const rank: readonly [number, number] = [rowGap, Math.abs(position.left - from.left)];
     if (rowGap <= 0 || rank[0] > bestRank[0]) return;
     if (rank[0] < bestRank[0] || rank[1] < bestRank[1]) [best, bestRank] = [candidate, rank];
   });
@@ -87,10 +87,10 @@ export function verticalNeighbor(
 
 /** Index a navigation key moves the active item to; null when the key does not navigate. */
 export function targetIndex(request: NavigationRequest): number | null {
-  const step = STEPS[request.key];
+  const step: Step | undefined = STEPS[request.key];
   if (step === undefined || request.length === 0) return null;
   if (request.list && !LIST_KEYS.has(request.key)) return null;
-  const last = request.length - 1;
+  const last: number = request.length - 1;
   if (request.index < 0) return request.key === "End" ? last : 0;
   return step(Math.min(request.index, last), last, Math.max(1, request.columns));
 }
