@@ -11,6 +11,7 @@ const SAVED: Preferences = {
   autoLockMinutes: 15,
   sort: { key: "size", direction: "descending" },
   checkUpdates: false,
+  animatedBackground: false,
 };
 
 interface FakeServer {
@@ -54,7 +55,7 @@ describe("preferences", () => {
     vi.unstubAllGlobals();
   });
 
-  it("default to graphite, the grid, capture protection on and names A to Z", () => {
+  it("default to graphite, the grid, capture protection on, names A to Z and a moving background", () => {
     expect(module.DEFAULT_PREFERENCES).toEqual({
       theme: "graphite",
       viewMode: "grid",
@@ -62,6 +63,7 @@ describe("preferences", () => {
       autoLockMinutes: 5,
       sort: { key: "name", direction: "ascending" },
       checkUpdates: true,
+      animatedBackground: true,
     });
   });
 

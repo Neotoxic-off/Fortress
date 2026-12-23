@@ -50,7 +50,7 @@ impl Server {
 #[tokio::test]
 async fn preferences_with_an_unoffered_auto_lock_are_refused() -> TestResult {
     let server: Server = Server::start(VaultState::Missing).await?;
-    let bad: Value = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "sort": { "key": "name", "direction": "ascending" }, "autoLockMinutes": 10, "checkUpdates": true });
+    let bad: Value = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "sort": { "key": "name", "direction": "ascending" }, "autoLockMinutes": 10, "checkUpdates": true, "animatedBackground": true });
     let reply: Reply = server.put("/api/preferences", bad).await?;
     assert_eq!(reply.status, 400);
     assert_eq!(
@@ -104,7 +104,7 @@ async fn silent_window_within_the_delay_and_grace_keeps_the_vault_open() -> Test
 #[tokio::test]
 async fn silent_window_follows_the_saved_auto_lock_delay() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
-    let one_minute: Value = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "sort": { "key": "name", "direction": "ascending" }, "autoLockMinutes": 1, "checkUpdates": true });
+    let one_minute: Value = json!({ "theme": "rose", "viewMode": "grid", "contentProtection": true, "sort": { "key": "name", "direction": "ascending" }, "autoLockMinutes": 1, "checkUpdates": true, "animatedBackground": true });
     server.put("/api/preferences", one_minute).await?;
     server.last_request_was(Duration::from_secs(2 * 60 + 1))?;
     let locked: Result<bool, ApiError> = server.state.lock_if_abandoned(Instant::now());

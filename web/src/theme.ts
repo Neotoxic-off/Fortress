@@ -23,3 +23,11 @@ export const THEME_LABELS: Readonly<Record<ThemeName, string>> = {
 export function applyTheme(name: ThemeName): void {
   document.documentElement.dataset["theme"] = name;
 }
+
+/** A still background marks <html> with data-still-background, which web/css/art.css reads. */
+export function applyBackgroundMotion(
+  animated: boolean,
+  root: Pick<Element, "toggleAttribute"> = document.documentElement,
+): void {
+  root.toggleAttribute("data-still-background", !animated);
+}

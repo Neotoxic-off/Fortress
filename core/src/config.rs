@@ -129,6 +129,8 @@ pub struct Preferences {
     pub auto_lock_minutes: AutoLockMinutes,
     /// Ask GitHub for a newer Fortress at each start.
     pub check_updates: bool,
+    /// Let the wallpaper glows drift slowly.
+    pub animated_background: bool,
 }
 
 impl Default for Preferences {
@@ -140,6 +142,7 @@ impl Default for Preferences {
             sort: Sort::default(),
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
+            animated_background: true,
         }
     }
 }
@@ -392,6 +395,7 @@ mod tests {
                 },
                 auto_lock_minutes: AutoLockMinutes(15),
                 check_updates: true,
+                animated_background: false,
             },
             last_backups: BTreeMap::from([(
                 PathBuf::from("D:/Vaults/Fortress Vault"),
@@ -448,6 +452,7 @@ mod tests {
             sort: Sort::default(),
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
+            animated_background: true,
         }
     }
 
@@ -497,45 +502,49 @@ mod tests {
 
     preference_tests! {
         preferences_with_every_field_are_valid:
-            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"modified","direction":"descending"},"autoLockMinutes":30,"checkUpdates":true}"# => true,
+            r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"modified","direction":"descending"},"autoLockMinutes":30,"checkUpdates":true,"animatedBackground":true}"# => true,
         preferences_with_an_unknown_theme_are_invalid:
-            r#"{"theme":"neon","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"neon","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_a_capitalized_theme_are_invalid:
-            r#"{"theme":"Rose","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"Rose","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_an_unknown_view_mode_are_invalid:
-            r#"{"theme":"sage","viewMode":"table","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"table","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_a_text_flag_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":"yes","sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":"yes","sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_a_text_update_flag_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":"yes"}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":"yes","animatedBackground":true}"# => false,
+        preferences_with_a_text_background_flag_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":"no"}"# => false,
+        preferences_without_a_background_flag_are_invalid:
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
         preferences_with_a_missing_field_are_invalid:
             r#"{"theme":"sage","viewMode":"grid","contentProtection":true}"# => false,
         preferences_with_an_extra_field_are_invalid:
             r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"x":1}"# => false,
         preferences_with_an_unknown_sort_key_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"colour","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"colour","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_an_unknown_sort_direction_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"up"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"up"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_a_sort_without_direction_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size"},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_an_extra_sort_field_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"ascending","x":1},"autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"size","direction":"ascending","x":1},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_a_text_sort_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":"size","autoLockMinutes":5,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":"size","autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_without_an_auto_lock_are_invalid:
             r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"}}"# => false,
         preferences_with_a_one_minute_auto_lock_are_valid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":1,"checkUpdates":true}"# => true,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":1,"checkUpdates":true,"animatedBackground":true}"# => true,
         preferences_with_a_zero_minute_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":0,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":0,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_an_unoffered_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":10,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":10,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_a_fractional_auto_lock_are_invalid:
             r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5.5}"# => false,
         preferences_with_a_text_auto_lock_are_invalid:
             r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":"5"}"# => false,
         preferences_with_a_huge_auto_lock_are_invalid:
-            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":300,"checkUpdates":true}"# => false,
+            r#"{"theme":"sage","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":300,"checkUpdates":true,"animatedBackground":true}"# => false,
     }
 
     #[test]
@@ -564,6 +573,7 @@ mod tests {
             sort: Sort::default(),
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
+            animated_background: true,
         };
         assert_eq!(config.preferences, expected);
         Ok(())

@@ -11,6 +11,11 @@
   animation: drift var(--motion-drift) ease-in-out infinite;
 }
 
+/* Settings, Appearance, can keep the glows still. */
+:root[data-still-background] .wallpaper-glow {
+  animation: none;
+}
+
 /* Different paths, lengths and starting points keep the glows out of step. */
 .wallpaper-drift-1 {
   --drift-x: 3%;

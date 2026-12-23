@@ -19,7 +19,8 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
             "contentProtection": true,
             "sort": { "key": "name", "direction": "ascending" },
             "autoLockMinutes": 5,
-            "checkUpdates": true
+            "checkUpdates": true,
+            "animatedBackground": true
         })
     );
     Ok(())
@@ -34,7 +35,8 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
         "contentProtection": false,
         "sort": { "key": "size", "direction": "descending" },
         "autoLockMinutes": 15,
-        "checkUpdates": true
+        "checkUpdates": true,
+        "animatedBackground": true
     });
     let reply: Reply = server.put("/api/preferences", wanted.clone()).await?;
     let saved: Config = ConfigStore::new(server.scratch.0.join("config.json"))
@@ -59,7 +61,8 @@ async fn preferences_with_an_unknown_value_are_refused_and_change_nothing() -> T
         "contentProtection": true,
         "sort": { "key": "name", "direction": "ascending" },
         "autoLockMinutes": 5,
-        "checkUpdates": true
+        "checkUpdates": true,
+        "animatedBackground": true
     });
     let reply: Reply = server.put("/api/preferences", bad).await?;
     assert_eq!(reply.status, 400);
@@ -99,7 +102,8 @@ async fn preferences_without_a_cookie_are_unauthorized() -> TestResult {
                 "contentProtection": false,
                 "sort": { "key": "name", "direction": "ascending" },
                 "autoLockMinutes": 5,
-                "checkUpdates": true
+                "checkUpdates": true,
+                "animatedBackground": true
             })),
             ..server.call("PUT", "/api/preferences")
         })
@@ -120,7 +124,8 @@ async fn index_page_carries_the_saved_theme() -> TestResult {
         "contentProtection": true,
         "sort": { "key": "name", "direction": "ascending" },
         "autoLockMinutes": 5,
-        "checkUpdates": true
+        "checkUpdates": true,
+        "animatedBackground": true
     });
     server.put("/api/preferences", wanted).await?;
     let after: String = String::from_utf8(server.get("/").await?.body)?;
@@ -138,7 +143,8 @@ async fn setup_keeps_the_saved_preferences() -> TestResult {
         "contentProtection": true,
         "sort": { "key": "name", "direction": "ascending" },
         "autoLockMinutes": 5,
-        "checkUpdates": true
+        "checkUpdates": true,
+        "animatedBackground": true
     });
     server.put("/api/preferences", wanted).await?;
     server

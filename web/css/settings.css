@@ -22,6 +22,7 @@
 .settings-view {
   container: settings / inline-size;
   display: flex;
+  animation: fade var(--motion) var(--ease);
   flex: 1;
   min-width: 0;
 }
@@ -56,6 +57,9 @@
 }
 
 .settings-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-height: 40px;
   padding: 0 12px;
   border: 0;
@@ -86,6 +90,8 @@
 
 .settings-panel {
   max-width: 760px;
+  /* Replays each time its section is picked, or the page opens. */
+  animation: rise var(--motion) var(--ease);
 }
 
 .settings-heading {

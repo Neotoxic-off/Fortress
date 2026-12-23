@@ -109,9 +109,11 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   the password brings everything back. A selected folder stands for the files in it that have a
   preview. It guards Fortress, not Windows: whoever uses the PC can still switch to other windows.
 - **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
-  grid or list view, the sort order, the capture setting and the auto-lock delay are saved in
+  grid or list view, the sort order, the capture setting, the auto-lock delay and the animated background are saved in
   `%APPDATA%\Fortress\config.json`, next to the vault location, so they hold across launches
   and show on the lock screen too.
+- **Animated background:** the colors behind the window drift slowly; turn it off in Settings,
+  under Appearance, to keep them still. Reduced motion in Windows stops it too.
 - **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
   Privacy & Lock.

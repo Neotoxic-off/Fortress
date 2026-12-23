@@ -455,6 +455,7 @@ describe("parsePreferences", () => {
     autoLockMinutes: number;
     sort: { key: string; direction: string };
     checkUpdates: boolean;
+    animatedBackground: boolean;
   } = {
     theme: "midnight",
     viewMode: "list",
@@ -462,6 +463,7 @@ describe("parsePreferences", () => {
     autoLockMinutes: 1,
     sort: { key: "modified", direction: "descending" },
     checkUpdates: true,
+    animatedBackground: false,
   };
 
   it("reads a valid payload", () => {
@@ -483,6 +485,8 @@ describe("parsePreferences", () => {
     ["an auto-lock delay as text", { ...valid, autoLockMinutes: "5" }],
     ["an update flag as text", { ...valid, checkUpdates: "yes" }],
     ["a missing update flag", { ...valid, checkUpdates: undefined }],
+    ["a background flag as text", { ...valid, animatedBackground: "no" }],
+    ["a missing background flag", { ...valid, animatedBackground: undefined }],
     [
       "a missing auto-lock delay",
       { theme: "rose", viewMode: "grid", contentProtection: true, sort: valid.sort },

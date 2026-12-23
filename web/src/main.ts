@@ -41,6 +41,7 @@ import {
 import { SettingsPage } from "./settings.js";
 import { lockThenHide, ShareMonitor } from "./share.js";
 import { shellShortcut, type ShellShortcut } from "./shortcuts.js";
+import { applyBackgroundMotion } from "./theme.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { UpdateMonitor } from "./updates.js";
@@ -346,6 +347,7 @@ async function start(shell: Shell): Promise<void> {
   } catch (error: unknown) {
     reportError(error);
   }
+  applyBackgroundMotion(preferences().animatedBackground);
   await shell.refresh();
 }
 

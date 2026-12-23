@@ -95,6 +95,7 @@ export interface Preferences {
   readonly autoLockMinutes: AutoLockMinutes;
   readonly sort: SortOrder;
   readonly checkUpdates: boolean;
+  readonly animatedBackground: boolean;
 }
 
 const VIEW_MODES: readonly ViewMode[] = ["grid", "list"];
@@ -306,6 +307,7 @@ export function parsePreferences(value: unknown): Preferences {
     autoLockMinutes: read("autoLockMinutes", oneOf(AUTO_LOCK_MINUTES)),
     sort: parseSort(isObject(value) ? value["sort"] : undefined),
     checkUpdates: read("checkUpdates", isBoolean),
+    animatedBackground: read("animatedBackground", isBoolean),
   };
 }
 

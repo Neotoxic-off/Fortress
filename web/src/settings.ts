@@ -6,7 +6,13 @@ import { preferences, updatePreferences } from "./preferences.js";
 import type { Preferences } from "./schema.js";
 import { parseSection, sectionForKey, type SettingsSection } from "./sections.js";
 import { SecuritySettings } from "./security.js";
-import { applyTheme, THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
+import {
+  applyBackgroundMotion,
+  applyTheme,
+  THEME_LABELS,
+  THEMES,
+  type ThemeName,
+} from "./theme.js";
 import { reportError } from "./toast.js";
 
 /** The Settings page, in place of the files: a menu of sections; every change is saved at once. */
@@ -104,12 +110,17 @@ function installPreferenceControls(): void {
   const capture: HTMLInputElement = required("capture-protection", HTMLInputElement);
   const autoLock: HTMLSelectElement = required("auto-lock", HTMLSelectElement);
   const checkUpdates: HTMLInputElement = required("check-updates", HTMLInputElement);
+  const animated: HTMLInputElement = required("animated-background", HTMLInputElement);
   required("theme-options", HTMLElement).replaceChildren(...THEMES.map(themeOption));
   capture.addEventListener("change", () => {
     save({ contentProtection: capture.checked });
   });
   checkUpdates.addEventListener("change", () => {
     save({ checkUpdates: checkUpdates.checked });
+  });
+  animated.addEventListener("change", () => {
+    applyBackgroundMotion(animated.checked);
+    save({ animatedBackground: animated.checked });
   });
   autoLock.addEventListener("change", () => {
     const minutes: AutoLockMinutes | undefined = AUTO_LOCK_MINUTES.find(
@@ -124,6 +135,7 @@ function showPreferences(current: Preferences): void {
   required("capture-protection", HTMLInputElement).checked = current.contentProtection;
   required("auto-lock", HTMLSelectElement).value = String(current.autoLockMinutes);
   required("check-updates", HTMLInputElement).checked = current.checkUpdates;
+  required("animated-background", HTMLInputElement).checked = current.animatedBackground;
 }
 
 function save(change: Partial<Preferences>): void {
