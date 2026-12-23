@@ -25,7 +25,7 @@ use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{MethodRouter, get, post};
 
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
@@ -722,8 +722,6 @@ fn rejection(state: &AppState, request: &Request) -> Option<Response> {
 }
 
 pub fn router(state: AppState) -> Router {
-    // Only within the grace of the user's confirmation that it is them (reauth.rs).
-    let confirmed = || middleware::from_fn_with_state(state.clone(), reauth::require_reauth);
     Router::new()
         .route("/", get(index))
         .route("/css/{name}", get(style))
@@ -750,7 +748,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/move", post(nodes::move_nodes))
         .route("/api/trash", post(nodes::trash_nodes))
         .route("/api/restore", post(nodes::restore_nodes))
-        .route("/api/purge", post(nodes::purge_nodes).layer(confirmed()))
+        .route("/api/purge", confirmed(&state, post(nodes::purge_nodes)))
         .route(
             "/api/import",
             get(transfer::import_progress).post(transfer::start_import),
@@ -763,7 +761,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/export",
-            get(transfer::export_progress).merge(post(transfer::start_export).layer(confirmed())),
+            get(transfer::export_progress).merge(confirmed(&state, post(transfer::start_export))),
         )
         .route("/api/export/cancel", post(transfer::cancel_export))
         .route(
@@ -780,7 +778,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/share",
-            get(sharing::share_progress).merge(post(sharing::start_seal).layer(confirmed())),
+            get(sharing::share_progress).merge(confirmed(&state, post(sharing::start_seal))),
         )
         .route("/api/share/open", post(sharing::start_open))
         .route(
@@ -799,6 +797,14 @@ pub fn router(state: AppState) -> Router {
         )
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
+}
+
+/// `route`, served only within the grace of the user's confirmation that it is them.
+fn confirmed(state: &AppState, route: MethodRouter<AppState>) -> MethodRouter<AppState> {
+    route.layer(middleware::from_fn_with_state(
+        state.clone(),
+        reauth::require_reauth,
+    ))
 }
 
 /// Opening, unlocking and locking the vault, its password and recovery key, and the
