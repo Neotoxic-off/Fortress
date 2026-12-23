@@ -67,6 +67,7 @@ pub(super) fn shown_nodes(vault: &Vault, ids: &[NodeId]) -> Result<Vec<Node>, Va
                 mime,
                 taken: None,
                 hash: None,
+                zone: None,
             },
             trashed: None,
         })

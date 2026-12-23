@@ -82,6 +82,9 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   warns first that the copies are unencrypted, then writes them to a folder you pick in a native
   dialog, never inside the vault. Folders keep their whole tree and files their modified date.
   Nothing is overwritten: a taken name becomes `name (2).ext`. The vault keeps the items.
+  A file downloaded from the web keeps the mark Windows gave it (`Zone.Identifier`), so Windows
+  still warns before opening its exported copy; so does a file from a share package that was
+  downloaded, marked as from the Internet.
   **Remove location and camera details from photos** is on by default in the export warning:
   JPEG, PNG and WebP photos lose their Exif (GPS, camera, dates), XMP, IPTC, comments and text
   blocks without being re-encoded; a JPEG keeps only its orientation. A photo Fortress cannot

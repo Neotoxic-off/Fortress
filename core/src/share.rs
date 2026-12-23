@@ -22,6 +22,7 @@ use crate::index::{ExportItem, IndexError, NodeId, NodeKind, validate_name};
 use crate::recovery;
 use crate::task::Task;
 use crate::vault::{FileInfo, NewFile, StagedFile, Vault, VaultError, remove_leftover};
+use crate::zone::{self, Zone};
 
 pub const EXTENSION: &str = "fortress-share";
 const MAGIC: &[u8; 4] = b"FTSP";
@@ -351,6 +352,8 @@ pub struct Package {
     passphrase_key: Zeroizing<[u8; 32]>,
     /// Where the first file's blob starts.
     data_start: u64,
+    /// The package file's Mark of the Web, at least Internet: its files came from someone else.
+    zone: Option<Zone>,
 }
 
 /// Opens the package at `path`; a wrong passphrase, another kind of file or a damaged package is
@@ -376,6 +379,7 @@ pub fn open(path: &Path, passphrase: &str) -> Result<Package, VaultError> {
         entries,
         passphrase_key,
         data_start,
+        zone: zone::read(path).map(Zone::from_elsewhere),
     })
 }
 
@@ -588,7 +592,9 @@ impl Package {
             chunk: Zeroizing::default(),
             offset: 0,
         };
-        let staged: StagedFile = vault.stage_stream(&mut plain, &mut counter(task))?;
+        let staged: StagedFile = vault
+            .stage_stream(&mut plain, &mut counter(task))?
+            .with_zone(self.zone.clone());
         task.update(|progress| progress.done_files += 1)?;
         Ok(staged)
     }
@@ -673,6 +679,85 @@ mod tests {
             Err(error) => error.to_string(),
             Ok(_) => "opened".to_owned(),
         }
+    }
+
+    /// The zone of each file the package at `package` adds, in name order.
+    fn zones_added(
+        shared: &Shared,
+        ids: &[NodeId],
+        mark: Option<&Zone>,
+    ) -> Fallible<Vec<Option<Zone>>> {
+        let (package, passphrase): (Vec<u8>, Zeroizing<String>) = shared.seal(ids)?;
+        let path: PathBuf = shared.scratch.0.join("received.fortress-share");
+        fs::write(&path, &package)?;
+        if let Some(zone) = mark {
+            zone::write(&path, zone)?;
+        }
+        open(&path, &passphrase)?.add_to(&shared.vault, "Shared", &Task::new("share package"))?;
+        let shared_folder: NodeId = shared
+            .vault
+            .nodes()?
+            .into_iter()
+            .find(|node| node.name == "Shared")
+            .ok_or("no shared folder")?
+            .id;
+        Ok(shared
+            .vault
+            .nodes()?
+            .into_iter()
+            .filter(|node| node.parent.as_ref() == Some(&shared_folder))
+            .map(|node| match node.kind {
+                NodeKind::File { zone, .. } => zone,
+                NodeKind::Folder => None,
+            })
+            .collect())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn add_to_of_a_package_with_a_mark_of_the_web_marks_its_files_from_the_internet_at_least()
+    -> TestResult {
+        let shared: Shared = Shared::new()?;
+        let photo: Node = shared.file("photo.jpg", b"pixels")?;
+        let intranet: Zone = Zone {
+            zone_id: 1,
+            referrer_url: None,
+            host_url: Some("https://share.example/p".to_owned()),
+        };
+        let zones: Vec<Option<Zone>> = zones_added(&shared, &[photo.id], Some(&intranet))?;
+        assert_eq!(
+            zones,
+            [Some(Zone {
+                zone_id: 3,
+                ..intranet
+            })]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn add_to_of_a_package_without_a_mark_of_the_web_marks_nothing() -> TestResult {
+        let shared: Shared = Shared::new()?;
+        let photo: Node = shared.file("photo.jpg", b"pixels")?;
+        assert_eq!(zones_added(&shared, &[photo.id], None)?, [None]);
+        Ok(())
+    }
+
+    #[test]
+    fn seal_of_a_file_whose_blob_was_swapped_with_another_fails() -> TestResult {
+        let shared: Shared = Shared::new()?;
+        let first: Node = shared.file("first.txt", b"alpha")?;
+        let other: Node = shared.file("other.txt", b"bravo")?;
+        let blobs: PathBuf = shared.vault.root().join("blobs");
+        let held: PathBuf = blobs.join("held");
+        fs::rename(blobs.join(first.id.as_str()), &held)?;
+        fs::rename(blobs.join(other.id.as_str()), blobs.join(first.id.as_str()))?;
+        fs::rename(&held, blobs.join(other.id.as_str()))?;
+        let sealed: Fallible<(Vec<u8>, Zeroizing<String>)> = shared.seal(&[first.id]);
+        assert!(
+            sealed.is_err_and(|error| error.to_string() == crate::crypto::OtherContent.to_string())
+        );
+        Ok(())
     }
 
     #[test]

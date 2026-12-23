@@ -22,6 +22,7 @@ use crate::journal;
 use crate::photo_metadata::{self, PHOTO_TYPES};
 use crate::repair;
 use crate::vault::{FileInfo, Vault, VaultError};
+use crate::zone;
 
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
 /// Files listed in the vault at once before they are written, so a crash leaves at most this many
@@ -49,6 +50,7 @@ const STILL_CANCELLING: &str = "Wait for the cancelled export to stop first.";
 const NOT_CLEANED: &str = "Exported, but its location and camera details could not be removed: Fortress could not read the photo to its end.";
 const TOO_LARGE_TO_CLEAN: &str = "Exported, but its location and camera details were not removed: Fortress cleans photos up to 256 MB.";
 const CANNOT_CLEAN: &str = "Exported with its location and camera details: Fortress cannot remove them from this file type.";
+const MARK_NOT_KEPT: &str = "Exported, but without the mark Windows gave it when it was downloaded: the export folder's drive cannot keep it, so Windows will not warn before opening it.";
 /// Photos are cleaned in memory, so a larger one is exported as it is and reported.
 const MAX_CLEAN_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -81,7 +83,8 @@ struct Listing {
 enum Written {
     Folder(PathBuf),
     File,
-    /// A photo or video that was to be cleaned, exported as it is, and why.
+    /// A file exported with a note, which lists it: a photo or video that was to be cleaned,
+    /// exported as it is, or a file whose Mark of the Web could not be kept, and why.
     Uncleaned(&'static str),
 }
 
@@ -274,6 +277,27 @@ fn clean_into(
     }
 }
 
+/// Gives the copy the Mark of the Web its original had, so Windows warns before opening a
+/// downloaded file again. A drive that cannot keep the mark (FAT, say) is reported, not fatal.
+fn mark(kind: &NodeKind, part: &Path, written: Written) -> Written {
+    let NodeKind::File {
+        zone: Some(zone), ..
+    } = kind
+    else {
+        return written;
+    };
+    match zone::write(part, zone) {
+        Ok(()) => written,
+        Err(error) => {
+            journal::error(&format!("an exported file lost its mark: {error}"));
+            match written {
+                Written::File => Written::Uncleaned(MARK_NOT_KEPT),
+                other => other,
+            }
+        }
+    }
+}
+
 /// One file being exported: what the vault lists, and what this run created on disk, which is
 /// all a failed write may clean up.
 struct FileExport {
@@ -454,6 +478,7 @@ impl Job {
         // A blob swapped with another file's is caught only once read whole: its copy is not
         // renamed into place, and the failed write removes it.
         reader.finish()?;
+        let written: Written = mark(&node.kind, &part, written);
         file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
         file.sync_all()?;
         drop(file);
@@ -708,6 +733,8 @@ mod tests {
     use crate::crypto::CHUNK_SIZE;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
     use crate::vault::{NewFile, StagedFile};
+    #[cfg(windows)]
+    use crate::zone::Zone;
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -1002,6 +1029,51 @@ mod tests {
         assert_eq!(listing(&target)?, ["fine.txt"]);
         assert_eq!(failed, ["broken.txt"]);
         assert_eq!(progress.done_files, 2);
+        Ok(())
+    }
+
+    /// Imports `name` holding `content`, with `stream` as its `Zone.Identifier`.
+    #[cfg(windows)]
+    fn store_marked(vault: &Vault, name: &str, stream: &[u8]) -> Fallible<Node> {
+        let source: PathBuf = vault.root().with_file_name(name);
+        fs::write(&source, name)?;
+        let mut marked: std::ffi::OsString = source.clone().into_os_string();
+        marked.push(":Zone.Identifier");
+        fs::write(PathBuf::from(marked), stream)?;
+        let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
+        let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
+            parent: None,
+            name: name.to_owned(),
+            staged,
+            modified: None,
+        }])?;
+        Ok(results.pop().ok_or("nothing committed")??)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn export_writes_back_the_mark_of_the_web_an_original_had_and_none_otherwise() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let marked: Node = store_marked(
+            &vault,
+            "download.txt",
+            b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a.txt\r\n",
+        )?;
+        let malformed: Node = store_marked(&vault, "odd.txt", b"[ZoneTransfer]\r\nZoneId=9\r\n")?;
+        let plain: Node = store(&vault, None, "plain.txt")?;
+        let target: PathBuf = destination(&scratch)?;
+        let progress: ImportProgress =
+            export(&vault, &[marked.id, malformed.id, plain.id], &target)?;
+        let zones: [Option<Zone>; 3] =
+            ["download.txt", "odd.txt", "plain.txt"].map(|name| zone::read(&target.join(name)));
+        let internet: Zone = Zone {
+            zone_id: 3,
+            referrer_url: None,
+            host_url: Some("https://example.com/a.txt".to_owned()),
+        };
+        assert_eq!(progress.failures.len(), 0);
+        assert_eq!(zones, [Some(internet), None, None]);
         Ok(())
     }
 

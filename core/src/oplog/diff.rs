@@ -116,6 +116,7 @@ mod tests {
             mime: "text/plain".to_owned(),
             taken: None,
             hash: None,
+            zone: None,
         }
     }
 

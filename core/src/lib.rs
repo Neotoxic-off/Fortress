@@ -23,3 +23,4 @@ pub mod task;
 pub mod testing;
 pub mod thumbnail;
 pub mod vault;
+pub mod zone;

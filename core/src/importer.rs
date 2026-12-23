@@ -1112,6 +1112,7 @@ mod tests {
                 mime: "video/mp4".to_owned(),
                 taken: None,
                 hash: Some(blake3::hash(&[7_u8; 3000]).to_hex().to_string()),
+                zone: None,
             }]
         );
         Ok(())

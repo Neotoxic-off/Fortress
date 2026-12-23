@@ -470,6 +470,7 @@ Fields of `Node` and `NodeKind` in `core/src/index.rs`:
 | `mime`     | string                          | files only: media type guessed from the name (`core/src/vault.rs`, `mime_of`)                     |
 | `taken`    | string or `null`                | files only: when a photo was taken (below)                                                        |
 | `hash`     | string, absent when unknown     | files only: BLAKE3 of the plain content, 64 lowercase hex digits                                  |
+| `zone`     | object, absent when none        | files only: the Mark of the Web the original had (below)                                          |
 | `trashed`  | object, absent when not trashed | see "Trash" below                                                                                 |
 
 `kind`, `size`, `mime`, `taken` and `hash` sit at the node's top level: the enum `NodeKind` is
@@ -498,6 +499,19 @@ computed while the file is encrypted (`encrypt_stream`); files imported before v
 recovered from a blob, have none. An import compares it with the hashes of the files outside the
 Trash to find content the vault already holds, and asks whether to skip those files
 (`core/src/index.rs`, `Index::content_hashes`; `core/src/importer.rs`, `import_files`).
+
+`zone` is what Fortress kept of the original's `Zone.Identifier` stream, the mark Windows gives a
+downloaded file: `{"zoneId": 3, "referrerUrl": "...", "hostUrl": "..."}`, the two addresses absent
+when unknown (`core/src/zone.rs`, `Zone`). Import reads the stream when it is at most 4096 bytes of
+UTF-8 with a `[ZoneTransfer]` section giving a `ZoneId` from 0 to 4; anything else, and every other
+key, is dropped, as is an address longer than 2048 characters or holding a control character
+(`read`, `parse`, `MAX_STREAM_BYTES`). Export writes it back as the copy's `Zone.Identifier`, as
+`[ZoneTransfer]`, `ZoneId=`, `ReferrerUrl=` and `HostUrl=` lines ended by CR LF (`write`;
+`core/src/exporter.rs`, `mark`). A file added from a share package whose own file has the mark gets
+that mark, with `zoneId` raised to 3 (Internet) when lower (`Zone::from_elsewhere`;
+`core/src/share.rs`, `open`). Older Fortress versions ignore the field and drop it when they save the
+index; that loses the mark, nothing else. The index `version` stays 2 for it, so they still open the
+vault.
 
 A file node's `id` is also the name of its blob (`core/src/vault.rs`, `blob_path`). A folder has no
 blob. For a file, `modified` is the original file's last change, or the import time when unknown
@@ -1275,7 +1289,7 @@ ignored; an unknown `op` makes the batch unparsable, so the frame counts as newe
   `{"in":"trash","at":<seconds>,"fromParent":<id or null>}` (`Place`): one field, so a move and a
   trash made at once cannot both win. It maps to the node's `parent` and `trashed` of section 6.
 - `kind` is the node kind of section 6 as a nested object: `{"kind":"folder"}` or
-  `{"kind":"file","size":…,"mime":…,"taken":…,"hash":…}` (`core/src/index.rs`, `NodeKind`).
+  `{"kind":"file","size":…,"mime":…,"taken":…,"hash":…,"zone":…}` (`core/src/index.rs`, `NodeKind`).
   `kind` and `modified` are fixed at creation: no op changes them (`core/src/oplog/diff.rs`,
   `ImmutableChange`).
 - A `create` or `rename` whose name the index refuses (`validate_name`, section 6), or a `purge` of

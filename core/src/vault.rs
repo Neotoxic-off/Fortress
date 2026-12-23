@@ -25,6 +25,7 @@ use crate::journal;
 use crate::oplog::{Origin, SecretProtector};
 use crate::parallel;
 use crate::thumbnail;
+use crate::zone::{self, Zone};
 use crate::{exif, index};
 
 mod backup;
@@ -144,6 +145,8 @@ struct Content {
     hash: String,
     /// When a photo was taken, from the Exif block in its first chunk.
     taken: Option<String>,
+    /// The original's Mark of the Web.
+    zone: Option<Zone>,
 }
 
 pub struct NewFile {
@@ -165,6 +168,13 @@ impl StagedFile {
     #[must_use]
     pub fn hash(&self) -> &str {
         &self.content.hash
+    }
+
+    /// The file, with `zone` as the Mark of the Web it keeps.
+    #[must_use]
+    pub fn with_zone(mut self, zone: Option<Zone>) -> Self {
+        self.content.zone = zone;
+        self
     }
 }
 
@@ -188,6 +198,7 @@ fn file_kind(name: &str, size: u64) -> NodeKind {
         mime: mime_of(name),
         taken: None,
         hash: None,
+        zone: None,
     }
 }
 
@@ -197,6 +208,7 @@ fn staged_kind(name: &str, content: Content) -> NodeKind {
         mime: mime_of(name),
         taken: content.taken,
         hash: Some(content.hash),
+        zone: content.zone,
     }
 }
 
@@ -421,6 +433,7 @@ fn encrypt_stream(
         size,
         hash: hasher.finalize().to_hex().to_string(),
         taken,
+        zone: None,
     })
 }
 
@@ -808,8 +821,9 @@ impl Vault {
         }
     }
 
-    /// Encrypts `source` into a staged blob and authenticates every chunk of it. The blob keeps
-    /// its staging name until `commit_files` lists it, so an unlock in between may wipe it.
+    /// Encrypts `source` into a staged blob and authenticates every chunk of it, keeping its Mark
+    /// of the Web. The blob keeps its staging name until `commit_files` lists it, so an unlock in
+    /// between may wipe it.
     pub fn stage_file(
         &self,
         source: &Path,
@@ -817,7 +831,8 @@ impl Vault {
     ) -> Result<StagedFile, VaultError> {
         let mut input: File =
             File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
-        self.stage_stream(&mut input, progress)
+        let zone: Option<Zone> = zone::read(source);
+        Ok(self.stage_stream(&mut input, progress)?.with_zone(zone))
     }
 
     /// Like `stage_file`, for content read from `input` to its end.
@@ -1136,6 +1151,7 @@ pub mod tests {
             mime: "image/jpeg".to_owned(),
             taken: Some("2021-07-04T09:30:15".to_owned()),
             hash: Some(blake3::hash(&photo).to_hex().to_string()),
+            zone: None,
         };
         assert_eq!(node.kind, expected);
         assert_eq!(vault.content_hashes()?.len(), 1);

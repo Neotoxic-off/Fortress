@@ -206,6 +206,7 @@ impl Vault {
                     mime: meta.mime,
                     taken: None,
                     hash: None,
+                    zone: None,
                 },
                 meta.modified,
             ),

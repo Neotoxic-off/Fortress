@@ -6,6 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{random_bytes, to_hex};
+use crate::zone::Zone;
 
 const NODE_ID_LENGTH: usize = 32;
 const MAX_NAME_BYTES: usize = 255;
@@ -88,6 +89,9 @@ pub enum NodeKind {
         /// BLAKE3 of the plain content, as hex; files imported before it existed have none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hash: Option<String>,
+        /// The Mark of the Web the original had (`Zone.Identifier`), written back on export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zone: Option<Zone>,
     },
 }
 
@@ -765,6 +769,7 @@ mod tests {
             mime: "image/jpeg".to_owned(),
             taken: None,
             hash: None,
+            zone: None,
         }
     }
 
@@ -1450,6 +1455,7 @@ mod tests {
             mime: "image/jpeg".to_owned(),
             taken: Some("2021-07-04T09:30:15".to_owned()),
             hash: Some(hash.to_owned()),
+            zone: None,
         }
     }
 
