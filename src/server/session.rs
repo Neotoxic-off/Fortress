@@ -55,6 +55,8 @@ pub(super) struct Status {
     showing: bool,
     min_password_length: usize,
     #[serde(flatten)]
+    format: FormatStatus,
+    #[serde(flatten)]
     open: OpenStatus,
     one_drive_folders: Vec<String>,
 }
@@ -73,6 +75,15 @@ struct OpenStatus {
     /// Where that backup went; its drive may be unplugged.
     backup_folder: Option<String>,
     holds_files: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FormatStatus {
+    /// The prerelease upgrade to format 2 is offered: `FORTRESS_FORMAT2=1` at launch.
+    format2_preview: bool,
+    /// Only known while unlocked: the vault is of format 2, kept in device logs.
+    log_format: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -119,9 +130,9 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         None => false,
     };
     let showing: bool = !state.shown()?.is_empty();
-    let open: OpenStatus = match &vault {
-        Some(vault) if unlocked && !showing => open_status(&state, vault)?,
-        _ => OpenStatus::default(),
+    let (open, log_format): (OpenStatus, bool) = match &vault {
+        Some(vault) if unlocked && !showing => (open_status(&state, vault)?, vault.is_upgraded()?),
+        _ => (OpenStatus::default(), false),
     };
     Ok(Json(Status {
         vault_path: vault
@@ -132,6 +143,10 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         unlocked,
         showing,
         min_password_length: MIN_PASSWORD_CHARS,
+        format: FormatStatus {
+            format2_preview: state.0.format2_preview,
+            log_format,
+        },
         open,
         one_drive_folders: state.0.one_drive_folders.clone(),
     }))
@@ -464,4 +479,20 @@ pub(super) async fn rekey_progress(
     State(state): State<AppState>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     Ok(Json(state.0.rekey.progress()?))
+}
+
+const UPGRADE_NOT_OFFERED: &str =
+    "Upgrading a vault is a prerelease feature that is not turned on.";
+
+/// Converts the unlocked vault to format 2, behind the prerelease opt-in. The vault stays
+/// unlocked; no job may run meanwhile.
+pub(super) async fn upgrade(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    if !state.0.format2_preview {
+        return Err(ApiError(VaultError::Rejected(
+            UPGRADE_NOT_OFFERED.to_owned(),
+        )));
+    }
+    let vault: Arc<Vault> = state.vault()?;
+    blocking(move || state.while_idle(|| vault.upgrade())).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

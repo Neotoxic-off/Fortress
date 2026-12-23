@@ -269,14 +269,14 @@ struct Finished {
 
 impl Server {
     /// The folder a test picks as backup destination, granted as the backup picker does.
-    fn backup_drive(&self) -> Fallible<PathBuf> {
+    pub(super) fn backup_drive(&self) -> Fallible<PathBuf> {
         let drive: PathBuf = self.scratch.0.join("Backup drive");
         fs::create_dir_all(&drive)?;
         self.grants.allow(GrantKind::Backup, [drive.clone()])?;
         Ok(drive)
     }
 
-    async fn back_up(&self, destination: &Path) -> Fallible<Reply> {
+    pub(super) async fn back_up(&self, destination: &Path) -> Fallible<Reply> {
         let body: Value = json!({ "destination": destination.display().to_string() });
         self.post("/api/backup", body).await
     }

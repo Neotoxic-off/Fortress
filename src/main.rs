@@ -138,6 +138,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         handoffs,
         explorer_menu,
         menu_is_off: opening.menu_is_off,
+        format2_preview: env::var_os("FORTRESS_FORMAT2").is_some_and(|value| value == "1"),
         protect_window: Box::new(move |protected| capture.set(protected)),
         one_drive_folders: onedrive::folders(env::var_os),
         recent_folder: recent::recent_folder(),

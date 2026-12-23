@@ -37,6 +37,7 @@ mod share;
 mod showing;
 mod transfer;
 mod update;
+mod upgrade;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -126,10 +127,14 @@ struct Server {
 
 impl Server {
     async fn start(vault: VaultState) -> Fallible<Self> {
-        Self::start_with(vault, false).await
+        Self::start_with(vault, false, false).await
     }
 
-    async fn start_with(vault: VaultState, menu_is_off: bool) -> Fallible<Self> {
+    async fn start_with(
+        vault: VaultState,
+        menu_is_off: bool,
+        format2_preview: bool,
+    ) -> Fallible<Self> {
         let scratch: ScratchDir = ScratchDir::new()?;
         let default_location: PathBuf = scratch.0.join("Documents");
         fs::create_dir_all(&default_location)?;
@@ -163,6 +168,7 @@ impl Server {
             handoffs: handoffs.clone(),
             explorer_menu: registry.menu(EXE),
             menu_is_off,
+            format2_preview,
             // Records even through a poisoned lock; `protections()` then fails the test.
             protect_window: Box::new(move |protected| {
                 recorded
