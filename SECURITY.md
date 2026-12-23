@@ -57,6 +57,10 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   [traces Windows may keep](docs/GUIDE.md#how-it-works).
 - **Losing both your password and your recovery key.** There is no back door: nobody can open the
   vault then, including the authors of Fortress.
+- **A removed device in a format 2 vault.** Format 2 is a prerelease, off unless turned on, and
+  hidden in 1.0. In it, removing a device does not change the vault key: a removed device that
+  still has that key can join again under a new device key. Fortress 1.1 fixes this, with joins
+  the creating device approves and a re-key of format 2 vaults.
 - **What could not be tested without real hardware.** The automated tests check the server side
   of each protection with simulated events. Locking on Win+L, on sleep (including Modern Standby),
   the Windows Hello prompt and the refusal of a real memory dumper have not been checked on real
