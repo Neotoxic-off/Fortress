@@ -23,6 +23,9 @@ const BATCH_FILES: usize = 1000;
 const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
+const REPLACED_BEFORE_DELETION: &str = "It is safe in the vault, and its original was overwritten with zeros, but another file took the original's name before it was deleted. That file was left as it is.";
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 0x1;
 const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
 const CANCELLED: &str = "The run was cancelled.";
 // The page asks only while the run waits, so a late answer means the question timed out.
@@ -726,45 +729,159 @@ impl Importer {
     }
 }
 
+fn not_deleted(error: &io::Error) -> String {
+    format!("Encrypted, but the original could not be deleted: {error}")
+}
+
 fn remove_original(file: &PlannedFile, encrypted_size: u64) -> Result<(), String> {
-    let not_deleted =
-        |error: io::Error| format!("Encrypted, but the original could not be deleted: {error}");
-    // One handle for the check, the wipe and the delete: the path could point elsewhere between them.
-    let original = open_original(&file.source).map_err(not_deleted)?;
+    let _folder = hold_folder(&file.source).map_err(|error| not_deleted(&error))?;
+    let original = wipe_original(file, encrypted_size)?;
+    if delete_if_same(&file.source, original).map_err(|error| not_deleted(&error))? {
+        Ok(())
+    } else {
+        Err(REPLACED_BEFORE_DELETION.to_owned())
+    }
+}
+
+/// Checks and wipes the original through one handle, which no one can rename or write meanwhile.
+fn wipe_original(file: &PlannedFile, encrypted_size: u64) -> Result<FileIdentity, String> {
+    let original = open_original(&file.source).map_err(|error| not_deleted(&error))?;
     if !file
         .is_unchanged(&original, encrypted_size)
-        .map_err(not_deleted)?
+        .map_err(|error| not_deleted(&error))?
     {
         return Err(CHANGED_DURING_IMPORT.to_owned());
     }
     // Other hard links share these bytes outside the vault: removing this name leaves them intact.
-    if link_count(&original).map_err(not_deleted)? <= 1 {
+    if link_count(&original).map_err(|error| not_deleted(&error))? <= 1 {
         overwrite_with_zeros(&original, file.size).map_err(|error| {
             format!(
                 "It is safe in the vault, but the original could not be wiped or deleted: {error}"
             )
         })?;
     }
-    fs::remove_file(&file.source).map_err(not_deleted)
+    FileIdentity::of(&original).map_err(|error| not_deleted(&error))
 }
 
-/// Others may still read the original and we may delete it while holding it,
-/// but no other program can write it until the handle closes.
+/// Others may still read the original, but no other program can write, rename or delete it
+/// until the handle closes.
 #[cfg(windows)]
 fn open_original(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
-    const FILE_SHARE_READ: u32 = 0x1;
-    const FILE_SHARE_DELETE: u32 = 0x4;
     OpenOptions::new()
         .read(true)
         .write(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .share_mode(FILE_SHARE_READ)
         .open(path)
 }
 
 #[cfg(not(windows))]
 fn open_original(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).write(true).open(path)
+}
+
+/// One file of one volume, whatever names lead to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileIdentity {
+    volume: u64,
+    index: u64,
+}
+
+impl FileIdentity {
+    #[cfg(windows)]
+    fn of(file: &File) -> io::Result<Self> {
+        let information = winapi_util::file::information(file)?;
+        Ok(Self {
+            volume: information.volume_serial_number(),
+            index: information.file_index(),
+        })
+    }
+
+    #[cfg(unix)]
+    fn of(file: &File) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        Ok(Self {
+            volume: metadata.dev(),
+            index: metadata.ino(),
+        })
+    }
+}
+
+/// Holds the original's folder until the original is deleted. While this handle is open, no
+/// file can be moved or linked into the folder, which needs it opened for writing, and neither
+/// the folder nor one above it can be renamed, so the original's path keeps leading into it.
+#[cfg(windows)]
+fn hold_folder(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_LIST_DIRECTORY: u32 = 0x1;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let folder = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the file has no folder"))?;
+    OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
+}
+
+// shortcut: no guard off Windows, add one (openat and unlinkat) if Fortress ships elsewhere.
+#[cfg(not(windows))]
+fn hold_folder(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Deletes the file at `path` only while it is still `original`; false when another file took
+/// its place, which is then kept.
+///
+/// Deleting through the handle that wiped it would need `unsafe` code, so the file is opened
+/// again by its path. Delete-on-close is set when that handle opens and cannot be cancelled, so
+/// a first handle that deletes nothing checks the name first. Between the two opens, with the
+/// folder held, the name can only be taken by a new file made by whoever moved the original
+/// away: a link or junction there is opened itself, never followed, and only loses its name.
+#[cfg(windows)]
+fn delete_if_same(path: &Path, original: FileIdentity) -> io::Result<bool> {
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    if FileIdentity::of(&open_name(path, FILE_READ_ATTRIBUTES, 0)?)? != original {
+        return Ok(false);
+    }
+    let deleted = open_name(
+        path,
+        DELETE | FILE_READ_ATTRIBUTES,
+        FILE_FLAG_DELETE_ON_CLOSE,
+    )?;
+    if FileIdentity::of(&deleted)? != original {
+        return Err(io::Error::other(
+            "another file took its place at the last moment and was deleted",
+        ));
+    }
+    Ok(true)
+}
+
+/// Opens the file named `path` itself, a link or junction included, taking nothing from others.
+#[cfg(windows)]
+fn open_name(path: &Path, access: u32, flags: u32) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    OpenOptions::new()
+        .access_mode(access)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(flags | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+// shortcut: a swap between the check and the removal still goes through, see `hold_folder`.
+#[cfg(not(windows))]
+fn delete_if_same(path: &Path, original: FileIdentity) -> io::Result<bool> {
+    if FileIdentity::of(&File::open(path)?)? != original {
+        return Ok(false);
+    }
+    fs::remove_file(path)?;
+    Ok(true)
 }
 
 #[cfg(windows)]
@@ -1010,6 +1127,43 @@ mod tests {
         );
         assert_eq!(remove_original(&planned, 4), Ok(()));
         assert!(!source.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn delete_if_same_keeps_a_file_that_took_the_originals_name() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("photo.jpg");
+        fs::write(&source, b"jpeg")?;
+        let original = FileIdentity::of(&File::open(&source)?)?;
+        fs::rename(&source, scratch.0.join("moved away.jpg"))?;
+        fs::write(&source, b"never imported")?;
+        assert!(!delete_if_same(&source, original)?);
+        assert_eq!(fs::read(&source)?, b"never imported");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn held_folder_takes_no_file_moved_or_linked_in_and_keeps_its_path() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let parent = scratch.0.join("Shared");
+        let folder = parent.join("Photos");
+        fs::create_dir_all(&folder)?;
+        let source = folder.join("photo.jpg");
+        fs::write(&source, b"jpeg")?;
+        let victim = scratch.0.join("thesis.docx");
+        fs::write(&victim, b"years of work")?;
+        let held = hold_folder(&source)?;
+        let refused = [
+            fs::hard_link(&victim, folder.join("linked.docx")),
+            fs::rename(&victim, folder.join("moved.docx")),
+            fs::rename(&folder, parent.join("Renamed")),
+            fs::rename(&parent, scratch.0.join("Renamed")),
+        ]
+        .map(|attempt| attempt.is_err());
+        drop(held);
+        assert_eq!(refused, [true; 4]);
         Ok(())
     }
 
