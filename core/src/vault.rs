@@ -8,6 +8,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, BufWriter, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -233,9 +234,10 @@ struct Session {
     log: Option<LogSession>,
     /// `None` while the saved list cannot be read: exports then wait rather than lose it.
     pending_exports: Option<Vec<PendingExport>>,
-    /// The nonce prefix of each blob whose content matched its hash since unlock: a blob with
-    /// the same prefix is the same container, so it needs no second read.
-    checked: HashMap<NodeId, [u8; NONCE_PREFIX_SIZE]>,
+    /// The nonce prefix of each blob compared with its hash since unlock, and whether its
+    /// content matched: a blob with the same prefix is the same container, so it needs no second
+    /// read.
+    checked: HashMap<NodeId, ([u8; NONCE_PREFIX_SIZE], bool)>,
     /// Exclusive lock on `vault.lock`, held while unlocked; closing the handle releases it.
     _writer_lock: File,
 }
@@ -269,7 +271,13 @@ pub struct Vault {
     key_memory: Option<Arc<dyn KeyMemory>>,
     /// Where this machine records the generations it saw of the vault's files.
     rollback_records: Option<RollbackRecords>,
+    /// One lock per container being compared with its hash, by nonce prefix.
+    check_gates: Mutex<CheckGates>,
+    /// How many containers were read whole to compare them with their hash.
+    content_checks: AtomicUsize,
 }
+
+type CheckGates = HashMap<[u8; NONCE_PREFIX_SIZE], Arc<Mutex<()>>>;
 
 fn now() -> Result<u64, VaultError> {
     SystemTime::now()
@@ -457,6 +465,8 @@ impl Vault {
             device_protector: None,
             key_memory: None,
             rollback_records: None,
+            check_gates: Mutex::new(HashMap::new()),
+            content_checks: AtomicUsize::new(0),
         }
     }
 
@@ -1039,26 +1049,100 @@ impl Vault {
     /// prefix then marks it as checked, since no other container can share it.
     pub fn open_file(&self, id: &NodeId) -> Result<(BlobReader<File>, FileInfo), VaultError> {
         let (mut reader, info): (BlobReader<File>, FileInfo) = self.open_blob(id)?;
-        if info.hash.is_none() || self.was_checked(id, reader.prefix())? {
-            return Ok((reader, info));
+        if let Some(hash) = info.hash.as_deref() {
+            self.check_once(id, &mut reader, hash)?;
         }
-        reader
-            .verify_content(info.hash.as_deref())
-            .map_err(content_error)?;
-        let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
-        let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
-        session.checked.insert(id.clone(), *reader.prefix());
         Ok((reader, info))
     }
 
-    fn was_checked(
+    /// Compares the container `reader` reads with `hash` once per unlock. Requests for the same
+    /// container, the many range requests of a video say, wait for the one comparing it and
+    /// take its outcome, so it is read whole once.
+    fn check_once(
         &self,
         id: &NodeId,
-        prefix: &[u8; NONCE_PREFIX_SIZE],
-    ) -> Result<bool, VaultError> {
+        reader: &mut BlobReader<File>,
+        hash: &str,
+    ) -> Result<(), VaultError> {
+        let prefix: [u8; NONCE_PREFIX_SIZE] = *reader.prefix();
+        let gate: Arc<Mutex<()>> = self.check_gate(prefix)?;
+        let outcome: Result<(), VaultError> = match gate.lock() {
+            Ok(_turn) => self.check_in_turn(id, reader, hash),
+            Err(_) => Err(VaultError::Internal(anyhow!("content check lock poisoned"))),
+        };
+        self.release_gate(prefix, &gate)?;
+        outcome
+    }
+
+    /// The lock that lets one request at a time compare the container of nonce prefix `prefix`.
+    fn check_gate(&self, prefix: [u8; NONCE_PREFIX_SIZE]) -> Result<Arc<Mutex<()>>, VaultError> {
+        let mut gates: MutexGuard<'_, CheckGates> = self.check_gates()?;
+        Ok(Arc::clone(gates.entry(prefix).or_default()))
+    }
+
+    /// Forgets the lock of `prefix` once no other request waits on it.
+    fn release_gate(
+        &self,
+        prefix: [u8; NONCE_PREFIX_SIZE],
+        gate: &Arc<Mutex<()>>,
+    ) -> Result<(), VaultError> {
+        let mut gates: MutexGuard<'_, CheckGates> = self.check_gates()?;
+        // Held by the map and by this request alone.
+        if Arc::strong_count(gate) == 2 {
+            gates.remove(&prefix);
+        }
+        Ok(())
+    }
+
+    fn check_gates(&self) -> Result<MutexGuard<'_, CheckGates>, VaultError> {
+        self.check_gates
+            .lock()
+            .map_err(|_| VaultError::Internal(anyhow!("content check gates poisoned")))
+    }
+
+    /// The comparison itself, or the outcome of the one made before for the same container.
+    fn check_in_turn(
+        &self,
+        id: &NodeId,
+        reader: &mut BlobReader<File>,
+        hash: &str,
+    ) -> Result<(), VaultError> {
+        let prefix: [u8; NONCE_PREFIX_SIZE] = *reader.prefix();
+        match self.checked(id, prefix)? {
+            Some(true) => return Ok(()),
+            Some(false) => return Err(content_error(OtherContent.into())),
+            None => {}
+        }
+        self.content_checks.fetch_add(1, Ordering::Relaxed);
+        let outcome: Result<(), VaultError> =
+            reader.verify_content(Some(hash)).map_err(content_error);
+        let passed: Option<bool> = match &outcome {
+            Ok(()) => Some(true),
+            Err(VaultError::Rejected(_)) => Some(false),
+            Err(_) => None,
+        };
+        let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
+        if let Some(passed) = passed {
+            session.checked.insert(id.clone(), (prefix, passed));
+        }
+        outcome
+    }
+
+    /// Whether the container of `prefix` held the content of `id` when compared since unlock;
+    /// `None` when it was not, or `id` now has another container.
+    fn checked(
+        &self,
+        id: &NodeId,
+        prefix: [u8; NONCE_PREFIX_SIZE],
+    ) -> Result<Option<bool>, VaultError> {
         let guard: MutexGuard<'_, Option<Session>> = self.session()?;
         let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
-        Ok(session.checked.get(id) == Some(prefix))
+        Ok(session
+            .checked
+            .get(id)
+            .filter(|(checked, _)| *checked == prefix)
+            .map(|(_, passed)| *passed))
     }
 
     /// The file's content, not yet compared with its hash: the caller feeds what it reads to a
@@ -1595,6 +1679,31 @@ pub mod tests {
         let (vault, first, second): (Vault, Node, Node) = swapped(&scratch)?;
         assert!(is_other_content(&vault.open_file(&first.id)));
         assert!(is_other_content(&vault.open_file(&second.id)));
+        Ok(())
+    }
+
+    #[test]
+    fn open_file_by_many_requests_at_once_reads_the_container_whole_once() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let video: Node = import(&vault, &scratch, "video.mp4", &vec![7_u8; 8 << 20])?;
+        let start: std::sync::Barrier = std::sync::Barrier::new(8);
+        let opened: Vec<bool> = std::thread::scope(|scope| {
+            let requests: Vec<std::thread::ScopedJoinHandle<'_, bool>> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        vault.open_file(&video.id).is_ok()
+                    })
+                })
+                .collect();
+            requests
+                .into_iter()
+                .map(|request| request.join().unwrap_or(false))
+                .collect()
+        });
+        assert_eq!(opened, [true; 8]);
+        assert_eq!(vault.content_checks.load(Ordering::Relaxed), 1);
         Ok(())
     }
 
