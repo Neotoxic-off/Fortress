@@ -138,18 +138,36 @@ impl Tail {
     }
 }
 
-/// The index `logs` give, and the latest stamp in them, after which this device stamps.
-fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> (Index, Hlc) {
+/// The index `logs` give.
+fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> Index {
     let entries: Vec<Entry> = logs
         .iter()
         .flat_map(|(device, log)| entries_of(device, log))
         .collect();
-    let latest: Hlc = entries
-        .iter()
-        .map(|entry| entry.hlc)
-        .max()
-        .unwrap_or_default();
-    (merge(origin, &entries), latest)
+    merge(origin, &entries)
+}
+
+/// The latest stamp in `logs` this device stamps after at wall time `now`. A stamp further
+/// ahead than `MAX_DRIFT_MILLIS` moves no clock, so a bad or hostile one cannot pin or exhaust
+/// it; its change still merges. Each log holding one is journaled once.
+fn clock_after(logs: &BTreeMap<DeviceId, Log>, now: u64) -> Hlc {
+    let mut clock: Hlc = Hlc::default();
+    for (device, log) in logs {
+        let mut ahead: bool = false;
+        for change in log.frames.iter().flat_map(|frame| &frame.changes) {
+            match clock.observe(change.hlc, now) {
+                Ok(seen) => clock = seen,
+                Err(_) => ahead = true,
+            }
+        }
+        if ahead {
+            journal::error(&format!(
+                "the log of device {} holds changes dated too far ahead: they do not move this device's clock",
+                device.as_str()
+            ));
+        }
+    }
+    clock
 }
 
 impl LogSession {
@@ -299,9 +317,8 @@ impl Vault {
             );
         }
         let mut session: LogSession = LogSession::new(&self.root, vault, devices, tail);
-        let (index, clock): (Index, Hlc) = merged(origin, &logs);
-        session.clock = clock;
-        Ok((index, session))
+        session.clock = clock_after(&logs, now_millis()?);
+        Ok((merged(origin, &logs), session))
     }
 
     /// Creates an empty vault of format 2, left locked: this device's log opened with
@@ -583,6 +600,85 @@ mod tests {
         let guard: std::sync::MutexGuard<'_, Option<Session>> = vault.session()?;
         let session: &Session = guard.as_ref().ok_or("locked")?;
         Ok(session.log.as_ref().ok_or("no log")?.vault)
+    }
+
+    const FAR_AHEAD: Hlc = Hlc {
+        millis: u64::MAX,
+        counter: u32::MAX,
+    };
+
+    /// A log of one frame holding a `DeviceJoin` stamped with each of `stamps`.
+    fn log_stamped(stamps: &[Hlc]) -> Log {
+        let changes: Vec<Change> = stamps
+            .iter()
+            .map(|hlc| Change {
+                hlc: *hlc,
+                op: Op::DeviceJoin,
+            })
+            .collect();
+        Log {
+            frames: vec![Frame {
+                position: Position {
+                    epoch: EPOCH,
+                    seq: 1,
+                    prev: [0; 32],
+                },
+                changes,
+                continues: false,
+                hash: [0; 32],
+                length: 0,
+            }],
+            end: 0,
+            torn: false,
+            damaged: None,
+        }
+    }
+
+    #[test]
+    fn clock_after_follows_stamps_up_to_the_drift_limit_and_ignores_later_ones() -> TestResult {
+        let now: u64 = 1_000;
+        let limit: Hlc = Hlc {
+            millis: now + crate::oplog::MAX_DRIFT_MILLIS,
+            counter: 2,
+        };
+        let logs: BTreeMap<DeviceId, Log> = BTreeMap::from([
+            (
+                DeviceId::try_from("a".repeat(64))?,
+                log_stamped(&[FAR_AHEAD, Hlc::default()]),
+            ),
+            (DeviceId::try_from("b".repeat(64))?, log_stamped(&[limit])),
+        ]);
+        assert_eq!(clock_after(&logs, now), limit);
+        Ok(())
+    }
+
+    #[test]
+    fn edits_go_on_after_another_device_logged_a_change_dated_at_the_end_of_time() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let (vault_id, key): (VaultId, MasterKey) = (read_vault_id(&vault)?, vault.key()?);
+        let other: Device = Device::generate()?;
+        let change: Change = Change {
+            hlc: FAR_AHEAD,
+            op: Op::DeviceJoin,
+        };
+        let batch: Batch<'_> = Batch {
+            changes: &[change],
+            continues: false,
+        };
+        let first: Position = Position {
+            epoch: EPOCH,
+            seq: 1,
+            prev: [0; 32],
+        };
+        let bytes: Vec<u8> = seal_frame(&vault_id, &key, &other.key, &first, &batch)?;
+        append_frame(&log_path(vault.root(), &other.id()), 0, &bytes)?;
+        relock(&vault)?;
+        vault.create_folder(None, "First")?;
+        vault.create_folder(None, "Second")?;
+        relock(&vault)?;
+        assert_eq!(sorted_names(&vault)?, ["First", "Second"]);
+        Ok(())
     }
 
     #[test]
