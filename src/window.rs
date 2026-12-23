@@ -11,7 +11,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Fullscreen, Icon, Theme, UserAttentionType, Window, WindowBuilder};
-use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
+use wry::{DragDropEvent, NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
 use fortress_core::journal;
@@ -56,6 +56,8 @@ impl PageEvent {
 #[derive(Debug)]
 enum NativeEvent {
     Page(PageEvent),
+    /// The page has loaded: the window shows only then, so it never flashes white first.
+    Loaded,
     ContentProtection(bool),
     FullScreen(bool),
 }
@@ -212,6 +214,7 @@ impl NativeWindow {
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(LogicalSize::new(760.0, 540.0))
             .with_theme(Some(Theme::Dark))
+            .with_visible(false)
             .with_window_icon(Some(window_icon()?))
             .with_content_protection(launch.content_protection)
             .build(&event_loop)?;
@@ -230,6 +233,7 @@ impl NativeWindow {
                     }
                     update_page(&webview, &page);
                 }
+                Event::UserEvent(NativeEvent::Loaded) => window.set_visible(true),
                 Event::UserEvent(NativeEvent::ContentProtection(protected)) => {
                     window.set_content_protection(protected);
                 }
@@ -260,6 +264,7 @@ fn configure_webview(
         ..
     }: Launch = launch;
     let page_proxy: EventLoopProxy<NativeEvent> = proxy.clone();
+    let load_proxy: EventLoopProxy<NativeEvent> = proxy.clone();
     without_browser_features(builder)
         .with_url(start_url)
         // InPrivate: WebView2 keeps no history, cache or download list on disk.
@@ -267,6 +272,11 @@ fn configure_webview(
         .with_background_color(BACKGROUND)
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |url| is_own_page(&url, &origin))
+        .with_on_page_load_handler(move |event: PageLoadEvent, _: String| {
+            if matches!(event, PageLoadEvent::Finished) {
+                send(&load_proxy, NativeEvent::Loaded);
+            }
+        })
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         // The PDF viewer saves through a download too, so this covers it as well.
         .with_download_started_handler(move |_, path| may_save() && ask_where_to_save(path))
