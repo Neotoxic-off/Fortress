@@ -358,6 +358,18 @@ impl Vault {
         Ok(())
     }
 
+    /// Fails like a wrong password unless `password` opens the files of this unlocked vault. It
+    /// changes nothing: the app asks for the password again before letting files out.
+    pub fn verify_password(&self, password: &str) -> Result<(), VaultError> {
+        let current: MasterKey = self.key()?;
+        let (key, _): (MasterKey, Option<Origin>) = self.open_with_password(password)?;
+        if key.is_same(&current) {
+            Ok(())
+        } else {
+            Err(VaultError::WrongPassword)
+        }
+    }
+
     /// Fails like a wrong password unless `recovery_key` opens the files of this vault. It changes
     /// nothing, so a written key can be tried before the day it is needed.
     pub fn test_recovery_key(&self, recovery_key: &str) -> Result<(), VaultError> {
@@ -839,6 +851,41 @@ mod tests {
         vault.lock()?;
         assert!(matches!(
             vault.test_recovery_key(&recovery_key),
+            Err(VaultError::Locked)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn verify_password_accepts_only_the_password_and_changes_nothing() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let header: Vec<u8> = fs::read(vault.root().join(HEADER_FILE))?;
+        vault.verify_password(PASSWORD)?;
+        assert!(matches!(
+            vault.verify_password(NEW_PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+        assert_eq!(fs::read(vault.root().join(HEADER_FILE))?, header);
+        Ok(())
+    }
+
+    #[test]
+    fn verify_password_during_an_unfinished_rekey_accepts_the_password() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        vault.begin_rekey(PASSWORD)?;
+        vault.verify_password(PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn verify_password_while_locked_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        vault.lock()?;
+        assert!(matches!(
+            vault.verify_password(PASSWORD),
             Err(VaultError::Locked)
         ));
         Ok(())
