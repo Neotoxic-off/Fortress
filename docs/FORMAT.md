@@ -127,14 +127,14 @@ field `recovery`).
 ```json
 {
   "version": 1,
-  "kdf": { "memoryKib": 65536, "iterations": 3, "parallelism": 1 },
+  "kdf": { "memoryKib": 262144, "iterations": 3, "parallelism": 1 },
   "salt": [16 integers 0-255],
   "wrappedKey": {
     "nonce": [24 integers 0-255],
     "ciphertext": [48 integers 0-255]
   },
   "recovery": {
-    "kdf": { "memoryKib": 65536, "iterations": 3, "parallelism": 1 },
+    "kdf": { "memoryKib": 262144, "iterations": 3, "parallelism": 1 },
     "salt": [16 integers 0-255],
     "wrappedKey": { "nonce": [...24], "ciphertext": [...48] }
   }
@@ -160,12 +160,15 @@ field `recovery`).
 encoding of `Vec<u8>`; the structs `KeySlot` and `WrappedKey` carry no attribute that would
 change it.
 
-**KDF parameters.** New slots use `memoryKib` 65536 (64 MiB), `iterations` 3, `parallelism` 1
-(`core/src/crypto.rs`, `KdfParams::RECOMMENDED`). Each slot stores its own parameters and is opened
-with them (`core/src/vault/header.rs`, `KeySlot::open`). Fortress refuses, before running Argon2,
-parameters above four times those: `memoryKib` 262144, `iterations` 12 or `parallelism` 4
-(`core/src/crypto.rs`, `MAX_KDF_FACTOR`, `KdfParams::is_within_limits`, `derive_key`). Every
-release of Fortress wrote `KdfParams::RECOMMENDED`, so no vault it made is refused.
+**KDF parameters.** New slots use `memoryKib` 262144 (256 MiB), `iterations` 3, `parallelism` 1
+(`core/src/crypto.rs`, `KdfParams::RECOMMENDED`): creating a vault, changing or recovering the
+password, replacing the recovery key and a re-key. Releases up to 0.2.1 wrote `memoryKib` 65536
+(64 MiB) with the same passes and lanes. Each slot stores its own parameters and is opened with
+them (`core/src/vault/header.rs`, `KeySlot::open`), so a vault keeps opening with what it was
+written with until one of those steps rewrites the slot. Fortress refuses, before running
+Argon2, parameters above `memoryKib` 262144, `iterations` 12 or `parallelism` 4
+(`core/src/crypto.rs`, `KdfParams::MOST`, `KdfParams::is_within_limits`, `derive_key`). No
+release of Fortress wrote more, so no vault it made is refused.
 
 **Unknown fields.** `Header`, `Rekey` and `KeySlot` do not set `deny_unknown_fields`, so
 `serde` ignores extra fields when reading. The next header write drops them.
@@ -941,8 +944,8 @@ FTB1 size of section 5. A package one byte shorter or longer is refused (`check_
 Unknown fields are refused (`Header`), here and in the manifest. `salt` must be 16 bytes
 (`SALT_SIZE`). The **passphrase key** is Argon2id over the canonical passphrase text with `kdf`
 and `salt`, as for the password (section 4). Each `kdf` value may not exceed the cost Fortress
-seals with (64 MiB, 3 passes, 1 lane): a package asking for more is refused before Argon2 runs
-(`affordable`). `key` is the **manifest key**, wrapped with the passphrase key exactly like the
+seals with (64 MiB, 3 passes, 1 lane, `MOST_KDF`, also for a vault whose own slots cost more:
+`sealing_kdf`): a package asking for more is refused before Argon2 runs (`affordable`). `key` is the **manifest key**, wrapped with the passphrase key exactly like the
 master key (same AAD `fortress/master-key/v1`). A tag failure there means a wrong passphrase.
 
 ### Manifest

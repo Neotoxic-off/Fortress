@@ -26,13 +26,6 @@ const BLOB_MAGIC: &[u8; 4] = b"FTB1";
 const BLOB_HEADER_SIZE: u64 = (BLOB_MAGIC.len() + NONCE_PREFIX_SIZE) as u64;
 const KEY_WRAP_AAD: &[u8] = b"fortress/master-key/v1";
 
-/// Fortress only ever writes `KdfParams::RECOMMENDED`, so a header asking for more than this
-/// multiple of it was altered, and would only make each unlock take memory and minutes.
-const MAX_KDF_FACTOR: u32 = 4;
-const MAX_KDF_MEMORY_KIB: u32 = KdfParams::RECOMMENDED.memory_kib * MAX_KDF_FACTOR;
-const MAX_KDF_ITERATIONS: u32 = KdfParams::RECOMMENDED.iterations * MAX_KDF_FACTOR;
-const MAX_KDF_PARALLELISM: u32 = KdfParams::RECOMMENDED.parallelism * MAX_KDF_FACTOR;
-
 pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     <[u8; N]>::try_generate().map_err(|error| anyhow!("system random generator failed: {error}"))
 }
@@ -161,19 +154,28 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
-    /// Above the OWASP Argon2id minimum (19 MiB, 2 passes) for an offline-attackable secret.
+    /// For new key slots: well above the OWASP Argon2id minimum (19 MiB, 2 passes), since a copy
+    /// of `vault.json` can be attacked offline. Earlier releases wrote 64 MiB, 3 passes, 1 lane.
     pub const RECOMMENDED: Self = Self {
-        memory_kib: 64 * 1024,
+        memory_kib: 256 * 1024,
         iterations: 3,
         parallelism: 1,
+    };
+
+    /// The most a slot may ask for. No release wrote more, so a header asking for more was
+    /// altered, and would only make each unlock take memory and minutes.
+    pub const MOST: Self = Self {
+        memory_kib: 256 * 1024,
+        iterations: 12,
+        parallelism: 4,
     };
 
     /// False when deriving a key with these parameters would cost more than any vault needs.
     #[must_use]
     pub fn is_within_limits(self) -> bool {
-        self.memory_kib <= MAX_KDF_MEMORY_KIB
-            && self.iterations <= MAX_KDF_ITERATIONS
-            && self.parallelism <= MAX_KDF_PARALLELISM
+        self.memory_kib <= Self::MOST.memory_kib
+            && self.iterations <= Self::MOST.iterations
+            && self.parallelism <= Self::MOST.parallelism
     }
 }
 
@@ -726,21 +728,26 @@ mod tests {
     #[test]
     fn derive_key_with_excessive_memory_fails() {
         let params: KdfParams = KdfParams {
-            memory_kib: MAX_KDF_MEMORY_KIB + 1,
+            memory_kib: KdfParams::MOST.memory_kib + 1,
             ..FAST_KDF
         };
         assert!(derive_key("password", b"0123456789abcdef", params).is_err());
     }
 
     #[test]
-    fn is_within_limits_accepts_four_times_the_recommended_cost_and_no_more() {
+    fn is_within_limits_accepts_up_to_the_most_and_no_more() {
         let most: KdfParams = KdfParams {
             memory_kib: 256 * 1024,
             iterations: 12,
             parallelism: 4,
         };
-        let results: [bool; 6] = [
+        let written_before: KdfParams = KdfParams {
+            memory_kib: 64 * 1024,
+            ..KdfParams::RECOMMENDED
+        };
+        let results: [bool; 7] = [
             FAST_KDF,
+            written_before,
             KdfParams::RECOMMENDED,
             most,
             KdfParams {
@@ -757,7 +764,7 @@ mod tests {
             },
         ]
         .map(KdfParams::is_within_limits);
-        assert_eq!(results, [true, true, true, false, false, false]);
+        assert_eq!(results, [true, true, true, true, false, false, false]);
     }
 
     #[test]

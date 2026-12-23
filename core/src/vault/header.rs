@@ -461,11 +461,11 @@ mod tests {
 
     #[test]
     fn unlock_of_a_header_asking_more_than_the_kdf_cap_is_refused_before_argon2() -> TestResult {
-        let most: KdfParams = KdfParams::RECOMMENDED;
+        let most: KdfParams = KdfParams::MOST;
         let cases: [(&str, u32); 3] = [
-            ("memoryKib", most.memory_kib * 4 + 1),
-            ("iterations", most.iterations * 4 + 1),
-            ("parallelism", most.parallelism * 4 + 1),
+            ("memoryKib", most.memory_kib + 1),
+            ("iterations", most.iterations + 1),
+            ("parallelism", most.parallelism + 1),
         ];
         let dir: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_vault(&dir)?;

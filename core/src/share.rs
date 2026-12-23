@@ -78,10 +78,26 @@ fn part_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Sealing always uses the recommended cost and the passphrase holds 256 random bits, so a
-/// package asking for more only makes the reader spend memory and time.
+/// The most a package is sealed with: the passphrase holds 256 random bits, so more buys nothing,
+/// and earlier releases refuse a package asking for more.
+const MOST_KDF: KdfParams = KdfParams {
+    memory_kib: 64 * 1024,
+    iterations: 3,
+    parallelism: 1,
+};
+
+/// The vault's cost, lowered to `MOST_KDF` where it asks for more.
+fn sealing_kdf(kdf: KdfParams) -> KdfParams {
+    KdfParams {
+        memory_kib: kdf.memory_kib.min(MOST_KDF.memory_kib),
+        iterations: kdf.iterations.min(MOST_KDF.iterations),
+        parallelism: kdf.parallelism.min(MOST_KDF.parallelism),
+    }
+}
+
+/// A package asking for more than `MOST_KDF` only makes the reader spend memory and time.
 fn affordable(kdf: KdfParams) -> bool {
-    let most: KdfParams = KdfParams::RECOMMENDED;
+    let most: KdfParams = MOST_KDF;
     kdf.memory_kib <= most.memory_kib
         && kdf.iterations <= most.iterations
         && kdf.parallelism <= most.parallelism
@@ -183,7 +199,8 @@ impl SealJob {
     /// Header, encrypted manifest, then each file re-encrypted under its own key.
     fn write(&self, output: &mut impl Write, task: &Task) -> Result<()> {
         let salt: [u8; 16] = random_bytes::<SALT_SIZE>()?;
-        let passphrase_key: Zeroizing<[u8; 32]> = derive_key(&self.passphrase, &salt, self.kdf)?;
+        let kdf: KdfParams = sealing_kdf(self.kdf);
+        let passphrase_key: Zeroizing<[u8; 32]> = derive_key(&self.passphrase, &salt, kdf)?;
         let (entries, keys): (Vec<Entry>, Vec<Option<MasterKey>>) =
             self.entries(&passphrase_key)?;
         let manifest_key: MasterKey = MasterKey::generate()?;
@@ -192,7 +209,7 @@ impl SealJob {
             &Zeroizing::new(serde_json::to_vec(&entries)?),
         )?;
         let header: Vec<u8> = serde_json::to_vec(&Header {
-            kdf: self.kdf,
+            kdf,
             salt: salt.to_vec(),
             key: wrap_key(&manifest_key, &passphrase_key)?,
             manifest_size: manifest.len() as u64,
@@ -911,8 +928,8 @@ mod tests {
         let shared: Shared = Shared::new()?;
         let passphrase: Zeroizing<String> = new_passphrase()?;
         let costly: KdfParams = KdfParams {
-            memory_kib: KdfParams::RECOMMENDED.memory_kib + 1,
-            ..KdfParams::RECOMMENDED
+            memory_kib: MOST_KDF.memory_kib + 1,
+            ..MOST_KDF
         };
         let packages: [Vec<u8>; 4] = [
             header_only(&header(FAST_KDF, 10)?, MAX_HEADER_BYTES as usize + 1)?,
@@ -926,6 +943,17 @@ mod tests {
         }
         assert_eq!(reasons, [DAMAGED, DAMAGED, DAMAGED, WRONG_PASSPHRASE]);
         Ok(())
+    }
+
+    #[test]
+    fn sealing_kdf_lowers_a_costlier_vault_kdf_to_what_any_release_opens() {
+        let costlier: KdfParams = KdfParams {
+            memory_kib: MOST_KDF.memory_kib * 4,
+            iterations: MOST_KDF.iterations + 1,
+            parallelism: MOST_KDF.parallelism + 1,
+        };
+        let sealed: [KdfParams; 3] = [KdfParams::RECOMMENDED, costlier, FAST_KDF].map(sealing_kdf);
+        assert_eq!(sealed, [MOST_KDF, MOST_KDF, FAST_KDF]);
     }
 
     #[test]

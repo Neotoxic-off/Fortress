@@ -126,7 +126,7 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
 The on-disk format is published in [docs/FORMAT.md](FORMAT.md), precise enough to write an
 independent decryptor.
 
-- **Key:** your password goes through Argon2id (64 MiB, 3 passes) and the result unwraps a
+- **Key:** your password goes through Argon2id (256 MiB, 3 passes) and the result unwraps a
   random 256-bit vault key (XChaCha20-Poly1305). The recovery key (32 random bytes, shown in
   Crockford base32) unwraps the same vault key from a second slot of `vault.json`, through the
   same Argon2id with its own salt. Neither the password nor the recovery key is stored.
