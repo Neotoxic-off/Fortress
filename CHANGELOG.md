@@ -3,6 +3,52 @@
 What changed in each version of Fortress, newest first. Versions are `Major.Minor.Build`.
 Fortress shows the section of a new version in its What’s New tab before you install it.
 
+## [1.0.0] - 2026-12-23
+
+Fortress now guards an unlocked vault against someone at your PC, checks every file it hands back,
+and runs bulk work several times faster. Your vault stays readable by 0.2.x.
+
+### Added
+
+- **Confirm it is you:** exporting, downloading, sharing, emptying the Trash, copying text from the
+  viewer and weakening a protection setting ask for Windows Hello or your password. After that,
+  nothing is asked again for 60 seconds.
+- **Lock with Windows:** the vault locks on Win+L, a user switch, sign-out and sleep. Auto-lock now
+  counts input anywhere in Windows, not only in the Fortress window.
+- **Older copies:** Fortress warns you if the vault's index, settings or header is older than what
+  this PC last saw (a copy put back, a restored backup) and asks before opening it.
+- **Swapped files:** a file whose stored content does not match it is refused when you view,
+  export or share it, and thumbnails are tied to their file.
+- **Mark of the Web:** a file downloaded from the Internet keeps that mark through Fortress, so
+  Windows still warns before you open an exported program or document.
+- **Disguised names:** characters that can reverse or hide part of a name are shown as their code,
+  and are replaced in exported names.
+- A new title bar, a quieter unlock screen, the citadel logo, and a [website](https://neotoxic-off.github.io/Fortress/).
+- The recovery key can be printed on a sheet of its own; the password hint says its strength.
+- The first import explains once that the originals are erased, including items sent from Explorer.
+- The unlock button shows that the password is being checked.
+
+### Changed
+
+- **Protection settings live in the vault:** capture protection, auto-lock and update checks are
+  encrypted with the vault, so editing files cannot weaken them. After this update they start at
+  the strict defaults (capture hidden, 5 minute auto-lock, update checks on): set them again once.
+- New passwords that are easy to guess are refused, and new vaults use 256 MiB for password
+  hashing.
+- Import, export, backup, check, repair, emptying the Trash and Re-key Vault run several files at
+  once: three to six times faster on many small files.
+- The command palette opens with Ctrl+Space. Settings is a full page.
+
+### Security
+
+- Other programs can no longer read Fortress's memory, crash dumps of it are not written, and the
+  vault key stays out of the page file. The device key is sealed for your Windows account.
+- A library planted beside fortress.exe is never loaded, and Fortress refuses to start with
+  WebView2 settings injected through the environment.
+- A vault folder holding links cannot make Fortress delete files elsewhere; a crafted index with
+  looping folders or a huge vault.json can no longer hang Fortress.
+- See SECURITY.md for what is protected and the known limits.
+
 ## [0.2.1] - 2026-12-23
 
 Security fixes from a full audit. Nothing changes in your vault.
