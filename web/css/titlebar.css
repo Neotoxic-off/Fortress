@@ -1,0 +1,145 @@
+/* ==========================================================================
+   Title bar and window edges: the window has no system frame
+   ========================================================================== */
+
+.titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: var(--layer-titlebar);
+  display: flex;
+  align-items: center;
+  height: var(--titlebar-height);
+  border-bottom: 1px solid var(--titlebar-border);
+  background: var(--titlebar);
+  user-select: none;
+}
+
+.titlebar-title {
+  flex: 1;
+  padding-left: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--titlebar-text);
+}
+
+.caption-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--caption-icon);
+  cursor: default;
+}
+
+.caption-button:hover {
+  background: var(--caption-hover);
+  color: var(--color-text);
+}
+
+.caption-close:hover {
+  background: var(--caption-close);
+  color: var(--caption-close-icon);
+}
+
+.caption-icon {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.caption-restore,
+:root[data-maximized] .caption-maximize {
+  display: none;
+}
+
+:root[data-maximized] .caption-restore {
+  display: block;
+}
+
+/* Full screen (the photo viewer) shows no frame at all. */
+:root[data-full-screen] {
+  --titlebar-height: 0px;
+}
+
+:root[data-full-screen] .titlebar,
+:root[data-full-screen] .resize-edges,
+:root[data-maximized] .resize-edges {
+  display: none;
+}
+
+.resize-edge {
+  position: fixed;
+  z-index: var(--layer-resize);
+}
+
+.resize-n,
+.resize-s {
+  right: var(--resize-corner);
+  left: var(--resize-corner);
+  height: var(--resize-edge);
+  cursor: ns-resize;
+}
+
+.resize-n {
+  top: 0;
+}
+
+.resize-s {
+  bottom: 0;
+}
+
+.resize-e,
+.resize-w {
+  top: var(--resize-corner);
+  bottom: var(--resize-corner);
+  width: var(--resize-edge);
+  cursor: ew-resize;
+}
+
+.resize-e {
+  right: 0;
+}
+
+.resize-w {
+  left: 0;
+}
+
+.resize-ne,
+.resize-nw,
+.resize-se,
+.resize-sw {
+  width: var(--resize-corner);
+  height: var(--resize-corner);
+}
+
+.resize-ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.resize-sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.resize-nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.resize-se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}

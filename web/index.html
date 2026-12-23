@@ -20,9 +20,62 @@
     <link rel="stylesheet" href="/css/settings.css" />
     <link rel="stylesheet" href="/css/browsing.css" />
     <link rel="stylesheet" href="/css/safety.css" />
+    <link rel="stylesheet" href="/css/titlebar.css" />
     <script type="module" src="/js/main.js"></script>
   </head>
   <body>
+    <!-- The window has no system frame: this bar moves it, and titlebar.ts runs the buttons. -->
+    <div id="titlebar" class="titlebar">
+      <span class="titlebar-title">Fortress</span>
+      <button
+        id="window-minimize"
+        type="button"
+        class="caption-button"
+        tabindex="-1"
+        aria-label="Minimize"
+      >
+        <svg class="caption-icon" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M0 5.5 H10" />
+        </svg>
+      </button>
+      <button
+        id="window-maximize"
+        type="button"
+        class="caption-button"
+        tabindex="-1"
+        aria-label="Maximize"
+      >
+        <svg class="caption-icon caption-maximize" viewBox="0 0 10 10" aria-hidden="true">
+          <rect x="0.5" y="0.5" width="9" height="9" />
+        </svg>
+        <svg class="caption-icon caption-restore" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2.5 2.5 V0.5 H9.5 V7.5 H7.5" />
+          <rect x="0.5" y="2.5" width="7" height="7" />
+        </svg>
+      </button>
+      <button
+        id="window-close"
+        type="button"
+        class="caption-button caption-close"
+        tabindex="-1"
+        aria-label="Close"
+      >
+        <svg class="caption-icon" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M0.5 0.5 L9.5 9.5 M9.5 0.5 L0.5 9.5" />
+        </svg>
+      </button>
+    </div>
+    <!-- Thin zones along the window's edges resize it, as the missing system frame would. -->
+    <div class="resize-edges" aria-hidden="true">
+      <div class="resize-edge resize-n" data-resize="n"></div>
+      <div class="resize-edge resize-s" data-resize="s"></div>
+      <div class="resize-edge resize-e" data-resize="e"></div>
+      <div class="resize-edge resize-w" data-resize="w"></div>
+      <div class="resize-edge resize-ne" data-resize="ne"></div>
+      <div class="resize-edge resize-nw" data-resize="nw"></div>
+      <div class="resize-edge resize-se" data-resize="se"></div>
+      <div class="resize-edge resize-sw" data-resize="sw"></div>
+    </div>
     <!-- Each glow is its own layer: it is blurred once, then drifts by transform alone. -->
     <div class="wallpaper" aria-hidden="true">
       <svg class="wallpaper-layer" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">

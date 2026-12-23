@@ -403,6 +403,8 @@ export class Viewer implements ViewerControl {
   private setFullScreen(on: boolean): void {
     if (this.fullScreen === on) return;
     this.fullScreen = on;
+    // Full screen has no title bar: CSS hides it and moves the screens up.
+    document.documentElement.toggleAttribute("data-full-screen", on);
     window.ipc?.postMessage(fullScreenMessage(on));
   }
 

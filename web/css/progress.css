@@ -5,7 +5,7 @@
 /* Ignores the pointer so drag events keep reaching the page underneath. */
 .drop-overlay {
   position: fixed;
-  inset: 14px;
+  inset: calc(var(--titlebar-height) + 14px) 14px 14px;
   z-index: var(--layer-overlay);
   display: flex;
   align-items: center;

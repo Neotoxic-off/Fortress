@@ -45,15 +45,20 @@ import { applyBackgroundMotion } from "./theme.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { UpdateMonitor } from "./updates.js";
+import { installTitleBar, showMaximized } from "./titlebar.js";
 import { showVersion } from "./version.js";
 import { Viewer } from "./viewer.js";
 
-/** What the native window calls (src/window.rs): file drags, and items sent from Explorer. */
+/**
+ * What the native window calls (src/window.rs): file drags, items sent from Explorer, and the
+ * window being maximized or restored.
+ */
 interface NativeBridge {
   dragEnter(): void;
   dragLeave(): void;
   drop(paths: unknown): void;
   handoff(): void;
+  maximized(on: unknown): void;
 }
 
 declare global {
@@ -318,6 +323,9 @@ class Shell {
         this.imports.setDragging(false, "");
         if (this.onApp()) this.importDropped(paths);
       },
+      maximized: (on: unknown): void => {
+        showMaximized(on === true);
+      },
       handoff: (): void => {
         void this.handoffs.ask().catch(reportError);
       },
@@ -354,6 +362,7 @@ async function start(shell: Shell): Promise<void> {
 function boot(): void {
   fillSlots("[data-logo]", "tpl-logo");
   fillSlots("[data-folder-art]", "tpl-folder-art");
+  installTitleBar();
   installMenu();
   installDialogs();
   showVersion();

@@ -4,7 +4,7 @@
 
 .center-stage {
   position: fixed;
-  inset: 0;
+  inset: var(--titlebar-height) 0 0;
   display: flex;
   padding: 24px;
   overflow-y: auto;

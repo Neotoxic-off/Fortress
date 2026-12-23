@@ -142,8 +142,22 @@
   --layer-float: 10;
   --layer-overlay: 20;
   --layer-viewer: 30;
+  --layer-titlebar: 35;
   --layer-menu: 40;
   --layer-toast: 50;
+  --layer-resize: 60;
+
+  /* Title bar: the same in every theme, like the system frame it replaces */
+  --titlebar-height: 36px;
+  --titlebar: #000000;
+  --titlebar-border: rgba(255, 255, 255, 0.06);
+  --titlebar-text: #8e8e93;
+  --caption-icon: #a1a1a6;
+  --caption-hover: rgba(255, 255, 255, 0.08);
+  --caption-close: #c42b1c;
+  --caption-close-icon: #ffffff;
+  --resize-edge: 5px;
+  --resize-corner: 10px;
 }
 
 :root[data-theme="rose"] {

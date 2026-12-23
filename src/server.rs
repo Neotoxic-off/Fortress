@@ -103,6 +103,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "sidebar.js",
     "sort.js",
     "theme.js",
+    "titlebar.js",
     "thumbs.js",
     "toast.js",
     "vaultcare.js",
@@ -130,6 +131,7 @@ const STYLES: &[(&str, &str)] = assets!(
     "settings.css",
     "browsing.css",
     "safety.css",
+    "titlebar.css",
 );
 
 /// Applies screen-capture protection to the window, from any thread.

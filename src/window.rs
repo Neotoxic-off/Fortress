@@ -8,9 +8,12 @@ use std::sync::Mutex;
 use anyhow::Result;
 use image::{ImageBuffer, ImageFormat, Rgba};
 use tao::dpi::LogicalSize;
+use tao::error::ExternalError;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tao::window::{Fullscreen, Icon, Theme, UserAttentionType, Window, WindowBuilder};
+use tao::window::{
+    Fullscreen, Icon, ResizeDirection, Theme, UserAttentionType, Window, WindowBuilder,
+};
 use wry::{DragDropEvent, NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
@@ -30,6 +33,8 @@ enum PageEvent {
     Drop(Vec<String>),
     /// Items from Explorer wait for an answer; the page asks the server which.
     Handoff,
+    /// The title bar shows Restore instead of Maximize while the window is maximized.
+    Maximized(bool),
 }
 
 impl PageEvent {
@@ -42,6 +47,7 @@ impl PageEvent {
                 serde_json::to_string(paths)?
             ),
             Self::Handoff => "window.fortressNative?.handoff()".to_owned(),
+            Self::Maximized(maximized) => format!("window.fortressNative?.maximized({maximized})"),
         })
     }
 
@@ -59,23 +65,79 @@ enum NativeEvent {
     /// The page has loaded: the window shows only then, so it never flashes white first.
     Loaded,
     ContentProtection(bool),
-    FullScreen(bool),
+    Request(PageRequest),
 }
 
-/// The page asks for full screen (the photo viewer) with one of these IPC messages.
-fn full_screen_request(message: &str) -> Option<bool> {
-    match message {
-        "fullScreen:on" => Some(true),
-        "fullScreen:off" => Some(false),
-        _ => None,
-    }
+/// What the page may ask of the window: full screen for the photo viewer, and the buttons, drag
+/// and edges of its own title bar (the window has no system frame).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageRequest {
+    FullScreen(bool),
+    Minimize,
+    ToggleMaximize,
+    Close,
+    Drag,
+    Resize(ResizeDirection),
+}
+
+/// Reads one IPC message; anything outside the fixed set is None.
+fn page_request(message: &str) -> Option<PageRequest> {
+    Some(match message {
+        "fullScreen:on" => PageRequest::FullScreen(true),
+        "fullScreen:off" => PageRequest::FullScreen(false),
+        "window:minimize" => PageRequest::Minimize,
+        "window:maximize" => PageRequest::ToggleMaximize,
+        "window:close" => PageRequest::Close,
+        "window:drag" => PageRequest::Drag,
+        _ => PageRequest::Resize(resize_direction(message.strip_prefix("window:resize-")?)?),
+    })
+}
+
+/// The edge or corner the page names in `window:resize-<edge>`.
+fn resize_direction(edge: &str) -> Option<ResizeDirection> {
+    Some(match edge {
+        "n" => ResizeDirection::North,
+        "s" => ResizeDirection::South,
+        "e" => ResizeDirection::East,
+        "w" => ResizeDirection::West,
+        "ne" => ResizeDirection::NorthEast,
+        "nw" => ResizeDirection::NorthWest,
+        "se" => ResizeDirection::SouthEast,
+        "sw" => ResizeDirection::SouthWest,
+        _ => return None,
+    })
 }
 
 fn on_page_message(proxy: &EventLoopProxy<NativeEvent>, message: &str) {
-    match full_screen_request(message) {
-        Some(on) => send(proxy, NativeEvent::FullScreen(on)),
+    match page_request(message) {
+        Some(request) => send(proxy, NativeEvent::Request(request)),
         None => journal::error("unknown page message ignored"),
     }
+}
+
+/// Carries out a page request on the event-loop thread; Close ends the loop.
+fn apply_request(window: &Window, request: PageRequest) -> ControlFlow {
+    let moved: Result<(), ExternalError> = match request {
+        PageRequest::Close => return ControlFlow::Exit,
+        PageRequest::FullScreen(on) => {
+            window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+            Ok(())
+        }
+        PageRequest::Minimize => {
+            window.set_minimized(true);
+            Ok(())
+        }
+        PageRequest::ToggleMaximize => {
+            window.set_maximized(!window.is_maximized());
+            Ok(())
+        }
+        PageRequest::Drag => window.drag_window(),
+        PageRequest::Resize(direction) => window.drag_resize_window(direction),
+    };
+    if let Err(error) = moved {
+        journal::error(&format!("window move failed: {error}"));
+    }
+    ControlFlow::Wait
 }
 
 fn send(proxy: &EventLoopProxy<NativeEvent>, event: NativeEvent) {
@@ -209,11 +271,12 @@ impl NativeWindow {
 
     pub fn run(self, launch: Launch) -> Result<()> {
         let event_loop: EventLoop<NativeEvent> = self.event_loop;
-        let window: Window = WindowBuilder::new()
+        let window: Window = with_system_shadow(WindowBuilder::new())
             .with_title("Fortress")
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(LogicalSize::new(760.0, 540.0))
             .with_theme(Some(Theme::Dark))
+            .with_decorations(false)
             .with_visible(false)
             .with_window_icon(Some(window_icon()?))
             .with_content_protection(launch.content_protection)
@@ -224,6 +287,7 @@ impl NativeWindow {
         let builder: WebViewBuilder<'_> = WebViewBuilder::new_with_web_context(&mut context);
         let webview: WebView =
             configure_webview(builder, event_loop.create_proxy(), launch).build(&window)?;
+        let mut shown_maximized: bool = false;
         event_loop.run(move |event, _, control_flow| {
             *control_flow = ControlFlow::Wait;
             match event {
@@ -237,8 +301,18 @@ impl NativeWindow {
                 Event::UserEvent(NativeEvent::ContentProtection(protected)) => {
                     window.set_content_protection(protected);
                 }
-                Event::UserEvent(NativeEvent::FullScreen(on)) => {
-                    window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+                Event::UserEvent(NativeEvent::Request(request)) => {
+                    *control_flow = apply_request(&window, request);
+                }
+                Event::WindowEvent {
+                    event: WindowEvent::Resized(_),
+                    ..
+                } => {
+                    let maximized: bool = window.is_maximized();
+                    if maximized != shown_maximized {
+                        shown_maximized = maximized;
+                        update_page(&webview, &PageEvent::Maximized(maximized));
+                    }
                 }
                 Event::WindowEvent {
                     event: WindowEvent::CloseRequested,
@@ -285,6 +359,19 @@ fn configure_webview(
             on_drag_drop(&proxy, &grants, event);
             true
         })
+}
+
+/// The page draws its own title bar; the system still draws the shadow and, on Windows 11, the
+/// rounded corners of the undecorated window.
+#[cfg(windows)]
+fn with_system_shadow(builder: WindowBuilder) -> WindowBuilder {
+    use tao::platform::windows::WindowBuilderExtWindows;
+    builder.with_undecorated_shadow(true)
+}
+
+#[cfg(not(windows))]
+fn with_system_shadow(builder: WindowBuilder) -> WindowBuilder {
+    builder
 }
 
 /// No Edge context menu (Save as, Print, Inspect) and no browser shortcuts (Ctrl+S, Ctrl+P,
@@ -405,19 +492,56 @@ mod tests {
         Ok(())
     }
 
+    macro_rules! page_request_tests {
+        ($($name:ident: $message:expr => $expected:expr,)*) => {$(
+            #[test]
+            fn $name() {
+                assert_eq!(page_request($message), $expected);
+            }
+        )*};
+    }
+
+    page_request_tests! {
+        page_request_reads_full_screen_on: "fullScreen:on" => Some(PageRequest::FullScreen(true)),
+        page_request_reads_full_screen_off: "fullScreen:off" => Some(PageRequest::FullScreen(false)),
+        page_request_reads_minimize: "window:minimize" => Some(PageRequest::Minimize),
+        page_request_reads_maximize: "window:maximize" => Some(PageRequest::ToggleMaximize),
+        page_request_reads_close: "window:close" => Some(PageRequest::Close),
+        page_request_reads_drag: "window:drag" => Some(PageRequest::Drag),
+        page_request_reads_an_edge: "window:resize-n" => Some(PageRequest::Resize(ResizeDirection::North)),
+        page_request_reads_a_corner: "window:resize-sw" => Some(PageRequest::Resize(ResizeDirection::SouthWest)),
+        page_request_ignores_an_unknown_edge: "window:resize-up" => None,
+        page_request_ignores_a_bare_resize: "window:resize-" => None,
+        page_request_ignores_other_case: "FULLSCREEN:ON" => None,
+        page_request_ignores_unknown_values: "fullScreen:maybe" => None,
+        page_request_ignores_an_empty_message: "" => None,
+        page_request_ignores_trailing_text: "window:close " => None,
+    }
+
     #[test]
-    fn full_screen_request_reads_only_the_known_messages() {
+    fn resize_direction_reads_every_edge_and_corner() {
         assert_eq!(
+            ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map(resize_direction),
             [
-                "fullScreen:on",
-                "fullScreen:off",
-                "fullScreen:maybe",
-                "",
-                "FULLSCREEN:ON"
+                Some(ResizeDirection::North),
+                Some(ResizeDirection::South),
+                Some(ResizeDirection::East),
+                Some(ResizeDirection::West),
+                Some(ResizeDirection::NorthEast),
+                Some(ResizeDirection::NorthWest),
+                Some(ResizeDirection::SouthEast),
+                Some(ResizeDirection::SouthWest),
             ]
-            .map(full_screen_request),
-            [Some(true), Some(false), None, None, None]
         );
+    }
+
+    #[test]
+    fn page_event_maximized_passes_the_state() -> Result<()> {
+        assert_eq!(
+            PageEvent::Maximized(true).script()?,
+            "window.fortressNative?.maximized(true)"
+        );
+        Ok(())
     }
 
     #[test]
