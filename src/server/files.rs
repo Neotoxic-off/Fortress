@@ -5,14 +5,18 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
+use tokio::sync::Semaphore;
 
 use super::{ApiError, AppState, blocking, internal};
 use crate::range::{self, RangeRequest};
 use fortress_core::crypto::BlobReader;
 use fortress_core::index::NodeId;
-use fortress_core::vault::FileInfo;
+use fortress_core::vault::{FileInfo, VaultError};
 
 const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
+/// Each thumbnail decode may take up to its source (96 MiB) and the decoder's limit (256 MiB).
+const THUMBNAIL_DECODES_AT_ONCE: usize = 2;
+static THUMBNAIL_DECODES: Semaphore = Semaphore::const_new(THUMBNAIL_DECODES_AT_ONCE);
 const PDF: &str = "application/pdf";
 const FILE_POLICY: &str = "sandbox; default-src 'none'";
 // Chromium's PDF viewer refuses sandboxed documents, so a PDF may only be framed by the page.
@@ -153,15 +157,34 @@ fn full_response(reader: BlobReader<std::fs::File>, size: u64) -> Response {
         .into_response()
 }
 
+/// Runs `work` on a blocking thread once `gate` has a permit, held until `work` ends even when
+/// the request is dropped, so no more decodes than the gate allows run at once.
+async fn gated<T: Send + 'static>(
+    gate: &'static Semaphore,
+    work: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
+) -> Result<T, ApiError> {
+    let permit = gate
+        .acquire()
+        .await
+        .map_err(|_| internal("the thumbnail queue is closed"))?;
+    blocking(move || {
+        let _held = permit;
+        work()
+    })
+    .await
+}
+
 pub(super) async fn read_thumbnail(
     State(state): State<AppState>,
     Path(id): Path<NodeId>,
 ) -> Result<Response, ApiError> {
     let vault = state.vault()?;
-    Ok(match blocking(move || vault.thumbnail(&id)).await? {
-        Some(jpeg) => ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    })
+    Ok(
+        match gated(&THUMBNAIL_DECODES, move || vault.thumbnail(&id)).await? {
+            Some(jpeg) => ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+    )
 }
 
 pub(super) async fn store_thumbnail(
@@ -170,7 +193,10 @@ pub(super) async fn store_thumbnail(
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let vault = state.vault()?;
-    blocking(move || vault.store_thumbnail(&id, &body)).await?;
+    gated(&THUMBNAIL_DECODES, move || {
+        vault.store_thumbnail(&id, &body)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -203,5 +229,16 @@ mod tests {
             content_disposition("Été 2026.jpg"),
             "attachment; filename*=UTF-8''%C3%89t%C3%A9%202026.jpg"
         );
+    }
+
+    #[tokio::test]
+    async fn gated_work_holds_a_permit_while_it_runs_and_frees_it_after()
+    -> Result<(), Box<dyn std::error::Error>> {
+        static GATE: Semaphore = Semaphore::const_new(1);
+        let Ok(free_while_running) = gated(&GATE, || Ok(GATE.available_permits())).await else {
+            return Err("the gated work failed".into());
+        };
+        assert_eq!((free_while_running, GATE.available_permits()), (0, 1));
+        Ok(())
     }
 }

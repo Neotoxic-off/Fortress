@@ -6,20 +6,35 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops;
 use image::metadata::Orientation;
 use image::{
-    DynamicImage, ExtendedColorType, ImageBuffer, ImageDecoder, ImageReader, ImageResult, Pixel,
-    RgbImage,
+    DynamicImage, ExtendedColorType, ImageBuffer, ImageDecoder, ImageReader, ImageResult, Limits,
+    Pixel, RgbImage,
 };
 use zeroize::{DefaultIsZeroes, Zeroize, Zeroizing};
 
 const MAX_EDGE: u32 = 480;
 const JPEG_QUALITY: u8 = 82;
+/// Widest and tallest image decoded; a larger one is refused from its header alone.
+const MAX_SOURCE_EDGE: u32 = 16_384;
+/// Most memory one decode may take, so a few hostile images at once cannot exhaust it.
+const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
+
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SOURCE_EDGE);
+    limits.max_image_height = Some(MAX_SOURCE_EDGE);
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    limits
+}
 
 /// Decodes any supported image, applies its EXIF rotation and returns a JPEG thumbnail.
 /// Every pixel buffer Fortress makes on the way is wiped; the decoder's own scratch memory is not.
 pub fn from_image_bytes(bytes: &[u8]) -> ImageResult<Vec<u8>> {
-    let mut decoder = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()?
-        .into_decoder()?;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = decode_limits();
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    // Unlike `ImageReader::decode`, `into_decoder` does not count the pixels against the limit.
+    limits.reserve(decoder.total_bytes())?;
     let orientation = decoder.orientation()?;
     let mut full = DynamicImage::from_decoder(decoder)?;
     // Shrunk before it is turned: turning the full image would free an unwiped copy of it.
@@ -90,7 +105,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use image::{ImageBuffer, ImageFormat, Rgb};
+    use image::error::LimitErrorKind;
+    use image::{ImageBuffer, ImageError, ImageFormat, Rgb};
 
     use super::*;
 
@@ -103,6 +119,41 @@ mod tests {
         let thumbnail = image::load_from_memory(&from_image_bytes(&png)?)?;
         assert_eq!((thumbnail.width(), thumbnail.height()), (480, 240));
         Ok(())
+    }
+
+    /// The 54-byte header of a 24-bit BMP of `width` x `height`, with no pixels after it.
+    fn bmp_header(width: u32, height: u32) -> Vec<u8> {
+        let mut header = b"BM".to_vec();
+        header.extend_from_slice(&[0; 8]);
+        header.extend_from_slice(&54_u32.to_le_bytes());
+        header.extend_from_slice(&40_u32.to_le_bytes());
+        header.extend_from_slice(&width.to_le_bytes());
+        header.extend_from_slice(&height.to_le_bytes());
+        header.extend_from_slice(&1_u16.to_le_bytes());
+        header.extend_from_slice(&24_u16.to_le_bytes());
+        header.extend_from_slice(&[0; 24]);
+        header
+    }
+
+    #[test]
+    fn from_image_bytes_refuses_a_header_over_the_limits_before_decoding() {
+        let kinds: Vec<Option<LimitErrorKind>> = [(20_000, 20_000), (20_000, 1), (16_384, 16_384)]
+            .iter()
+            .map(
+                |(width, height)| match from_image_bytes(&bmp_header(*width, *height)) {
+                    Err(ImageError::Limits(error)) => Some(error.kind()),
+                    _ => None,
+                },
+            )
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                Some(LimitErrorKind::DimensionError),
+                Some(LimitErrorKind::DimensionError),
+                Some(LimitErrorKind::InsufficientMemory),
+            ]
+        );
     }
 
     #[test]
