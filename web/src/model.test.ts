@@ -705,8 +705,8 @@ describe("checkPassword", () => {
     },
     {
       name: "counts an emoji as one character",
-      password: "🔒🔑".repeat(minimum / 2),
-      confirmation: "🔒🔑".repeat(minimum / 2),
+      password: "🔒tulip-mo🔑",
+      confirmation: "🔒tulip-mo🔑",
       expected: { ready: true, hint: "Ready. Keep this password somewhere safe.", strength: 0.625 },
     },
     {
@@ -723,8 +723,8 @@ describe("checkPassword", () => {
     },
     {
       name: "caps the strength at 1",
-      password: enough.repeat(4),
-      confirmation: enough.repeat(4),
+      password: "correct horse battery staple",
+      confirmation: "correct horse battery staple",
       expected: { ready: true, hint: "Ready. Keep this password somewhere safe.", strength: 1 },
     },
   ])(

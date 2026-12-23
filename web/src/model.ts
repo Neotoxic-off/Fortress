@@ -1,4 +1,4 @@
-import { isStraightRun, PATTERN_HINT } from "./password.js";
+import { isPredictable, PATTERN_HINT } from "./password.js";
 import type { ImportProgress, Status } from "./schema.js";
 
 export type NodeId = string;
@@ -362,7 +362,7 @@ export function checkPassword(
         : `${formatCount(missing, "more character")} needed.`;
     return { ready: false, hint, strength };
   }
-  if (isStraightRun(password)) return { ready: false, hint: PATTERN_HINT, strength: 0 };
+  if (isPredictable(password)) return { ready: false, hint: PATTERN_HINT, strength: 0 };
   if (confirmation !== password) {
     const hint: string =
       confirmation === "" ? "Type the password again to confirm it." : "The passwords don’t match.";

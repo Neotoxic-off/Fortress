@@ -38,8 +38,11 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
   the server locks the vault on its own a minute after the delay. It cancels a running import or
   export first; a check, repair, re-key or share package keeps the vault open until it ends.
-- **Password rules:** at least 15 characters, not one character repeated and not a straight run
-  like `abcdefghijklmnop`. They apply to a new password (setup, change, reset with the recovery key); a vault keeps opening with the password
+- **Password rules:** at least 15 characters, at least 6 different ones, not one chunk repeated
+  (`horse!horse!`), and at least 10 characters left once runs of 4 or more (`abcd`, `4321`,
+  `aaaa`, keyboard rows like `qwer` or `azer`), years from 1900 to 2099 and common words like
+  `password` (also as `p@ssw0rd`) are set aside. So `Password1234567` is refused and a few
+  unrelated words pass. They apply to a new password (setup, change, reset with the recovery key); a vault keeps opening with the password
   it has.
 - **Import files and folders at once**, by drag and drop or the import button. The folder
   structure is kept.
