@@ -121,7 +121,7 @@ mod tests {
     use crate::index::Node;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
     use crate::vault::log_session::UPGRADE_BATCH_OPS;
-    use crate::vault::tests::read_back;
+    use crate::vault::tests::{names, read_back};
     use crate::vault::{HEADER_FILE, LOG_FORMAT_VERSION, NOT_IN_LOG_FORMAT};
 
     fn at(scratch: &ScratchDir) -> Vault {
@@ -337,6 +337,46 @@ mod tests {
         let refused: Result<(), VaultError> = vault.upgrade();
         assert!(is_rejected_as(&refused, CHANGED_ON_DISK));
         assert!(kept.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn write_log_refuses_a_log_that_does_not_give_the_index_back() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        let id: crate::index::NodeId = crate::index::NodeId::generate()?;
+        let mut live: Index = Index::default();
+        live.create_folder(id.clone(), None, "Both live and purged", 1)?;
+        // No index save makes this, and no log can state it: an item purged yet listed.
+        let odd: Index = Index::from_parts(
+            live.nodes().cloned().collect(),
+            std::collections::BTreeSet::from([id]),
+        );
+        let (key, _): (MasterKey, Index) = vault.snapshot()?;
+        let refused: Result<(Origin, LogSession), VaultError> = vault.write_log(&key, &odd);
+        assert!(matches!(refused, Err(VaultError::Internal(_))));
+        assert_eq!(header_version(&scratch)?, 1);
+        assert!(!vault.is_upgraded()?);
+        assert_eq!(device_count(&scratch), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_whose_header_write_fails_leaves_format_1_and_the_session_usable() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        // The header's own temp file is a folder, so writing vault.json fails.
+        fs::create_dir(vault.root().join(HEADER_FILE).with_extension("tmp"))?;
+        let failed: Result<(), VaultError> = vault.upgrade();
+        let upgraded: bool = vault.is_upgraded()?;
+        vault.create_folder(None, "After the failed upgrade")?;
+        relock(&vault)?;
+        assert!(failed.is_err());
+        assert!(!upgraded);
+        assert_eq!(header_version(&scratch)?, 1);
+        assert!(vault.root().join(INDEX_FILE).is_file());
+        assert_eq!(device_count(&scratch), 0);
+        assert!(names(&vault)?.contains(&"After the failed upgrade".to_owned()));
         Ok(())
     }
 
