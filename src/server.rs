@@ -270,9 +270,10 @@ impl AppState {
         }
     }
 
-    /// What only the unlocked session may keep: the imported paths, an untaken recovery key and
-    /// the choice of Show Only These.
+    /// What only the unlocked session may keep: the paths picked or dropped, the imported paths,
+    /// an untaken recovery key and the choice of Show Only These.
     fn forget_session(&self) -> Result<(), ApiError> {
+        self.0.grants.clear()?;
         self.imported_sources()?.clear();
         self.rekey_recovery_key()?.take();
         self.0

@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Fallible, ONE_DRIVE, Reply, Server, VaultState};
+use crate::grants::GrantKind;
 use fortress_core::config::vault_root;
 use fortress_core::testing::{FAST_KDF, PASSWORD, TestResult};
 #[cfg(windows)]
@@ -84,6 +85,19 @@ impl Server {
     fn header_copy(&self) -> PathBuf {
         self.scratch.0.join("vault").join("vault.json.bak")
     }
+}
+
+#[tokio::test]
+async fn import_of_a_path_granted_before_a_lock_is_refused_after_unlock() -> TestResult {
+    let server = Server::start(VaultState::Unlocked).await?;
+    let path = server.original("dropped.txt", b"1")?;
+    server.grants.allow(GrantKind::Import, [path.clone()])?;
+    server.lock().await?;
+    let unlock = server.unlock_status(PASSWORD).await?;
+    let reply = server.import(&path).await?;
+    assert_eq!((unlock, reply.status), (204, 400));
+    assert!(path.exists());
+    Ok(())
 }
 
 #[tokio::test]

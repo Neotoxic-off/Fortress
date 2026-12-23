@@ -46,6 +46,11 @@ impl Grants {
         Ok(self.granted()?.contains(&(kind, path.to_path_buf())))
     }
 
+    pub fn clear(&self) -> Result<()> {
+        self.granted()?.clear();
+        Ok(())
+    }
+
     /// Consumes every path, or none of them when one was never granted.
     pub fn take_all(&self, kind: GrantKind, paths: &[PathBuf]) -> Result<bool> {
         let mut granted = self.granted()?;
@@ -66,6 +71,21 @@ mod tests {
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn clear_forgets_every_kind_of_grant() -> TestResult {
+        let grants = Grants::default();
+        let path = PathBuf::from("C:/photos");
+        grants.allow(GrantKind::Import, [path.clone()])?;
+        grants.allow(GrantKind::Export, [path.clone()])?;
+        grants.clear()?;
+        let left = [
+            grants.contains(GrantKind::Import, &path)?,
+            grants.contains(GrantKind::Export, &path)?,
+        ];
+        assert_eq!(left, [false, false]);
+        Ok(())
+    }
 
     #[test]
     fn take_all_with_granted_paths_consumes_them() -> TestResult {
