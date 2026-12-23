@@ -1,6 +1,12 @@
 import { ApiError, createVault, openVault, pickPaths, unlockVault } from "./api.js";
 import { onSubmit, required, showMessage } from "./dom.js";
-import { checkPassword, joinPath, VAULT_FOLDER_NAME, type PasswordCheck } from "./model.js";
+import {
+  checkPassword,
+  hintWithStrength,
+  joinPath,
+  VAULT_FOLDER_NAME,
+  type PasswordCheck,
+} from "./model.js";
 import { isInOneDrive } from "./onedrive.js";
 import type { Status } from "./schema.js";
 import { RecoverPanel, showRecoveryKey } from "./security.js";
@@ -169,7 +175,7 @@ export class Onboarding {
 
   private renderCheck(): void {
     const check: PasswordCheck = this.check();
-    this.passwordHint.textContent = check.hint;
+    this.passwordHint.textContent = hintWithStrength(check);
     this.passwordMeter.style.setProperty("--ratio", String(check.strength));
     this.submitButton.disabled = this.busy || !check.ready;
   }

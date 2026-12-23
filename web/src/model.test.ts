@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   ancestry,
   checkPassword,
+  hintWithStrength,
+  strengthLevel,
   childCounts,
   childrenOf,
   clickSelection,
@@ -741,6 +743,36 @@ describe("checkPassword", () => {
       expect(check).toEqual(expected);
     },
   );
+});
+
+describe("strengthLevel", () => {
+  it.each<[number, string]>([
+    [0, ""],
+    [0.1, "weak"],
+    [0.5625, "weak"],
+    [0.625, "fair"],
+    [0.99, "fair"],
+    [1, "strong"],
+  ])("names a strength of %s as %j", (strength: number, expected: string): void => {
+    expect(strengthLevel(strength)).toBe(expected);
+  });
+});
+
+describe("hintWithStrength", () => {
+  it.each<[string, PasswordCheck, string]>([
+    [
+      "leaves the hint alone before anything counts",
+      { ready: false, hint: "Use at least 10 characters.", strength: 0 },
+      "Use at least 10 characters.",
+    ],
+    [
+      "puts the level before the hint",
+      { ready: true, hint: "Ready. Keep this password somewhere safe.", strength: 1 },
+      "Strength: strong. Ready. Keep this password somewhere safe.",
+    ],
+  ])("%s", (_: string, check: PasswordCheck, expected: string): void => {
+    expect(hintWithStrength(check)).toBe(expected);
+  });
 });
 
 describe("describeImport", () => {

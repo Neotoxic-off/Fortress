@@ -85,6 +85,8 @@ export const EMPTY_SELECTION: Selection = { ids: new Set(), anchor: null };
 
 const BYTE_UNITS: readonly ["KB", "MB", "GB", "TB"] = ["KB", "MB", "GB", "TB"];
 const STRONG_LENGTH_FACTOR: number = 1.6;
+/** Under the 0.625 a password of exactly the minimum length reaches, whatever the minimum. */
+const FAIR_STRENGTH: number = 0.6;
 
 const collator: Intl.Collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
@@ -367,6 +369,19 @@ export function checkPassword(
     return { ready: false, hint, strength };
   }
   return { ready: true, hint: "Ready. Keep this password somewhere safe.", strength };
+}
+
+/** The meter's level in words; empty before anything counts. */
+export function strengthLevel(strength: number): string {
+  if (strength <= 0) return "";
+  if (strength < FAIR_STRENGTH) return "weak";
+  return strength < 1 ? "fair" : "strong";
+}
+
+/** The hint with the meter's level first: the meter is hidden from screen readers, the hint is read. */
+export function hintWithStrength(check: PasswordCheck): string {
+  const level: string = strengthLevel(check.strength);
+  return level === "" ? check.hint : `Strength: ${level}. ${check.hint}`;
 }
 
 /** From 0 to 1: bytes when there are any, else files. */
