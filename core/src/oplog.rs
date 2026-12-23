@@ -21,7 +21,8 @@ pub use frame::{Frame, FrameError, Position, open_frame, seal_frame};
 
 pub use hlc::{ClockError, Hlc, MAX_DRIFT_MILLIS};
 pub use log::{
-    Log, LogError, append_frame, create_log_folder, log_folder, log_path, read_log, read_log_file,
+    Damage, Log, LogError, append_frame, create_log_folder, log_folder, log_path, read_log,
+    read_log_file,
 };
 pub use merge::merge;
 

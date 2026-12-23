@@ -21,6 +21,21 @@ pub struct Log {
     pub end: u64,
     /// True when bytes past `end` hold a frame cut short.
     pub torn: bool,
+    /// Where the log stops being sound; `frames` holds what came before.
+    pub damaged: Option<Damage>,
+}
+
+/// The frame numbered `seq` is damaged, missing or out of place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Damage {
+    pub seq: u64,
+    pub reason: &'static str,
+}
+
+impl std::fmt::Display for Damage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "log frame {} is {}", self.seq, self.reason)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -29,8 +44,6 @@ pub enum LogError {
     NotALog,
     /// The file is longer than any log this build reads.
     TooLarge,
-    /// The frame numbered `seq` is damaged, missing or out of place.
-    Damaged { seq: u64, reason: &'static str },
     /// A newer Fortress wrote the frame numbered `seq`.
     Newer { seq: u64 },
     /// The file could not be read.
@@ -42,7 +55,6 @@ impl std::fmt::Display for LogError {
         match self {
             Self::NotALog => formatter.write_str("the file is not a Fortress log"),
             Self::TooLarge => formatter.write_str("the log is too large to read"),
-            Self::Damaged { seq, reason } => write!(formatter, "log frame {seq} is {reason}"),
             Self::Newer { seq } => write!(formatter, "a newer Fortress wrote log frame {seq}"),
             Self::Unreadable(kind) => write!(formatter, "the log could not be read: {kind}"),
         }
@@ -52,6 +64,13 @@ impl std::fmt::Display for LogError {
 impl std::error::Error for LogError {}
 
 impl Log {
+    const EMPTY: Self = Self {
+        frames: Vec::new(),
+        end: MAGIC.len() as u64,
+        torn: false,
+        damaged: None,
+    };
+
     /// Where this device's next frame goes, sealed under key epoch `epoch`.
     #[must_use]
     pub fn next(&self, epoch: u32) -> Position {
@@ -71,7 +90,8 @@ impl Log {
 }
 
 /// Reads the log `bytes` of `device` in `vault`: every frame must open, follow the one before
-/// in number and hash, and keep or raise its key epoch.
+/// in number and hash, and keep or raise its key epoch. The first that does not marks the log
+/// damaged; the frames before it are kept.
 pub fn read_log(
     vault: &VaultId,
     device: &DeviceId,
@@ -79,24 +99,26 @@ pub fn read_log(
     bytes: &[u8],
 ) -> Result<Log, LogError> {
     let body: &[u8] = bytes.strip_prefix(MAGIC).ok_or(LogError::NotALog)?;
-    let mut log: Log = Log {
-        frames: Vec::new(),
-        end: MAGIC.len() as u64,
-        torn: false,
-    };
+    let mut log: Log = Log::EMPTY;
     let mut rest: &[u8] = body;
     while !rest.is_empty() {
         let expected: Position = log.next(log.frames.last().map_or(0, |last| last.position.epoch));
-        let frame: Frame = match open_frame(vault, device, key, rest) {
-            Ok(frame) => frame,
+        let opened: Result<Frame, Damage> = match open_frame(vault, device, key, rest) {
             Err(FrameError::Torn) => {
                 log.torn = true;
                 break;
             }
             Err(FrameError::Newer) => return Err(LogError::Newer { seq: expected.seq }),
-            Err(_) => return Err(damaged(&expected, "damaged")),
+            Err(_) => Err(damaged(&expected, "damaged")),
+            Ok(frame) => check_place(&frame.position, &expected).map(|()| frame),
         };
-        check_place(&frame.position, &expected)?;
+        let frame: Frame = match opened {
+            Ok(frame) => frame,
+            Err(damage) => {
+                log.damaged = Some(damage);
+                break;
+            }
+        };
         rest = &rest[frame.length..];
         log.end += frame.length as u64;
         log.frames.push(frame);
@@ -104,7 +126,7 @@ pub fn read_log(
     Ok(log)
 }
 
-fn check_place(found: &Position, expected: &Position) -> Result<(), LogError> {
+fn check_place(found: &Position, expected: &Position) -> Result<(), Damage> {
     if found.seq != expected.seq {
         return Err(damaged(expected, "missing"));
     }
@@ -117,8 +139,8 @@ fn check_place(found: &Position, expected: &Position) -> Result<(), LogError> {
     Ok(())
 }
 
-const fn damaged(expected: &Position, reason: &'static str) -> LogError {
-    LogError::Damaged {
+const fn damaged(expected: &Position, reason: &'static str) -> Damage {
+    Damage {
         seq: expected.seq,
         reason,
     }
@@ -132,13 +154,7 @@ pub fn read_log_file(
     path: &Path,
 ) -> Result<Log, LogError> {
     let file: File = match File::open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(Log {
-                frames: Vec::new(),
-                end: MAGIC.len() as u64,
-                torn: false,
-            });
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Log::EMPTY),
         other => other?,
     };
     if file.metadata()?.len() > MAX_LOG_BYTES {
@@ -289,8 +305,16 @@ mod tests {
         Ok(())
     }
 
+    /// How many frames reading `bytes` keeps, and where it found damage.
+    fn kept(fixture: &Fixture, bytes: &[u8]) -> Result<(usize, Option<Damage>), LogError> {
+        fixture
+            .read(bytes)
+            .map(|log| (log.frames.len(), log.damaged))
+    }
+
     #[test]
-    fn read_log_refuses_a_missing_a_repeated_or_an_unchained_frame() -> TestResult {
+    fn read_log_stops_at_a_missing_a_repeated_or_an_unchained_frame_and_keeps_those_before()
+    -> TestResult {
         let fixture: Fixture = Fixture::new()?;
         let first: Vec<u8> = fixture.seal(&Position {
             epoch: 0,
@@ -313,30 +337,39 @@ mod tests {
         .concat();
         let repeated: Vec<u8> = [MAGIC.as_slice(), &first, &first].concat();
         let unchained: Vec<u8> = [MAGIC.as_slice(), &first, &skipped].concat();
-        let results: [Option<LogError>; 3] =
-            [gap, repeated, unchained].map(|bytes| fixture.read(&bytes).err());
+        let results: [Result<(usize, Option<Damage>), LogError>; 3] =
+            [gap, repeated, unchained].map(|bytes| kept(&fixture, &bytes));
         assert_eq!(
             results,
             [
-                Some(LogError::Damaged {
-                    seq: 1,
-                    reason: "missing"
-                }),
-                Some(LogError::Damaged {
-                    seq: 2,
-                    reason: "missing"
-                }),
-                Some(LogError::Damaged {
-                    seq: 2,
-                    reason: "not chained to the frame before it"
-                }),
+                Ok((
+                    0,
+                    Some(Damage {
+                        seq: 1,
+                        reason: "missing"
+                    })
+                )),
+                Ok((
+                    1,
+                    Some(Damage {
+                        seq: 2,
+                        reason: "missing"
+                    })
+                )),
+                Ok((
+                    1,
+                    Some(Damage {
+                        seq: 2,
+                        reason: "not chained to the frame before it"
+                    })
+                )),
             ]
         );
         Ok(())
     }
 
     #[test]
-    fn read_log_refuses_a_frame_sealed_with_an_older_key_epoch() -> TestResult {
+    fn read_log_stops_at_a_frame_sealed_with_an_older_key_epoch() -> TestResult {
         let fixture: Fixture = Fixture::new()?;
         let first: Vec<u8> = fixture.seal(&Position {
             epoch: 1,
@@ -350,26 +383,36 @@ mod tests {
             prev: hash,
         })?;
         assert_eq!(
-            fixture.read(&[MAGIC.as_slice(), &first, &older].concat()),
-            Err(LogError::Damaged {
-                seq: 2,
-                reason: "sealed with an older key"
-            })
+            kept(&fixture, &[MAGIC.as_slice(), &first, &older].concat()),
+            Ok((
+                1,
+                Some(Damage {
+                    seq: 2,
+                    reason: "sealed with an older key"
+                })
+            ))
         );
         Ok(())
     }
 
     #[test]
-    fn read_log_refuses_a_damaged_frame_before_the_end_and_a_file_that_is_no_log() -> TestResult {
+    fn read_log_keeps_the_frames_before_a_damaged_one_and_refuses_a_file_that_is_no_log()
+    -> TestResult {
         let fixture: Fixture = Fixture::new()?;
-        let mut bytes: Vec<u8> = fixture.log(2)?;
-        bytes[MAGIC.len() + 20] ^= 1;
+        let first: Vec<u8> = fixture.log(1)?;
+        let mut bytes: Vec<u8> = fixture.log(3)?;
+        bytes[first.len() + 20] ^= 1;
+        let log: Log = fixture.read(&bytes)?;
         assert_eq!(
-            fixture.read(&bytes),
-            Err(LogError::Damaged {
-                seq: 1,
-                reason: "damaged"
-            })
+            (log.frames.len(), log.end, log.damaged),
+            (
+                1,
+                first.len() as u64,
+                Some(Damage {
+                    seq: 2,
+                    reason: "damaged"
+                })
+            )
         );
         assert_eq!(fixture.read(b"FTB1"), Err(LogError::NotALog));
         Ok(())

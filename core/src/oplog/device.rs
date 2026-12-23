@@ -159,6 +159,7 @@ mod tests {
             frames: Vec::new(),
             end: 4,
             torn: false,
+            damaged: None,
         };
         for _ in 0..count {
             let position: Position = log.next(0);

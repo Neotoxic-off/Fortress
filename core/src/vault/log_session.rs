@@ -21,8 +21,6 @@ use crate::oplog::{
 /// Frames are sealed under key epoch 0 until re-keying reaches this format.
 const EPOCH: u32 = 0;
 const LOG_EXTENSION: &str = "log";
-const OWN_LOG_DAMAGED: &str =
-    "This device's log in the vault is damaged, so the vault was not opened.";
 
 /// This device's log: where its next frame goes and the clock that stamps its changes.
 pub(super) struct LogSession {
@@ -56,13 +54,12 @@ fn device_of(path: &Path) -> Option<DeviceId> {
     DeviceId::try_from(path.file_stem()?.to_str()?.to_owned()).ok()
 }
 
-/// Every readable log of `vault`. Another device's damaged log is left out and journaled;
-/// the damaged log of `own`, this device, refuses the whole read.
+/// Every log of `vault` in `root`. A damaged log keeps the frames before the damage, and one
+/// that cannot be read at all is left out; both are journaled.
 fn read_logs(
     root: &Path,
     vault: &VaultId,
     key: &MasterKey,
-    own: Option<&DeviceId>,
 ) -> Result<BTreeMap<DeviceId, Log>, VaultError> {
     let mut logs: BTreeMap<DeviceId, Log> = BTreeMap::new();
     for item in fs::read_dir(log_folder(root))? {
@@ -73,10 +70,13 @@ fn read_logs(
         };
         match read_log_file(vault, &device, key, &path) {
             Ok(log) => {
+                if let Some(damage) = log.damaged {
+                    journal::error(&format!(
+                        "{} is read up to the damage: {damage}",
+                        path.display()
+                    ));
+                }
                 logs.insert(device, log);
-            }
-            Err(error) if own == Some(&device) => {
-                return Err(VaultError::Rejected(format!("{OWN_LOG_DAMAGED} ({error})")));
             }
             Err(error) => journal::error(&format!("{} left out: {error}", path.display())),
         }
@@ -116,12 +116,12 @@ impl Tail {
         })
     }
 
-    /// `loaded` when `logs` holds its log as it left it; `None` when the vault folder is a copy
-    /// or was put back from a backup, so this device must start a new log.
+    /// `loaded` when `logs` holds its log sound and as it left it; `None` when that log is
+    /// damaged, or is a copy or was put back from a backup: this device then starts a new log.
     fn kept(loaded: Option<Device>, logs: &BTreeMap<DeviceId, Log>) -> Option<Self> {
         let device: Device = loaded?;
         let log: &Log = logs.get(&device.id())?;
-        device.wrote(log).then(|| Self {
+        (log.damaged.is_none() && device.wrote(log)).then(|| Self {
             device: Device {
                 head: Head::of(log),
                 ..device
@@ -245,14 +245,14 @@ impl Vault {
         let vault: VaultId = origin.vault;
         let loaded: Option<Device> = devices.load(&vault)?;
         let own: Option<DeviceId> = loaded.as_ref().map(Device::id);
-        let logs: BTreeMap<DeviceId, Log> = read_logs(&self.root, &vault, key, own.as_ref())?;
+        let logs: BTreeMap<DeviceId, Log> = read_logs(&self.root, &vault, key)?;
         let tail: Tail = match Tail::kept(loaded, &logs) {
             Some(tail) => tail,
             None => Tail::fresh(&self.root, &vault, key)?,
         };
         if own.is_some_and(|id| id != tail.device.id()) {
             journal::error(
-                "this vault folder is a copy or was put back: this device starts a new log",
+                "this device's log is damaged, a copy or put back: this device starts a new log",
             );
         }
         let mut session: LogSession = LogSession::new(&self.root, vault, devices, tail);
@@ -426,17 +426,22 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_own_log_refuses_the_unlock() -> TestResult {
+    fn a_damaged_own_log_keeps_its_sound_part_and_this_device_starts_a_new_log() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_log_vault(&scratch)?;
-        vault.create_folder(None, "Mine")?;
+        vault.create_folder(None, "Kept")?;
+        vault.create_folder(None, "Lost")?;
         vault.lock()?;
-        damage(&only_log(&scratch)?)?;
-        let refused: Result<(), VaultError> = vault.unlock(PASSWORD);
-        assert!(
-            matches!(refused, Err(VaultError::Rejected(ref reason)) if reason.starts_with(OWN_LOG_DAMAGED))
-        );
-        assert!(!vault.is_unlocked()?);
+        let log: PathBuf = only_log(&scratch)?;
+        let mut bytes: Vec<u8> = fs::read(&log)?;
+        let last: usize = bytes.len() - 10;
+        bytes[last] ^= 1;
+        fs::write(&log, bytes)?;
+        vault.unlock(PASSWORD)?;
+        vault.create_folder(None, "After")?;
+        relock(&vault)?;
+        assert_eq!(sorted_names(&vault)?, ["After", "Kept"]);
+        assert_eq!(logs(&scratch)?.len(), 2);
         Ok(())
     }
 
