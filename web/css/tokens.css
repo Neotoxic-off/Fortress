@@ -8,7 +8,7 @@
   --color-text: #f5f5f7;
   --color-secondary: #a1a1a6;
   --color-tertiary: #8e8e93;
-  --color-muted: #6e6e73;
+  --color-muted: #8d8d92;
   --color-accent: #f5f5f7;
   --color-accent-hover: #ffffff;
   --color-accent-ink: #0a0a0b;
@@ -172,7 +172,7 @@
   --color-text: #f7eef3;
   --color-secondary: #b9a5b1;
   --color-tertiary: #a8939f;
-  --color-muted: #8f7a87;
+  --color-muted: #937e8b;
   --color-accent: #f4a6c6;
   --color-accent-hover: #f7b8d2;
   --color-accent-ink: #2b0f1d;
@@ -230,7 +230,7 @@
   --color-text: #f1f4fa;
   --color-secondary: #a4adc2;
   --color-tertiary: #8f99b0;
-  --color-muted: #717b93;
+  --color-muted: #7e88a0;
   --color-accent: #8ab4ff;
   --color-accent-hover: #a6c6ff;
   --color-accent-ink: #0b1631;
@@ -288,7 +288,7 @@
   --color-text: #f1f6f2;
   --color-secondary: #a7b8ad;
   --color-tertiary: #93a598;
-  --color-muted: #76887b;
+  --color-muted: #7e9083;
   --color-accent: #a8d5b5;
   --color-accent-hover: #bde2c8;
   --color-accent-ink: #0f2417;
@@ -339,4 +339,17 @@
   --stage-dot-lit: rgba(168, 213, 181, 0.6);
   --folder-back: #6fae86;
   --folder-front: #a8d5b5;
+}
+
+/* More contrast asked for in Windows: quieter text reads as secondary text, lines get stronger. */
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme] {
+    --color-tertiary: var(--color-secondary);
+    --color-muted: var(--color-secondary);
+    --hairline: var(--tint-border);
+    --hairline-faint: var(--tint-border);
+    --hairline-strong: var(--tint-border);
+    --track: var(--tint-border);
+  }
 }

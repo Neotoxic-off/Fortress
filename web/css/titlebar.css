@@ -143,3 +143,72 @@
   bottom: 0;
   cursor: nwse-resize;
 }
+
+/* ==========================================================================
+   Windows contrast themes. The system paints every color, so what only a fill or a shadow drew
+   (focus rings, button and dialog edges, switches, meters, selection) gets a system color here.
+   Last stylesheet, so these win the cascade.
+   ========================================================================== */
+
+@media (forced-colors: active) {
+  :root :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  :root .button,
+  .alert,
+  .panel-dialog,
+  .palette,
+  .meter {
+    border: 1px solid ButtonText;
+  }
+
+  :root .button:disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+
+  .meter-fill {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .titlebar {
+    border-bottom: 1px solid CanvasText;
+  }
+
+  .caption-button:hover,
+  .caption-close:hover {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .settings-switch {
+    border-color: ButtonText;
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+
+  .settings-switch::before {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .settings-switch:checked {
+    background: Highlight;
+  }
+
+  .settings-switch:checked::before {
+    background: HighlightText;
+  }
+
+  .tile.is-selected,
+  .tree-row.is-selected,
+  .palette-option[aria-selected="true"],
+  .settings-tab[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
