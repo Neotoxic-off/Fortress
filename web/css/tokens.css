@@ -135,8 +135,10 @@
   --motion-stagger: 12ms;
   --motion-drift: 48s;
   --motion-sweep: 14s;
+  --motion-pulse: 6s;
   --stage-grid-step: 24px;
   --stage-sweep-width: 28vw;
+  --stage-fortress-opacity: 0.6;
 
   /* Layers */
   --layer-float: 10;

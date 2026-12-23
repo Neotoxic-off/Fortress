@@ -41,13 +41,45 @@ body:has(> .center-stage:not([hidden])) .wallpaper-glow {
 }
 
 .stage-grid-lit {
-  width: 100vw;
   background-image: radial-gradient(circle, var(--stage-dot-lit) 1px, transparent 1.5px);
+}
+
+/* The fortress fades toward the bottom and the sides. */
+.stage-fortress {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  mask-image:
+    radial-gradient(60% 60% at 50% 75%, #000 55%, transparent),
+    linear-gradient(#000, rgb(0 0 0 / 15%));
+  mask-composite: intersect;
+}
+
+.stage-fortress-dot {
+  fill: var(--stage-dot-lit);
+}
+
+.stage-fortress-dim {
+  opacity: var(--stage-fortress-opacity);
+}
+
+/* The two windows of the keep glow slowly. */
+.stage-fortress-glow {
+  fill: var(--color-accent);
+  opacity: 0.4;
+  animation: pulse var(--motion-pulse) ease-in-out infinite;
+}
+
+/* A band of light crosses the grid and the fortress; its inner layer moves back the same
+   distance, so the lit dots stay on the grid's dots while the band passes over them. */
+.stage-lit {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100vw;
   animation: sweep-back var(--motion-sweep) linear infinite;
 }
 
-/* A band of light crosses the grid; its inner grid moves back the same distance, so the lit
-   dots stay on the grid's dots while the band passes over them. */
 .stage-sweep {
   position: absolute;
   inset: 0 auto 0 0;
@@ -59,6 +91,16 @@ body:has(> .center-stage:not([hidden])) .wallpaper-glow {
 
 :root[data-still-background] .stage-sweep {
   display: none;
+}
+
+:root[data-still-background] .stage-fortress-glow {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-sweep {
+    display: none;
+  }
 }
 
 /* Different paths, lengths and starting points keep the glows out of step. */

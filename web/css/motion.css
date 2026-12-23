@@ -67,6 +67,18 @@
   }
 }
 
+/* The keep's windows on the stage art. */
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+
+  50% {
+    opacity: 0.7;
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(1turn);
@@ -111,6 +123,7 @@
     --motion-stagger: 0s;
     --motion-drift: 0s;
     --motion-sweep: 0s;
+    --motion-pulse: 0s;
   }
 }
 
