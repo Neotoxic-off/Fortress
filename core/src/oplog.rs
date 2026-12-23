@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 pub use device::{Device, Devices, Head};
 pub use diff::{ImmutableChange, diff};
-pub use frame::{Frame, FrameError, Position, open_frame, seal_frame};
+pub use frame::{Batch, Frame, FrameError, Position, open_frame, seal_frame};
 
 pub use hlc::{ClockError, Hlc, MAX_DRIFT_MILLIS};
 pub use log::{

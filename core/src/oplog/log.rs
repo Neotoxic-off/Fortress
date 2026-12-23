@@ -19,7 +19,7 @@ pub struct Log {
     pub frames: Vec<Frame>,
     /// Bytes of whole frames, magic included: where the next frame goes.
     pub end: u64,
-    /// True when bytes past `end` hold a frame cut short.
+    /// True when bytes past `end` hold a frame cut short, or frames of a batch left unfinished.
     pub torn: bool,
     /// Where the log stops being sound; `frames` holds what came before.
     pub damaged: Option<Damage>,
@@ -123,7 +123,17 @@ pub fn read_log(
         log.end += frame.length as u64;
         log.frames.push(frame);
     }
+    drop_unfinished_batch(&mut log);
     Ok(log)
+}
+
+/// Frames of a batch whose closing frame never landed are no part of the log: like a frame
+/// cut short, they lie past `end`, and the next append cuts them.
+fn drop_unfinished_batch(log: &mut Log) {
+    while let Some(frame) = log.frames.pop_if(|frame| frame.continues) {
+        log.end -= frame.length as u64;
+        log.torn = true;
+    }
 }
 
 fn check_place(found: &Position, expected: &Position) -> Result<(), Damage> {
@@ -215,7 +225,7 @@ mod tests {
 
     use super::*;
     use crate::crypto::random_bytes;
-    use crate::oplog::{Change, Hlc, Op, seal_frame};
+    use crate::oplog::{Batch, Change, Hlc, Op, seal_frame};
     use crate::testing::{ScratchDir, TestResult};
 
     struct Fixture {
@@ -238,6 +248,11 @@ mod tests {
         }
 
         fn seal(&self, position: &Position) -> Result<Vec<u8>, FrameError> {
+            self.seal_marked(position, false)
+        }
+
+        /// A frame at `position`, marked as going on in the next frame when `continues`.
+        fn seal_marked(&self, position: &Position, continues: bool) -> Result<Vec<u8>, FrameError> {
             let change: Change = Change {
                 hlc: Hlc {
                     millis: position.seq,
@@ -245,7 +260,11 @@ mod tests {
                 },
                 op: Op::Purge { ids: Vec::new() },
             };
-            seal_frame(&self.vault, &self.key, &self.signer, position, &[change])
+            let batch: Batch<'_> = Batch {
+                changes: &[change],
+                continues,
+            };
+            seal_frame(&self.vault, &self.key, &self.signer, position, &batch)
         }
 
         fn read(&self, bytes: &[u8]) -> Result<Log, LogError> {
@@ -289,6 +308,37 @@ mod tests {
                 prev: GENESIS_PREV
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn read_log_leaves_out_a_batch_whose_closing_frame_never_landed() -> TestResult {
+        let fixture: Fixture = Fixture::new()?;
+        let closed: Vec<u8> = fixture.log(1)?;
+        let first: Position = fixture.read(&closed)?.next(0);
+        let opening: Vec<u8> = fixture.seal_marked(&first, true)?;
+        let with_opening: Vec<u8> = [closed.as_slice(), &opening].concat();
+        let second: Position = Position {
+            epoch: 0,
+            seq: 3,
+            prev: *blake3::hash(&opening).as_bytes(),
+        };
+        let unfinished: Vec<u8> = [
+            with_opening.as_slice(),
+            &fixture.seal_marked(&second, true)?,
+        ]
+        .concat();
+        let finished: Vec<u8> = [
+            with_opening.as_slice(),
+            &fixture.seal_marked(&second, false)?,
+        ]
+        .concat();
+        let log: Log = fixture.read(&unfinished)?;
+        assert_eq!(
+            (log.frames.len(), log.end, log.torn),
+            (1, closed.len() as u64, true)
+        );
+        assert_eq!(fixture.read(&finished)?.frames.len(), 3);
         Ok(())
     }
 

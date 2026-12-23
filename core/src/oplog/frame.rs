@@ -11,6 +11,8 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use zeroize::Zeroizing;
 
+use serde::{Deserialize, Serialize};
+
 use super::{Change, DeviceId, VaultId};
 use crate::crypto::{MasterKey, random_bytes};
 
@@ -47,6 +49,8 @@ pub struct Position {
 pub struct Frame {
     pub position: Position,
     pub changes: Vec<Change>,
+    /// True when the batch these changes belong to goes on in the next frame.
+    pub continues: bool,
     /// What the next frame of the log names as `prev`.
     pub hash: [u8; 32],
     /// Bytes the frame takes on disk.
@@ -81,15 +85,29 @@ impl std::fmt::Display for FrameError {
 
 impl std::error::Error for FrameError {}
 
-/// The frame holding `changes` at `position` in the log of the device that `signer` is.
+/// What a frame's sealed body holds: some changes of one batch, and whether the batch goes on
+/// in the next frame. A reader drops a batch whose closing frame never landed.
+#[derive(Serialize)]
+pub struct Batch<'a> {
+    pub changes: &'a [Change],
+    pub continues: bool,
+}
+
+#[derive(Deserialize)]
+struct StoredBatch {
+    changes: Vec<Change>,
+    continues: bool,
+}
+
+/// The frame holding `batch` at `position` in the log of the device that `signer` is.
 pub fn seal_frame(
     vault: &VaultId,
     key: &MasterKey,
     signer: &SigningKey,
     position: &Position,
-    changes: &[Change],
+    batch: &Batch<'_>,
 ) -> Result<Vec<u8>, FrameError> {
-    let json: Vec<u8> = serde_json::to_vec(changes).map_err(|_| FrameError::TooLarge)?;
+    let json: Vec<u8> = serde_json::to_vec(batch).map_err(|_| FrameError::TooLarge)?;
     seal_body(VERSION, vault, key, signer, position, &padded(&json)?)
 }
 
@@ -160,9 +178,11 @@ pub fn open_frame(
         .derive(KEY_CONTEXT)
         .open(&nonce, &bound(vault, device, position_part), sealed)
         .map_err(|_| FrameError::Damaged("seal"))?;
+    let batch: StoredBatch = read_batch(&body)?;
     Ok(Frame {
         position: read_position(position_part)?,
-        changes: read_changes(&body)?,
+        changes: batch.changes,
+        continues: batch.continues,
         hash: *blake3::hash(whole).as_bytes(),
         length: whole.len(),
     })
@@ -218,7 +238,7 @@ fn padded(json: &[u8]) -> Result<Vec<u8>, FrameError> {
 
 /// Only a holder of the vault key could seal the body, so a body this build cannot parse comes
 /// from a newer Fortress; an invalid change, though, is refused as damage.
-fn read_changes(body: &[u8]) -> Result<Vec<Change>, FrameError> {
+fn read_batch(body: &[u8]) -> Result<StoredBatch, FrameError> {
     let length_bytes: [u8; LENGTH_BYTES] = body
         .get(..LENGTH_BYTES)
         .and_then(|slice| slice.try_into().ok())
@@ -228,9 +248,9 @@ fn read_changes(body: &[u8]) -> Result<Vec<Change>, FrameError> {
     let json: &[u8] = body
         .get(LENGTH_BYTES..LENGTH_BYTES + length)
         .ok_or(FrameError::Damaged("padding"))?;
-    let changes: Vec<Change> = serde_json::from_slice(json).map_err(|_| FrameError::Newer)?;
-    if changes.iter().all(|change| change.op.is_valid()) {
-        Ok(changes)
+    let batch: StoredBatch = serde_json::from_slice(json).map_err(|_| FrameError::Newer)?;
+    if batch.changes.iter().all(|change| change.op.is_valid()) {
+        Ok(batch)
     } else {
         Err(FrameError::Damaged("change"))
     }
@@ -265,7 +285,11 @@ mod tests {
         }
 
         fn seal(&self, changes: &[Change]) -> Result<Vec<u8>, FrameError> {
-            seal_frame(&self.vault, &self.key, &self.signer, &POSITION, changes)
+            let batch: Batch<'_> = Batch {
+                changes,
+                continues: false,
+            };
+            seal_frame(&self.vault, &self.key, &self.signer, &POSITION, &batch)
         }
 
         fn open(&self, bytes: &[u8]) -> Result<Frame, FrameError> {
@@ -304,6 +328,30 @@ mod tests {
         assert_eq!(frame.changes, changes);
         assert_eq!(frame.length, bytes.len());
         assert_eq!(frame.hash, *blake3::hash(&bytes).as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn a_frame_says_whether_its_batch_goes_on_in_the_next() -> TestResult {
+        let fixture: Fixture = Fixture::new()?;
+        let marks: Vec<bool> = [true, false]
+            .into_iter()
+            .map(|continues| {
+                let batch: Batch<'_> = Batch {
+                    changes: &[],
+                    continues,
+                };
+                let bytes: Vec<u8> = seal_frame(
+                    &fixture.vault,
+                    &fixture.key,
+                    &fixture.signer,
+                    &POSITION,
+                    &batch,
+                )?;
+                Ok(fixture.open(&bytes)?.continues)
+            })
+            .collect::<Result<_, FrameError>>()?;
+        assert_eq!(marks, [true, false]);
         Ok(())
     }
 
@@ -357,7 +405,7 @@ mod tests {
     fn a_body_with_an_unknown_change_is_newer() -> TestResult {
         let fixture: Fixture = Fixture::new()?;
         let body: Vec<u8> =
-            padded(br#"[{"hlc":{"millis":1,"counter":0},"op":{"op":"tag","id":"x"}}]"#)?;
+            padded(br#"{"changes":[{"hlc":{"millis":1,"counter":0},"op":{"op":"tag","id":"x"}}],"continues":false}"#)?;
         let bytes: Vec<u8> = seal_body(
             VERSION,
             &fixture.vault,

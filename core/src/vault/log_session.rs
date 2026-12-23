@@ -3,24 +3,29 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
+use ed25519_dalek::SigningKey;
 
 use super::{Vault, VaultError};
 use crate::crypto::MasterKey;
 use crate::index::Index;
 use crate::journal;
 use crate::oplog::{
-    Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, Op, Origin,
+    Batch, Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, Op, Origin,
     Position, VaultId, append_frame, create_log_folder, diff, log_folder, log_path, merge,
     open_frame, read_log_file, seal_frame,
 };
 
 /// Frames are sealed under key epoch 0 until re-keying reaches this format.
 const EPOCH: u32 = 0;
+
 const LOG_EXTENSION: &str = "log";
+
+type AppendFrame = fn(&Path, u64, &[u8]) -> io::Result<()>;
 
 /// This device's log: where its next frame goes and the clock that stamps its changes.
 pub(super) struct LogSession {
@@ -28,10 +33,12 @@ pub(super) struct LogSession {
     device: Device,
     devices: Devices,
     path: PathBuf,
-    /// Where the log's whole frames end; a frame cut short past it is cut by the next append.
+    /// Where the log's whole frames end; what lies past it is cut by the next append.
     end: u64,
     /// The latest stamp this device made or saw.
     clock: Hlc,
+    /// Writes a frame to the log; tests make it fail.
+    append: AppendFrame,
 }
 
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> VaultError {
@@ -154,6 +161,7 @@ impl LogSession {
             devices,
             end: tail.end,
             clock: Hlc::default(),
+            append: append_frame,
         }
     }
 
@@ -188,38 +196,73 @@ impl LogSession {
         self.append_changes(key, &changes)
     }
 
-    /// Seals `changes` in one frame, or in several when they do not fit in one.
+    /// Seals `changes` as one batch, then appends its frames.
     fn append_changes(&mut self, key: &MasterKey, changes: &[Change]) -> Result<(), VaultError> {
-        let position: Position = Position {
-            epoch: EPOCH,
-            seq: self.device.head.seq + 1,
-            prev: self.device.head.hash,
+        let mut sealer: BatchSealer<'_> = BatchSealer {
+            vault: &self.vault,
+            key,
+            signer: &self.device.key,
+            head: self.device.head,
+            frames: Vec::new(),
         };
-        match seal_frame(&self.vault, key, &self.device.key, &position, changes) {
-            Err(FrameError::TooLarge) if changes.len() > 1 => {
-                let (first, rest): (&[Change], &[Change]) = changes.split_at(changes.len() / 2);
-                self.append_changes(key, first)?;
-                self.append_changes(key, rest)
-            }
-            sealed => self.write_frame(key, &sealed.map_err(internal)?),
-        }
+        sealer.seal(changes, false)?;
+        let (frames, head): (Vec<Vec<u8>>, Head) = (sealer.frames, sealer.head);
+        self.write_batch(&frames, head)
     }
 
-    /// Appends the sealed `bytes`, then records the new head. A head left unrecorded is one
-    /// frame behind, which `Device::wrote` accepts, so that failure is only journaled.
-    fn write_frame(&mut self, key: &MasterKey, bytes: &[u8]) -> Result<(), VaultError> {
-        let frame: Frame =
-            open_frame(&self.vault, &self.device.id(), key, bytes).map_err(internal)?;
-        append_frame(&self.path, self.end, bytes)?;
-        self.end += frame.length as u64;
-        self.device.head = Head {
-            seq: frame.position.seq,
-            hash: frame.hash,
-        };
+    /// Appends every frame of a batch, then records `head`, where the batch ends. When an append
+    /// fails, the frames already written stay past `end`, unfinished: no reader counts them and
+    /// the next append cuts them. A head left unrecorded is one batch behind, which
+    /// `Device::wrote` accepts, so that failure is only journaled.
+    fn write_batch(&mut self, frames: &[Vec<u8>], head: Head) -> Result<(), VaultError> {
+        let mut end: u64 = self.end;
+        for bytes in frames {
+            (self.append)(&self.path, end, bytes)?;
+            end += bytes.len() as u64;
+        }
+        self.end = end;
+        self.device.head = head;
         if let Err(error) = self.devices.save(&self.vault, &self.device) {
             journal::error(&format!("could not record this device's log head: {error}"));
         }
         Ok(())
+    }
+}
+
+/// Seals one batch of changes into frames that follow `head`, splitting it where it does not
+/// fit in one frame; every frame but the last says the batch goes on.
+struct BatchSealer<'a> {
+    vault: &'a VaultId,
+    key: &'a MasterKey,
+    signer: &'a SigningKey,
+    head: Head,
+    frames: Vec<Vec<u8>>,
+}
+
+impl BatchSealer<'_> {
+    fn seal(&mut self, changes: &[Change], continues: bool) -> Result<(), VaultError> {
+        let position: Position = Position {
+            epoch: EPOCH,
+            seq: self.head.seq + 1,
+            prev: self.head.hash,
+        };
+        let batch: Batch<'_> = Batch { changes, continues };
+        match seal_frame(self.vault, self.key, self.signer, &position, &batch) {
+            Err(FrameError::TooLarge) if changes.len() > 1 => {
+                let (first, rest): (&[Change], &[Change]) = changes.split_at(changes.len() / 2);
+                self.seal(first, true)?;
+                self.seal(rest, continues)
+            }
+            sealed => {
+                let bytes: Vec<u8> = sealed.map_err(internal)?;
+                let device: DeviceId = DeviceId::of(&self.signer.verifying_key());
+                let frame: Frame =
+                    open_frame(self.vault, &device, self.key, &bytes).map_err(internal)?;
+                self.head = Head::at(&frame);
+                self.frames.push(bytes);
+                Ok(())
+            }
+        }
     }
 }
 
@@ -477,13 +520,52 @@ mod tests {
         Ok(())
     }
 
+    /// Folder paths whose creation does not fit in one frame.
+    fn too_many_for_one_frame() -> Vec<Vec<String>> {
+        (0..5_000)
+            .map(|number| vec![format!("{number:0>200}")])
+            .collect()
+    }
+
+    /// Fails every append past the first frames of the log, as a full disk would.
+    fn append_until_large(path: &Path, end: u64, bytes: &[u8]) -> io::Result<()> {
+        if end > 100_000 {
+            return Err(io::Error::other("the disk is full"));
+        }
+        append_frame(path, end, bytes)
+    }
+
+    #[test]
+    fn a_batch_whose_append_fails_halfway_is_never_seen_and_the_next_edit_cuts_it() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let mut guard: std::sync::MutexGuard<'_, Option<Session>> = vault.session()?;
+        guard
+            .as_mut()
+            .and_then(|session| session.log.as_mut())
+            .ok_or("no log")?
+            .append = append_until_large;
+        drop(guard);
+        let failed: Result<Vec<Result<Option<NodeId>, IndexError>>, VaultError> =
+            vault.ensure_folder_paths(None, &too_many_for_one_frame());
+        let listed: Vec<String> = names(&vault)?;
+        let written: u64 = fs::metadata(only_log(&scratch)?)?.len();
+        relock(&vault)?;
+        let after_unlock: Vec<String> = names(&vault)?;
+        vault.create_folder(None, "After")?;
+        relock(&vault)?;
+        assert!(matches!(failed, Err(VaultError::Internal(_))));
+        assert_eq!((listed, after_unlock), (Vec::new(), Vec::new()));
+        assert!(written > 100_000);
+        assert!(fs::metadata(only_log(&scratch)?)?.len() < 100_000);
+        assert_eq!(names(&vault)?, ["After"]);
+        Ok(())
+    }
     #[test]
     fn changes_too_large_for_one_frame_are_split_over_several() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_log_vault(&scratch)?;
-        let paths: Vec<Vec<String>> = (0..5_000)
-            .map(|number| vec![format!("{number:0>200}")])
-            .collect();
+        let paths: Vec<Vec<String>> = too_many_for_one_frame();
         vault.ensure_folder_paths(None, &paths)?;
         relock(&vault)?;
         let log: Log = read_log_file(

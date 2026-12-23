@@ -33,10 +33,16 @@ impl Head {
     /// Where `log` ends.
     #[must_use]
     pub fn of(log: &Log) -> Self {
-        log.frames.last().map_or(Self::EMPTY, |last| Self {
-            seq: last.position.seq,
-            hash: last.hash,
-        })
+        log.frames.last().map_or(Self::EMPTY, Self::at)
+    }
+
+    /// Where a log ending with `frame` ends.
+    #[must_use]
+    pub const fn at(frame: &Frame) -> Self {
+        Self {
+            seq: frame.position.seq,
+            hash: frame.hash,
+        }
     }
 }
 
@@ -59,20 +65,22 @@ impl Device {
     }
 
     /// True when `log`, this device's log as the vault folder holds it, is the one this device
-    /// wrote: it ends at the recorded head, or one frame past it when Fortress stopped between
-    /// writing a frame and recording it. Any other log, shorter or forked, belongs to a copy.
+    /// wrote: it ends at the recorded head, or one batch past it when Fortress stopped between
+    /// writing a batch and recording it. Any other log, shorter or forked, belongs to a copy.
     #[must_use]
     pub fn wrote(&self, log: &Log) -> bool {
-        let reached: Head = Head::of(log);
-        if reached == self.head {
+        if Head::of(log) == self.head {
             return true;
         }
-        let Some(previous): Option<&Frame> =
-            log.frames.len().checked_sub(2).map(|at| &log.frames[at])
-        else {
-            return self.head == Head::EMPTY && log.frames.len() == 1;
+        let Some((_, before)): Option<(&Frame, &[Frame])> = log.frames.split_last() else {
+            return false;
         };
-        previous.position.seq == self.head.seq && previous.hash == self.head.hash
+        let previous: Head = before
+            .iter()
+            .rev()
+            .find(|frame| !frame.continues)
+            .map_or(Head::EMPTY, Head::at);
+        previous == self.head
     }
 }
 
@@ -144,7 +152,7 @@ fn parse(stored: &Stored) -> Option<Device> {
 mod tests {
     use super::*;
     use crate::crypto::MasterKey;
-    use crate::oplog::{Change, Hlc, Op, Position, open_frame, seal_frame};
+    use crate::oplog::{Batch, Change, Hlc, Op, Position, open_frame, seal_frame};
     use crate::testing::ScratchDir;
     use crate::testing::TestResult;
 
@@ -167,7 +175,11 @@ mod tests {
                 hlc: Hlc::default(),
                 op: Op::Purge { ids: Vec::new() },
             };
-            let bytes: Vec<u8> = seal_frame(vault, &key, &device.key, &position, &[change])?;
+            let batch: Batch<'_> = Batch {
+                changes: &[change],
+                continues: false,
+            };
+            let bytes: Vec<u8> = seal_frame(vault, &key, &device.key, &position, &batch)?;
             let frame: Frame = open_frame(vault, &device.id(), &key, &bytes)?;
             log.frames.push(frame);
         }
@@ -215,6 +227,24 @@ mod tests {
         longer.frames = log.frames[..2].to_vec();
         device.head = Head::of(&longer);
         assert!(device.wrote(&log));
+        Ok(())
+    }
+
+    #[test]
+    fn device_wrote_its_log_when_it_ends_one_batch_of_several_frames_past_the_head() -> TestResult {
+        let vault: VaultId = VaultId::generate()?;
+        let mut device: Device = Device::generate()?;
+        let mut log: Log = log_of(&device, &vault, 3)?;
+        log.frames[1].continues = true;
+        device.head = Head::at(&log.frames[0]);
+        let past_one_batch: bool = device.wrote(&log);
+        log.frames[0].continues = true;
+        let still_past_one: bool = device.wrote(&log);
+        device.head = Head::EMPTY;
+        assert_eq!(
+            (past_one_batch, still_past_one, device.wrote(&log)),
+            (true, false, true)
+        );
         Ok(())
     }
 
