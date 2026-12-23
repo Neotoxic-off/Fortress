@@ -11,7 +11,7 @@ use std::sync::MutexGuard;
 
 use anyhow::{Context, Result, bail};
 
-use super::check::{ListedFile, announce, blob_problem, count_done, file_nodes};
+use super::check::{ListedFile, announce, blob_problem, file_nodes, for_each_file};
 use super::{
     BLOBS_DIR, HEADER_FILE, INDEX_FILE, META_EXTENSION, THUMBS_DIR, Vault, VaultError,
     acquire_writer_lock, backup_of, copy_synced, load_index, remove_leftover, save_index,
@@ -295,14 +295,15 @@ impl Vault {
         let header: Vec<u8> = self.header_bytes()?;
         let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
+        let copied: Vec<Result<()>> = for_each_file(task, &files, |file| {
+            self.copy_item(&key, &target.root, file)
+        })?;
         let mut complete: bool = true;
-        for file in &files {
-            task.update(|progress| progress.current = Some(file.node.name.clone()))?;
-            if let Err(error) = self.copy_item(&key, &target.root, file) {
+        for (file, copied) in files.iter().zip(copied) {
+            if let Err(error) = copied {
                 task.fail(&file.node.name, &format!("{error:#}"))?;
                 complete = false;
             }
-            count_done(task, file.size)?;
         }
         if !complete {
             bail!(INCOMPLETE);

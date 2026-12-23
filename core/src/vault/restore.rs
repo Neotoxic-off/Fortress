@@ -8,7 +8,8 @@ use anyhow::{Result, anyhow, bail};
 
 use super::backup::{BackupTarget, copy_checked, sidecar_opens};
 use super::check::{
-    BlobProblem, ListedFile, announce, blob_problem, count_done, ensure_blobs_present, file_nodes,
+    BlobProblem, ListedFile, announce, blob_problem, ensure_blobs_present, file_nodes,
+    for_each_file,
 };
 use super::{BLOBS_DIR, META_EXTENSION, Vault, VaultError};
 use crate::crypto::{BlobReader, MasterKey};
@@ -41,19 +42,23 @@ impl Vault {
         let (key, index): (MasterKey, Index) = self.snapshot()?;
         let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
-        for file in &files {
-            task.update(|progress| progress.current = Some(file.node.name.clone()))?;
-            if let Some(problem) = blob_problem(&key, &self.blob_path(&file.node.id), file) {
-                match self.restore_blob(&key, source, file, &problem) {
-                    Ok(()) => task.update(|progress| progress.repaired += 1)?,
-                    Err(reason) => {
-                        ensure_blobs_present(&self.root)?;
-                        ensure_blobs_present(source.root())?;
-                        task.fail(&file.node.name, &format!("{problem} {reason}"))?;
-                    }
+        let outcomes: Vec<Option<(BlobProblem, Result<()>)>> =
+            for_each_file(task, &files, |file| {
+                let problem: BlobProblem =
+                    blob_problem(&key, &self.blob_path(&file.node.id), file)?;
+                let restored: Result<()> = self.restore_blob(&key, source, file, &problem);
+                Some((problem, restored))
+            })?;
+        for (file, outcome) in files.iter().zip(outcomes) {
+            match outcome {
+                None => {}
+                Some((_, Ok(()))) => task.update(|progress| progress.repaired += 1)?,
+                Some((problem, Err(reason))) => {
+                    ensure_blobs_present(&self.root)?;
+                    ensure_blobs_present(source.root())?;
+                    task.fail(&file.node.name, &format!("{problem} {reason}"))?;
                 }
             }
-            count_done(task, file.size)?;
         }
         Ok(())
     }

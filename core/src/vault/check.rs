@@ -13,6 +13,7 @@ use super::{BLOBS_DIR, Vault};
 use crate::crypto::{BlobReader, MasterKey, OtherContent};
 use crate::index::{Index, Node, NodeId, NodeKind};
 use crate::journal;
+use crate::parallel;
 use crate::task::Task;
 
 const MISSING: &str = "Its encrypted file is missing from the vault folder.";
@@ -117,11 +118,28 @@ pub(super) fn announce(task: &Task, files: &[ListedFile<'_>]) -> Result<()> {
 }
 
 /// Counts one file of the run as done.
-pub(super) fn count_done(task: &Task, size: u64) -> Result<()> {
+fn count_done(task: &Task, size: u64) -> Result<()> {
     task.update(|progress| {
         progress.done_files += 1;
         progress.done_bytes += size;
     })
+}
+
+/// Runs `work` on each file, several at once, each shown then counted in the progress; returns
+/// what it gave for each file, in the order of `files`.
+pub(super) fn for_each_file<R: Send>(
+    task: &Task,
+    files: &[ListedFile<'_>],
+    work: impl Fn(&ListedFile<'_>) -> R + Sync,
+) -> Result<Vec<R>> {
+    parallel::map(files, |file| {
+        task.update(|progress| progress.current = Some(file.node.name.clone()))?;
+        let result: R = work(file);
+        count_done(task, file.size)?;
+        Ok(result)
+    })
+    .into_iter()
+    .collect()
 }
 
 impl Vault {
@@ -130,13 +148,14 @@ impl Vault {
         let (key, index): (MasterKey, Index) = self.snapshot()?;
         let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
-        for file in files {
-            task.update(|progress| progress.current = Some(file.node.name.clone()))?;
-            if let Some(problem) = blob_problem(&key, &self.blob_path(&file.node.id), &file) {
+        let problems: Vec<Option<BlobProblem>> = for_each_file(task, &files, |file| {
+            blob_problem(&key, &self.blob_path(&file.node.id), file)
+        })?;
+        for (file, problem) in files.iter().zip(problems) {
+            if let Some(problem) = problem {
                 ensure_blobs_present(&self.root)?;
                 task.fail(&file.node.name, &problem.to_string())?;
             }
-            count_done(task, file.size)?;
         }
         // Imports and deletions made during the check changed the blob folder: compare it with
         // the index as it is now.
@@ -231,6 +250,32 @@ mod tests {
         let mut found: Vec<(&str, &str)> = reasons(&progress);
         found.sort_unstable();
         assert_eq!(found, [("a.txt", OTHER_CONTENT), ("b.txt", OTHER_CONTENT)]);
+        Ok(())
+    }
+
+    #[test]
+    fn check_of_many_files_lists_the_missing_ones_in_index_order_and_counts_all() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = std::sync::Arc::new(new_vault(&scratch)?);
+        let nodes: Vec<Node> = (0..30)
+            .map(|number| import(&vault, &scratch, &format!("{number}.txt"), b"some bytes"))
+            .collect::<Result<Vec<Node>, Box<dyn std::error::Error>>>()?;
+        nodes
+            .iter()
+            .step_by(7)
+            .try_for_each(|node| fs::remove_file(vault.blob_path(&node.id)))?;
+        let gone: Vec<String> = vault
+            .nodes()?
+            .into_iter()
+            .filter(|node| !vault.blob_path(&node.id).exists())
+            .map(|node| node.name)
+            .collect();
+        let progress: ImportProgress = checked(&vault)?;
+        let found: Vec<(&str, &str)> = reasons(&progress);
+        let expected: Vec<(&str, &str)> =
+            gone.iter().map(|name| (name.as_str(), MISSING)).collect();
+        assert_eq!(found, expected);
+        assert_eq!((progress.done_files, progress.done_bytes), (30, 300));
         Ok(())
     }
 
