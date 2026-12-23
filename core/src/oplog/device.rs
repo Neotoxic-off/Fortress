@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
@@ -144,18 +144,39 @@ impl Devices {
         self.folder.join(format!("{}.json", String::from(*vault)))
     }
 
-    /// This device in `vault`, `None` when it never wrote to that vault, or its file is damaged
-    /// or sealed for another account. A key found in plain hex is sealed now, when it can be.
+    /// This device in `vault`, `None` when it never wrote to that vault or its file cannot be
+    /// used: damaged, or sealed for another account or by a protector that fails. Such a file is
+    /// kept aside and reported, never overwritten. A key found in plain hex is sealed now, when
+    /// it can be.
     pub fn load(&self, vault: &VaultId) -> io::Result<Option<Device>> {
-        let bytes: Zeroizing<Vec<u8>> = match fs::read(self.path(vault)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        match self.find(vault)? {
+            Found::Device(device) => Ok(Some(*device)),
+            Found::Nothing => Ok(None),
+            Found::Unusable { kept, reason } => {
+                journal::error(&format!(
+                    "this device's key cannot be used ({reason}): kept as {}, a new one is made",
+                    kept.display()
+                ));
+                Ok(None)
+            }
+        }
+    }
+
+    fn find(&self, vault: &VaultId) -> io::Result<Found> {
+        let path: PathBuf = self.path(vault);
+        let bytes: Zeroizing<Vec<u8>> = match fs::read(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Nothing),
             other => Zeroizing::new(other?),
         };
-        let Ok(stored) = serde_json::from_slice::<Stored>(&bytes) else {
-            return Ok(None);
-        };
-        let Some(device) = self.parse(&stored) else {
-            return Ok(None);
+        let parsed: Result<(Stored, Device), String> = serde_json::from_slice::<Stored>(&bytes)
+            .map_err(|error| format!("damaged: {error}"))
+            .and_then(|stored| self.parse(&stored).map(|device| (stored, device)));
+        let (stored, device): (Stored, Device) = match parsed {
+            Ok(found) => found,
+            Err(reason) => {
+                let kept: PathBuf = set_aside(&path)?;
+                return Ok(Found::Unusable { kept, reason });
+            }
         };
         if stored.secret.is_some() && self.protector.is_some() {
             // The plain key still works, so a failure to seal it must not keep the vault shut.
@@ -163,7 +184,7 @@ impl Devices {
                 journal::error(&format!("could not seal this device's key: {error}"));
             }
         }
-        Ok(Some(device))
+        Ok(Found::Device(Box::new(device)))
     }
 
     /// Records this device's key and head for `vault`, replacing what was there.
@@ -184,31 +205,62 @@ impl Devices {
         write_atomic(&self.path(vault), &json)
     }
 
-    fn parse(&self, stored: &Stored) -> Option<Device> {
+    fn parse(&self, stored: &Stored) -> Result<Device, String> {
         let secret: Zeroizing<[u8; 32]> = self.secret(stored)?;
-        Some(Device {
+        let hash: [u8; 32] = from_hex(&stored.head_hash).ok_or("damaged head hash")?;
+        Ok(Device {
             key: SigningKey::from_bytes(&secret),
             head: Head {
                 seq: stored.head_seq,
-                hash: from_hex(&stored.head_hash)?,
+                hash,
             },
         })
     }
 
-    fn secret(&self, stored: &Stored) -> Option<Zeroizing<[u8; 32]>> {
-        match (&stored.secret, &stored.sealed_secret) {
-            (Some(plain), None) => from_hex::<32>(plain).map(Zeroizing::new),
+    fn secret(&self, stored: &Stored) -> Result<Zeroizing<[u8; 32]>, String> {
+        let opened: Zeroizing<Vec<u8>> = match (&stored.secret, &stored.sealed_secret) {
+            (Some(plain), None) => Zeroizing::new(from_hex_bytes(plain).ok_or("damaged key")?),
             (None, Some(sealed)) => {
-                let protector: &Arc<dyn SecretProtector> = self.protector.as_ref()?;
-                let opened: Zeroizing<Vec<u8>> =
-                    protector.unprotect(&from_hex_bytes(sealed)?).ok()?;
-                <[u8; 32]>::try_from(opened.as_slice())
-                    .ok()
-                    .map(Zeroizing::new)
+                let protector: &Arc<dyn SecretProtector> = self
+                    .protector
+                    .as_ref()
+                    .ok_or("sealed, and nothing here can open it")?;
+                let sealed: Vec<u8> = from_hex_bytes(sealed).ok_or("damaged sealed key")?;
+                protector
+                    .unprotect(&sealed)
+                    .map_err(|error| format!("could not open the sealed key: {error}"))?
             }
-            _ => None,
-        }
+            _ => return Err("no key, or two".to_owned()),
+        };
+        <[u8; 32]>::try_from(opened.as_slice())
+            .map(Zeroizing::new)
+            .map_err(|_| "a key of the wrong length".to_owned())
     }
+}
+
+/// What `devices/<vault id>.json` holds.
+enum Found {
+    Device(Box<Device>),
+    Nothing,
+    /// The file, moved to `kept`, could not be used for `reason`.
+    Unusable {
+        kept: PathBuf,
+        reason: String,
+    },
+}
+
+/// Moves `path` to the first free `<name>.bad`, `<name>.bad2`, …, so a key no one can open today
+/// (DPAPI after a profile repair, say) is still there tomorrow. The vault's writer lock keeps a
+/// second window from picking the same name meanwhile.
+fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let mut kept: PathBuf = path.with_extension("json.bad");
+    let mut number: u32 = 1;
+    while kept.try_exists()? {
+        number += 1;
+        kept = path.with_extension(format!("json.bad{number}"));
+    }
+    fs::rename(path, &kept)?;
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -388,14 +440,53 @@ mod tests {
     }
 
     #[test]
-    fn devices_load_of_a_sealed_key_without_its_protector_is_none() -> TestResult {
+    fn devices_find_keeps_a_key_it_cannot_open_and_says_why() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let vault: VaultId = VaultId::generate()?;
-        sealing(scratch.0.clone()).save(&vault, &Device::generate()?)?;
+        let sealing: Devices = sealing(scratch.0.clone());
+        sealing.save(&vault, &Device::generate()?)?;
+        let original: Vec<u8> = fs::read(sealing.path(&vault))?;
         let broken: Devices =
             Devices::new(scratch.0.clone()).with_protector(Arc::new(BrokenProtector));
-        assert!(Devices::new(scratch.0.clone()).load(&vault)?.is_none());
+        let Found::Unusable { kept, reason } = broken.find(&vault)? else {
+            return Err("the sealed key was not reported".into());
+        };
+        assert_eq!(
+            reason,
+            "could not open the sealed key: protection unavailable"
+        );
+        assert_eq!(fs::read(&kept)?, original);
+        assert!(!sealing.path(&vault).exists());
         assert!(broken.load(&vault)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn devices_find_keeps_each_unusable_file_under_a_free_name() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: VaultId = VaultId::generate()?;
+        let devices: Devices = Devices::new(scratch.0.clone());
+        let id: String = String::from(vault);
+        for (contents, reason, name) in [
+            (
+                &br#"{"headSeq":0,"headHash":"00"}"#[..],
+                "no key, or two",
+                format!("{id}.json.bad"),
+            ),
+            (
+                br#"{"sealedSecret":"00","headSeq":0,"headHash":"00"}"#,
+                "sealed, and nothing here can open it",
+                format!("{id}.json.bad2"),
+            ),
+        ] {
+            fs::write(devices.path(&vault), contents)?;
+            let Found::Unusable { kept, reason: said } = devices.find(&vault)? else {
+                return Err(format!("{reason} was not reported").into());
+            };
+            assert_eq!(said, reason);
+            assert_eq!(kept, scratch.0.join(name));
+            assert_eq!(fs::read(&kept)?, contents);
+        }
         Ok(())
     }
 

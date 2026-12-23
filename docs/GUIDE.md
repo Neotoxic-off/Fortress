@@ -174,7 +174,9 @@ independent decryptor.
   account in the registry), and keeps the unlocked vault key in RAM (`VirtualLock`), out of the
   page file. The device key of a format 2 vault, in `%LOCALAPPDATA%\Fortress\devices`, is sealed
   with DPAPI for your Windows account; a key written in plain hex by an earlier version is sealed
-  the next time it is read. All the Windows calls that need `unsafe` code live in one small crate,
+  the next time it is read. A key Windows cannot open any more is kept as `<vault id>.json.bad`
+  and the log says why; the device then starts a new log under a new key. All the Windows calls
+  that need `unsafe` code live in one small crate,
   `win/` (fortress-win), behind a safe API; every other crate forbids `unsafe`.
 - **Items from Explorer:** each selected item starts `fortress.exe --add "<path>"`, which leaves the
   path in `%LOCALAPPDATA%\Fortress\handoff` for the open window, or becomes the window when none is
