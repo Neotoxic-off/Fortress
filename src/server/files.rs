@@ -27,14 +27,21 @@ const FILE_POLICY: &str = "sandbox; default-src 'none'";
 const PDF_POLICY: &str = "frame-ancestors 'self'";
 
 /// Media and PDF keep their type; text is shown as plain text; anything else
-/// (HTML, SVG, scripts) is served as opaque bytes so it can never run here.
-fn safe_content_type(mime: &str) -> String {
+/// (HTML, SVG, scripts) is served as opaque bytes so it can never run here. The type is read
+/// as browsers do, ignoring case and parameters: a format 2 log or a crafted index may hold any.
+fn safe_content_type(stored: &str) -> String {
+    let mime: String = stored
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
     let media: bool = (mime.starts_with("image/") && mime != "image/svg+xml")
         || mime.starts_with("video/")
         || mime.starts_with("audio/")
         || mime == PDF;
     if media {
-        mime.to_owned()
+        mime
     } else if mime.starts_with("text/") {
         "text/plain; charset=utf-8".to_owned()
     } else {
@@ -237,6 +244,12 @@ mod tests {
         safe_content_type_turns_html_into_plain_text: "text/html" => "text/plain; charset=utf-8",
         safe_content_type_blocks_svg: "image/svg+xml" => "application/octet-stream",
         safe_content_type_blocks_javascript: "application/javascript" => "application/octet-stream",
+        // A format 2 log or a crafted index may hold any type: case and parameters change nothing.
+        safe_content_type_blocks_svg_in_other_case: "image/SVG+XML" => "application/octet-stream",
+        safe_content_type_blocks_svg_with_parameters: "image/svg+xml; charset=utf-8" => "application/octet-stream",
+        safe_content_type_blocks_svg_with_spaces: " image/svg+xml " => "application/octet-stream",
+        safe_content_type_drops_parameters_of_media: "image/png; x=1" => "image/png",
+        safe_content_type_turns_html_in_other_case_into_plain_text: "TEXT/HTML" => "text/plain; charset=utf-8",
     }
 
     #[test]
