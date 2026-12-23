@@ -1,3 +1,4 @@
+import { ApiError, OLDER_COPY_CODE, unlockVault } from "./api.js";
 import { button, icon, nameElement, required } from "./dom.js";
 import { folderRows, withDescendants, type NodeId, type TreeRow, type VaultNode } from "./model.js";
 import { ROOT_NAME } from "./sidebar.js";
@@ -41,7 +42,16 @@ const ALERTS: readonly [
   "handoff",
   "show-only",
   "first-import",
-] = ["delete", "export-warning", "duplicates", "handoff", "show-only", "first-import"];
+  "older-copy",
+] = [
+  "delete",
+  "export-warning",
+  "duplicates",
+  "handoff",
+  "show-only",
+  "first-import",
+  "older-copy",
+];
 
 type AlertName = (typeof ALERTS)[number];
 const TREE_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
@@ -86,6 +96,29 @@ export function confirmShowOnly(title: string): Promise<boolean> {
 /** Says, before the first import, that originals are erased; resolves true to go on. */
 export function confirmFirstImport(): Promise<boolean> {
   return ask("first-import", "Before your first import");
+}
+
+/**
+ * Says the vault is older than this PC last saw, with the server's `detail` naming the files;
+ * resolves true when the user opens it anyway.
+ */
+export function confirmOlderCopy(detail: string): Promise<boolean> {
+  required("older-copy-detail", HTMLElement).textContent = detail;
+  return ask("older-copy", "This vault is older than expected");
+}
+
+/**
+ * Unlocks with `password`. A vault older than this PC last saw, as after putting back a backup,
+ * opens only once the user says so; otherwise its refusal is thrown.
+ */
+export async function unlockKnowingly(password: string): Promise<void> {
+  try {
+    await unlockVault(password);
+  } catch (error: unknown) {
+    if (!(error instanceof ApiError) || error.code !== OLDER_COPY_CODE) throw error;
+    if (!(await confirmOlderCopy(error.message))) throw error;
+    await unlockVault(password, true);
+  }
 }
 
 /** Warns that an export writes unencrypted copies; resolves true when the user goes on. */

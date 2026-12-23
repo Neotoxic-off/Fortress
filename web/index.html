@@ -1474,6 +1474,23 @@
     </dialog>
 
     <dialog
+      id="older-copy-dialog"
+      class="alert"
+      aria-labelledby="older-copy-title"
+      aria-describedby="older-copy-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="older-copy-title" class="alert-title"></h2>
+      <p id="older-copy-detail" class="alert-detail"></p>
+      <div class="alert-actions">
+        <button id="older-copy-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="older-copy-confirm" type="button" class="button danger">Open It</button>
+      </div>
+    </dialog>
+
+    <dialog
       id="upgrade-dialog"
       class="alert"
       aria-labelledby="upgrade-title"

@@ -222,8 +222,12 @@ export async function openVault(path: string): Promise<Status> {
   return parseStatus(await readJson(await post("/api/open", { path })));
 }
 
-export async function unlockVault(password: string): Promise<void> {
-  await post("/api/unlock", { password });
+/** The server's answer to an unlock of a vault older than this PC last saw (src/server/error.rs). */
+export const OLDER_COPY_CODE: string = "olderCopy";
+
+/** Unlocks; `openOlder` opens a vault older than this PC last saw, which the user chose to. */
+export async function unlockVault(password: string, openOlder: boolean = false): Promise<void> {
+  await post("/api/unlock", { password, openOlder });
 }
 
 /** Converts the unlocked vault to format 2 (prerelease); it stays unlocked. */

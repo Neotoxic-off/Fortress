@@ -9,8 +9,8 @@ import {
   startRekey,
   takeRekeyedKey,
   testRecoveryKey,
-  unlockVault,
 } from "./api.js";
+import { unlockKnowingly } from "./dialogs.js";
 import { onSubmit, required, showMessage } from "./dom.js";
 import { type PanelCopy, ProgressPanel } from "./imports.js";
 import type { PasswordCheck } from "./model.js";
@@ -556,7 +556,7 @@ export class RecoverPanel {
 
   private async recover(): Promise<void> {
     await recoverVault(this.key.value, this.password.value);
-    await unlockVault(this.password.value);
+    await unlockKnowingly(this.password.value);
     this.form.clear();
     this.onUnlocked();
   }

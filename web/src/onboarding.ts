@@ -1,4 +1,5 @@
-import { ApiError, createVault, openVault, pickPaths, unlockVault } from "./api.js";
+import { ApiError, createVault, openVault, pickPaths } from "./api.js";
+import { unlockKnowingly } from "./dialogs.js";
 import { onSubmit, required, showMessage } from "./dom.js";
 import {
   checkPassword,
@@ -217,7 +218,7 @@ export class Onboarding {
     showMessage(this.unlockError, "");
     this.setUnlocking(true);
     try {
-      await unlockVault(this.unlockField.value);
+      await unlockKnowingly(this.unlockField.value);
       this.unlockField.value = "";
       this.onReady();
     } finally {
