@@ -170,6 +170,8 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace  # unit tests, plus HTTP tests against the real server
 ```
 
+CI also runs `cargo deny check` ([deny.toml](deny.toml): advisories, yanked crates, licenses, sources) and `npm audit --omit=dev --audit-level=high`; Dependabot proposes updates weekly.
+
 ## Release
 
 Versions are `Major.Minor.Build`; Build goes back to 0 when Minor goes up. For each version, set it

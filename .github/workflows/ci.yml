@@ -48,3 +48,35 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           cargo test --locked --workspace
+
+  # Known advisories, yanked crates, licenses and sources (deny.toml), and advisories of the npm
+  # packages the shipped page would load. cargo-deny is built from crates.io at a pinned version
+  # with its own lockfile: cargo-deny-action builds a Docker image that downloads a cargo-deny
+  # release with no checksum.
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
+
+      - name: Check the Rust dependencies
+        run: |
+          cargo install cargo-deny --locked --version 0.22.3
+          cargo deny --locked check
+
+      - name: Check the npm dependencies
+        run: npm audit --omit=dev --audit-level=high
