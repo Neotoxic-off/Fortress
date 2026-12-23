@@ -3,6 +3,37 @@
 What changed in each version of Fortress, newest first. Versions are `Major.Minor.Build`.
 Fortress shows the section of a new version in its What’s New tab before you install it.
 
+## [0.2.1] - 2026-12-23
+
+Security fixes from a full audit. Nothing changes in your vault.
+
+### Fixed
+
+- **Backups:** a link planted in a backup folder (on a shared drive, say) could make Fortress
+  overwrite one of your files. Links are now only removed, never written through.
+- **Import:** an original is deleted only while its name still holds the file that was checked and
+  wiped, so another program cannot swap in a file that was never imported.
+- **Import:** a compressed or sparse original cannot be overwritten in place; Fortress now says it
+  was deleted but not wiped. Originals in OneDrive are covered by the OneDrive notice.
+- **Thumbnails:** an image with huge dimensions is refused before it is decoded, and at most two
+  are made at once, so a hostile image cannot exhaust memory.
+- **Export:** more Windows device names (COM0, LPT0, COM¹…) get a safe name, and a damaged WebP is
+  exported unchanged instead of being called cleaned.
+- **Unlock:** a tampered `vault.json` can no longer ask for very costly password hashing.
+
+### Changed
+
+- **Add to Fortress** flashes the taskbar instead of bringing an open window to the front, which
+  may show an unlocked vault.
+- Locking forgets the folders you picked; pick them again after unlocking.
+- The log no longer names the export folder.
+
+### Under the hood
+
+- The release executable is built apart from the checks, and dependencies are scanned for
+  advisories and licenses on every push.
+- Groundwork for format 2: log frames and the translation of index changes into log entries.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

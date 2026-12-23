@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "fortress"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "fortress-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "argon2",

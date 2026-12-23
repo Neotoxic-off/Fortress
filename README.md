@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Neotoxic-off/Fortress/releases/tag/v0.2.0"><img alt="LTS v0.2.0" src="https://img.shields.io/badge/LTS-v0.2.0-2EA043" /></a>
+  <a href="https://github.com/Neotoxic-off/Fortress/releases/tag/v0.2.1"><img alt="LTS v0.2.1" src="https://img.shields.io/badge/LTS-v0.2.1-2EA043" /></a>
   <img alt="Rust 1.99+" src="https://img.shields.io/badge/Rust-1.99%2B-B7410E?logo=rust&logoColor=white" />
   <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" />
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white" />
