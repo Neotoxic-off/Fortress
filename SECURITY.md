@@ -12,13 +12,23 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   password is made slow on purpose (Argon2id), so a long password holds.
 - **Someone at your PC while Fortress is locked.** The lock screen asks for the password. Nothing
   from the vault is shown or kept in readable form while it is locked.
-- **Someone at your PC while Fortress is unlocked, who tries to take files out.** Fortress locks
-  after a few minutes without activity (5 by default). From version 1.0, which is in development,
-  exporting, sharing, deleting for good and changing security settings also ask for your password
-  (or Windows Hello) again, and Fortress locks when you lock Windows (Win+L) and when the PC goes to
-  sleep or hibernates. Until then, lock Fortress (Ctrl+L) before you step away. By default the
-  window is hidden from screenshots,
-  recordings and screen sharing.
+- **Someone at your PC while Fortress is unlocked, who tries to take files out.** Exporting,
+  downloading or saving an unencrypted copy, sealing a share package, copying text from the
+  viewer, deleting for good and any setting that weakens protection (a longer auto-lock, screen
+  capture allowed, update checks off) first ask you to confirm it is you, with Windows Hello when
+  it is set up or with your password. Fortress asks Windows Hello itself; the page cannot answer
+  for it. A confirmation holds for one minute and ends when the vault locks. By default the
+  window is hidden from screenshots, recordings and screen sharing.
+- **Someone who sits down after you leave.** Fortress locks when you lock Windows (Win+L), switch
+  user or log off, and before the PC goes to sleep or hibernates. It also locks after a few minutes
+  without input in any program (5 by default), not only in its own window. Ctrl+L locks at once.
+- **Someone who edits Fortress's settings while it is closed.** The protection settings (screen
+  capture, auto-lock, update checks) are kept encrypted inside the vault, not in `config.json`.
+  Editing or deleting files can at most bring back the defaults, which protect.
+- **Other programs reading Fortress's memory.** Fortress denies other programs running as you
+  the right to read its memory or take a dump of it, keeps Windows Error Reporting from collecting
+  crash dumps of it, and keeps the unlocked vault key out of the page file. The device key of a
+  format 2 vault is sealed with DPAPI for your Windows account.
 - **Accidental loss while importing.** An original is erased only after its encrypted copy has
   been checked and saved in the vault.
 
@@ -27,6 +37,11 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
 - **Malware or a keylogger running as you, or as an administrator.** A program that runs with
   your rights can read your screen and your keystrokes, including your password, and can read
   files while the vault is unlocked. Keep Windows updated and do not run programs you do not trust.
+  Denying memory reads to other programs raises the bar but does not change this: a program
+  running as you can still capture the screen and the keyboard, and an administrator can read any
+  process.
+- **Text copied from a PDF.** The PDF viewer built into WebView2 copies selected text by itself,
+  so that copy does not ask you to confirm it is you. Copying from other previews does.
 - **Someone watching you type** your password or reading your recovery key.
 - **A weak password.** Fortress asks for at least 15 characters and refuses obvious patterns, but
   a password used elsewhere, or one that is easy to guess about you, can still be found. Use a
@@ -39,6 +54,10 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   [traces Windows may keep](docs/GUIDE.md#how-it-works).
 - **Losing both your password and your recovery key.** There is no back door: nobody can open the
   vault then, including the authors of Fortress.
+- **What could not be tested without real hardware.** The automated tests check the server side
+  of each protection with simulated events. Locking on Win+L, on sleep (including Modern Standby),
+  the Windows Hello prompt and the refusal of a real memory dumper have not been checked on real
+  hardware yet.
 
 ## Reporting a vulnerability
 
