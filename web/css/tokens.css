@@ -28,10 +28,9 @@
   /* Art (wallpaper, logo, folder) */
   --wallpaper-base: #0a0a0b;
   --wallpaper-glow: none;
-  --stage-glow-1: #3a3a3c;
-  --stage-glow-2: #2c2c2e;
-  --stage-wave: rgba(255, 255, 255, 0.035);
-  --stage-line: rgba(255, 255, 255, 0.16);
+  --stage-glow-1: #2a2a2d;
+  --stage-glow-2: #1e1e21;
+  --stage-vignette: rgba(0, 0, 0, 0.55);
   --logo-face-top: #2c2c2e;
   --logo-face-bottom: #0a0a0b;
   --logo-ring: #d1d1d6;
@@ -202,10 +201,9 @@
   --wallpaper-glow-1: #6b2a4d;
   --wallpaper-glow-2: #5a2346;
   --wallpaper-glow-3: #3a1f45;
-  --stage-glow-1: #6b2a4d;
-  --stage-glow-2: #3a1f45;
-  --stage-wave: rgba(244, 166, 198, 0.04);
-  --stage-line: rgba(244, 166, 198, 0.2);
+  --stage-glow-1: #4a1f37;
+  --stage-glow-2: #2a1732;
+  --stage-vignette: rgba(0, 0, 0, 0.55);
   --wallpaper-glow: block;
   --logo-face-top: #241019;
   --logo-face-bottom: #0b0609;
@@ -269,10 +267,9 @@
   --wallpaper-glow-1: #1f3366;
   --wallpaper-glow-2: #1a2b57;
   --wallpaper-glow-3: #20244f;
-  --stage-glow-1: #1f3366;
-  --stage-glow-2: #20244f;
-  --stage-wave: rgba(138, 180, 255, 0.04);
-  --stage-line: rgba(138, 180, 255, 0.2);
+  --stage-glow-1: #172649;
+  --stage-glow-2: #171a3a;
+  --stage-vignette: rgba(0, 0, 0, 0.55);
   --logo-face-top: #18223b;
   --logo-face-bottom: #070a12;
   --logo-ring: #5f86d6;
@@ -335,10 +332,9 @@
   --wallpaper-glow-1: #24452f;
   --wallpaper-glow-2: #1e3a29;
   --wallpaper-glow-3: #1f3431;
-  --stage-glow-1: #24452f;
-  --stage-glow-2: #1f3431;
-  --stage-wave: rgba(168, 213, 181, 0.04);
-  --stage-line: rgba(168, 213, 181, 0.2);
+  --stage-glow-1: #1a3222;
+  --stage-glow-2: #172623;
+  --stage-vignette: rgba(0, 0, 0, 0.55);
   --logo-face-top: #1c2a21;
   --logo-face-bottom: #080b09;
   --logo-ring: #6fae86;

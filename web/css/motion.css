@@ -44,21 +44,6 @@
   }
 }
 
-/* Each stage wave sets its own --sway-x and --sway-y. */
-@keyframes undulate {
-  50% {
-    transform: translateX(var(--sway-x)) scaleY(var(--sway-y));
-  }
-}
-
-/* Each stage shape sets its own --float-x, --float-y and --float-turn. */
-@keyframes float {
-  50% {
-    opacity: 0.55;
-    transform: translate(var(--float-x), var(--float-y)) rotate(var(--float-turn));
-  }
-}
-
 @keyframes spin {
   to {
     transform: rotate(1turn);
