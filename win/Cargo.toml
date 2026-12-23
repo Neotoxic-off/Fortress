@@ -1,0 +1,50 @@
+[package]
+name = "fortress-win"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The Windows calls Fortress needs that have no safe binding, behind a safe API"
+license.workspace = true
+publish = false
+
+[dependencies]
+windows-future.workspace = true
+zeroize.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = [
+    "Foundation",
+    "Security_Credentials_UI",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_System_ErrorReporting",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# Not `workspace = true`: the workspace forbids `unsafe`, and this crate exists to hold it. It
+# keeps the workspace's other lints and requires a SAFETY comment on every unsafe block.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+# Only the Fortress app uses this crate, as for fortress-core (see the workspace Cargo.toml).
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+unnecessary_safety_comment = "warn"

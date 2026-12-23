@@ -1,5 +1,5 @@
 [workspace]
-members = ["core"]
+members = ["core", "win"]
 
 [workspace.package]
 version = "0.2.1"
@@ -26,9 +26,14 @@ sha2 = "0.11.3"
 tao = "0.38.0"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "sync", "net"] }
 winapi-util = "0.1.11"
+# The versions wry and tao already bring in, so no second copy is built.
+windows = "=0.62.2"
+windows-future = "=0.3.2"
 wry = "0.58.2"
 zeroize = "1.9.2"
 
+# Every crate inherits these lints except fortress-win (win/Cargo.toml), the one crate allowed
+# `unsafe`: it holds the Windows calls that have no safe binding, behind a safe API.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
@@ -55,6 +60,7 @@ anyhow.workspace = true
 axum.workspace = true
 ed25519-dalek.workspace = true
 fortress-core = { path = "core" }
+fortress-win = { path = "win" }
 futures-util.workspace = true
 image.workspace = true
 reqwest.workspace = true

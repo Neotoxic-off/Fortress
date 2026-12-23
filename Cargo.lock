@@ -946,6 +946,7 @@ dependencies = [
  "axum",
  "ed25519-dalek",
  "fortress-core",
+ "fortress-win",
  "futures-util",
  "image",
  "reqwest",
@@ -975,6 +976,15 @@ dependencies = [
  "serde",
  "serde_json",
  "winapi-util",
+ "zeroize",
+]
+
+[[package]]
+name = "fortress-win"
+version = "0.2.1"
+dependencies = [
+ "windows",
+ "windows-future",
  "zeroize",
 ]
 
