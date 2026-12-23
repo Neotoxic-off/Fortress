@@ -36,6 +36,14 @@
   }
 }
 
+/* Each wallpaper glow sets its own --drift-x and --drift-y. */
+@keyframes drift {
+  50% {
+    opacity: 0.75;
+    transform: translate(var(--drift-x), var(--drift-y)) scale(1.05);
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(1turn);
@@ -77,6 +85,8 @@
     --motion-shake: 0s;
     --motion-spin: 0s;
     --motion-shimmer: 0s;
+    --motion-stagger: 0s;
+    --motion-drift: 0s;
   }
 }
 

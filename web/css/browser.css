@@ -31,6 +31,19 @@
   user-select: none;
 }
 
+/*
+ * New tiles rise in. Only the first ones animate and only the first 24 wait their turn, so a
+ * big folder neither runs thousands of animations nor cascades for seconds. Kept tiles move
+ * with moveBefore, which does not replay this.
+ */
+.tile:nth-child(-n + 48) {
+  animation: rise var(--motion) var(--ease) backwards;
+}
+
+.tile:nth-child(-n + 24) {
+  animation-delay: calc(sibling-index() * var(--motion-stagger));
+}
+
 /* Only the tile under the pointer fades: Select All would start a transition on every tile. */
 .tile:hover {
   transition: background var(--motion-fast) var(--ease);

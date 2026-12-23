@@ -23,27 +23,56 @@
     <script type="module" src="/js/main.js"></script>
   </head>
   <body>
-    <svg
-      class="wallpaper"
-      aria-hidden="true"
-      viewBox="0 0 1440 900"
-      preserveAspectRatio="xMidYMid slice"
-    >
-      <defs>
-        <filter id="wallpaper-blur" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="60" />
-        </filter>
-      </defs>
-      <rect class="wallpaper-base" width="1440" height="900" />
-      <g class="wallpaper-glow" filter="url(#wallpaper-blur)">
+    <!-- Each glow is its own layer: it is blurred once, then drifts by transform alone. -->
+    <div class="wallpaper" aria-hidden="true">
+      <svg class="wallpaper-layer" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <filter id="wallpaper-blur" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="60" />
+          </filter>
+        </defs>
+        <rect class="wallpaper-base" width="1440" height="900" />
+      </svg>
+      <svg
+        class="wallpaper-layer wallpaper-glow wallpaper-drift-1"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+      >
         <path
           d="M-100 700 C 220 520, 420 800, 760 640 S 1260 420, 1560 560 V 1000 H -100 Z"
           class="wallpaper-glow-1"
+          filter="url(#wallpaper-blur)"
         />
-        <ellipse cx="1180" cy="160" rx="320" ry="150" class="wallpaper-glow-2" />
-        <ellipse cx="200" cy="200" rx="240" ry="130" class="wallpaper-glow-3" />
-      </g>
-    </svg>
+      </svg>
+      <svg
+        class="wallpaper-layer wallpaper-glow wallpaper-drift-2"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+      >
+        <ellipse
+          cx="1180"
+          cy="160"
+          rx="320"
+          ry="150"
+          class="wallpaper-glow-2"
+          filter="url(#wallpaper-blur)"
+        />
+      </svg>
+      <svg
+        class="wallpaper-layer wallpaper-glow wallpaper-drift-3"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+      >
+        <ellipse
+          cx="200"
+          cy="200"
+          rx="240"
+          ry="130"
+          class="wallpaper-glow-3"
+          filter="url(#wallpaper-blur)"
+        />
+      </svg>
+    </div>
 
     <svg class="sprite" aria-hidden="true">
       <defs>

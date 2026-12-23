@@ -144,6 +144,8 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  /* Replays each time What's New hands the window back to the files. */
+  animation: fade var(--motion) var(--ease);
 }
 
 .toolbar {
@@ -289,6 +291,7 @@
 /* What's New: the patch notes of an update, in place of the browser. */
 .update-view {
   display: flex;
+  animation: rise var(--motion) var(--ease);
   flex: 1;
   flex-direction: column;
   gap: 12px;

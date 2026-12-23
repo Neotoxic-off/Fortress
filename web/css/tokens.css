@@ -137,6 +137,8 @@
   --motion-shake: 400ms;
   --motion-spin: 800ms;
   --motion-shimmer: 1.4s;
+  --motion-stagger: 12ms;
+  --motion-drift: 48s;
 
   /* Layers */
   --layer-float: 10;
