@@ -40,6 +40,8 @@ const WEBP_KEPT: [&[u8]; 7] = [
     b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP",
 ];
 const WEBP_EXTENDED: &[u8] = b"VP8X";
+/// The chunks that hold or announce the image; a WebP with none of them shows nothing.
+const WEBP_IMAGE: [&[u8]; 3] = [b"VP8 ", b"VP8L", WEBP_EXTENDED];
 /// The VP8X flags that announce EXIF and XMP chunks.
 const WEBP_METADATA_FLAGS: u8 = 0x08 | 0x04;
 
@@ -196,7 +198,10 @@ fn strip_png(photo: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn strip_webp(photo: &[u8]) -> Option<Vec<u8>> {
-    let riff_end = read_u32(photo, 4, false)?.checked_add(8)?;
+    let riff_end = read_u32(photo, 4, false)?
+        .checked_add(8)
+        .filter(|end| *end >= WEBP_HEADER_SIZE)?;
+    let mut has_image = false;
     let mut output = Vec::with_capacity(photo.len());
     output.extend_from_slice(photo.get(..WEBP_HEADER_SIZE)?);
     let mut position = WEBP_HEADER_SIZE;
@@ -206,6 +211,7 @@ fn strip_webp(photo: &[u8]) -> Option<Vec<u8>> {
         let end = position.checked_add(8)?.checked_add(size + size % 2)?;
         let chunk = photo.get(position..end).filter(|_| end <= riff_end)?;
         if WEBP_KEPT.contains(&kind) {
+            has_image |= WEBP_IMAGE.contains(&kind);
             let flags = output.len() + 8;
             output.extend_from_slice(chunk);
             if kind == WEBP_EXTENDED {
@@ -213,6 +219,9 @@ fn strip_webp(photo: &[u8]) -> Option<Vec<u8>> {
             }
         }
         position = end;
+    }
+    if !has_image {
+        return None;
     }
     let size = u32::try_from(output.len() - 8).ok()?;
     output[4..8].copy_from_slice(&size.to_le_bytes());
@@ -416,6 +425,16 @@ mod tests {
     fn strip_of_a_truncated_webp_is_none() {
         let photo = webp(&[webp_chunk(*b"VP8 ", b"frame"), webp_chunk(*b"EXIF", b"gps")]);
         assert_eq!(strip(&photo[..photo.len() - 2]), None);
+    }
+
+    #[test]
+    fn strip_of_a_webp_with_no_image_is_none() {
+        let exif_only = webp(&[webp_chunk(*b"EXIF", b"gps")]);
+        let mut short_riff = webp(&[webp_chunk(*b"VP8 ", b"frame")]);
+        short_riff[4..8].copy_from_slice(&3_u32.to_le_bytes());
+        let cases = [webp(&[]), short_riff, exif_only];
+        let results: Vec<Option<Vec<u8>>> = cases.iter().map(|case| strip(case)).collect();
+        assert_eq!(results, vec![None; 3]);
     }
 
     #[test]
