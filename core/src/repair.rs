@@ -82,28 +82,39 @@ pub fn remove_if_empty(placeholder: &Path) -> io::Result<()> {
     }
 }
 
-/// Removes an export's partial copy. It is wiped only when it is a plain file with no other name;
-/// a link, a junction or a file with other names only loses this name, so whatever it points to
-/// is never touched. True when it was wiped.
+/// Removes an export's partial copy, as `wipe_unless_linked` does; a folder there is left alone.
+/// True when it was wiped.
 pub fn remove_part(part: &Path) -> io::Result<bool> {
     let metadata = match fs::symlink_metadata(part) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
     };
+    if !metadata.is_symlink() && !metadata.is_file() {
+        return Ok(false);
+    }
+    wipe_unless_linked(part, &metadata)
+}
+
+/// Overwrites a file with zeros, then deletes it, as `wipe_unless_linked` does.
+pub fn wipe_file(path: &Path) -> io::Result<()> {
+    wipe_unless_linked(path, &fs::symlink_metadata(path)?).map(drop)
+}
+
+/// Wipes and deletes the file at `path` only when it is a plain file with no other name: a
+/// link, a junction or a file with other names only loses this name, so whatever it points to
+/// is never touched. True when it was wiped.
+fn wipe_unless_linked(path: &Path, metadata: &fs::Metadata) -> io::Result<bool> {
     if metadata.is_symlink() {
-        remove_link(part, &metadata)?;
+        remove_link(path, metadata)?;
         return Ok(false);
     }
-    if !metadata.is_file() {
-        return Ok(false);
-    }
-    let file = open_without_following(part)?;
+    let file = open_without_following(path)?;
     let plain = has_one_plain_name(&file)?;
     if plain {
         overwrite_with_zeros(&file, file.metadata()?.len())?;
     }
     drop(file);
-    fs::remove_file(part)?;
+    fs::remove_file(path)?;
     Ok(plain)
 }
 
@@ -152,14 +163,6 @@ fn has_one_plain_name(file: &File) -> io::Result<bool> {
 #[cfg(not(windows))]
 fn has_one_plain_name(file: &File) -> io::Result<bool> {
     Ok(file.metadata()?.is_file() && link_count(file)? == 1)
-}
-
-/// Overwrites a file with zeros, then deletes it.
-pub fn wipe_file(path: &Path) -> io::Result<()> {
-    let file = File::options().write(true).open(path)?;
-    overwrite_with_zeros(&file, file.metadata()?.len())?;
-    drop(file);
-    fs::remove_file(path)
 }
 
 #[cfg(test)]
@@ -223,25 +226,63 @@ mod tests {
         Ok(())
     }
 
+    /// A `Documents` folder holding a file, and a junction to it at `link` (no privilege needed).
     #[cfg(windows)]
-    #[test]
-    fn clean_export_of_a_junction_removes_only_the_junction() -> TestResult {
-        let scratch = ScratchDir::new()?;
+    fn junction_to_documents(scratch: &ScratchDir, link: &Path) -> TestResult {
         let target = scratch.0.join("Documents");
         fs::create_dir(&target)?;
         fs::write(target.join("thesis.docx"), b"years of work")?;
-        let part = scratch.0.join(".part");
         let made = std::process::Command::new("cmd")
             .arg("/C")
             .arg("mklink")
             .arg("/J")
-            .arg(&part)
+            .arg(link)
             .arg(&target)
             .output()?;
         assert!(made.status.success());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_export_of_a_junction_removes_only_the_junction() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let part = scratch.0.join(".part");
+        junction_to_documents(&scratch, &part)?;
         clean_export(&part, &scratch.0.join("notes.txt"))?;
         assert!(fs::symlink_metadata(&part).is_err());
-        assert_eq!(fs::read(target.join("thesis.docx"))?, b"years of work");
+        assert_eq!(
+            fs::read(scratch.0.join("Documents").join("thesis.docx"))?,
+            b"years of work"
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wipe_file_of_a_junction_removes_only_the_junction() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let meta = scratch.0.join("0123456789abcdef0123456789abcdef.meta");
+        junction_to_documents(&scratch, &meta)?;
+        wipe_file(&meta)?;
+        assert!(fs::symlink_metadata(&meta).is_err());
+        assert_eq!(
+            fs::read(scratch.0.join("Documents").join("thesis.docx"))?,
+            b"years of work"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn wipe_file_of_a_hard_link_removes_only_its_name_and_keeps_the_bytes() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let victim = scratch.0.join("thesis.docx");
+        fs::write(&victim, b"years of work")?;
+        let meta = scratch.0.join("0123456789abcdef0123456789abcdef.meta");
+        fs::hard_link(&victim, &meta)?;
+        wipe_file(&meta)?;
+        assert!(!meta.exists());
+        assert_eq!(fs::read(&victim)?, b"years of work");
         Ok(())
     }
 

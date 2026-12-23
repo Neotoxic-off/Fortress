@@ -220,10 +220,28 @@ fn now() -> Result<u64, VaultError> {
         })
 }
 
+/// A new, empty file at `path`. Whatever had that name, a link planted there say, only loses
+/// the name: it is never followed or written through.
+fn create_replacing(path: &Path) -> io::Result<File> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    File::create_new(path)
+}
+
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create(path)?;
+    let mut file = create_replacing(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Copies `source` into a new file at `target`, as `create_replacing` makes it, flushed to disk.
+fn copy_synced(source: &Path, target: &Path) -> io::Result<()> {
+    let mut original = File::open(source)?;
+    let mut copy = create_replacing(target)?;
+    io::copy(&mut original, &mut copy)?;
+    copy.sync_all()
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -243,7 +261,7 @@ fn backup_of(path: &Path) -> PathBuf {
 fn write_keeping_backup(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temp = path.with_extension("tmp");
     write_synced(&temp, bytes)?;
-    match fs::copy(path, backup_of(path)) {
+    match copy_synced(path, &backup_of(path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
@@ -1096,6 +1114,32 @@ pub mod tests {
     pub(super) fn relock(vault: &Vault) -> TestResult {
         vault.lock()?;
         vault.unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn write_keeping_backup_never_writes_through_hard_links_at_its_temp_and_backup_names()
+    -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let index = scratch.0.join(INDEX_FILE);
+        fs::write(&index, b"old index")?;
+        let victims = [scratch.0.join("thesis.docx"), scratch.0.join("taxes.pdf")];
+        for (victim, planted) in victims
+            .iter()
+            .zip([index.with_extension("tmp"), backup_of(&index)])
+        {
+            fs::write(victim, b"years of work")?;
+            fs::hard_link(victim, planted)?;
+        }
+        write_keeping_backup(&index, b"new index")?;
+        assert_eq!(
+            (fs::read(&index)?, fs::read(backup_of(&index))?),
+            (b"new index".to_vec(), b"old index".to_vec())
+        );
+        assert_eq!(
+            (fs::read(&victims[0])?, fs::read(&victims[1])?),
+            (b"years of work".to_vec(), b"years of work".to_vec())
+        );
         Ok(())
     }
 

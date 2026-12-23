@@ -13,7 +13,8 @@ use anyhow::{Context, Result, bail};
 use super::check::{ListedFile, announce, blob_problem, count_done, file_nodes};
 use super::{
     BLOBS_DIR, HEADER_FILE, INDEX_FILE, META_EXTENSION, THUMBS_DIR, Vault, VaultError,
-    acquire_writer_lock, backup_of, load_index, remove_leftover, save_index, write_atomic,
+    acquire_writer_lock, backup_of, copy_synced, load_index, remove_leftover, save_index,
+    write_atomic,
 };
 use crate::blob_meta;
 use crate::config::vault_root;
@@ -63,8 +64,7 @@ pub(super) fn copy_checked(
     check: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
     let temp = target.with_extension("tmp");
-    let copied = fs::copy(source, &temp)
-        .and_then(|_| File::options().write(true).open(&temp)?.sync_all())
+    let copied = copy_synced(source, &temp)
         .context(COPY_FAILED)
         .and_then(|()| check(File::open(&temp)?))
         .and_then(|()| Ok(fs::rename(&temp, target)?));
@@ -416,6 +416,39 @@ mod tests {
             ),
             (false, false, true)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn back_up_with_a_hard_link_planted_as_an_unlisted_sidecar_keeps_its_target() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let vault = Arc::new(new_vault(&scratch)?);
+        import(&vault, &scratch, "notes.txt", b"notes")?;
+        let drive = drive(&scratch)?;
+        backed_up(&vault, &drive)?;
+        let victim = scratch.0.join("thesis.docx");
+        fs::write(&victim, b"years of work")?;
+        let (planted, _) = copies_of(&drive, &NodeId::generate()?);
+        fs::hard_link(&victim, &planted)?;
+        let progress = backed_up(&vault, &drive)?;
+        assert_eq!(progress.failures.len(), 0);
+        assert!(!planted.exists());
+        assert_eq!(fs::read(&victim)?, b"years of work");
+        Ok(())
+    }
+
+    #[test]
+    fn copy_checked_never_writes_through_a_hard_link_at_its_temp_name() -> TestResult {
+        let scratch = ScratchDir::new()?;
+        let source = scratch.0.join("blob");
+        fs::write(&source, b"encrypted")?;
+        let victim = scratch.0.join("thesis.docx");
+        fs::write(&victim, b"years of work")?;
+        let target = scratch.0.join("copy");
+        fs::hard_link(&victim, target.with_extension("tmp"))?;
+        copy_checked(&source, &target, |_| Ok(()))?;
+        assert_eq!(fs::read(&target)?, b"encrypted");
+        assert_eq!(fs::read(&victim)?, b"years of work");
         Ok(())
     }
 
