@@ -95,28 +95,8 @@ body:has(> .center-stage:not([hidden])) .wallpaper-glow {
   fill: var(--wallpaper-glow-3);
 }
 
-.logo-face-top {
-  stop-color: var(--logo-face-top);
-}
-
-.logo-face-bottom {
-  stop-color: var(--logo-face-bottom);
-}
-
-.logo-ring {
-  stroke: var(--logo-ring);
-}
-
-.logo-ticks {
-  stroke: var(--logo-ticks);
-}
-
-.logo-core {
-  fill: var(--logo-core);
-}
-
-.logo-key {
-  fill: var(--logo-key);
+.logo-shape {
+  fill: var(--color-accent);
 }
 
 .folder-back {
