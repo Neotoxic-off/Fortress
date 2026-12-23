@@ -176,6 +176,9 @@ release of Fortress wrote more, so no vault it made is refused.
 **Unknown fields.** `Header`, `Rekey` and `KeySlot` do not set `deny_unknown_fields`, so
 `serde` ignores extra fields when reading. The next header write drops them.
 
+**Size.** A `vault.json` or `vault.json.bak` longer than 1 MiB is refused unread; Fortress writes
+a few kilobytes (`core/src/vault/header.rs`, `MAX_HEADER_BYTES`, `read_limited`).
+
 **When it is written.** Each of these rewrites the whole header (`core/src/vault/header.rs`):
 creating a vault (`write_new_header`), changing the password (`change_password`), replacing the
 recovery key (`replace_recovery_key`), confirming it (`confirm_recovery_key`), recovering the

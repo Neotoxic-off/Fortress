@@ -1,8 +1,8 @@
 //! The vault header: the vault key wrapped by the password and by the recovery key, and the
 //! copy of it kept as `vault.json.bak`.
 
-use std::fs::{self, File};
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
@@ -23,6 +23,8 @@ use crate::oplog::{DeviceId, Origin, VaultId};
 use crate::password;
 use crate::recovery;
 
+/// Far past any header Fortress writes (a few kilobytes), so a crafted one is never read whole.
+const MAX_HEADER_BYTES: u64 = 1024 * 1024;
 const KDF_TOO_COSTLY: &str = "vault.json asks for a far costlier key derivation than Fortress ever writes, so it was not run: the file may have been altered.";
 
 #[derive(Serialize, Deserialize)]
@@ -139,9 +141,27 @@ fn new_recovery_key() -> Result<Zeroizing<String>, VaultError> {
     Ok(recovery::format(&*recovery::generate()?))
 }
 
+/// The bytes of the header or its copy at `path`, refused past `MAX_HEADER_BYTES`.
+fn read_limited(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let read: usize = File::open(path)?
+        .take(MAX_HEADER_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if u64::try_from(read)
+        .ok()
+        .is_none_or(|read| read > MAX_HEADER_BYTES)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is larger than any vault header", path.display()),
+        ));
+    }
+    Ok(bytes)
+}
+
 /// True when `copy` is a file that does not hold `bytes`, or that cannot be read to tell.
 fn is_stale_copy(copy: &Path, bytes: &[u8]) -> bool {
-    copy.is_file() && !fs::read(copy).is_ok_and(|held| held == bytes)
+    copy.is_file() && !read_limited(copy).is_ok_and(|held| held == bytes)
 }
 
 /// Replaces the header copy with `bytes`, or removes it when that fails: a stale copy would
@@ -155,7 +175,7 @@ fn update_header_copy(copy: &Path, bytes: &[u8]) {
 
 /// The header's bytes; `None` when it is missing, or unreadable, which is logged.
 fn read_header_bytes(path: &Path) -> Option<Vec<u8>> {
-    match fs::read(path) {
+    match read_limited(path) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => {
@@ -208,7 +228,7 @@ impl Vault {
         let _changing: MutexGuard<'_, ()> = self.header_change()?;
         let path: PathBuf = self.root.join(HEADER_FILE);
         let copy: PathBuf = backup_of(&path);
-        Ok(is_stale_copy(&copy, &fs::read(&path)?).then_some(copy))
+        Ok(is_stale_copy(&copy, &read_limited(&path)?).then_some(copy))
     }
 
     /// The writer lock for a header change made while locked; an unlocked vault already holds it.
@@ -220,7 +240,7 @@ impl Vault {
     }
 
     fn read_header(&self) -> Result<Header, VaultError> {
-        let bytes: Vec<u8> = match fs::read(self.root.join(HEADER_FILE)) {
+        let bytes: Vec<u8> = match read_limited(&self.root.join(HEADER_FILE)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Err(VaultError::NotInitialized);
             }
@@ -462,12 +482,31 @@ mod tests {
     use crate::vault::INDEX_FILE;
     use crate::vault::OPEN_ELSEWHERE;
     use crate::vault::tests::{read_back, reopened};
+    use std::fs;
 
     fn set_header_version(vault: &Vault, version: u32) -> TestResult {
         let path: PathBuf = vault.root().join(HEADER_FILE);
         let mut header: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
         header["version"] = version.into();
         fs::write(&path, serde_json::to_vec(&header)?)?;
+        Ok(())
+    }
+
+    /// A crafted vault.json of gigabytes would be read whole at every status request and fill the
+    /// memory: one past the limit is refused, also when the rest is only spaces JSON allows.
+    #[test]
+    fn unlock_of_a_header_past_its_size_limit_is_refused() -> TestResult {
+        let dir: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&dir)?;
+        vault.lock()?;
+        let path: PathBuf = vault.root().join(HEADER_FILE);
+        let mut padded: Vec<u8> = fs::read(&path)?;
+        padded.resize(usize::try_from(MAX_HEADER_BYTES)? + 1, b' ');
+        fs::write(&path, &padded)?;
+        assert!(matches!(
+            vault.unlock(PASSWORD),
+            Err(VaultError::Internal(_))
+        ));
         Ok(())
     }
 
