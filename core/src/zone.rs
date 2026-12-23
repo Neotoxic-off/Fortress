@@ -56,19 +56,40 @@ impl Zone {
     }
 }
 
-/// An address as it may be written back: one line of printable text, not too long.
+/// An address as it may be written back: one line of printable text, not too long, that held
+/// no byte the decoding had to replace.
 fn url(value: &str) -> Option<String> {
     let usable: bool = !value.is_empty()
         && value.chars().count() <= MAX_URL_CHARS
-        && !value.chars().any(char::is_control);
+        && !value
+            .chars()
+            .any(|c| c.is_control() || c == char::REPLACEMENT_CHARACTER);
     usable.then(|| value.to_owned())
 }
 
+/// The stream's text: UTF-8, with or without its byte order mark, or UTF-16 after its mark. A
+/// byte that is not UTF-8 becomes U+FFFD, so it spoils its own line only.
+fn decode(bytes: &[u8]) -> Option<String> {
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => Some(String::from_utf8_lossy(rest).into_owned()),
+        _ => Some(String::from_utf8_lossy(bytes).into_owned()),
+    }
+}
+
+/// UTF-16 text, each unit read from two bytes by `unit`; `None` when it is not valid UTF-16.
+fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().copied().map(unit).collect();
+    String::from_utf16(&units).ok()
+}
+
 /// The zone in a stream's bytes; `None` unless it is text with a `[ZoneTransfer]` section that
-/// gives a known `ZoneId`. Other keys and sections are dropped.
+/// gives a known `ZoneId`. Other keys and sections are dropped, and so is an address that is not
+/// clean text.
 #[must_use]
 pub fn parse(bytes: &[u8]) -> Option<Zone> {
-    let text: &str = std::str::from_utf8(bytes).ok()?;
+    let text: String = decode(bytes)?;
     let mut in_section: bool = false;
     let mut zone: Option<u8> = None;
     let (mut referrer_url, mut host_url): (Option<String>, Option<String>) = (None, None);
@@ -97,6 +118,35 @@ pub fn parse(bytes: &[u8]) -> Option<Zone> {
     })
 }
 
+/// The mark a file keeps given what reading its stream gave: none without a stream, else the
+/// stream's zone, or Internet without addresses when the stream could not be read or understood.
+/// A mark that cannot be read still says the file came from elsewhere.
+fn mark_of(stream: io::Result<Vec<u8>>) -> Option<Zone> {
+    let unread: Zone = Zone {
+        zone_id: INTERNET,
+        referrer_url: None,
+        host_url: None,
+    };
+    match stream {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidFilename
+            ) =>
+        {
+            None
+        }
+        Err(error) => {
+            crate::journal::error(&format!("could not read the mark of a file: {error}"));
+            Some(unread)
+        }
+        Ok(bytes) if u64::try_from(bytes.len()).map_or(true, |size| size > MAX_STREAM_BYTES) => {
+            Some(unread)
+        }
+        Ok(bytes) => Some(parse(&bytes).unwrap_or(unread)),
+    }
+}
+
 #[cfg(windows)]
 fn stream_of(path: &Path) -> std::path::PathBuf {
     let mut name: std::ffi::OsString = path.as_os_str().to_owned();
@@ -104,27 +154,17 @@ fn stream_of(path: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(name)
 }
 
-/// The mark of the file at `path`; `None` when it has none, or one too long or not understood.
+/// The mark of the file at `path`; `None` when it has none (see `mark_of`). A drive that keeps
+/// no streams (FAT) refuses the stream's name, which counts as none.
 #[cfg(windows)]
 #[must_use]
 pub fn read(path: &Path) -> Option<Zone> {
     use std::io::Read;
     let mut bytes: Vec<u8> = Vec::new();
-    let read: usize = match std::fs::File::open(stream_of(path))
+    let stream: io::Result<Vec<u8>> = std::fs::File::open(stream_of(path))
         .and_then(|stream| stream.take(MAX_STREAM_BYTES + 1).read_to_end(&mut bytes))
-    {
-        Ok(read) => read,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-        Err(error) => {
-            // A drive that keeps no streams, say: the file is kept without a mark.
-            crate::journal::error(&format!("could not read the mark of a file: {error}"));
-            return None;
-        }
-    };
-    if u64::try_from(read).ok()? > MAX_STREAM_BYTES {
-        return None;
-    }
-    parse(&bytes)
+        .map(|_| bytes);
+    mark_of(stream)
 }
 
 /// Only Windows keeps a mark.
@@ -200,6 +240,63 @@ mod tests {
         assert_eq!(parse(stream.as_bytes()), Some(internet(None, None)));
     }
 
+    fn utf16_stream(text: &str, unit: fn(u16) -> [u8; 2], mark: [u8; 2]) -> Vec<u8> {
+        mark.into_iter()
+            .chain(text.encode_utf16().flat_map(unit))
+            .collect()
+    }
+
+    const WINDOWS_TEXT: &str = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a\r\n";
+
+    #[test]
+    fn parse_reads_utf8_after_its_byte_order_mark_and_utf16_of_either_order() {
+        let streams: [Vec<u8>; 3] = [
+            [&[0xEF, 0xBB, 0xBF][..], WINDOWS_TEXT.as_bytes()].concat(),
+            utf16_stream(WINDOWS_TEXT, u16::to_le_bytes, [0xFF, 0xFE]),
+            utf16_stream(WINDOWS_TEXT, u16::to_be_bytes, [0xFE, 0xFF]),
+        ];
+        let expected: Option<Zone> = Some(internet(None, Some("https://example.com/a")));
+        assert_eq!(
+            streams.map(|stream| parse(&stream)),
+            [expected.clone(), expected.clone(), expected]
+        );
+    }
+
+    #[test]
+    fn parse_drops_an_address_that_is_not_utf8_and_keeps_the_zone() {
+        let stream: &[u8] =
+            b"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://r/\r\nHostUrl=https://\xff/\r\n";
+        assert_eq!(parse(stream), Some(internet(Some("https://r/"), None)));
+    }
+
+    #[test]
+    fn mark_of_a_stream_not_understood_too_long_or_unreadable_is_internet_without_addresses() {
+        let too_long: Vec<u8> = [
+            WINDOWS_TEXT.as_bytes(),
+            &vec![b' '; usize::try_from(MAX_STREAM_BYTES).unwrap_or(4096)],
+        ]
+        .concat();
+        let marks: [Option<Zone>; 4] = [
+            Ok(b"[ZoneTransfer]\r\nZoneId=9\r\n".to_vec()),
+            Ok(utf16_stream("\u{0}", u16::to_le_bytes, [0xFF, 0xFE])[..3].to_vec()),
+            Ok(too_long),
+            Err(io::Error::other("denied")),
+        ]
+        .map(mark_of);
+        let unread: Option<Zone> = Some(internet(None, None));
+        assert_eq!(
+            marks,
+            [unread.clone(), unread.clone(), unread.clone(), unread]
+        );
+    }
+
+    #[test]
+    fn mark_of_a_missing_stream_or_a_drive_without_streams_is_none() {
+        let marks: [Option<Zone>; 2] = [io::ErrorKind::NotFound, io::ErrorKind::InvalidFilename]
+            .map(|kind| mark_of(Err(io::Error::from(kind))));
+        assert_eq!(marks, [None, None]);
+    }
+
     #[test]
     fn text_is_read_back_as_the_same_zone() {
         let zone: Zone = internet(Some("https://example.com/"), None);
@@ -237,7 +334,8 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn read_of_a_stream_past_its_size_limit_gives_none() -> crate::testing::TestResult {
+    fn read_of_a_stream_past_its_size_limit_gives_internet_without_addresses()
+    -> crate::testing::TestResult {
         let scratch: crate::testing::ScratchDir = crate::testing::ScratchDir::new()?;
         let path: std::path::PathBuf = scratch.0.join("big.txt");
         std::fs::write(&path, b"a")?;
@@ -246,7 +344,7 @@ mod tests {
             stream_of(&path),
             format!("[ZoneTransfer]\r\nZoneId=3\r\n; {padding}"),
         )?;
-        assert_eq!(read(&path), None);
+        assert_eq!(read(&path), Some(internet(None, None)));
         Ok(())
     }
 }

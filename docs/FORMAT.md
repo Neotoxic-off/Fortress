@@ -504,10 +504,13 @@ Trash to find content the vault already holds, and asks whether to skip those fi
 
 `zone` is what Fortress kept of the original's `Zone.Identifier` stream, the mark Windows gives a
 downloaded file: `{"zoneId": 3, "referrerUrl": "...", "hostUrl": "..."}`, the two addresses absent
-when unknown (`core/src/zone.rs`, `Zone`). Import reads the stream when it is at most 4096 bytes of
-UTF-8 with a `[ZoneTransfer]` section giving a `ZoneId` from 0 to 4; anything else, and every other
-key, is dropped, as is an address longer than 2048 characters or holding a control character
-(`read`, `parse`, `MAX_STREAM_BYTES`). Export writes it back as the copy's `Zone.Identifier`, as
+when unknown (`core/src/zone.rs`, `Zone`). Import reads the stream as UTF-8, with or without its byte
+order mark, or as UTF-16 after its mark, and keeps the `ZoneId` (0 to 4) of its `[ZoneTransfer]`
+section with its `ReferrerUrl` and `HostUrl`. Every other key is dropped, and so is an address
+longer than 2048 characters, holding a control character or a byte that is not UTF-8 (`parse`,
+`decode`). A stream that exists but cannot be read, is longer than 4096 bytes or gives no known
+`ZoneId` still marks the file: as zone 3 (Internet), without addresses (`read`, `mark_of`,
+`MAX_STREAM_BYTES`). No stream, or a drive that keeps none, gives no mark. Export writes it back as the copy's `Zone.Identifier`, as
 `[ZoneTransfer]`, `ZoneId=`, `ReferrerUrl=` and `HostUrl=` lines ended by CR LF (`write`;
 `core/src/exporter.rs`, `mark`). A file added from a share package whose own file has the mark gets
 that mark, with `zoneId` raised to 3 (Internet) when lower (`Zone::from_elsewhere`;

@@ -1052,7 +1052,8 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn export_writes_back_the_mark_of_the_web_an_original_had_and_none_otherwise() -> TestResult {
+    fn export_writes_back_the_mark_an_original_had_internet_for_one_not_understood_and_none_otherwise()
+    -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let vault: Arc<Vault> = unlocked_vault(&scratch)?;
         let marked: Node = store_marked(
@@ -1073,7 +1074,11 @@ mod tests {
             host_url: Some("https://example.com/a.txt".to_owned()),
         };
         assert_eq!(progress.failures.len(), 0);
-        assert_eq!(zones, [Some(internet), None, None]);
+        let unread: Zone = Zone {
+            host_url: None,
+            ..internet.clone()
+        };
+        assert_eq!(zones, [Some(internet), Some(unread), None]);
         Ok(())
     }
 
