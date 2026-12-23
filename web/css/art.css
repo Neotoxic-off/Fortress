@@ -64,13 +64,6 @@ body:has(> .center-stage:not([hidden])) .wallpaper-glow {
   opacity: var(--stage-fortress-opacity);
 }
 
-/* The two windows of the keep glow slowly. */
-.stage-fortress-glow {
-  fill: var(--color-accent);
-  opacity: 0.4;
-  animation: pulse var(--motion-pulse) ease-in-out infinite;
-}
-
 /* A band of light crosses the grid and the fortress; its inner layer moves back the same
    distance, so the lit dots stay on the grid's dots while the band passes over them. */
 .stage-lit {
@@ -91,10 +84,6 @@ body:has(> .center-stage:not([hidden])) .wallpaper-glow {
 
 :root[data-still-background] .stage-sweep {
   display: none;
-}
-
-:root[data-still-background] .stage-fortress-glow {
-  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

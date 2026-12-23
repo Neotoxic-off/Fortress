@@ -44,13 +44,13 @@
   }
 }
 
-/* The sweep crosses the window in the first two thirds of its cycle, then waits off screen. */
+/* The sweep crosses the window in most of its cycle and waits off screen only briefly. */
 @keyframes sweep {
   from {
     transform: translateX(calc(-1 * var(--stage-sweep-width)));
   }
 
-  66%,
+  85%,
   to {
     transform: translateX(100vw);
   }
@@ -61,21 +61,9 @@
     transform: translateX(var(--stage-sweep-width));
   }
 
-  66%,
+  85%,
   to {
     transform: translateX(-100vw);
-  }
-}
-
-/* The keep's windows on the stage art. */
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.15;
-  }
-
-  50% {
-    opacity: 0.7;
   }
 }
 
@@ -123,7 +111,6 @@
     --motion-stagger: 0s;
     --motion-drift: 0s;
     --motion-sweep: 0s;
-    --motion-pulse: 0s;
   }
 }
 

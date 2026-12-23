@@ -135,11 +135,10 @@
   --motion-shimmer: 1.4s;
   --motion-stagger: 12ms;
   --motion-drift: 48s;
-  --motion-sweep: 14s;
-  --motion-pulse: 6s;
+  --motion-sweep: 10s;
   --stage-grid-step: 24px;
   --stage-sweep-width: 28vw;
-  --stage-fortress-opacity: 0.6;
+  --stage-fortress-opacity: 0.8;
   --stage-sheet: #111113;
   --stage-sheet-border: rgba(255, 255, 255, 0.08);
   --stage-tile: #1c1c1f;
