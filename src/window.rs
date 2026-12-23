@@ -10,7 +10,7 @@ use image::ImageFormat;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tao::window::{Fullscreen, Icon, Theme, WindowBuilder};
+use tao::window::{Fullscreen, Icon, Theme, UserAttentionType, WindowBuilder};
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
@@ -43,6 +43,12 @@ impl PageEvent {
             ),
             Self::Handoff => "window.fortressNative?.handoff()".to_owned(),
         })
+    }
+
+    /// Any program running as the user can hand items over, so a hand-off only flashes the
+    /// taskbar button: raising the window could show an unlocked vault to whoever is at the PC.
+    fn attention(&self) -> Option<UserAttentionType> {
+        matches!(self, Self::Handoff).then_some(UserAttentionType::Informational)
     }
 }
 
@@ -193,7 +199,7 @@ impl NativeWindow {
         CaptureSwitch(Mutex::new(self.event_loop.create_proxy()))
     }
 
-    /// Called when items from Explorer wait: brings the window to the front and tells the page.
+    /// Called when items from Explorer wait: flashes the taskbar button and tells the page.
     pub fn handoff_signal(&self) -> impl Fn() + Send + use<> {
         let proxy = self.event_loop.create_proxy();
         move || send(&proxy, NativeEvent::Page(PageEvent::Handoff))
@@ -219,9 +225,8 @@ impl NativeWindow {
             *control_flow = ControlFlow::Wait;
             match event {
                 Event::UserEvent(NativeEvent::Page(page)) => {
-                    if matches!(page, PageEvent::Handoff) {
-                        window.set_minimized(false);
-                        window.set_focus();
+                    if let Some(attention) = page.attention() {
+                        window.request_user_attention(Some(attention));
                     }
                     update_page(&webview, &page);
                 }
@@ -354,6 +359,19 @@ mod tests {
             "window.fortressNative?.handoff()"
         );
         Ok(())
+    }
+
+    #[test]
+    fn page_event_attention_flashes_only_for_a_handoff() {
+        let attention = [
+            PageEvent::Handoff.attention(),
+            PageEvent::DragEnter.attention(),
+            PageEvent::Drop(Vec::new()).attention(),
+        ];
+        assert_eq!(
+            attention,
+            [Some(UserAttentionType::Informational), None, None]
+        );
     }
 
     #[test]
