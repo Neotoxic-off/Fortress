@@ -84,36 +84,65 @@ pub fn exclude_from_error_reports(program: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::ErrorReporting::WerRemoveExcludedApplication;
-    use windows::Win32::System::Threading::{
-        GetCurrentProcessId, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_VM_READ,
+    use windows::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo,
     };
+    use windows::Win32::System::ErrorReporting::WerRemoveExcludedApplication;
+    use windows::core::PWSTR;
 
-    /// Whether this process, as any other of the same user would, may open itself with `rights`.
-    fn may_open_with(rights: PROCESS_ACCESS_RIGHTS) -> io::Result<bool> {
-        // SAFETY: GetCurrentProcessId has no precondition.
-        let id: u32 = unsafe { GetCurrentProcessId() };
-        // SAFETY: opening a process by id has no precondition; a refusal is an error.
-        let Ok(handle) = (unsafe { OpenProcess(rights, false, id) }) else {
-            return Ok(false);
+    /// The DACL this process carries now, in SDDL. Reading it back, rather than trying to open the
+    /// process, gives the same answer whether or not the test runs as an administrator, whom the
+    /// DACL does not stop.
+    fn current_dacl() -> io::Result<String> {
+        let mut descriptor: PSECURITY_DESCRIPTOR = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: GetCurrentProcess has no precondition; its pseudo handle needs no closing.
+        let process: HANDLE = unsafe { GetCurrentProcess() };
+        // SAFETY: the process handle has every right, READ_CONTROL included; `descriptor` is a
+        // valid place for the descriptor the call allocates with LocalAlloc.
+        let result: WIN32_ERROR = unsafe {
+            GetSecurityInfo(
+                process,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                None,
+                None,
+                Some(&raw mut descriptor),
+            )
         };
-        // SAFETY: `handle` was just opened and is closed once.
-        unsafe { CloseHandle(handle) }?;
-        Ok(true)
+        result.ok()?;
+        let mut text: PWSTR = PWSTR::null();
+        // SAFETY: `descriptor` is the valid descriptor read above; `text` is a valid place for
+        // the string the call allocates with LocalAlloc.
+        let converted: windows::core::Result<()> = unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &raw mut text,
+                None,
+            )
+        };
+        let sddl: io::Result<String> = match converted {
+            // SAFETY: the call succeeded, so `text` is the string it allocated, read before it is
+            // freed below.
+            Ok(()) => unsafe { text.to_string() }.map_err(io::Error::other),
+            Err(error) => Err(error.into()),
+        };
+        // SAFETY: the string came from LocalAlloc above (or is null, which frees nothing), nothing
+        // points into it any more, and it is freed once.
+        unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+        // SAFETY: the descriptor came from LocalAlloc above, nothing points into it any more, and
+        // it is freed once.
+        unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+        sddl
     }
 
     #[test]
-    fn deny_memory_access_refuses_reading_memory_and_keeps_query() -> io::Result<()> {
+    fn deny_memory_access_leaves_the_owner_only_query_wait_and_end() -> io::Result<()> {
         deny_memory_access()?;
-        assert_eq!(
-            (
-                may_open_with(PROCESS_VM_READ)?,
-                may_open_with(PROCESS_QUERY_LIMITED_INFORMATION)?
-            ),
-            (false, true)
-        );
+        assert_eq!(current_dacl()?, "D:P(A;;0x101001;;;OW)");
         Ok(())
     }
 
