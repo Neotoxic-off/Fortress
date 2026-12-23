@@ -709,6 +709,13 @@ finished, replaces every file that only the old key opens.
 | Re-key            | optional `rekey` object, present only while one is unfinished | `core/src/vault/header.rs` (`Rekey`)                         |
 | Trash, tombstones | optional fields; older indexes lack them                      | `core/src/index.rs` (`Node`, `StoredIndex`)                  |
 
+### Stability promise for format 1
+
+- Every Fortress 1.x opens a format 1 vault, reads all of its files and can export them. No 1.x
+  release drops that or asks you to convert a vault first.
+- Format 1 stays documented here, precise enough to write an independent decryptor, so a vault
+  does not depend on Fortress being available.
+
 ## 16. Decrypting a file, step by step
 
 1. Read `vault.json` as UTF-8 JSON. Check `version == 1`.

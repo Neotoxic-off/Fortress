@@ -58,10 +58,10 @@ fn changelog_lists_this_version_first() -> TestResult {
 fn readme_badge_names_this_version() -> TestResult {
     let readme: String = read("README.md")?;
     assert!(
-        readme.contains(&format!("badge/LTS-v{VERSION}-")),
-        "the README LTS badge does not say v{VERSION}"
+        readme.contains(&format!("badge/release-v{VERSION}-")),
+        "the README release badge does not say v{VERSION}"
     );
-    assert!(readme.contains(&format!("releases/tag/v{VERSION}\"")));
+    assert!(readme.contains("releases/latest\""));
     Ok(())
 }
 

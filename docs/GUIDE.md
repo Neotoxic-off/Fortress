@@ -253,7 +253,8 @@ lost, a way to hand that role to another device with the password is planned but
 
 When you import, Fortress encrypts each file, checks the encrypted copy, then overwrites the
 original with zeros and deletes it. The original does **not** go to the Recycle Bin. Export a file
-to get an unencrypted copy back.
+to get an unencrypted copy back. Before your first import, Fortress says this once and waits for
+**Continue**; when an import ends, it says how many items are now in Fortress.
 
 ### Turning off the Explorer menu
 
@@ -276,6 +277,42 @@ you are about to choose for it, is inside OneDrive.
 
 Files you import from a OneDrive folder are deleted from this PC, but OneDrive may keep copies in
 its version history and its online recycle bin. Delete them there too if they must be gone.
+
+## If something goes wrong
+
+- **I forgot my password.** On the lock screen, click **Forgot password?**, type your recovery key,
+  then choose a new password. Your files stay as they are.
+- **I lost my recovery key, but I know my password.** Unlock, then make a new key in Settings, under
+  Security. The lost one stops working.
+- **I forgot my password and lost my recovery key.** Your files are gone for good. Nobody can open
+  the vault without one of them: not Fortress, not its authors, not a repair shop. There is no back
+  door. This is why the recovery key matters: print it or write it down, and keep it away from the
+  computer.
+- **My PC died.** If you have a backup of the vault folder (from **Back Up Vault** or a copy of the
+  `Fortress Vault` folder), get Fortress on the new PC, choose **Open Existing Vault…** and pick
+  that folder. Your password and recovery key open it as before. Without a copy of the vault
+  folder, the files cannot be brought back: Fortress keeps nothing anywhere else.
+- **Fortress says it cannot find the vault.** It shows where it looked. If the vault is on a drive
+  that is not plugged in, plug it in and choose **Try Again**. If you moved the folder, choose
+  **Open Existing Vault…** and pick it in its new place. Choose **New Vault…** only to start an
+  empty vault: it does not delete the old one.
+- **An import was interrupted** (a crash, a power cut, or you cancelled it). Nothing is lost. A file
+  is erased from where it was only after its encrypted copy is checked and saved in the vault, so
+  every file is either in the vault or still in its original place. At the next unlock Fortress
+  cleans up the half-written copy of the file it was on. Import the rest again; files the vault
+  already holds are offered to be skipped.
+- **The vault looks damaged** (a file does not open, or Fortress says the vault is damaged).
+  1. Do not delete anything in the vault folder.
+  2. Run **Check Vault** (Settings, under Vault). It lists the files that are damaged or missing,
+     and changes nothing.
+  3. If you have a backup, run **Repair from Backup** and pick the backup folder. Each damaged
+     file is replaced with its checked copy from the backup.
+  4. Files the backup does not hold can still be opened from an older backup: open it as a vault
+     (**Open Existing Vault…**), export the file, then import it into your vault.
+
+  Fortress also repairs some damage by itself: it keeps the previous list of files
+  (`index.bin.bak`) and a copy of the header (`vault.json.bak`), and puts encrypted files it finds
+  without a place in a folder named **Recovered**.
 
 ## Updates
 

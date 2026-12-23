@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Neotoxic-off/Fortress/releases/tag/v0.2.1"><img alt="LTS v0.2.1" src="https://img.shields.io/badge/LTS-v0.2.1-2EA043" /></a>
+  <a href="https://github.com/Neotoxic-off/Fortress/releases/latest"><img alt="Release v0.2.1" src="https://img.shields.io/badge/release-v0.2.1-2EA043" /></a>
   <img alt="Rust 1.99+" src="https://img.shields.io/badge/Rust-1.99%2B-B7410E?logo=rust&logoColor=white" />
   <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" />
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white" />
@@ -151,6 +151,10 @@ only to a folder picked in a native dialog.
 > vault's drive. Do not keep the vault in a OneDrive folder. Details:
 > [traces Windows may keep](docs/GUIDE.md#how-it-works).
 
+What Fortress protects against, and what it does not, is in [SECURITY.md](SECURITY.md), with how
+to report a vulnerability privately. When something goes wrong (a forgotten password, a dead PC,
+a damaged vault), see [If something goes wrong](docs/GUIDE.md#if-something-goes-wrong).
+
 ## Build
 
 Requirements: Rust 1.99+, Node.js 22+, and the WebView2 runtime (Windows 11 has it).
@@ -176,7 +180,7 @@ CI also runs `cargo deny check` ([deny.toml](deny.toml): advisories, yanked crat
 
 Versions are `Major.Minor.Build`; Build goes back to 0 when Minor goes up. For each version, set it
 in `Cargo.toml` and `package.json`, add its section to [CHANGELOG.md](CHANGELOG.md) and update the
-LTS badge and anything changed in this README; a test fails until all of them agree. Commit, then
+release badge and anything changed in this README; a test fails until all of them agree. Commit, then
 push the tag `v<version>`. The workflow runs every check in one job, then builds the executable in
 another that runs no test or lint, and leaves a draft release, whose notes are that changelog
 section, to publish by hand.
