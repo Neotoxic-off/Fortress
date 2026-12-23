@@ -278,7 +278,7 @@ mod tests {
     fn upgrade_with_an_unfinished_export_is_refused() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
-        vault.begin_export(&PendingExport::start(&scratch.0, "notes.txt")?)?;
+        vault.begin_exports(&[PendingExport::start(&scratch.0, "notes.txt")?])?;
         let refused: Result<(), VaultError> = vault.upgrade();
         assert!(is_rejected_as(&refused, EXPORTS_UNFINISHED));
         assert_eq!(header_version(&scratch)?, 1);

@@ -618,8 +618,10 @@ Optional. An FTB1 container holding compact JSON (`core/src/export_list.rs`, `en
 | `entries[].placeholder` | path of the empty file that reserves the final name, in the same folder    | `core/src/export_list.rs` (`PendingExport::start`) |
 
 Entries that do not match that pattern are ignored when read (`PendingExport::is_valid`). The
-list is rewritten with every change (`core/src/vault/pending_exports.rs`, `change_pending_exports`). At
-unlock, listed leftovers are wiped and the list is saved again with only the entries that could
+list is rewritten with every change (`core/src/vault/pending_exports.rs`, `change_pending_exports`).
+An export lists up to 256 files in one change before writing the first of them, and forgets them in
+one change after the last (`core/src/exporter.rs`, `LISTED_AT_ONCE`, `list_from`, `forget_listed`):
+an entry whose partial copy does not exist is cleaned without touching anything. At unlock, listed leftovers are wiped and the list is saved again with only the entries that could
 not be cleaned (`clean_interrupted_exports`); a list that does not decrypt or parse is renamed
 `exports.bin.bad` (`load_pending_exports`, `set_aside`). It holds no file content; a decryptor
 does not need it.

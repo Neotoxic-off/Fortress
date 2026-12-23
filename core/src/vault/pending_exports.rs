@@ -107,9 +107,9 @@ impl Vault {
         Ok(())
     }
 
-    /// Records files about to be written outside the vault, before any of them exists.
-    pub fn begin_export(&self, entry: &PendingExport) -> Result<(), VaultError> {
-        self.change_pending_exports(|pending| pending.push(entry.clone()))
+    /// Lists `entries` before any of their files is written, in one flushed write.
+    pub fn begin_exports(&self, entries: &[PendingExport]) -> Result<(), VaultError> {
+        self.change_pending_exports(|pending| pending.extend_from_slice(entries))
     }
 
     /// Lists `to` in place of `from`, when the reserved name turned out to be another one.
@@ -120,9 +120,9 @@ impl Vault {
         })
     }
 
-    /// Forgets files that were renamed into place or cleaned up.
-    pub fn end_export(&self, entry: &PendingExport) -> Result<(), VaultError> {
-        self.change_pending_exports(|pending| pending.retain(|listed| listed != entry))
+    /// Forgets `entries` once their files are written or cleaned up, in one flushed write.
+    pub fn end_exports(&self, entries: &[PendingExport]) -> Result<(), VaultError> {
+        self.change_pending_exports(|pending| pending.retain(|listed| !entries.contains(listed)))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -151,7 +151,7 @@ mod tests {
         let folder: PathBuf = scratch.0.join("SecretDestination");
         fs::create_dir_all(&folder)?;
         let entry: PendingExport = PendingExport::start(&folder, "notes.txt")?;
-        vault.begin_export(&entry)?;
+        vault.begin_exports(std::slice::from_ref(&entry))?;
         Ok(entry)
     }
 
@@ -167,7 +167,7 @@ mod tests {
                 .windows(17)
                 .any(|window| window == b"SecretDestination")
         );
-        vault.end_export(&entry)?;
+        vault.end_exports(std::slice::from_ref(&entry))?;
         relock(&vault)?;
         assert_eq!(vault.pending_exports()?, []);
         Ok(())
@@ -273,7 +273,7 @@ mod tests {
         vault.unlock(PASSWORD)?;
         let folder: PathBuf = scratch.0.join("Out");
         let refused: Result<(), VaultError> =
-            vault.begin_export(&PendingExport::start(&folder, "a.txt")?);
+            vault.begin_exports(&[PendingExport::start(&folder, "a.txt")?]);
         assert!(matches!(refused, Err(VaultError::Rejected(_))));
         assert!(vault.root().join(EXPORTS_FILE).is_dir());
         Ok(())

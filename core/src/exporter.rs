@@ -7,7 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -24,6 +24,9 @@ use crate::repair;
 use crate::vault::{FileInfo, Vault, VaultError};
 
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
+/// Files listed in the vault at once before they are written, so a crash leaves at most this many
+/// entries to check at the next unlock.
+const LISTED_AT_ONCE: usize = 256;
 /// Windows limit for one path component, in UTF-16 units.
 const MAX_NAME_UNITS: usize = 255;
 /// A longer "extension" is part of the name, so shortening keeps some of what the user typed.
@@ -60,6 +63,20 @@ struct Job {
     items: Vec<ExportItem>,
     destination: PathBuf,
     clean_photos: bool,
+    listing: Mutex<Listing>,
+}
+
+/// The vault's list of the files being written, kept for a run of files: each change of the list
+/// is a flushed write, so a run is listed in one before its first file and forgotten in one after
+/// its last, rather than two per file.
+#[derive(Default)]
+struct Listing {
+    /// Files of the run not written yet, in plan order, each with what was listed for it.
+    ahead: VecDeque<(NodeId, PendingExport)>,
+    /// Why the run could not be listed; its files are then refused.
+    refused: Option<String>,
+    /// Files written or cleaned up, to forget once the run ends.
+    done: Vec<PendingExport>,
 }
 
 /// What writing one item made.
@@ -321,6 +338,84 @@ impl Job {
         }
     }
 
+    fn listing(&self) -> MutexGuard<'_, Listing> {
+        // Nothing panics while holding it: a poisoned lock still holds a whole list.
+        self.listing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn directory_of(&self, item: &ExportItem, folders: &[Option<PathBuf>]) -> Option<PathBuf> {
+        match item.parent {
+            None => Some(self.destination.clone()),
+            Some(position) => folders.get(position).cloned().flatten(),
+        }
+    }
+
+    /// Lists the run of files that starts at `position` in the vault, once the last run is all
+    /// written. Their folders come earlier in the plan, so `folders` knows them all.
+    fn list_from(&self, position: usize, folders: &[Option<PathBuf>]) {
+        if !self.listing().ahead.is_empty() {
+            return;
+        }
+        self.forget_listed();
+        let run: Vec<(NodeId, PendingExport)> = self.items[position..]
+            .iter()
+            .take_while(|item| file_size(item).is_some())
+            .take(LISTED_AT_ONCE)
+            .filter_map(|item| {
+                let directory: PathBuf = self.directory_of(item, folders)?;
+                let pending: Result<PendingExport> =
+                    PendingExport::start(&directory, &safe_name(&item.node.name));
+                Some(pending.map(|pending| (item.node.id.clone(), pending)))
+            })
+            .collect::<Result<Vec<(NodeId, PendingExport)>>>()
+            .unwrap_or_default();
+        let entries: Vec<PendingExport> = run.iter().map(|(_, entry)| entry.clone()).collect();
+        if entries.is_empty() {
+            return;
+        }
+        let listed: Result<(), VaultError> = self.vault.begin_exports(&entries);
+        let mut listing: MutexGuard<'_, Listing> = self.listing();
+        listing.refused = listed.err().map(|error| error.to_string());
+        if listing.refused.is_none() {
+            listing.ahead = run.into_iter().collect();
+        }
+    }
+
+    /// The entry listed for `node`; a file outside any listed run is listed on its own.
+    fn take_listed(&self, node: &Node, directory: &Path) -> Result<PendingExport> {
+        let mut listing: MutexGuard<'_, Listing> = self.listing();
+        if let Some(reason) = &listing.refused {
+            bail!("{reason}");
+        }
+        if listing.ahead.front().is_some_and(|(id, _)| *id == node.id)
+            && let Some((_, pending)) = listing.ahead.pop_front()
+        {
+            return Ok(pending);
+        }
+        drop(listing);
+        let pending: PendingExport = PendingExport::start(directory, &safe_name(&node.name))?;
+        self.vault.begin_exports(std::slice::from_ref(&pending))?;
+        Ok(pending)
+    }
+
+    /// Forgets the files of the run: those written or cleaned up, and those it never reached.
+    fn forget_listed(&self) {
+        let mut listing: MutexGuard<'_, Listing> = self.listing();
+        let mut entries: Vec<PendingExport> = std::mem::take(&mut listing.done);
+        entries.extend(listing.ahead.drain(..).map(|(_, entry)| entry));
+        listing.refused = None;
+        drop(listing);
+        if entries.is_empty() {
+            return;
+        }
+        if let Err(error) = self.vault.end_exports(&entries) {
+            journal::error(&format!(
+                "exports stay listed for the next unlock: {}",
+                journal::reason(&error.into())
+            ));
+        }
+    }
+
     /// Lists the files in the vault first, so a crash's leftovers are wiped at the next unlock;
     /// then reserves the final name with an empty file, decrypts next to it and renames over it.
     fn write_file(
@@ -329,8 +424,7 @@ impl Job {
         directory: &Path,
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<Written> {
-        let pending: PendingExport = PendingExport::start(directory, &safe_name(&node.name))?;
-        self.vault.begin_export(&pending)?;
+        let pending: PendingExport = self.take_listed(node, directory)?;
         let mut export: FileExport = FileExport {
             pending,
             reserved: None,
@@ -389,21 +483,18 @@ impl Job {
         Ok(target)
     }
 
-    /// Cleans up what a failed write created, then forgets the files; what is left stays listed.
+    /// Cleans up what a failed write created; the files are forgotten with their run, unless
+    /// something is left, which stays listed.
     fn settle(&self, export: &FileExport, written: bool) {
         let cleaned: io::Result<()> = if written { Ok(()) } else { export.clean_up() };
-        let settled: Result<(), VaultError> = cleaned
-            .map_err(VaultError::from)
-            .and_then(|()| self.vault.end_export(&export.pending));
-        // The log is not encrypted: it names neither the export folder nor the file.
-        let reason: String = match settled {
-            Ok(()) => return,
-            Err(VaultError::Internal(cause)) => journal::reason(&cause),
-            Err(other) => journal::reason(&other.into()),
-        };
-        journal::error(&format!(
-            "an export stays listed for the next unlock: {reason}"
-        ));
+        match cleaned {
+            Ok(()) => self.listing().done.push(export.pending.clone()),
+            // The log is not encrypted: it names neither the export folder nor the file.
+            Err(error) => journal::error(&format!(
+                "an export stays listed for the next unlock: {}",
+                journal::reason(&error.into())
+            )),
+        }
     }
 }
 
@@ -451,6 +542,7 @@ impl Exporter {
             items,
             destination: target.folder,
             clean_photos: target.clean_photos,
+            listing: Mutex::default(),
         });
         drop(queue);
         if idle && let Err(error) = self.spawn_worker() {
@@ -537,17 +629,23 @@ impl Exporter {
 
     fn process(&self, job: &Job) -> Result<()> {
         let mut folders: Vec<Option<PathBuf>> = Vec::with_capacity(job.items.len());
-        for item in &job.items {
-            if self.is_cancelled()? {
-                break;
-            }
-            let directory: Option<PathBuf> = match item.parent {
-                None => Some(job.destination.clone()),
-                Some(position) => folders.get(position).cloned().flatten(),
-            };
-            folders.push(self.export_item(job, item, directory)?);
-        }
-        Ok(())
+        let exported: Result<()> = job
+            .items
+            .iter()
+            .enumerate()
+            .try_for_each(|(position, item)| {
+                if self.is_cancelled()? {
+                    return Ok(());
+                }
+                if file_size(item).is_some() {
+                    job.list_from(position, &folders);
+                }
+                let directory: Option<PathBuf> = job.directory_of(item, &folders);
+                folders.push(self.export_item(job, item, directory)?);
+                Ok(())
+            });
+        job.forget_listed();
+        exported
     }
 
     /// Counts a chunk in the progress; fails once the run is cancelled.
@@ -657,6 +755,7 @@ mod tests {
             items,
             destination: destination.to_path_buf(),
             clean_photos: false,
+            listing: Mutex::default(),
         })?;
         Ok(exporter.progress()?)
     }
@@ -796,6 +895,69 @@ mod tests {
     }
 
     #[test]
+    fn export_of_many_files_writes_each_lists_the_missing_ones_in_order_and_leaves_nothing_listed()
+    -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let notes: Node = vault.create_folder(None, "Notes")?;
+        let inner: Node = vault.create_folder(Some(&notes.id), "Inner")?;
+        let files: Vec<NewFile> = (0..150)
+            .map(|number| {
+                let name: String = format!("{number:03}.txt");
+                let source: PathBuf = scratch.0.join(&name);
+                fs::write(&source, &name)?;
+                let parent: &Node = if number % 3 == 0 { &inner } else { &notes };
+                Ok(NewFile {
+                    parent: Some(parent.id.clone()),
+                    staged: vault.stage_file(&source, &mut |_| Ok(()))?,
+                    name,
+                    modified: None,
+                })
+            })
+            .collect::<Fallible<Vec<NewFile>>>()?;
+        let stored: Vec<Node> = vault
+            .commit_files(files)?
+            .into_iter()
+            .collect::<Result<Vec<Node>, VaultError>>()?;
+        stored.iter().step_by(41).try_for_each(|node| {
+            fs::remove_file(vault.root().join("blobs").join(node.id.as_str()))
+        })?;
+        let plan: Vec<ExportItem> = vault.export_plan(std::slice::from_ref(&notes.id))?;
+        let missing: Vec<String> = plan
+            .iter()
+            .filter(|item| {
+                matches!(item.node.kind, NodeKind::File { .. })
+                    && !vault
+                        .root()
+                        .join("blobs")
+                        .join(item.node.id.as_str())
+                        .exists()
+            })
+            .map(|item| item.path.clone())
+            .collect();
+        let target: PathBuf = destination(&scratch)?;
+        let progress: ImportProgress = export(&vault, &[notes.id], &target)?;
+        let failed: Vec<String> = progress
+            .failures
+            .iter()
+            .map(|failure| failure.path.clone())
+            .collect();
+        let written: usize = listing(&target)?
+            .iter()
+            .filter(|path| Path::new(path).extension().is_some())
+            .count();
+        assert_eq!(failed, missing);
+        assert_eq!((written, missing.len()), (146, 4));
+        assert_eq!(fs::read(target.join("Notes/001.txt"))?, b"001.txt");
+        assert_eq!(fs::read(target.join("Notes/Inner/003.txt"))?, b"003.txt");
+        assert_eq!(
+            (progress.done_files, vault.pending_exports()?),
+            (150, Vec::new())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn export_onto_a_taken_name_writes_a_numbered_copy_and_never_overwrites() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let vault: Arc<Vault> = unlocked_vault(&scratch)?;
@@ -906,6 +1068,7 @@ mod tests {
             items,
             destination: target.clone(),
             clean_photos: false,
+            listing: Mutex::default(),
         })?;
         assert_eq!(listing(&target)?, Vec::<String>::new());
         assert_eq!(exporter.progress()?.failures.len(), 1);
@@ -936,6 +1099,7 @@ mod tests {
             items: Vec::new(),
             destination: scratch.0.clone(),
             clean_photos: false,
+            listing: Mutex::default(),
         };
         job.settle(&export, false);
         assert!(!export.pending.part.exists());
@@ -954,6 +1118,7 @@ mod tests {
             items: Vec::new(),
             destination: scratch.0.clone(),
             clean_photos: false,
+            listing: Mutex::default(),
         };
         job.settle(&export, false);
         assert!(!export.pending.part.exists());
@@ -973,6 +1138,7 @@ mod tests {
             items: Vec::new(),
             destination: folder.clone(),
             clean_photos: false,
+            listing: Mutex::default(),
         };
         let mut listed: Vec<Result<Vec<PathBuf>, VaultError>> = Vec::new();
         job.write_file(&node, &folder, &mut |_| {
@@ -995,18 +1161,76 @@ mod tests {
     }
 
     #[test]
+    fn crash_before_a_listed_file_is_written_leaves_the_files_already_there_alone() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let ids: [NodeId; 2] = [
+            store(&vault, None, "a.txt")?.id,
+            store(&vault, None, "b.txt")?.id,
+        ];
+        let folder: PathBuf = destination(&scratch)?;
+        fs::write(folder.join("a.txt"), b"")?;
+        fs::write(folder.join("b.txt"), b"mine")?;
+        let job: Job = Job {
+            vault: Arc::clone(&vault),
+            items: vault.export_plan(&ids)?,
+            destination: folder.clone(),
+            clean_photos: false,
+            listing: Mutex::default(),
+        };
+        job.list_from(0, &[]);
+        assert_eq!(vault.pending_exports()?.len(), 2);
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+        assert_eq!(vault.pending_exports()?, []);
+        assert_eq!(listing(&folder)?, ["a.txt", "b.txt"]);
+        assert_eq!(fs::read(folder.join("b.txt"))?, b"mine");
+        Ok(())
+    }
+
+    #[test]
+    fn export_of_more_files_than_listed_at_once_writes_them_all_and_forgets_them() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(&scratch)?;
+        let ids: [NodeId; 2] = [
+            store(&vault, None, "a.txt")?.id,
+            store(&vault, None, "b.txt")?.id,
+        ];
+        let folder: PathBuf = destination(&scratch)?;
+        let mut doubled: Vec<ExportItem> = Vec::new();
+        for _ in 0..=LISTED_AT_ONCE / 2 {
+            doubled.extend(vault.export_plan(&ids)?);
+        }
+        let exporter: Exporter = Exporter::default();
+        exporter.process(&Job {
+            vault: Arc::clone(&vault),
+            items: doubled,
+            destination: folder.clone(),
+            clean_photos: false,
+            listing: Mutex::default(),
+        })?;
+        let progress: ImportProgress = exporter.progress()?;
+        assert_eq!(listing(&folder)?.len(), LISTED_AT_ONCE + 2);
+        assert_eq!(progress.failures, []);
+        assert_eq!(vault.pending_exports()?, []);
+        Ok(())
+    }
+
+    #[test]
     fn settle_never_touches_a_part_file_this_run_did_not_create() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let vault: Arc<Vault> = unlocked_vault(&scratch)?;
         let export: FileExport = failed_write(&scratch, false)?;
-        vault.begin_export(&export.pending)?;
+        vault.begin_exports(std::slice::from_ref(&export.pending))?;
         let job: Job = Job {
             vault: Arc::clone(&vault),
             items: Vec::new(),
             destination: scratch.0.clone(),
             clean_photos: false,
+            listing: Mutex::default(),
         };
         job.settle(&export, false);
+        job.forget_listed();
         assert_eq!(fs::read(&export.pending.part)?, b"plaintext");
         assert_eq!(vault.pending_exports()?, []);
         Ok(())
@@ -1114,6 +1338,7 @@ mod tests {
             items: vault.export_plan(&[node.id])?,
             destination: target.clone(),
             clean_photos: false,
+            listing: Mutex::default(),
         })?;
         assert_eq!(listing(&target)?, Vec::<String>::new());
         Ok(())
@@ -1144,6 +1369,7 @@ mod tests {
             items: vault.export_plan(ids)?,
             destination: destination.to_path_buf(),
             clean_photos: false,
+            listing: Mutex::default(),
         })?;
         Ok(exporter.progress()?)
     }
@@ -1189,6 +1415,7 @@ mod tests {
             items: vault.export_plan(&[node.id])?,
             destination: folder.clone(),
             clean_photos: true,
+            listing: Mutex::default(),
         })?;
         Ok((fs::read(folder.join(name))?, exporter.progress()?))
     }
