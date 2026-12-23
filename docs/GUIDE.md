@@ -43,8 +43,8 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   structure is kept.
 - **Add to Fortress in Explorer** (off by default): turn on **Show Add to Fortress in Explorer** in
   Settings, under Explorer, then right-click files or folders and choose **Add to Fortress**. On
-  Windows 11 the entry is under **Show more options** (or Shift+right-click). Fortress opens or
-  comes to the front, asks once for the whole selection, after unlock if the vault is locked, and
+  Windows 11 the entry is under **Show more options** (or Shift+right-click). Fortress opens, or flashes
+  in the taskbar when already open, and asks once for the whole selection, after unlock if the vault is locked, and
   imports it into a top folder named **Unsorted**. Nothing is imported before you click **Add**;
   Cancel leaves the files as they are. A folder is added with everything inside. Windows sends at
   most 100 items at a time; for more, add the folder that holds them. See [Turning off the Explorer

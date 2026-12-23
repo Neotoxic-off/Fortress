@@ -24,7 +24,7 @@ const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
 const REPLACED_BEFORE_DELETION: &str = "It is safe in the vault, and its original was overwritten with zeros, but another file took the original's name before it was deleted. That file was left as it is.";
-const NOT_WIPED: &str = "It is safe in the vault, and its original was deleted, but not overwritten with zeros first: Windows keeps that file compressed, sparse or through another program (OneDrive, say), so zeros would not reach its old bytes. Encrypt the drive with BitLocker to protect what is left there.";
+const NOT_WIPED: &str = "It is safe in the vault, and its original was deleted, but not overwritten with zeros first: Windows keeps that file compressed, sparse or through another program, so zeros would not reach its old bytes. Encrypt the drive with BitLocker to protect what is left there.";
 #[cfg(windows)]
 const FILE_SHARE_READ: u32 = 0x1;
 const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
@@ -702,7 +702,7 @@ impl Importer {
                 .map_err(|error| error.to_string())
                 .and_then(|_| remove_original(file, size));
             match outcome {
-                Ok(Removal::Deleted) => {}
+                Ok(Removal::Deleted | Removal::DeletedFromCloud) => {}
                 Ok(Removal::DeletedNotWiped) => self.fail(&file.source, &NOT_WIPED)?,
                 Err(reason) => self.fail(&file.source, &reason)?,
             }
@@ -743,6 +743,9 @@ enum Removal {
     Deleted,
     /// Windows keeps its bytes where zeros written over it would not reach them.
     DeletedNotWiped,
+    /// A cloud file: its provider keeps its own copies, which the notice shown after an import
+    /// from a cloud folder already tells about.
+    DeletedFromCloud,
 }
 
 fn remove_original(file: &PlannedFile, encrypted_size: u64) -> Result<Removal, String> {
@@ -777,8 +780,10 @@ fn wipe(original: &File, size: u64) -> Result<Removal, String> {
     if link_count(original).map_err(|error| not_deleted(&error))? > 1 {
         return Ok(Removal::Deleted);
     }
-    if !stored_in_place(original).map_err(|error| not_deleted(&error))? {
-        return Ok(Removal::DeletedNotWiped);
+    match storage_of(original).map_err(|error| not_deleted(&error))? {
+        Storage::InPlace => {}
+        Storage::Elsewhere => return Ok(Removal::DeletedNotWiped),
+        Storage::Cloud => return Ok(Removal::DeletedFromCloud),
     }
     overwrite_with_zeros(original, size).map_err(|error| {
         format!("It is safe in the vault, but the original could not be wiped or deleted: {error}")
@@ -786,28 +791,47 @@ fn wipe(original: &File, size: u64) -> Result<Removal, String> {
     Ok(Removal::Deleted)
 }
 
+/// Where zeros written over a file land.
+#[derive(Debug, PartialEq, Eq)]
+enum Storage {
+    /// Over its own bytes.
+    InPlace,
+    /// In new clusters (a sparse or compressed file) or through another program's store (a
+    /// deduplicated file): the old bytes stay on the drive.
+    Elsewhere,
+    /// Through a cloud provider, which keeps its own copies.
+    Cloud,
+}
+
 #[cfg(windows)]
-fn stored_in_place(file: &File) -> io::Result<bool> {
+fn storage_of(file: &File) -> io::Result<Storage> {
     use std::os::windows::fs::MetadataExt;
-    Ok(overwrites_in_place(file.metadata()?.file_attributes()))
+    Ok(storage(file.metadata()?.file_attributes()))
 }
 
 #[cfg(not(windows))]
-fn stored_in_place(_file: &File) -> io::Result<bool> {
-    Ok(true)
+fn storage_of(_file: &File) -> io::Result<Storage> {
+    Ok(Storage::InPlace)
 }
 
-/// Zeros written over a sparse or compressed file go to new clusters, and those written over a
-/// reparse point (a cloud or deduplicated file) go through another program's store: the
-/// old bytes stay on the drive either way.
 #[cfg(windows)]
-fn overwrites_in_place(attributes: u32) -> bool {
+fn storage(attributes: u32) -> Storage {
     const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x200;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x800;
-    attributes
+    // Set only on files a cloud provider manages: recall on open, pinned, unpinned and recall
+    // on data access.
+    const CLOUD_ATTRIBUTES: u32 = 0x0004_0000 | 0x0008_0000 | 0x0010_0000 | 0x0040_0000;
+    if attributes & CLOUD_ATTRIBUTES != 0 {
+        Storage::Cloud
+    } else if attributes
         & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_COMPRESSED)
-        == 0
+        != 0
+    {
+        Storage::Elsewhere
+    } else {
+        Storage::InPlace
+    }
 }
 
 /// Others may still read the original, but no other program can write, rename or delete it
@@ -1179,11 +1203,29 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn overwrites_in_place_only_without_the_sparse_reparse_point_or_compressed_attribute() {
-        let attributes = [0x20, 0x80, 0x200, 0x400, 0x800, 0x820];
+    fn storage_tells_files_written_in_place_from_compressed_sparse_and_cloud_ones() {
+        let attributes = [
+            0x20,
+            0x80,
+            0x200,
+            0x400,
+            0x800,
+            0x820,
+            0x0008_0420,
+            0x0040_0400,
+        ];
         assert_eq!(
-            attributes.map(overwrites_in_place),
-            [true, true, false, false, false, false]
+            attributes.map(storage),
+            [
+                Storage::InPlace,
+                Storage::InPlace,
+                Storage::Elsewhere,
+                Storage::Elsewhere,
+                Storage::Elsewhere,
+                Storage::Elsewhere,
+                Storage::Cloud,
+                Storage::Cloud,
+            ]
         );
     }
 
