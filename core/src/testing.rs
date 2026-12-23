@@ -87,6 +87,20 @@ pub fn hold_open(path: &Path, share_mode: u32) -> io::Result<File> {
     File::options().read(true).share_mode(share_mode).open(path)
 }
 
+/// Makes a folder link at `link` to `target`, as anyone can without administrator rights.
+#[cfg(windows)]
+pub fn junction(link: &Path, target: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let made: std::process::Output = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .output()?;
+    if made.status.success() {
+        Ok(())
+    } else {
+        Err("mklink could not make a junction".into())
+    }
+}
+
 const SEALED_MARK: &[u8] = b"sealed:";
 
 /// Seals by flipping every bit behind a marker, and refuses what it did not seal: how DPAPI

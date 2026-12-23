@@ -135,6 +135,8 @@ impl Vault {
     }
 
     /// Removes unfinished writes, except a staged blob the index lists: it is a committed file.
+    /// Fortress makes `blobs` and `thumbs` as plain folders: one that is a link or a junction came
+    /// with a crafted vault folder, and whatever it points to is left alone.
     fn remove_interrupted_writes(&self, index: &Index) {
         let listed_staging = |path: &Path| {
             path.extension() == Some(OsStr::new(STAGING_EXTENSION))
@@ -144,11 +146,12 @@ impl Vault {
                     .and_then(|stem| NodeId::try_from(stem.to_owned()).ok())
                     .is_some_and(|id| index.get(&id).is_ok())
         };
-        for directory in [
-            self.root.clone(),
-            self.root.join(BLOBS_DIR),
-            self.root.join(THUMBS_DIR),
-        ] {
+        let directories: Vec<PathBuf> = [self.root.join(BLOBS_DIR), self.root.join(THUMBS_DIR)]
+            .into_iter()
+            .filter(|folder| fs::symlink_metadata(folder).is_ok_and(|found| !found.is_symlink()))
+            .chain([self.root.clone()])
+            .collect();
+        for directory in directories {
             if let Err(error) = repair::remove_temp_files(&directory, listed_staging) {
                 journal::error(&format!("could not clean {}: {error}", directory.display()));
             }
@@ -264,6 +267,45 @@ mod tests {
             .find(|folder| Some(&folder.id) == node.parent.as_ref())
             .ok_or("not in a folder")?;
         Ok((node.clone(), folder.name.clone()))
+    }
+
+    /// A crafted vault folder whose `folder` is a junction to the user's documents: unlocking it
+    /// must not clean "interrupted writes" there. The documents' contents after the unlock.
+    #[cfg(windows)]
+    fn documents_after_unlock_through_a_junctioned(
+        folder: &str,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        vault.lock()?;
+        let documents: PathBuf = scratch.0.join("Documents");
+        fs::create_dir(&documents)?;
+        fs::write(documents.join("draft.tmp"), b"unsaved work")?;
+        let link: PathBuf = vault.root().join(folder);
+        fs::remove_dir_all(&link)?;
+        crate::testing::junction(&link, &documents)?;
+        vault.unlock(PASSWORD)?;
+        Ok(fs::read(documents.join("draft.tmp"))?)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unlock_keeps_the_files_behind_a_junction_in_place_of_thumbs() -> TestResult {
+        assert_eq!(
+            documents_after_unlock_through_a_junctioned(THUMBS_DIR)?,
+            b"unsaved work"
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unlock_keeps_the_files_behind_a_junction_in_place_of_blobs() -> TestResult {
+        assert_eq!(
+            documents_after_unlock_through_a_junctioned(BLOBS_DIR)?,
+            b"unsaved work"
+        );
+        Ok(())
     }
 
     #[test]
