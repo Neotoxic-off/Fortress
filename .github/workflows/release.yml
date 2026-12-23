@@ -1,7 +1,8 @@
 # A tag such as v0.1.0 builds fortress.exe from that commit, runs every check, and leaves a draft
 # release with the executable and its SHA-256. Publishing the draft stays a manual step.
-# The build runs third-party code (build scripts, tests), so it gets no write access: only the
-# small job that drafts the release does.
+# The checks run third-party code (dev dependencies, test-only crates, build scripts), so they run
+# in their own job and the executable is built on a fresh runner that runs only what the build
+# needs. Neither gets write access: only the small job that drafts the release does.
 name: release
 
 on:
@@ -11,7 +12,45 @@ on:
 permissions: {}
 
 jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
+          rustup default 1.99.1
+
+      - name: Build and check the page
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm run check
+
+      - name: Check and test
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace
+
+  # Builds the executable that is hashed, signed and published. It runs no test or lint, so no
+  # dev-only crate runs on this runner.
   build:
+    needs: check
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
@@ -41,20 +80,13 @@ jobs:
 
       - name: Install Rust
         run: |
-          rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
+          rustup toolchain install 1.99.1 --profile minimal
           rustup default 1.99.1
 
-      - name: Build and check the page
+      - name: Build the page
         run: |
           npm ci --ignore-scripts
           npm run build
-          npm run check
-
-      - name: Check and test
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-          cargo test --locked --workspace
 
       - name: Build
         run: |

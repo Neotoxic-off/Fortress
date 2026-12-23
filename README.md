@@ -175,8 +175,9 @@ cargo test --workspace  # unit tests, plus HTTP tests against the real server
 Versions are `Major.Minor.Build`; Build goes back to 0 when Minor goes up. For each version, set it
 in `Cargo.toml` and `package.json`, add its section to [CHANGELOG.md](CHANGELOG.md) and update the
 LTS badge and anything changed in this README; a test fails until all of them agree. Commit, then
-push the tag `v<version>`. The workflow runs every check, builds the executable and leaves a draft
-release, whose notes are that changelog section, to publish by hand.
+push the tag `v<version>`. The workflow runs every check in one job, then builds the executable in
+another that runs no test or lint, and leaves a draft release, whose notes are that changelog
+section, to publish by hand.
 
 Its `sign` job signs `fortress.manifest.json` (version, size, SHA-256) with Ed25519. It runs in the
 `release-signing` environment, which waits for the maintainer's approval and alone holds the
