@@ -156,6 +156,7 @@ impl Server {
             config: ConfigStore::new(scratch.0.join("config.json")),
             default_location: default_location.clone(),
             kdf: FAST_KDF,
+            devices_folder: scratch.0.join("devices"),
             vault_path,
             preferences: Preferences::default(),
             grants: grants.clone(),

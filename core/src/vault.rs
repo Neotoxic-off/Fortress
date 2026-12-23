@@ -27,6 +27,7 @@ use crate::{exif, index};
 mod backup;
 mod check;
 mod header;
+mod log_session;
 mod pending_exports;
 mod rekey;
 mod repair;
@@ -35,6 +36,7 @@ mod restore;
 pub use backup::BackupTarget;
 
 use header::check_strength;
+use log_session::LogSession;
 
 pub const MIN_PASSWORD_CHARS: usize = 15;
 const HEADER_FILE: &str = "vault.json";
@@ -48,7 +50,6 @@ const META_EXTENSION: &str = "meta";
 const NOT_SAVED: &str = "Fortress could not finish saving it in the vault, so it was left out and the original was kept.";
 const THUMBS_DIR: &str = "thumbs";
 const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
-const NOT_IN_LOG_FORMAT: &str = "This is not available in this vault format yet.";
 /// The format `create` writes: the index in `index.bin`.
 const FORMAT_VERSION: u32 = 1;
 /// The format whose index is merged from each device's log in `log/`.
@@ -202,6 +203,8 @@ pub struct FileInfo {
 struct Session {
     key: MasterKey,
     index: Index,
+    /// This device's log in a vault of format 2; `None` when the index is kept in `index.bin`.
+    log: Option<LogSession>,
     /// `None` while the saved list cannot be read: exports then wait rather than lose it.
     pending_exports: Option<Vec<PendingExport>>,
     /// Exclusive lock on `vault.lock`, held while unlocked; closing the handle releases it.
@@ -214,6 +217,8 @@ pub struct Vault {
     session: Mutex<Option<Session>>,
     /// Held while the header is read, changed and written back, so no change is lost.
     header_change: Mutex<()>,
+    /// Where this device keeps its key for each vault of format 2 (`oplog::Devices`).
+    devices_folder: Option<PathBuf>,
 }
 
 fn now() -> Result<u64, VaultError> {
@@ -397,6 +402,17 @@ impl Vault {
             kdf,
             session: Mutex::new(None),
             header_change: Mutex::new(()),
+            devices_folder: None,
+        }
+    }
+
+    /// The vault, keeping this device's keys for vaults of format 2 in `folder`; without it
+    /// such a vault does not open.
+    #[must_use]
+    pub fn with_devices(self, folder: PathBuf) -> Self {
+        Self {
+            devices_folder: Some(folder),
+            ..self
         }
     }
 
@@ -496,6 +512,7 @@ impl Vault {
         *self.session()? = Some(Session {
             key,
             index,
+            log: None,
             pending_exports: Some(Vec::new()),
             _writer_lock: writer_lock,
         });
@@ -505,9 +522,6 @@ impl Vault {
     /// Unlocking an unlocked vault changes nothing: an import may be running in it.
     pub fn unlock(&self, password: &str) -> Result<(), VaultError> {
         let (key, vault_id): (MasterKey, Option<VaultId>) = self.open_with_password(password)?;
-        if vault_id.is_some() {
-            return Err(VaultError::Rejected(NOT_IN_LOG_FORMAT.to_owned()));
-        }
         if self.is_unlocked()? {
             return Ok(());
         }
@@ -515,16 +529,32 @@ impl Vault {
         let changing: MutexGuard<'_, ()> = self.header_change()?;
         self.heal_header_copy();
         drop(changing);
-        let loaded: Index = self.read_index(&key)?;
-        let index: Index = self.repair(&key, loaded);
+        let (index, log): (Index, Option<LogSession>) = self.load(&key, vault_id)?;
         let pending_exports: Option<Vec<PendingExport>> = self.clean_interrupted_exports(&key);
         *self.session()? = Some(Session {
             key,
             index,
+            log,
             pending_exports,
             _writer_lock: writer_lock,
         });
         Ok(())
+    }
+
+    /// The repaired index: from `index.bin`, or merged from the logs of the vault `vault_id`
+    /// names, with this device's place in its own log.
+    fn load(
+        &self,
+        key: &MasterKey,
+        vault_id: Option<VaultId>,
+    ) -> Result<(Index, Option<LogSession>), VaultError> {
+        let Some(vault): Option<VaultId> = vault_id else {
+            let loaded: Index = self.read_index(key)?;
+            return Ok((self.repair(key, loaded), None));
+        };
+        let (index, log): (Index, LogSession) = self.open_logs(key, vault)?;
+        self.repair_files(&index);
+        Ok((index, Some(log)))
     }
 
     /// Dropping the session closes the lock file, which releases the writer lock.
@@ -606,7 +636,10 @@ impl Vault {
         let mut next: Index = session.index.clone();
         let result: T = change(&mut next)?;
         if next != session.index {
-            self.write_index(&session.key, &next)?;
+            match &mut session.log {
+                None => self.write_index(&session.key, &next)?,
+                Some(log) => log.record(&session.key, &session.index, &next)?,
+            }
             session.index = next;
         }
         Ok(result)

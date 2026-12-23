@@ -1,0 +1,540 @@
+//! The session of a vault of format 2: its index is merged from the log of every device in
+//! `log/`, and each change is appended to this device's own log.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::anyhow;
+
+use super::{Vault, VaultError};
+use crate::crypto::MasterKey;
+use crate::index::Index;
+use crate::journal;
+use crate::oplog::{
+    Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, Op, Position,
+    VaultId, append_frame, create_log_folder, diff, log_folder, log_path, merge, open_frame,
+    read_log_file, seal_frame,
+};
+
+/// Frames are sealed under key epoch 0 until re-keying reaches this format.
+const EPOCH: u32 = 0;
+const LOG_EXTENSION: &str = "log";
+const OWN_LOG_DAMAGED: &str =
+    "This device's log in the vault is damaged, so the vault was not opened.";
+
+/// This device's log: where its next frame goes and the clock that stamps its changes.
+pub(super) struct LogSession {
+    vault: VaultId,
+    device: Device,
+    devices: Devices,
+    path: PathBuf,
+    /// Where the log's whole frames end; a frame cut short past it is cut by the next append.
+    end: u64,
+    /// The latest stamp this device made or saw.
+    clock: Hlc,
+}
+
+fn internal(error: impl std::error::Error + Send + Sync + 'static) -> VaultError {
+    VaultError::Internal(error.into())
+}
+
+fn now_millis() -> Result<u64, VaultError> {
+    let elapsed: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(internal)?
+        .as_millis();
+    u64::try_from(elapsed).map_err(internal)
+}
+
+/// The device whose log `path` is, `None` for a file named otherwise.
+fn device_of(path: &Path) -> Option<DeviceId> {
+    if path.extension()?.to_str()? != LOG_EXTENSION {
+        return None;
+    }
+    DeviceId::try_from(path.file_stem()?.to_str()?.to_owned()).ok()
+}
+
+/// Every readable log of `vault`. Another device's damaged log is left out and journaled;
+/// the damaged log of `own`, this device, refuses the whole read.
+fn read_logs(
+    root: &Path,
+    vault: &VaultId,
+    key: &MasterKey,
+    own: Option<&DeviceId>,
+) -> Result<BTreeMap<DeviceId, Log>, VaultError> {
+    let mut logs: BTreeMap<DeviceId, Log> = BTreeMap::new();
+    for item in fs::read_dir(log_folder(root))? {
+        let path: PathBuf = item?.path();
+        let Some(device): Option<DeviceId> = device_of(&path) else {
+            journal::error(&format!("{} is no device log: skipped", path.display()));
+            continue;
+        };
+        match read_log_file(vault, &device, key, &path) {
+            Ok(log) => {
+                logs.insert(device, log);
+            }
+            Err(error) if own == Some(&device) => {
+                return Err(VaultError::Rejected(format!("{OWN_LOG_DAMAGED} ({error})")));
+            }
+            Err(error) => journal::error(&format!("{} left out: {error}", path.display())),
+        }
+    }
+    Ok(logs)
+}
+
+/// The entries of `device`'s log, numbered from 1.
+fn entries_of<'a>(device: &'a DeviceId, log: &'a Log) -> impl Iterator<Item = Entry> + 'a {
+    log.frames
+        .iter()
+        .flat_map(|frame| &frame.changes)
+        .zip(1_u64..)
+        .map(|(change, seq)| Entry {
+            device: device.clone(),
+            seq,
+            hlc: change.hlc,
+            op: change.op.clone(),
+        })
+}
+
+/// This device in a vault, and where the whole frames of its log end.
+struct Tail {
+    device: Device,
+    end: u64,
+}
+
+impl Tail {
+    /// A new device, whose log in `root` holds no frame yet.
+    fn fresh(root: &Path, vault: &VaultId, key: &MasterKey) -> Result<Self, VaultError> {
+        let device: Device = Device::generate()?;
+        let path: PathBuf = log_path(root, &device.id());
+        let empty: Log = read_log_file(vault, &device.id(), key, &path).map_err(internal)?;
+        Ok(Self {
+            device,
+            end: empty.end,
+        })
+    }
+
+    /// `loaded` when `logs` holds its log as it left it; `None` when the vault folder is a copy
+    /// or was put back from a backup, so this device must start a new log.
+    fn kept(loaded: Option<Device>, logs: &BTreeMap<DeviceId, Log>) -> Option<Self> {
+        let device: Device = loaded?;
+        let log: &Log = logs.get(&device.id())?;
+        device.wrote(log).then(|| Self {
+            device: Device {
+                head: Head::of(log),
+                ..device
+            },
+            end: log.end,
+        })
+    }
+}
+
+/// The index `logs` give, and the latest stamp in them, after which this device stamps.
+fn merged(vault: &VaultId, logs: &BTreeMap<DeviceId, Log>) -> (Index, Hlc) {
+    let entries: Vec<Entry> = logs
+        .iter()
+        .flat_map(|(device, log)| entries_of(device, log))
+        .collect();
+    let latest: Hlc = entries
+        .iter()
+        .map(|entry| entry.hlc)
+        .max()
+        .unwrap_or_default();
+    (merge(vault, &entries), latest)
+}
+
+impl LogSession {
+    fn new(root: &Path, vault: VaultId, devices: Devices, tail: Tail) -> Self {
+        Self {
+            vault,
+            path: log_path(root, &tail.device.id()),
+            device: tail.device,
+            devices,
+            end: tail.end,
+            clock: Hlc::default(),
+        }
+    }
+
+    /// Appends the ops that take `old` to `new` to this device's log; a log not yet begun
+    /// opens with `DeviceJoin`.
+    pub(super) fn record(
+        &mut self,
+        key: &MasterKey,
+        old: &Index,
+        new: &Index,
+    ) -> Result<(), VaultError> {
+        let mut ops: Vec<Op> = diff(old, new).map_err(internal)?;
+        if ops.is_empty() {
+            return Ok(());
+        }
+        if self.device.head == Head::EMPTY {
+            ops.insert(0, Op::DeviceJoin);
+        }
+        self.append(key, ops)
+    }
+
+    fn append(&mut self, key: &MasterKey, ops: Vec<Op>) -> Result<(), VaultError> {
+        let now: u64 = now_millis()?;
+        let mut changes: Vec<Change> = Vec::with_capacity(ops.len());
+        for op in ops {
+            self.clock = self.clock.tick(now).map_err(internal)?;
+            changes.push(Change {
+                hlc: self.clock,
+                op,
+            });
+        }
+        self.append_changes(key, &changes)
+    }
+
+    /// Seals `changes` in one frame, or in several when they do not fit in one.
+    fn append_changes(&mut self, key: &MasterKey, changes: &[Change]) -> Result<(), VaultError> {
+        let position: Position = Position {
+            epoch: EPOCH,
+            seq: self.device.head.seq + 1,
+            prev: self.device.head.hash,
+        };
+        match seal_frame(&self.vault, key, &self.device.key, &position, changes) {
+            Err(FrameError::TooLarge) if changes.len() > 1 => {
+                let (first, rest): (&[Change], &[Change]) = changes.split_at(changes.len() / 2);
+                self.append_changes(key, first)?;
+                self.append_changes(key, rest)
+            }
+            sealed => self.write_frame(key, &sealed.map_err(internal)?),
+        }
+    }
+
+    /// Appends the sealed `bytes`, then records the new head. A head left unrecorded is one
+    /// frame behind, which `Device::wrote` accepts, so that failure is only journaled.
+    fn write_frame(&mut self, key: &MasterKey, bytes: &[u8]) -> Result<(), VaultError> {
+        let frame: Frame =
+            open_frame(&self.vault, &self.device.id(), key, bytes).map_err(internal)?;
+        append_frame(&self.path, self.end, bytes)?;
+        self.end += frame.length as u64;
+        self.device.head = Head {
+            seq: frame.position.seq,
+            hash: frame.hash,
+        };
+        if let Err(error) = self.devices.save(&self.vault, &self.device) {
+            journal::error(&format!("could not record this device's log head: {error}"));
+        }
+        Ok(())
+    }
+}
+
+impl Vault {
+    fn devices(&self) -> Result<Devices, VaultError> {
+        let folder: &PathBuf = self.devices_folder.as_ref().ok_or_else(|| {
+            VaultError::Internal(anyhow!(
+                "no folder for this device's keys was given, so a vault of format 2 cannot open"
+            ))
+        })?;
+        Ok(Devices::new(folder.clone()))
+    }
+
+    /// The index merged from every log of `vault`, and this device's session in its own log.
+    pub(super) fn open_logs(
+        &self,
+        key: &MasterKey,
+        vault: VaultId,
+    ) -> Result<(Index, LogSession), VaultError> {
+        let devices: Devices = self.devices()?;
+        create_log_folder(&self.root)?;
+        let loaded: Option<Device> = devices.load(&vault)?;
+        let own: Option<DeviceId> = loaded.as_ref().map(Device::id);
+        let logs: BTreeMap<DeviceId, Log> = read_logs(&self.root, &vault, key, own.as_ref())?;
+        let tail: Tail = match Tail::kept(loaded, &logs) {
+            Some(tail) => tail,
+            None => Tail::fresh(&self.root, &vault, key)?,
+        };
+        if own.is_some_and(|id| id != tail.device.id()) {
+            journal::error(
+                "this vault folder is a copy or was put back: this device starts a new log",
+            );
+        }
+        let mut session: LogSession = LogSession::new(&self.root, vault, devices, tail);
+        let (index, clock): (Index, Hlc) = merged(&vault, &logs);
+        session.clock = clock;
+        Ok((index, session))
+    }
+
+    /// Creates an empty vault of format 2, left locked: this device's log opened with
+    /// `Genesis`, then the header. Returns the recovery key.
+    #[cfg(test)]
+    pub(super) fn create_log_vault(
+        &self,
+        password: &str,
+    ) -> Result<zeroize::Zeroizing<String>, VaultError> {
+        super::check_strength(password)?;
+        if self.is_unlocked()? {
+            return Err(VaultError::AlreadyInitialized);
+        }
+        fs::create_dir_all(self.root.join(super::BLOBS_DIR))?;
+        fs::create_dir_all(self.root.join(super::THUMBS_DIR))?;
+        let _writer_lock: fs::File = super::acquire_writer_lock(&self.root)?;
+        if self.is_initialized() {
+            return Err(VaultError::AlreadyInitialized);
+        }
+        let key: MasterKey = MasterKey::generate()?;
+        let vault: VaultId = VaultId::generate()?;
+        create_log_folder(&self.root)?;
+        let tail: Tail = Tail::fresh(&self.root, &vault, &key)?;
+        let mut session: LogSession = LogSession::new(&self.root, vault, self.devices()?, tail);
+        session.append(&key, vec![Op::Genesis { vault }])?;
+        self.write_new_header(password, &key, Some(vault))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+
+    use super::*;
+    use crate::index::{IndexError, Node, NodeId};
+    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+    use crate::vault::Session;
+    use crate::vault::tests::{names, relock};
+
+    /// The vault in `scratch` as the device whose keys are in `devices` sees it.
+    fn as_device(scratch: &ScratchDir, devices: &str) -> Vault {
+        Vault::new(scratch.0.join("vault"), FAST_KDF).with_devices(scratch.0.join(devices))
+    }
+
+    /// A new vault of format 2, unlocked by device "first".
+    fn new_log_vault(scratch: &ScratchDir) -> Result<Vault, Box<dyn std::error::Error>> {
+        let vault: Vault = as_device(scratch, "first");
+        vault.create_log_vault(PASSWORD)?;
+        vault.unlock(PASSWORD)?;
+        Ok(vault)
+    }
+
+    fn logs(scratch: &ScratchDir) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+        let mut paths: Vec<PathBuf> = fs::read_dir(log_folder(&scratch.0.join("vault")))?
+            .map(|item| item.map(|entry| entry.path()))
+            .collect::<Result<_, _>>()?;
+        paths.sort();
+        Ok(paths)
+    }
+
+    /// The only log of the vault in `scratch`.
+    fn only_log(scratch: &ScratchDir) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let mut paths: Vec<PathBuf> = logs(scratch)?;
+        assert_eq!(paths.len(), 1);
+        Ok(paths.pop().ok_or("no log")?)
+    }
+
+    fn sorted_names(vault: &Vault) -> Result<Vec<String>, VaultError> {
+        let mut listed: Vec<String> = names(vault)?;
+        listed.sort();
+        Ok(listed)
+    }
+
+    #[test]
+    fn edits_read_back_the_same_after_a_relock() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let folder: Node = vault.create_folder(None, "Photos")?;
+        let file: Node = import(&vault, &scratch, "notes.txt", b"notes")?;
+        vault.move_nodes(std::slice::from_ref(&file.id), Some(&folder.id))?;
+        vault.rename(&folder.id, "Pictures")?;
+        let trashed: Node = vault.create_folder(None, "Old")?;
+        vault.trash(std::slice::from_ref(&trashed.id))?;
+        let before: Vec<Node> = vault.nodes()?;
+        vault.lock()?;
+        let reopened: Vault = as_device(&scratch, "first");
+        reopened.unlock(PASSWORD)?;
+        assert_eq!(reopened.nodes()?, before);
+        assert_eq!(logs(&scratch)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_device_sees_the_changes_of_the_first_and_its_own() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let first: Vault = new_log_vault(&scratch)?;
+        let shared: Node = first.create_folder(None, "Shared")?;
+        first.lock()?;
+        let second: Vault = as_device(&scratch, "second");
+        second.unlock(PASSWORD)?;
+        let seen: Vec<String> = sorted_names(&second)?;
+        second.create_folder(None, "Mine")?;
+        second.rename(&shared.id, "Renamed")?;
+        second.lock()?;
+        first.unlock(PASSWORD)?;
+        assert_eq!(seen, ["Shared"]);
+        assert_eq!(sorted_names(&first)?, ["Mine", "Renamed"]);
+        assert_eq!(logs(&scratch)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_log_put_back_from_an_older_copy_makes_this_device_start_a_new_log() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        vault.create_folder(None, "Kept")?;
+        let log: PathBuf = only_log(&scratch)?;
+        let older: Vec<u8> = fs::read(&log)?;
+        vault.create_folder(None, "Lost with the copy")?;
+        vault.lock()?;
+        fs::write(&log, &older)?;
+        vault.unlock(PASSWORD)?;
+        vault.create_folder(None, "After")?;
+        relock(&vault)?;
+        let paths: Vec<PathBuf> = logs(&scratch)?;
+        assert_eq!(paths.len(), 2);
+        assert!(paths.contains(&log));
+        assert_eq!(sorted_names(&vault)?, ["After", "Kept"]);
+        Ok(())
+    }
+
+    /// Flips a byte inside the first frame of `log`.
+    fn damage(log: &Path) -> TestResult {
+        let mut bytes: Vec<u8> = fs::read(log)?;
+        bytes[40] ^= 1;
+        fs::write(log, bytes)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_log_of_another_device_is_left_out_and_the_vault_opens() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let first: Vault = new_log_vault(&scratch)?;
+        first.create_folder(None, "Mine")?;
+        let own: PathBuf = only_log(&scratch)?;
+        first.lock()?;
+        let second: Vault = as_device(&scratch, "second");
+        second.unlock(PASSWORD)?;
+        second.create_folder(None, "Theirs")?;
+        second.lock()?;
+        let other: PathBuf = logs(&scratch)?
+            .into_iter()
+            .find(|path| *path != own)
+            .ok_or("no second log")?;
+        damage(&other)?;
+        first.unlock(PASSWORD)?;
+        assert_eq!(names(&first)?, ["Mine"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_own_log_refuses_the_unlock() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        vault.create_folder(None, "Mine")?;
+        vault.lock()?;
+        damage(&only_log(&scratch)?)?;
+        let refused: Result<(), VaultError> = vault.unlock(PASSWORD);
+        assert!(
+            matches!(refused, Err(VaultError::Rejected(ref reason)) if reason.starts_with(OWN_LOG_DAMAGED))
+        );
+        assert!(!vault.is_unlocked()?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_frame_cut_short_at_the_end_of_the_own_log_is_replaced_by_the_next_edit() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        vault.create_folder(None, "Before")?;
+        vault.lock()?;
+        let log: PathBuf = only_log(&scratch)?;
+        let start_of_a_frame: Vec<u8> = fs::read(&log)?[4..20].to_vec();
+        OpenOptions::new()
+            .append(true)
+            .open(&log)?
+            .write_all(&start_of_a_frame)?;
+        vault.unlock(PASSWORD)?;
+        vault.create_folder(None, "After")?;
+        relock(&vault)?;
+        assert_eq!(sorted_names(&vault)?, ["After", "Before"]);
+        assert_eq!(logs(&scratch)?, [log]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_in_the_log_folder_named_after_no_device_is_skipped() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        vault.create_folder(None, "Mine")?;
+        vault.lock()?;
+        fs::write(log_folder(vault.root()).join("notes.txt"), b"not a log")?;
+        vault.unlock(PASSWORD)?;
+        assert_eq!(names(&vault)?, ["Mine"]);
+        Ok(())
+    }
+
+    #[test]
+    fn changes_too_large_for_one_frame_are_split_over_several() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let paths: Vec<Vec<String>> = (0..5_000)
+            .map(|number| vec![format!("{number:0>200}")])
+            .collect();
+        vault.ensure_folder_paths(None, &paths)?;
+        relock(&vault)?;
+        let log: Log = read_log_file(
+            &read_vault_id(&vault)?,
+            &device_of(&only_log(&scratch)?).ok_or("no device")?,
+            &vault.key()?,
+            &only_log(&scratch)?,
+        )?;
+        assert_eq!(names(&vault)?.len(), 5_000);
+        assert!(log.frames.len() > 2);
+        Ok(())
+    }
+
+    fn read_vault_id(vault: &Vault) -> Result<VaultId, Box<dyn std::error::Error>> {
+        let guard: std::sync::MutexGuard<'_, Option<Session>> = vault.session()?;
+        let session: &Session = guard.as_ref().ok_or("locked")?;
+        Ok(session.log.as_ref().ok_or("no log")?.vault)
+    }
+
+    #[test]
+    fn a_change_to_what_is_fixed_at_creation_is_an_internal_error() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let id: NodeId = NodeId::generate()?;
+        let mut old: Index = Index::default();
+        old.create_folder(id.clone(), None, "A", 1)?;
+        let mut new: Index = Index::default();
+        new.create_folder(id, None, "A", 2)?;
+        let mut guard: std::sync::MutexGuard<'_, Option<Session>> = vault.session()?;
+        let session: &mut Session = guard.as_mut().ok_or("locked")?;
+        let key: MasterKey = session.key.clone();
+        let log: &mut LogSession = session.log.as_mut().ok_or("no log")?;
+        assert!(matches!(
+            log.record(&key, &old, &new),
+            Err(VaultError::Internal(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_of_a_vault_of_format_2_without_a_devices_folder_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        new_log_vault(&scratch)?.lock()?;
+        let vault: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
+        assert!(matches!(
+            vault.unlock(PASSWORD),
+            Err(VaultError::Internal(_))
+        ));
+        assert!(matches!(vault.nodes(), Err(VaultError::Locked)));
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_that_changes_nothing_writes_no_frame() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let before: Vec<u8> = fs::read(only_log(&scratch)?)?;
+        let refused: Result<Node, VaultError> = vault.rename(&NodeId::generate()?, "x");
+        assert!(matches!(
+            refused,
+            Err(VaultError::Index(IndexError::NotFound))
+        ));
+        assert_eq!(fs::read(only_log(&scratch)?)?, before);
+        Ok(())
+    }
+}

@@ -266,7 +266,7 @@ pub(super) async fn setup(
     require_granted(&state, &location)?;
     let recovery_key: Zeroizing<String> = blocking(move || {
         state.while_idle(|| {
-            let vault: Vault = Vault::new(vault_root(&location), state.0.kdf);
+            let vault: Vault = state.vault_at(vault_root(&location));
             let recovery_key: Zeroizing<String> = vault.create(&password)?;
             state.switch_vault(vault)?;
             Ok(recovery_key)
@@ -300,7 +300,7 @@ pub(super) async fn open_existing(
         })?;
     let switching: AppState = state.clone();
     blocking(move || {
-        let vault: Vault = Vault::new(path, switching.0.kdf);
+        let vault: Vault = switching.vault_at(path);
         switching.while_idle(|| switching.switch_vault(vault))
     })
     .await?;

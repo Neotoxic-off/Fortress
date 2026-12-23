@@ -131,6 +131,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         config,
         default_location: config::default_vault_parent()?,
         kdf: KdfParams::RECOMMENDED,
+        devices_folder: config::devices_folder()?,
         vault_path: saved.vault_path,
         preferences: saved.preferences,
         grants: grants.clone(),

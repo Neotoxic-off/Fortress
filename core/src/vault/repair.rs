@@ -52,8 +52,7 @@ impl Vault {
     /// The index may be older than the blobs (a vault folder restored from a backup), so an
     /// unlisted blob is wiped only when the index says it was deleted for good.
     pub(super) fn repair(&self, key: &MasterKey, index: Index) -> Index {
-        self.promote_listed_staging(&index);
-        self.remove_interrupted_writes(&index);
+        self.repair_files(&index);
         let mut repaired: Index = index.clone();
         if let Err(error) = self.settle_unlisted_blobs(key, &mut repaired) {
             journal::error(&format!("could not settle unlisted blobs: {error}"));
@@ -70,6 +69,16 @@ impl Vault {
                 index
             }
         }
+    }
+
+    /// The part of the repair that changes no index: committed blobs get their final name and
+    /// unfinished writes go.
+    // shortcut: a vault of format 2 gets only this part: listing unlisted blobs under Recovered
+    // and wiping those deleted for good waits until sync can tell a blob that arrived before
+    // its log from a lost one.
+    pub(super) fn repair_files(&self, index: &Index) {
+        self.promote_listed_staging(index);
+        self.remove_interrupted_writes(index);
     }
 
     /// A staged blob the index lists was committed, but its rename after the save never ran.

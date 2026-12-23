@@ -143,6 +143,8 @@ pub struct Settings {
     pub config: ConfigStore,
     pub default_location: PathBuf,
     pub kdf: KdfParams,
+    /// Where this device keeps its key for each vault of format 2.
+    pub devices_folder: PathBuf,
     pub vault_path: Option<PathBuf>,
     pub preferences: Preferences,
     pub grants: Grants,
@@ -166,6 +168,7 @@ struct Shared {
     config: ConfigStore,
     default_location: PathBuf,
     kdf: KdfParams,
+    devices_folder: PathBuf,
     vault: RwLock<Option<Arc<Vault>>>,
     preferences: RwLock<Preferences>,
     grants: Grants,
@@ -200,17 +203,23 @@ struct Shared {
 #[derive(Clone)]
 pub struct AppState(Arc<Shared>);
 
+/// The vault at `root`, keeping this device's keys for vaults of format 2 in `devices_folder`.
+fn new_vault(root: PathBuf, kdf: KdfParams, devices_folder: &std::path::Path) -> Vault {
+    Vault::new(root, kdf).with_devices(devices_folder.to_path_buf())
+}
+
 impl AppState {
     pub fn new(settings: Settings) -> Self {
         let vault: Option<Arc<Vault>> = settings
             .vault_path
-            .map(|path| Arc::new(Vault::new(path, settings.kdf)));
+            .map(|path| Arc::new(new_vault(path, settings.kdf, &settings.devices_folder)));
         Self(Arc::new(Shared {
             token: settings.token,
             host: settings.host,
             config: settings.config,
             default_location: settings.default_location,
             kdf: settings.kdf,
+            devices_folder: settings.devices_folder,
             vault: RwLock::new(vault),
             preferences: RwLock::new(settings.preferences),
             grants: settings.grants,
@@ -432,6 +441,11 @@ impl AppState {
             crate::window::remove_crash_reports(&self.0.webview_folder);
             Ok(self.forget_session()?)
         })
+    }
+
+    /// The vault at `root`, as this app opens every vault.
+    fn vault_at(&self, root: PathBuf) -> Vault {
+        new_vault(root, self.0.kdf, &self.0.devices_folder)
     }
 
     /// Remembers `vault` as the one to open from now on, then shows it.
