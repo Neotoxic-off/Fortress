@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Fortress is a free, open-source file vault for Windows. Files you import are encrypted on your computer, verified, then removed from their original place."
+    />
+    <title>Fortress: a private file vault for Windows</title>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="./">
+        <img src="logo.svg" alt="" width="32" height="32" />
+        <span>Fortress</span>
+      </a>
+      <nav aria-label="Main">
+        <ul class="nav-list">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#security">Security</a></li>
+          <li><a href="#download">Download</a></li>
+          <li><a href="https://github.com/Neotoxic-off/Fortress">GitHub</a></li>
+        </ul>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="stage-art" aria-hidden="true">
+          <div class="stage-grid"></div>
+          <!-- A fortress of denser dots seen from below; the sweep lights a copy of it. -->
+          <svg class="stage-fortress" viewBox="0 0 1280 800" preserveAspectRatio="xMidYMax meet">
+            <defs>
+              <pattern id="stage-dots" width="12" height="12" patternUnits="userSpaceOnUse">
+                <circle class="stage-fortress-dot" cx="12" cy="12" r="1.3" />
+              </pattern>
+              <mask
+                id="stage-fortress-cut"
+                maskUnits="userSpaceOnUse"
+                x="0"
+                y="0"
+                width="1280"
+                height="800"
+              >
+                <rect width="1280" height="800" fill="#FFFFFF" />
+                <path
+                  d="M616 800 V728 A24 24 0 0 1 664 728 V800 Z M624 448 H632 V488 H624 Z M648 448 H656 V488 H648 Z"
+                  fill="#000000"
+                />
+              </mask>
+            </defs>
+            <g class="stage-fortress-dim">
+              <path
+                id="stage-fortress-walls"
+                d="M120 800 L154.67 640 L1125.33 640 L1160 800 Z M120 800 L159.87 616 L182.2 616 L177.24 640 L199.81 640 L204.53 616 L226.86 616 L222.39 640 L244.96 640 L249.19 616 L271.53 616 L267.53 640 L290.11 640 L293.86 616 L316.19 616 L312.68 640 L335.26 640 L338.52 616 L360.85 616 L357.83 640 L380.4 640 L383.18 616 L405.52 616 L402.98 640 L425.55 640 L427.85 616 L450.18 616 L448.12 640 L470.7 640 L472.51 616 L494.84 616 L493.27 640 L515.84 640 L517.18 616 L539.51 616 L538.42 640 L560.99 640 L561.84 616 L584.17 616 L583.57 640 L606.14 640 L606.5 616 L628.83 616 L628.71 640 L651.29 640 L651.17 616 L673.5 616 L673.86 640 L696.43 640 L695.83 616 L718.16 616 L719.01 640 L741.58 640 L740.49 616 L762.82 616 L764.16 640 L786.73 640 L785.16 616 L807.49 616 L809.3 640 L831.88 640 L829.82 616 L852.15 616 L854.45 640 L877.02 640 L874.48 616 L896.82 616 L899.6 640 L922.17 640 L919.15 616 L941.48 616 L944.74 640 L967.32 640 L963.81 616 L986.14 616 L989.89 640 L1012.47 640 L1008.47 616 L1030.81 616 L1035.04 640 L1057.61 640 L1053.14 616 L1075.47 616 L1080.19 640 L1102.76 640 L1097.8 616 L1120.13 616 L1160 800 Z M168 800 L224.64 512 L247.87 512 L243.42 536 L266.91 536 L271.1 512 L294.34 512 L290.41 536 L313.9 536 L317.57 512 L340.8 512 L300 800 Z M396 800 L430.97 456 L451.53 456 L449.33 480 L470.13 480 L472.09 456 L492.65 456 L490.93 480 L511.73 480 L513.21 456 L533.77 456 L516 800 Z M544 800 L561.28 368 L583.77 368 L583.09 392 L605.85 392 L606.26 368 L628.75 368 L628.62 392 L651.38 392 L651.25 368 L673.74 368 L674.15 392 L696.91 392 L696.23 368 L718.72 368 L736 800 Z M764 800 L746.23 456 L766.79 456 L768.27 480 L789.07 480 L787.35 456 L807.91 456 L809.87 480 L830.67 480 L828.47 456 L849.03 456 L884 800 Z M980 800 L939.2 512 L962.43 512 L966.1 536 L989.59 536 L985.66 512 L1008.9 512 L1013.09 536 L1036.58 536 L1032.13 512 L1055.36 512 L1112 800 Z"
+                fill="url(#stage-dots)"
+                mask="url(#stage-fortress-cut)"
+              />
+            </g>
+            <path
+              class="stage-fortress-glow"
+              d="M626 452 H630 V484 H626 Z M650 452 H654 V484 H650 Z"
+            />
+          </svg>
+          <div class="stage-sweep">
+            <div class="stage-lit">
+              <div class="stage-grid stage-grid-lit"></div>
+              <svg
+                class="stage-fortress"
+                viewBox="0 0 1280 800"
+                preserveAspectRatio="xMidYMax meet"
+              >
+                <use href="#stage-fortress-walls" />
+              </svg>
+            </div>
+          </div>
+        </div>
+        <div class="hero-text">
+          <h1 id="hero-title" class="display">Fortress</h1>
+          <p class="lead">
+            A private file vault for Windows. Files and folders you import are encrypted on your
+            computer, verified, then removed from their original place. You browse them only inside
+            Fortress, behind one master password.
+          </p>
+          <p class="actions">
+            <a
+              class="button button-primary"
+              href="https://github.com/Neotoxic-off/Fortress/releases/latest"
+            >
+              Download for Windows
+            </a>
+            <a class="button" href="https://github.com/Neotoxic-off/Fortress">View on GitHub</a>
+          </p>
+          <p class="note">Free and open source, MIT license. Windows 10 and 11, 64-bit.</p>
+        </div>
+      </section>
+
+      <figure class="shot">
+        <img
+          src="img/library.png"
+          width="1416"
+          height="808"
+          alt="The Fortress window browsing a folder of Iceland landscape photos, shown as thumbnails, with the folder list in the sidebar."
+        />
+        <figcaption>The real interface, with demo content.</figcaption>
+      </figure>
+
+      <section id="features" class="section" aria-labelledby="features-title">
+        <h2 id="features-title">Features</h2>
+        <ul class="cards">
+          <li class="card">
+            <h3>Encrypted on your device</h3>
+            <p>
+              Your password goes through Argon2id and unwraps a random 256-bit vault key. Each file
+              is sealed in 1 MiB chunks with XChaCha20-Poly1305; names and folders sit in an
+              encrypted index.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Moved in, not copied</h3>
+            <p>
+              Each file is encrypted, read back and checked, then its original is overwritten with
+              zeros and deleted. A file that fails, or changes during the import, keeps its
+              original.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Private previews</h3>
+            <p>
+              Photos, videos, audio, PDF, text and Markdown open inside the vault. Thumbnails are
+              stored encrypted, and a Photos timeline sorts pictures by the date they were taken.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Nothing mounted as a drive</h3>
+            <p>
+              Fortress adds no drive letter, so no other program can read your files in the clear.
+              An unencrypted copy exists only when you export or download one, and Fortress asks
+              where first.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Recovery key</h3>
+            <p>
+              Setup shows a 52-character recovery key once. Write it down: it sets a new password if
+              you forget yours. Neither the password nor the recovery key is stored.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Auto-lock</h3>
+            <p>
+              The vault locks after 1, 5, 15 or 30 minutes without activity, when the computer
+              sleeps, or on Ctrl+L. The window is hidden from screen capture by default.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Signed updates</h3>
+            <p>
+              An update installs only when its Ed25519-signed manifest names that version, its size
+              and its SHA-256. The update check at start can be turned off in Settings.
+            </p>
+          </li>
+        </ul>
+        <div class="gallery">
+          <figure>
+            <img
+              src="img/viewer.png"
+              width="1416"
+              height="808"
+              loading="lazy"
+              alt="A landscape photo filling the Fortress window, with a filmstrip of the folder's other photos below it."
+            />
+            <figcaption>A photo fills the window, with a filmstrip below.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="img/photos.png"
+              width="1416"
+              height="808"
+              loading="lazy"
+              alt="The Photos view: every photo and video of the vault in a grid, grouped by month."
+            />
+            <figcaption>Photos: every photo and video of the vault, by month.</figcaption>
+          </figure>
+        </div>
+        <p>
+          Every detail is in the
+          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/docs/GUIDE.md">user guide</a
+          >.
+        </p>
+      </section>
+
+      <section id="compare" class="section" aria-labelledby="compare-title">
+        <h2 id="compare-title">How it compares</h2>
+        <p>
+          Tools like VeraCrypt and Cryptomator mount an encrypted volume or folder as a drive while
+          it is unlocked, so any program on the computer can read the files in it. Fortress mounts
+          nothing: files are decrypted only for Fortress's own window, and an unencrypted copy
+          exists only when you export or download one. The trade-off is real: to edit a file in
+          another program you export it first, and Fortress runs on Windows only.
+        </p>
+      </section>
+
+      <section id="security" class="section" aria-labelledby="security-title">
+        <h2 id="security-title">Security</h2>
+        <p>
+          The on-disk format is fully documented in
+          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/docs/FORMAT.md">FORMAT.md</a
+          >, precise enough to write an independent decryptor, and all of Fortress is open source.
+          To report a vulnerability, follow
+          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/SECURITY.md">SECURITY.md</a
+          >.
+        </p>
+        <p>
+          Wiping originals is best effort on SSDs, and Windows may keep thumbnails, search entries
+          and shadow copies of them. Turn on BitLocker for the system drive and the vault's drive,
+          and do not keep the vault in a OneDrive folder.
+        </p>
+      </section>
+
+      <section id="download" class="section" aria-labelledby="download-title">
+        <h2 id="download-title">Download</h2>
+        <p>
+          Get <code>fortress.exe</code> from the
+          <a href="https://github.com/Neotoxic-off/Fortress/releases/latest">latest release</a>. It
+          is one file with nothing to install: put it where you want to keep it and start it.
+        </p>
+        <p>
+          Free code signing on Windows provided by
+          <a href="https://about.signpath.io">SignPath.io</a>, certificate by
+          <a href="https://signpath.org">SignPath Foundation</a>.
+        </p>
+
+        <h3 id="requirements">Requirements</h3>
+        <ul class="list">
+          <li>Windows 10 or 11, 64-bit.</li>
+          <li>
+            The
+            <a href="https://developer.microsoft.com/microsoft-edge/webview2/">WebView2 runtime</a>,
+            which Windows 11 has.
+          </li>
+        </ul>
+
+        <h3 id="verify">Verify your download</h3>
+        <p>
+          In PowerShell, this must print the hash in <code>fortress.exe.sha256</code>, next to the
+          download:
+        </p>
+        <pre><code>(Get-FileHash fortress.exe).Hash.ToLower()</code></pre>
+        <p>
+          GitHub builds each release from the tagged commit and, from v0.1.3, signs a statement that
+          the release workflow built the file. With the
+          <a href="https://cli.github.com">GitHub CLI</a>, this checks it:
+        </p>
+        <pre><code>gh attestation verify fortress.exe -R Neotoxic-off/Fortress</code></pre>
+        <p>
+          If Windows SmartScreen warns on the first start, check the hash first, then choose
+          <strong>More info</strong> and <strong>Run anyway</strong>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        Fortress is released under the
+        <a href="https://github.com/Neotoxic-off/Fortress/blob/master/LICENSE">MIT license</a>.
+      </p>
+      <ul class="nav-list">
+        <li><a href="https://github.com/Neotoxic-off/Fortress">GitHub</a></li>
+        <li>
+          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/CHANGELOG.md">Changelog</a>
+        </li>
+        <li><a href="privacy.html">Privacy</a></li>
+      </ul>
+    </footer>
+  </body>
+</html>

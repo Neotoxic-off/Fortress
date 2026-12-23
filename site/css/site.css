@@ -1,0 +1,452 @@
+/* The project website: the app's Graphite theme, its dot grid and its citadel (web/css). */
+
+:root {
+  --color-base: #0a0a0b;
+  --color-text: #f5f5f7;
+  --color-secondary: #a1a1a6;
+  --color-accent: #f5f5f7;
+  --color-accent-ink: #0a0a0b;
+  --color-sheet: #111113;
+  --color-line: rgb(255 255 255 / 10%);
+  --stage-dot: rgb(255 255 255 / 8%);
+  --stage-dot-lit: rgb(255 255 255 / 60%);
+  --stage-grid-step: 24px;
+  --stage-sweep-width: 28vw;
+  --stage-fortress-opacity: 0.6;
+  --motion-sweep: 14s;
+  --motion-pulse: 6s;
+  --radius: 12px;
+  --content-width: 72rem;
+  --font-text:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--color-base);
+  color: var(--color-text);
+  font-family: var(--font-text);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  overflow-x: hidden;
+}
+
+a {
+  color: var(--color-accent);
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+/* A long URL or path wraps instead of widening a phone screen. */
+code {
+  overflow-wrap: anywhere;
+}
+
+pre {
+  margin: 0 0 1rem;
+  padding: 0.875rem 1rem;
+  overflow-x: auto;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+}
+
+h2 {
+  margin: 0 0 1rem;
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+
+h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.125rem;
+}
+
+p {
+  margin: 0 0 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* Skip link: off screen until focused. */
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 10;
+  padding: 0.5rem 1rem;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  border-radius: var(--radius);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* Header and footer */
+.site-header,
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  align-items: center;
+  justify-content: space-between;
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 1rem 1.25rem;
+}
+
+.site-header {
+  position: relative;
+  z-index: 1;
+}
+
+.site-footer {
+  margin-top: 4rem;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-secondary);
+  font-size: 0.9375rem;
+}
+
+.site-footer p {
+  margin: 0;
+}
+
+.brand {
+  display: inline-flex;
+  gap: 0.625rem;
+  align-items: center;
+  color: var(--color-text);
+  font-weight: 600;
+  font-size: 1.125rem;
+  text-decoration: none;
+}
+
+.nav-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav-list a {
+  color: var(--color-secondary);
+  text-decoration: none;
+}
+
+.nav-list a:hover,
+.nav-list a[aria-current="page"] {
+  color: var(--color-text);
+}
+
+/* Hero, over the stage art */
+.hero {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: min(44rem, 88svh);
+  margin-top: -4.5rem;
+  padding: 7rem 1.25rem 4rem;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.hero-text {
+  position: relative;
+  max-width: 40rem;
+  text-align: center;
+}
+
+.display {
+  margin: 0 0 1rem;
+  font-size: clamp(2.75rem, 9vw, 4.5rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.title {
+  margin: 2rem 0 0.5rem;
+  font-size: clamp(2rem, 6vw, 2.75rem);
+  letter-spacing: -0.03em;
+}
+
+.lead {
+  color: var(--color-secondary);
+  font-size: 1.1875rem;
+}
+
+.note {
+  color: var(--color-secondary);
+  font-size: 0.9375rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: center;
+  margin: 2rem 0 1rem;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 1.375rem;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-base);
+  color: var(--color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover {
+  border-color: var(--color-secondary);
+}
+
+.button-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.button-primary:hover {
+  background: #fff;
+}
+
+/* Stage art: the app's dot grid, citadel and light sweep (web/css/art.css). */
+.stage-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.stage-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1.5px);
+  background-size: var(--stage-grid-step) var(--stage-grid-step);
+  mask-image: radial-gradient(ellipse at center, #000 25%, transparent 75%);
+}
+
+.stage-grid-lit {
+  background-image: radial-gradient(circle, var(--stage-dot-lit) 1px, transparent 1.5px);
+}
+
+/* On a phone the citadel keeps a readable size and is cut at the sides. */
+.stage-fortress {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: max(100%, 60rem);
+  height: 100%;
+  translate: -50%;
+  mask-image:
+    radial-gradient(60% 60% at 50% 75%, #000 55%, transparent),
+    linear-gradient(#000, rgb(0 0 0 / 15%));
+  mask-composite: intersect;
+}
+
+.stage-fortress-dot {
+  fill: var(--stage-dot-lit);
+}
+
+.stage-fortress-dim {
+  opacity: var(--stage-fortress-opacity);
+}
+
+.stage-fortress-glow {
+  fill: var(--color-accent);
+  opacity: 0.4;
+  animation: pulse var(--motion-pulse) ease-in-out infinite;
+}
+
+/* The band of light moves right while its inner layer moves back, so lit dots stay on the grid. */
+.stage-lit {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100vw;
+  animation: sweep-back var(--motion-sweep) linear infinite;
+}
+
+.stage-sweep {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--stage-sweep-width);
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+  animation: sweep var(--motion-sweep) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-sweep {
+    display: none;
+  }
+
+  .stage-fortress-glow {
+    animation: none;
+  }
+}
+
+@keyframes sweep {
+  from {
+    transform: translateX(calc(-1 * var(--stage-sweep-width)));
+  }
+
+  66%,
+  to {
+    transform: translateX(100vw);
+  }
+}
+
+@keyframes sweep-back {
+  from {
+    transform: translateX(var(--stage-sweep-width));
+  }
+
+  66%,
+  to {
+    transform: translateX(-100vw);
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+
+  50% {
+    opacity: 0.7;
+  }
+}
+
+/* Content */
+.shot,
+.section,
+.page {
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.page {
+  max-width: 48rem;
+}
+
+.shot img,
+.gallery img {
+  display: block;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+figure {
+  margin: 0;
+}
+
+figcaption {
+  margin-top: 0.5rem;
+  color: var(--color-secondary);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.section {
+  margin-top: 4.5rem;
+}
+
+.section > p,
+.section > .list {
+  max-width: 48rem;
+}
+
+.page .section {
+  margin-top: 2.5rem;
+  padding: 0;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+  margin: 0 0 2rem;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  padding: 1.25rem 1.375rem;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+.card h3 {
+  margin-top: 0;
+}
+
+.card p {
+  margin: 0;
+  color: var(--color-secondary);
+}
+
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.list {
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+}
+
+.list li + li {
+  margin-top: 0.5rem;
+}
