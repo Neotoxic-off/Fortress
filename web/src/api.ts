@@ -186,6 +186,11 @@ export async function unlockVault(password: string): Promise<void> {
   await post("/api/unlock", { password });
 }
 
+/** Converts the unlocked vault to format 2 (prerelease); it stays unlocked. */
+export async function upgradeVault(): Promise<void> {
+  await post("/api/upgrade", {});
+}
+
 export async function lockVault(): Promise<void> {
   await post("/api/lock", {});
 }

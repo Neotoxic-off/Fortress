@@ -528,6 +528,8 @@ export class Browser implements BrowserControl, PaletteHost {
       nodes: this.live,
       canExport: !this.inTrash() && this.selection.ids.size > 0,
       hasPhotos: this.live.some(isPhoto),
+      // Settings turns the button off, with the reason, in a vault of format 2.
+      canBackUp: !required("backup-reminder-button", HTMLButtonElement).disabled,
       viewMode: this.elements.grid.classList.contains("is-list") ? "list" : "grid",
     };
   }

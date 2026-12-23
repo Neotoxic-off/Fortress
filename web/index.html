@@ -1097,6 +1097,21 @@
                     </button>
                   </div>
                 </div>
+                <div id="upgrade-row" class="settings-row" hidden>
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Upgrade Vault</p>
+                    <p id="upgrade-status" class="settings-row-status"></p>
+                    <p class="settings-row-detail">
+                      Prepares this vault for syncing between devices. Back up first: older Fortress
+                      versions cannot open an upgraded vault.
+                    </p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="upgrade-vault-button" type="button" class="button secondary">
+                      Upgrade Vault…
+                    </button>
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -1471,6 +1486,28 @@
       <div class="alert-actions">
         <button id="show-only-cancel" type="button" class="button secondary">Cancel</button>
         <button id="show-only-confirm" type="button" class="button primary">Show</button>
+      </div>
+    </dialog>
+
+    <dialog
+      id="upgrade-dialog"
+      class="alert"
+      aria-labelledby="upgrade-title"
+      aria-describedby="upgrade-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="upgrade-title" class="alert-title">Upgrade this vault?</h2>
+      <p id="upgrade-detail" class="alert-detail">
+        This is a prerelease feature. Older Fortress versions cannot open an upgraded vault, and
+        backing up, repairing and re-keying it are not available yet. Back up first to keep a copy
+        they can open.
+      </p>
+      <div class="alert-actions">
+        <button id="upgrade-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="upgrade-backup" type="button" class="button secondary">Back Up First</button>
+        <button id="upgrade-confirm" type="button" class="button danger">Upgrade</button>
       </div>
     </dialog>
 

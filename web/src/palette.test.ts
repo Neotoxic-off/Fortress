@@ -47,7 +47,14 @@ const summer: FolderNode = folder("summer", null, "Été à Nice");
 const nodes: readonly VaultNode[] = [travel, iceland, geyser, summer];
 
 function view(overrides: Partial<PaletteView> = {}): PaletteView {
-  return { nodes, canExport: false, viewMode: "grid", hasPhotos: false, ...overrides };
+  return {
+    nodes,
+    canExport: false,
+    viewMode: "grid",
+    hasPhotos: false,
+    canBackUp: true,
+    ...overrides,
+  };
 }
 
 function labels(actions: readonly PaletteAction[]): string[] {
@@ -128,6 +135,11 @@ describe("rankMatches", () => {
 });
 
 describe("paletteActions", () => {
+  it("offers Back Up only while the vault can be backed up", () => {
+    expect(labels(paletteActions(view()))).toContain("Back Up Vault…");
+    expect(labels(paletteActions(view({ canBackUp: false })))).not.toContain("Back Up Vault…");
+  });
+
   it("offers Export only when something is selected", () => {
     expect(labels(paletteActions(view()))).not.toContain("Export Selection…");
     expect(labels(paletteActions(view({ canExport: true })))).toContain("Export Selection…");

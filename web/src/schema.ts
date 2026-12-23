@@ -12,6 +12,8 @@ export interface Status {
   /** Show Only These is on: the server answers for the chosen files and nothing else. */
   readonly showing: boolean;
   readonly minPasswordLength: number;
+  /** The prerelease upgrade to format 2 is offered (FORTRESS_FORMAT2=1 at launch). */
+  readonly format2Preview: boolean;
   /** Only known, and only true, while the vault is unlocked. */
   readonly hasRecoveryKey: boolean;
   /** The newest recovery key was never confirmed as written down. */
@@ -26,6 +28,8 @@ export interface Status {
   readonly backupFolder: string | null;
   /** Only known while unlocked: the vault lists at least one file. */
   readonly holdsFiles: boolean;
+  /** Only known while unlocked: the vault is of format 2, kept in device logs. */
+  readonly logFormat: boolean;
   /** Where OneDrive syncs on this PC. */
   readonly oneDriveFolders: readonly string[];
 }
@@ -196,6 +200,7 @@ export function parseStatus(value: unknown): Status {
     unlocked: read("unlocked", isBoolean),
     showing: read("showing", isBoolean),
     minPasswordLength: read("minPasswordLength", isNumber),
+    format2Preview: read("format2Preview", isBoolean),
     hasRecoveryKey: read("hasRecoveryKey", isBoolean),
     recoveryKeyUnconfirmed: read("recoveryKeyUnconfirmed", isBoolean),
     staleBackup: read("staleBackup", isNullableString),
@@ -203,6 +208,7 @@ export function parseStatus(value: unknown): Status {
     lastBackup: read("lastBackup", isNullableNumber),
     backupFolder: read("backupFolder", isNullableString),
     holdsFiles: read("holdsFiles", isBoolean),
+    logFormat: read("logFormat", isBoolean),
     oneDriveFolders: parseStringList(isObject(value) ? value["oneDriveFolders"] : undefined),
   };
 }

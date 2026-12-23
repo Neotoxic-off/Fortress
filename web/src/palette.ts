@@ -57,6 +57,8 @@ export interface PaletteView {
   readonly viewMode: ViewMode;
   /** The vault holds a photo or a video outside the Trash, so Photos has something to show. */
   readonly hasPhotos: boolean;
+  /** Back Up Vault is offered: a vault of format 2 cannot be backed up yet. */
+  readonly canBackUp: boolean;
 }
 
 export interface NodeMatch {
@@ -193,7 +195,9 @@ export function paletteActions(view: Omit<PaletteView, "nodes">): PaletteAction[
     browserAction("Import Files…", "plus", "import-files"),
     browserAction("Import Folders…", "folder", "import-folders"),
     ...(view.canExport ? [exportAction] : []),
-    buttonAction("Back Up Vault…", "download", "backup-reminder-button"),
+    ...(view.canBackUp
+      ? [buttonAction("Back Up Vault…", "download", "backup-reminder-button")]
+      : []),
     buttonAction("Check Vault…", "check", "check-vault-button"),
     buttonAction("Settings", "settings", "settings-button"),
     other === "list"
@@ -282,7 +286,13 @@ export class CommandPalette {
   private readonly input: HTMLInputElement = required("palette-input", HTMLInputElement);
   private readonly results: HTMLElement = required("palette-results", HTMLElement);
   private readonly empty: HTMLElement = required("palette-empty", HTMLElement);
-  private view: PaletteView = { nodes: [], canExport: false, viewMode: "grid", hasPhotos: false };
+  private view: PaletteView = {
+    nodes: [],
+    canExport: false,
+    viewMode: "grid",
+    hasPhotos: false,
+    canBackUp: false,
+  };
   private entries: readonly Entry[] = [];
   private active: number = -1;
 
@@ -314,7 +324,13 @@ export class CommandPalette {
 
   /** Names stay out of the page once the palette closes. */
   private forget(): void {
-    this.view = { nodes: [], canExport: false, viewMode: "grid", hasPhotos: false };
+    this.view = {
+      nodes: [],
+      canExport: false,
+      viewMode: "grid",
+      hasPhotos: false,
+      canBackUp: false,
+    };
     this.entries = [];
     this.results.replaceChildren();
     this.input.value = "";

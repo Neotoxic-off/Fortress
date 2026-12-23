@@ -7,6 +7,7 @@ import {
   startBackup,
   startCheck,
   startRepair,
+  upgradeVault,
 } from "./api.js";
 import { required } from "./dom.js";
 import { type PanelCopy, ProgressPanel } from "./imports.js";
@@ -14,6 +15,16 @@ import { formatCount, type ImportSummary, progressRatio } from "./model.js";
 import { leavePane } from "./panes.js";
 import type { ImportProgress, Status } from "./schema.js";
 import { reportError, showToast } from "./toast.js";
+import {
+  askUpgrade,
+  installUpgradeDialog,
+  NOT_IN_FORMAT,
+  type UpgradeChoice,
+  type UpgradeRow,
+  UPGRADED_MESSAGE,
+  UPGRADED_NOTE,
+  upgradeRow,
+} from "./upgrade.js";
 
 const DAY_SECONDS: number = 86_400;
 const MILLISECONDS_PER_SECOND: number = 1000;
@@ -153,6 +164,28 @@ const BACKUP_COPY: PanelCopy = {
 
 const noRefresh = (): Promise<void> => Promise.resolve();
 
+/** The Upgrade Vault row, and the vault actions format 2 refuses, turned off with the reason. */
+function showFormat(status: Status): void {
+  const row: UpgradeRow = upgradeRow(status);
+  required("upgrade-row", HTMLElement).hidden = row === "hidden";
+  required("upgrade-vault-button", HTMLButtonElement).hidden = row !== "offered";
+  required("upgrade-status", HTMLElement).textContent = row === "upgraded" ? UPGRADED_NOTE : "";
+  for (const id of UNPORTED_BUTTONS) {
+    const action: HTMLButtonElement = required(id, HTMLButtonElement);
+    action.disabled = status.logFormat;
+    action.title = status.logFormat ? NOT_IN_FORMAT : "";
+  }
+}
+
+/** Vault actions that a vault of format 2 refuses until they are ported to it. */
+const UNPORTED_BUTTONS: readonly string[] = [
+  "backup-now-button",
+  "backup-vault-button",
+  "backup-reminder-button",
+  "repair-vault-button",
+  "rekey-button",
+];
+
 /**
  * The Vault section of Settings: Check Vault, Back Up Vault and Repair from Backup, each followed in
  * its own panel, and when the last backup was, with a reminder in the sidebar once one is due.
@@ -197,6 +230,10 @@ export class VaultCare {
     required("settings-button", HTMLButtonElement).addEventListener("click", () => {
       void this.refreshBackupAge().catch(reportError);
     });
+    installUpgradeDialog();
+    required("upgrade-vault-button", HTMLButtonElement).addEventListener("click", () => {
+      void this.upgrade().catch(reportError);
+    });
   }
 
   /** Says when the vault was last backed up, in Settings and, once one is due, in the sidebar. */
@@ -212,11 +249,25 @@ export class VaultCare {
     required("backup-reminder-button", HTMLButtonElement).textContent =
       folder === null ? "Back Up…" : "Back Up Now";
     required("backup-reminder-text", HTMLElement).textContent = `${label}.`;
-    this.reminder.hidden = !backupDue(status, nowInSeconds());
+    this.reminder.hidden = status.logFormat || !backupDue(status, nowInSeconds());
+    showFormat(status);
   }
 
   private async refreshBackupAge(): Promise<void> {
     this.showBackupAge(await fetchStatus());
+  }
+
+  /** Back Up First runs the usual backup; the user then asks for the upgrade again. */
+  private async upgrade(): Promise<void> {
+    const choice: UpgradeChoice = await askUpgrade();
+    if (choice === "backup") {
+      await (this.backupFolder === null ? this.backUpElsewhere() : this.backUp(null));
+      return;
+    }
+    if (choice !== "upgrade") return;
+    await upgradeVault();
+    showToast(UPGRADED_MESSAGE);
+    await this.refreshBackupAge();
   }
 
   /** True while a check, a backup or a repair is being followed to its end. */

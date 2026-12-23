@@ -109,6 +109,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "vaultcare.js",
     "undo.js",
     "updates.js",
+    "upgrade.js",
     "version.js",
     "viewer.js",
     "zoom.js",
