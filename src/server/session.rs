@@ -17,7 +17,7 @@ use crate::grants::GrantKind;
 use fortress_core::config::vault_root;
 use fortress_core::importer::{ImportProgress, Importer};
 use fortress_core::share;
-use fortress_core::vault::{MIN_PASSWORD_CHARS, Vault, VaultError};
+use fortress_core::vault::{MIN_PASSWORD_CHARS, OlderCopy, Vault, VaultError};
 
 #[derive(Deserialize)]
 pub(super) struct LaunchQuery {
@@ -330,14 +330,28 @@ pub(super) struct PasswordRequest {
     password: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct UnlockRequest {
+    password: String,
+    /// The user was told the vault is older than this PC last saw, and opens it anyway.
+    #[serde(default)]
+    open_older: bool,
+}
+
 pub(super) async fn unlock(
     State(state): State<AppState>,
-    Json(request): Json<PasswordRequest>,
+    Json(request): Json<UnlockRequest>,
 ) -> Result<StatusCode, ApiError> {
     let password: Zeroizing<String> = Zeroizing::new(request.password);
+    let older: OlderCopy = if request.open_older {
+        OlderCopy::Open
+    } else {
+        OlderCopy::Refuse
+    };
     let vault: Arc<Vault> = state.vault()?;
     blocking(move || {
-        vault.unlock(&password)?;
+        vault.unlock_with(&password, older)?;
         state.adopt_protection(&vault)
     })
     .await?;

@@ -124,6 +124,13 @@ impl MasterKey {
         self.previous.clone().map(Self::from_bytes)
     }
 
+    /// A name for this key, derived from it for `context` alone, which tells nothing of the key
+    /// or of any key derived for another context.
+    #[must_use]
+    pub fn public_name(&self, context: &str) -> String {
+        to_hex(&blake3::derive_key(context, self.bytes.as_slice()))
+    }
+
     /// A key for one use only, derived from this one, so the two never encrypt the same data.
     #[must_use]
     pub fn derive(&self, context: &str) -> Self {

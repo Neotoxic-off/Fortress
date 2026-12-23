@@ -45,7 +45,7 @@ impl Vault {
         let (origin, mut log): (Origin, LogSession) =
             self.write_log(&session.key, &session.index)?;
         self.keep_format_1_index()?;
-        self.write_upgraded_header(&origin)?;
+        self.write_upgraded_header(&origin, &session.key)?;
         log.keep_device(devices);
         self.remove_format_1_index();
         session.log = Some(log);
@@ -217,7 +217,7 @@ mod tests {
         let (key, index): (MasterKey, Index) = vault.snapshot()?;
         let (origin, _): (Origin, LogSession) = vault.write_log(&key, &index)?;
         vault.keep_format_1_index()?;
-        vault.write_upgraded_header(&origin)?;
+        vault.write_upgraded_header(&origin, &key)?;
         vault.lock()?;
         fs::write(
             scratch.0.join("vault").join(INDEX_FILE),

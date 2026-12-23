@@ -361,3 +361,30 @@ async fn unlock_of_a_vault_from_a_newer_fortress_is_a_conflict_that_asks_for_an_
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn unlock_of_an_older_copy_is_a_conflict_until_the_user_opens_it_knowingly() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    server.lock().await?;
+    let header: PathBuf = server.scratch.0.join("vault").join("vault.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&header)?)?;
+    saved["generation"]["value"] = json!(0);
+    fs::write(&header, serde_json::to_vec(&saved)?)?;
+    let refused: Reply = server
+        .post("/api/unlock", json!({ "password": PASSWORD }))
+        .await?;
+    let opened: Reply = server
+        .post(
+            "/api/unlock",
+            json!({ "password": PASSWORD, "openOlder": true }),
+        )
+        .await?;
+    server.lock().await?;
+    assert_eq!(
+        (refused.status, refused.json::<Value>()?["code"].clone()),
+        (409, json!("olderCopy"))
+    );
+    assert_eq!(opened.status, 204);
+    assert_eq!(server.unlock_status(PASSWORD).await?, 204);
+    Ok(())
+}

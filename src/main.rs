@@ -144,6 +144,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         vault_guards: VaultGuards {
             device_protector: Some(Arc::new(Dpapi)),
             key_memory: Some(Arc::new(RamKeyMemory)),
+            generations_folder: Some(config::generations_folder()?),
         },
         vault_path: saved.vault_path,
         preferences,

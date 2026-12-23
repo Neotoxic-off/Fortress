@@ -34,9 +34,14 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
+/// Tells the page which choice to offer for a vault older than this PC last saw.
+const OLDER_COPY_CODE: &str = "olderCopy";
+
 #[derive(Serialize)]
 struct ErrorBody {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 impl IntoResponse for ApiError {
@@ -46,6 +51,7 @@ impl IntoResponse for ApiError {
             VaultError::NotInitialized
             | VaultError::AlreadyInitialized
             | VaultError::NewerFormat
+            | VaultError::OlderCopy(_)
             | VaultError::Index(IndexError::NameTaken(_)) => StatusCode::CONFLICT,
             VaultError::Locked => StatusCode::LOCKED,
             VaultError::WrongPassword => StatusCode::UNAUTHORIZED,
@@ -58,6 +64,7 @@ impl IntoResponse for ApiError {
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ErrorBody {
                         error: "Something went wrong inside Fortress.".to_owned(),
+                        code: None,
                     }),
                 )
                     .into_response();
@@ -67,6 +74,7 @@ impl IntoResponse for ApiError {
             status,
             Json(ErrorBody {
                 error: self.0.to_string(),
+                code: matches!(self.0, VaultError::OlderCopy(_)).then_some(OLDER_COPY_CODE),
             }),
         )
             .into_response()

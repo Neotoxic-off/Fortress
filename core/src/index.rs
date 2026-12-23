@@ -251,6 +251,8 @@ pub struct Index {
     children: Children,
     /// Files deleted for good whose blob may still be on disk: the unlock repair wipes them.
     purged: BTreeSet<NodeId>,
+    /// Raised by every save of `index.bin`, so a copy put back from earlier shows as older.
+    generation: u64,
 }
 
 /// What `index.bin` holds; vaults saved before tombstones existed hold a bare list of nodes.
@@ -263,6 +265,9 @@ enum StoredIndex {
         nodes: Vec<Node>,
         #[serde(default)]
         purged: BTreeSet<NodeId>,
+        /// Absent before generations existed, and in an index an older Fortress saved: 0.
+        #[serde(default)]
+        generation: u64,
     },
     Nodes(Vec<Node>),
 }
@@ -270,8 +275,14 @@ enum StoredIndex {
 impl From<StoredIndex> for Index {
     fn from(stored: StoredIndex) -> Self {
         match stored {
-            StoredIndex::Full { nodes, purged, .. } => Self {
+            StoredIndex::Full {
+                nodes,
                 purged,
+                generation,
+                ..
+            } => Self {
+                purged,
+                generation,
                 ..Self::from(nodes)
             },
             StoredIndex::Nodes(nodes) => Self::from(nodes),
@@ -285,6 +296,7 @@ impl From<Index> for StoredIndex {
             version: INDEX_VERSION,
             nodes: index.nodes.into_values().collect(),
             purged: index.purged,
+            generation: index.generation,
         }
     }
 }
@@ -312,7 +324,8 @@ pub fn check_version(plain: &[u8]) -> Result<(), IndexError> {
     }
 }
 
-/// Two indexes are equal when they hold the same nodes and tombstones; the lookup is derived.
+/// Two indexes are equal when they hold the same nodes and tombstones; the lookup is derived,
+/// and the generation only says how often it was saved.
 impl PartialEq for Index {
     fn eq(&self, other: &Self) -> bool {
         self.nodes == other.nodes && self.purged == other.purged
@@ -357,6 +370,7 @@ impl From<Vec<Node>> for Index {
             nodes,
             children,
             purged: BTreeSet::new(),
+            generation: 0,
         }
     }
 }
@@ -374,6 +388,19 @@ impl Index {
             purged,
             ..Self::from(nodes)
         }
+    }
+}
+
+impl Index {
+    /// How many times `index.bin` was saved, as far as this index knows.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The index, saved as generation `generation`.
+    pub(crate) fn set_generation(&mut self, generation: u64) {
+        self.generation = generation;
     }
 }
 

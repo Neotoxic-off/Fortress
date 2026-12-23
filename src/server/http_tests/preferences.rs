@@ -234,10 +234,20 @@ async fn deleting_the_settings_and_editing_config_weakens_nothing() -> TestResul
     server.put("/api/preferences", stronger).await?;
     std::fs::remove_file(server.scratch.0.join("vault").join("settings.bin"))?;
     server.edit_config(weak())?;
-    server.relock().await?;
+    server.post("/api/lock", json!({})).await?;
+    // Deleting the settings once saved makes the vault older than this PC saw: open it anyway.
+    let refused: Reply = server
+        .post("/api/unlock", json!({ "password": PASSWORD }))
+        .await?;
+    server
+        .post(
+            "/api/unlock",
+            json!({ "password": PASSWORD, "openOlder": true }),
+        )
+        .await?;
     assert_eq!(
-        server.served_protection().await?,
-        Preferences::default().protection()
+        (refused.status, server.served_protection().await?),
+        (409, Preferences::default().protection())
     );
     Ok(())
 }

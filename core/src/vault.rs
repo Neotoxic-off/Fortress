@@ -37,12 +37,16 @@ mod pending_exports;
 mod rekey;
 mod repair;
 mod restore;
+mod rollback;
 mod settings;
 
 pub use backup::BackupTarget;
+pub use rollback::{OlderCopy, RollbackRecords};
 
+use header::Unlocking;
 use header::check_strength;
 use log_session::LogSession;
+use rollback::{Found, Tracked};
 
 pub const MIN_PASSWORD_CHARS: usize = 15;
 const HEADER_FILE: &str = "vault.json";
@@ -79,6 +83,8 @@ pub enum VaultError {
     WeakPassword,
     /// The vault was saved by a newer Fortress, whose format this build cannot read.
     NewerFormat,
+    /// A file of the vault is older than this machine last saw it; the message names them.
+    OlderCopy(String),
     Index(IndexError),
     Rejected(String),
     Internal(anyhow::Error),
@@ -99,8 +105,8 @@ impl fmt::Display for VaultError {
             Self::NewerFormat => formatter.write_str(
                 "A newer version of Fortress has upgraded this vault. Update Fortress to open it.",
             ),
+            Self::OlderCopy(message) | Self::Rejected(message) => formatter.write_str(message),
             Self::Index(error) => error.fmt(formatter),
-            Self::Rejected(reason) => formatter.write_str(reason),
             Self::Internal(error) => write!(formatter, "{error:#}"),
         }
     }
@@ -261,6 +267,8 @@ pub struct Vault {
     /// Seals the device keys in `devices_folder`.
     device_protector: Option<Arc<dyn SecretProtector>>,
     key_memory: Option<Arc<dyn KeyMemory>>,
+    /// Where this machine records the generations it saw of the vault's files.
+    rollback_records: Option<RollbackRecords>,
 }
 
 fn now() -> Result<u64, VaultError> {
@@ -448,6 +456,7 @@ impl Vault {
             devices_folder: None,
             device_protector: None,
             key_memory: None,
+            rollback_records: None,
         }
     }
 
@@ -466,6 +475,16 @@ impl Vault {
     pub fn with_device_protector(self, protector: Arc<dyn SecretProtector>) -> Self {
         Self {
             device_protector: Some(protector),
+            ..self
+        }
+    }
+
+    /// The vault, telling at unlock when one of its files is older than `records` says this
+    /// machine last saw it.
+    #[must_use]
+    pub fn with_rollback_records(self, records: RollbackRecords) -> Self {
+        Self {
+            rollback_records: Some(records),
             ..self
         }
     }
@@ -518,8 +537,14 @@ impl Vault {
         self.blob_path(id).with_extension(META_EXTENSION)
     }
 
-    fn write_index(&self, key: &MasterKey, index: &Index) -> Result<(), VaultError> {
-        save_index(&self.root, key, index)
+    /// Saves `index` as the vault's index, one generation past both its last save and what this
+    /// machine recorded, and records that generation.
+    fn write_index(&self, key: &MasterKey, index: &mut Index) -> Result<(), VaultError> {
+        let generation: u64 = self.next_generation(key, Tracked::Index, index.generation());
+        index.set_generation(generation);
+        save_index(&self.root, key, index)?;
+        self.record_generation(key, Tracked::Index, generation);
+        Ok(())
     }
 
     /// Loads `index.bin`, else an unfinished save, else the previous save.
@@ -582,8 +607,8 @@ impl Vault {
             return Err(VaultError::AlreadyInitialized);
         }
         let key: MasterKey = MasterKey::generate()?;
-        let index: Index = Index::default();
-        self.write_index(&key, &index)?;
+        let mut index: Index = Index::default();
+        self.write_index(&key, &mut index)?;
         let recovery_key: Zeroizing<String> = self.write_new_header(password, &key, None)?;
         self.start_session(Session {
             key,
@@ -596,9 +621,15 @@ impl Vault {
         Ok(recovery_key)
     }
 
-    /// Unlocking an unlocked vault changes nothing: an import may be running in it.
+    /// Unlocking an unlocked vault changes nothing: an import may be running in it. A vault
+    /// older than this machine last saw is refused with `VaultError::OlderCopy`.
     pub fn unlock(&self, password: &str) -> Result<(), VaultError> {
-        let (key, origin): (MasterKey, Option<Origin>) = self.open_with_password(password)?;
+        self.unlock_with(password, OlderCopy::Refuse)
+    }
+
+    /// Like `unlock`, opening a vault older than this machine last saw when `older` says so.
+    pub fn unlock_with(&self, password: &str, older: OlderCopy) -> Result<(), VaultError> {
+        let opened: Unlocking = self.open_for_unlock(password)?;
         if self.is_unlocked()? {
             return Ok(());
         }
@@ -606,10 +637,11 @@ impl Vault {
         let changing: MutexGuard<'_, ()> = self.header_change()?;
         self.heal_header_copy();
         drop(changing);
-        let (index, log): (Index, Option<LogSession>) = self.load(&key, origin)?;
-        let pending_exports: Option<Vec<PendingExport>> = self.clean_interrupted_exports(&key);
+        let (index, log): (Index, Option<LogSession>) = self.load(&opened, older)?;
+        let pending_exports: Option<Vec<PendingExport>> =
+            self.clean_interrupted_exports(&opened.key);
         self.start_session(Session {
-            key,
+            key: opened.key,
             index,
             log,
             pending_exports,
@@ -627,18 +659,29 @@ impl Vault {
         Ok(())
     }
 
-    /// The repaired index: from `index.bin`, or merged from the logs of the vault `origin`
-    /// names, with this device's place in its own log.
+    /// The repaired index: from `index.bin`, or merged from the logs of the vault the header
+    /// names, with this device's place in its own log. Nothing is repaired, and no log written,
+    /// before the vault's files are found no older than this machine last saw, or `older` opens
+    /// them anyway.
     fn load(
         &self,
-        key: &MasterKey,
-        origin: Option<Origin>,
+        opened: &Unlocking,
+        older: OlderCopy,
     ) -> Result<(Index, Option<LogSession>), VaultError> {
-        let Some(origin): Option<Origin> = origin else {
+        let key: &MasterKey = &opened.key;
+        let mut found: Found = Found {
+            index: None,
+            settings: self.settings_generation(key),
+            header: opened.generation,
+        };
+        let Some(origin): Option<&Origin> = opened.origin.as_ref() else {
             let loaded: Index = self.read_index(key)?;
+            found.index = Some(loaded.generation());
+            self.check_generations(key, &found, older)?;
             return Ok((self.repair(key, loaded), None));
         };
-        let (index, log): (Index, LogSession) = self.open_logs(key, &origin)?;
+        self.check_generations(key, &found, older)?;
+        let (index, log): (Index, LogSession) = self.open_logs(key, origin)?;
         self.repair_files(&index);
         Ok((index, Some(log)))
     }
@@ -732,7 +775,7 @@ impl Vault {
         let result: T = change(&mut next)?;
         if next != session.index {
             match &mut session.log {
-                None => self.write_index(&session.key, &next)?,
+                None => self.write_index(&session.key, &mut next)?,
                 Some(log) => log.record(&session.key, &session.index, &next)?,
             }
             session.index = next;

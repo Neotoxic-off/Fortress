@@ -62,7 +62,7 @@ impl Vault {
         if repaired == index {
             return index;
         }
-        match self.write_index(key, &repaired) {
+        match self.write_index(key, &mut repaired) {
             Ok(()) => repaired,
             Err(error) => {
                 journal::error(&format!("could not save the repaired index: {error}"));

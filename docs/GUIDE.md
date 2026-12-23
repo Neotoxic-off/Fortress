@@ -338,6 +338,11 @@ its version history and its online recycle bin. Delete them there too if they mu
   `Fortress Vault` folder), get Fortress on the new PC, choose **Open Existing Vault…** and pick
   that folder. Your password and recovery key open it as before. Without a copy of the vault
   folder, the files cannot be brought back: Fortress keeps nothing anywhere else.
+- **Fortress says the vault is older than expected.** Some of its files are earlier copies than
+  the ones this PC last opened. That is expected after you put back a backup, or after an older
+  version of Fortress changed the vault: choose **Open It**. If you did neither, someone may
+  have replaced files in the vault folder to undo your changes: choose **Cancel**, and look at who
+  can write to that folder before you open it.
 - **Fortress says it cannot find the vault.** It shows where it looked. If the vault is on a drive
   that is not plugged in, plug it in and choose **Try Again**. If you moved the folder, choose
   **Open Existing Vault…** and pick it in its new place. Choose **New Vault…** only to start an

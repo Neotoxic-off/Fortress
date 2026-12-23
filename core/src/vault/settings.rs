@@ -9,6 +9,7 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::pending_exports::set_aside;
+use super::rollback::Tracked;
 use super::{Vault, VaultError, write_atomic};
 use crate::config::Protection;
 use crate::crypto::{MasterKey, decrypt_bytes, encrypt_bytes};
@@ -23,23 +24,28 @@ struct Stored {
     kind: String,
     version: u32,
     protection: Protection,
+    /// Raised by every save, so a copy put back from earlier shows as older. Absent before
+    /// generations existed, and dropped when an older Fortress saves the settings: 0.
+    #[serde(default)]
+    generation: u64,
 }
 
-fn encode(key: &MasterKey, protection: Protection) -> Result<Vec<u8>> {
+fn encode(key: &MasterKey, protection: Protection, generation: u64) -> Result<Vec<u8>> {
     let stored: Stored = Stored {
         kind: KIND.to_owned(),
         version: VERSION,
         protection,
+        generation,
     };
     encrypt_bytes(key, &serde_json::to_vec(&stored)?)
 }
 
-fn decode(key: &MasterKey, bytes: &[u8]) -> Result<Protection> {
+fn decode(key: &MasterKey, bytes: &[u8]) -> Result<Stored> {
     let stored: Stored = serde_json::from_slice(&decrypt_bytes(key, bytes)?)?;
     if stored.kind != KIND || stored.version != VERSION {
         bail!("not Fortress settings of version {VERSION}");
     }
-    Ok(stored.protection)
+    Ok(stored)
 }
 
 impl Vault {
@@ -54,7 +60,7 @@ impl Vault {
             Err(error) => return Err(error.into()),
         };
         match decode(&key, &bytes) {
-            Ok(protection) => Ok(Some(protection)),
+            Ok(stored) => Ok(Some(stored.protection)),
             Err(error) => {
                 journal::error(&format!("{} is damaged: {error:#}", path.display()));
                 if !set_aside(&path) {
@@ -69,8 +75,23 @@ impl Vault {
 
     /// Keeps `protection` in this unlocked vault.
     pub fn save_protection(&self, protection: Protection) -> Result<(), VaultError> {
-        let bytes: Vec<u8> = encode(&self.key()?, protection)?;
-        Ok(write_atomic(&self.root.join(SETTINGS_FILE), &bytes)?)
+        let key: MasterKey = self.key()?;
+        let current: u64 = self.settings_generation(&key).unwrap_or(0);
+        let generation: u64 = self.next_generation(&key, Tracked::Settings, current);
+        let bytes: Vec<u8> = encode(&key, protection, generation)?;
+        write_atomic(&self.root.join(SETTINGS_FILE), &bytes)?;
+        self.record_generation(&key, Tracked::Settings, generation);
+        Ok(())
+    }
+
+    /// The generation of `settings.bin`: 0 when there is none, as an older copy of a vault may
+    /// lack it; `None` when it does not open, which `protection` then reports.
+    pub(super) fn settings_generation(&self, key: &MasterKey) -> Option<u64> {
+        match fs::read(self.root.join(SETTINGS_FILE)) {
+            Ok(bytes) => decode(key, &bytes).ok().map(|stored| stored.generation),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(0),
+            Err(_) => None,
+        }
     }
 }
 
@@ -135,7 +156,10 @@ mod tests {
             br#"{"kind":"fortress-exports","version":1,"protection":{"contentProtection":false,"autoLockMinutes":30,"checkUpdates":false}}"#,
         )?;
         assert!(decode(&key, &other).is_err());
-        assert_eq!(decode(&key, &encode(&key, weak()?)?)?, weak()?);
+        assert_eq!(
+            decode(&key, &encode(&key, weak()?, 1)?)?.protection,
+            weak()?
+        );
         Ok(())
     }
 }

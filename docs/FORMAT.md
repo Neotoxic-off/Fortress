@@ -144,20 +144,21 @@ field `recovery`).
 }
 ```
 
-| Field                    | Type                 | Meaning                                                                             | Source                                         |
-| ------------------------ | -------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `version`                | integer              | Format version: `1`, or `2` (no release writes it yet)                              | `core/src/vault/header.rs` (`read_header`)     |
-| `vaultId`                | string or absent     | 64 hex digits naming the vault in its logs: required in format 2, absent in 1       | `core/src/vault/header.rs` (`Header`)          |
-| `genesisDevice`          | string or absent     | 64 hex digits: the device that created the vault; required in format 2, absent in 1 | `core/src/vault/header.rs` (`Header`)          |
-| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                                           | `core/src/crypto.rs` (`KdfParams`)             |
-| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                                           | `core/src/crypto.rs` (`KdfParams`)             |
-| `kdf.parallelism`        | integer              | Argon2 lanes                                                                        | `core/src/crypto.rs` (`KdfParams`)             |
-| `salt`                   | array of byte values | 16 random bytes, new for every slot written                                         | `core/src/vault/header.rs` (`KeySlot::seal`)   |
-| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                                                     | `core/src/crypto.rs` (`wrap_key`)              |
-| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes                       | `core/src/crypto.rs` (`wrap_key`)              |
-| `recovery`               | object or absent     | the same three fields for the recovery key                                          | `core/src/vault/header.rs` (`Header`)          |
-| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                                        | `core/src/vault/header.rs` (`Header`, `Rekey`) |
-| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)                         | `core/src/vault/header.rs` (`Header`)          |
+| Field                    | Type                 | Meaning                                                                             | Source                                          |
+| ------------------------ | -------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `version`                | integer              | Format version: `1`, or `2` (no release writes it yet)                              | `core/src/vault/header.rs` (`read_header`)      |
+| `vaultId`                | string or absent     | 64 hex digits naming the vault in its logs: required in format 2, absent in 1       | `core/src/vault/header.rs` (`Header`)           |
+| `genesisDevice`          | string or absent     | 64 hex digits: the device that created the vault; required in format 2, absent in 1 | `core/src/vault/header.rs` (`Header`)           |
+| `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                                           | `core/src/crypto.rs` (`KdfParams`)              |
+| `kdf.iterations`         | integer              | Argon2 time cost (passes)                                                           | `core/src/crypto.rs` (`KdfParams`)              |
+| `kdf.parallelism`        | integer              | Argon2 lanes                                                                        | `core/src/crypto.rs` (`KdfParams`)              |
+| `salt`                   | array of byte values | 16 random bytes, new for every slot written                                         | `core/src/vault/header.rs` (`KeySlot::seal`)    |
+| `wrappedKey.nonce`       | array of byte values | 24 random bytes                                                                     | `core/src/crypto.rs` (`wrap_key`)               |
+| `wrappedKey.ciphertext`  | array of byte values | the 32-byte master key sealed, plus its 16-byte tag: 48 bytes                       | `core/src/crypto.rs` (`wrap_key`)               |
+| `recovery`               | object or absent     | the same three fields for the recovery key                                          | `core/src/vault/header.rs` (`Header`)           |
+| `rekey`                  | object or absent     | present while a re-key is unfinished (below)                                        | `core/src/vault/header.rs` (`Header`, `Rekey`)  |
+| `recoveryKeyUnconfirmed` | `true` or absent     | the current recovery key was not confirmed as saved (below)                         | `core/src/vault/header.rs` (`Header`)           |
+| `generation`             | object or absent     | how many times the header was written, sealed with the vault key (section 13)       | `core/src/vault/header.rs` (`SealedGeneration`) |
 
 **Byte arrays are JSON arrays of integers**, one per byte. That is `serde_json`'s default
 encoding of `Vec<u8>`; the structs `KeySlot` and `WrappedKey` carry no attribute that would
@@ -435,12 +436,13 @@ not compared.
 ### Top-level shape
 
 ```json
-{"version":2,"nodes":[ <node>, ... ],"purged":[ "<id>", ... ]}
+{"version":2,"nodes":[ <node>, ... ],"purged":[ "<id>", ... ],"generation":7}
 ```
 
 (`core/src/index.rs`, `StoredIndex`). Nodes are written in ascending id order and tombstones in
 ascending order, because both come from sorted collections (`Index`). `purged` may be missing; it
-then defaults to empty. An older shape is also accepted: a bare JSON array of nodes, with no
+then defaults to empty. `generation` counts the saves of `index.bin` (section 13); it may be missing, and then
+is 0. An older shape is also accepted: a bare JSON array of nodes, with no
 tombstones (test `index_saved_before_the_trash_existed_loads_with_nothing_trashed`).
 
 ### Version
@@ -665,7 +667,8 @@ Optional. An FTB1 container holding compact JSON (`core/src/vault/settings.rs`, 
 {
   "kind": "fortress-settings",
   "version": 1,
-  "protection": { "contentProtection": true, "autoLockMinutes": 5, "checkUpdates": true }
+  "protection": { "contentProtection": true, "autoLockMinutes": 5, "checkUpdates": true },
+  "generation": 3
 }
 ```
 
@@ -673,8 +676,9 @@ Optional. An FTB1 container holding compact JSON (`core/src/vault/settings.rs`, 
 A vault without the file, or with one that does not open with the vault key (renamed
 `settings.bin.bad`, `Vault::protection`), gets the defaults: capture hidden, auto-lock after 5
 minutes, update checks on (`src/server.rs`, `kept_protection`). The values in `config.json` are
-never read for a vault, since nothing tells a deleted `settings.bin` from one never written:
-deleting it and editing `config.json` brings back the defaults at most. So after the upgrade to
+never read for a vault, since nothing in the folder tells a deleted `settings.bin` from one never
+written: deleting it and editing `config.json` brings back the defaults at most, and on a PC that
+saw it saved, unlock first asks (section 13, "Older copies"). So after the upgrade to
 the first version with this file, a vault starts from the defaults and the user sets these again
 once. Setup is the exception: a new vault keeps what was chosen before it existed
 (`keep_chosen_protection`). Until a vault unlocks, the app runs with the strictest values:
@@ -753,6 +757,44 @@ Then interrupted exports are cleaned (section 10).
 In format 2, unlock runs steps 1 and 2 only, against the merged index (section 20): unlisted
 blobs are neither listed under `Recovered` nor wiped, and no index is saved
 (`core/src/vault.rs`, `load`; `core/src/vault/repair.rs`, `repair_files`).
+
+### Older copies: generations
+
+Before it repairs anything, unlock checks that the vault is no older than this PC last saw it, so
+that files put back from an earlier copy, to undo a deletion or a stronger setting, do not go
+unnoticed (`core/src/vault/rollback.rs`; `core/src/vault.rs`, `load`). Three files carry a
+`generation`, a count each write raises past both the file's and the record's (below)
+(`Vault::next_generation`):
+
+- `index.bin`: in its encrypted JSON (`StoredIndex`), raised by every save (`Vault::write_index`).
+  A format 2 vault keeps its index in logs and has none to check.
+- `settings.bin`: in its encrypted JSON, raised by every save (`Vault::save_protection`). A
+  missing file counts as 0; one that does not open is not compared (section 10 sets it aside).
+- `vault.json`: `generation` is `{"value": n, "nonce": "<48 hex>", "tag": "<32 hex>"}`. `tag` is
+  the XChaCha20-Poly1305 tag of an empty message, under the key BLAKE3 `derive_key` makes with the
+  context `fortress header generation v1` from the key that opens the vault's files (during a
+  re-key, the new one), with `nonce`, and with as associated data
+  `fortress/header-generation/v1`, then `n` as 8 big-endian bytes, then the header without
+  `generation` as `serde_json` writes it (`generation_aad`, `Header::seal_generation`). A header
+  whose tag does not check counts as 0.
+
+The record lives outside the vault folder, in `%LOCALAPPDATA%\Fortress\generations` (`core/src/config.rs`,
+`generations_folder`), one file per vault named by 64 hex digits that BLAKE3 `derive_key` makes with
+the context `fortress rollback record name v1` from the vault key (`RollbackRecords::path`). It
+holds `{"index": n, "settings": n, "header": n}`, sealed with XChaCha20-Poly1305 under the key
+derived with `fortress rollback record v1`, the file name as associated data, as a 24-byte nonce
+then the sealed bytes, then protected by DPAPI for the Windows account (`RollbackRecords::save`).
+
+A file older than the record refuses the unlock with a message naming it; the page then asks
+whether to open the vault anyway, which a restored backup needs (`OlderCopy`, `src/server/error.rs`
+code `olderCopy`). Opening it, or any unlock that finds no older file, sets the record to what the
+vault holds. No record, or one that does not open (deleted, altered, from another account), is
+no alarm: it is journaled and a new one made. A re-key gives the vault a new key and so starts a
+new record. Backups (section 14) hold the generations of the moment they were made, so opening
+one after the vault changed asks first.
+
+Older Fortress versions ignore the three fields and drop them when they write the file. A file
+an older version wrote then counts as 0, so the next unlock by a newer one asks before opening.
 
 ## 14. Backup folders
 

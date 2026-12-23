@@ -228,6 +228,7 @@ impl Server {
             vault_guards: VaultGuards {
                 device_protector: None,
                 key_memory: Some(Arc::clone(&key_memory) as Arc<dyn KeyMemory>),
+                generations_folder: Some(scratch.0.join("generations")),
             },
             vault_path,
             preferences: Preferences::default(),

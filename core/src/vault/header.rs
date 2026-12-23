@@ -10,13 +10,14 @@ use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::rollback::Tracked;
 use super::{
     FORMAT_VERSION, HEADER_FILE, LOG_FORMAT_VERSION, MIN_PASSWORD_CHARS, Vault, VaultError,
     acquire_writer_lock, backup_of, remove_leftover, write_atomic,
 };
 use crate::crypto::{
-    KdfParams, MasterKey, WrappedKey, derive_key, random_bytes, unwrap_key, unwrap_key_with,
-    wrap_key, wrap_key_with,
+    KdfParams, MasterKey, WrappedKey, derive_key, from_hex, from_hex_bytes, random_bytes, to_hex,
+    unwrap_key, unwrap_key_with, wrap_key, wrap_key_with,
 };
 use crate::journal;
 use crate::oplog::{DeviceId, Origin, VaultId};
@@ -26,6 +27,9 @@ use crate::recovery;
 /// Far past any header Fortress writes (a few kilobytes), so a crafted one is never read whole.
 const MAX_HEADER_BYTES: u64 = 1024 * 1024;
 const KDF_TOO_COSTLY: &str = "vault.json asks for a far costlier key derivation than Fortress ever writes, so it was not run: the file may have been altered.";
+/// Derives from the vault key the key that seals the header's generation.
+const GENERATION_CONTEXT: &str = "fortress header generation v1";
+const GENERATION_DOMAIN: &[u8] = b"fortress/header-generation/v1";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +54,46 @@ struct Header {
     /// showed it (a reload, a crash) still leads them to make one they saw.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recovery_key_unconfirmed: bool,
+    /// Raised by every header write and sealed with the vault key, bound to the rest of the
+    /// header, so a copy put back from earlier shows as older. Absent before generations existed,
+    /// and dropped when an older Fortress writes the header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<SealedGeneration>,
+}
+
+/// A header generation and the tag that binds it to the header, both under the vault key.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SealedGeneration {
+    value: u64,
+    /// 24 random bytes, in hex.
+    nonce: String,
+    /// The 16-byte tag of an empty message sealed with `generation_aad`, in hex.
+    tag: String,
+}
+
+/// What unlock learns from the header with the password.
+pub(super) struct Unlocking {
+    /// The key that opens the vault's files (see `Header::files_key`).
+    pub key: MasterKey,
+    /// What the header says of the vault's logs, in format 2.
+    pub origin: Option<Origin>,
+    /// The header's generation; 0 when it has none sealed with `key`.
+    pub generation: u64,
+}
+
+/// Everything in the header but its generation, after `value`: what the generation's tag binds.
+fn generation_aad(header: &Header, value: u64) -> Result<Vec<u8>, VaultError> {
+    let mut fields: serde_json::Value = serde_json::to_value(header)?;
+    if let Some(object) = fields.as_object_mut() {
+        object.remove("generation");
+    }
+    Ok([
+        GENERATION_DOMAIN,
+        &value.to_be_bytes(),
+        &serde_json::to_vec(&fields)?,
+    ]
+    .concat())
 }
 
 /// A re-key in progress: the new vault key wrapped by the old one, so every secret that opens
@@ -63,6 +107,35 @@ struct Rekey {
 }
 
 impl Header {
+    /// The generation sealed with `key`, the key that opens the vault's files; 0 when there is
+    /// none, or one that does not open with it (altered, moved from another header, or sealed
+    /// before a re-key changed the key), which then counts as the oldest.
+    fn generation(&self, key: &MasterKey) -> Result<u64, VaultError> {
+        let Some(sealed): Option<&SealedGeneration> = self.generation.as_ref() else {
+            return Ok(0);
+        };
+        let aad: Vec<u8> = generation_aad(self, sealed.value)?;
+        let opened: Option<Zeroizing<Vec<u8>>> = from_hex::<24>(&sealed.nonce)
+            .zip(from_hex_bytes(&sealed.tag))
+            .and_then(|(nonce, tag)| key.derive(GENERATION_CONTEXT).open(&nonce, &aad, &tag).ok());
+        Ok(opened.map_or(0, |_| sealed.value))
+    }
+
+    /// Seals `value` as the generation, bound to every other field as they are now.
+    fn seal_generation(&mut self, key: &MasterKey, value: u64) -> Result<(), VaultError> {
+        self.generation = None;
+        let nonce: [u8; 24] = random_bytes()?;
+        let tag: Vec<u8> =
+            key.derive(GENERATION_CONTEXT)
+                .seal(&nonce, &generation_aad(self, value)?, &[])?;
+        self.generation = Some(SealedGeneration {
+            value,
+            nonce: to_hex(&nonce),
+            tag: to_hex(&tag),
+        });
+        Ok(())
+    }
+
     /// What the header says of the vault's logs; `None` unless it names both the vault and its
     /// creator.
     fn origin(&self) -> Option<Origin> {
@@ -186,9 +259,17 @@ fn read_header_bytes(path: &Path) -> Option<Vec<u8>> {
 }
 
 impl Vault {
-    /// Writes the header and a copy of it as `vault.json.bak`. Returns the copy's path when it
-    /// could be neither updated nor removed: it then still opens with the previous secrets.
-    fn write_header(&self, header: &Header) -> Result<Option<PathBuf>, VaultError> {
+    /// Writes the header, one generation on and sealed with `key`, the key that opens the vault's
+    /// files once it is written, and a copy of it as `vault.json.bak`. Returns the copy's path
+    /// when it could be neither updated nor removed: it then still opens with the previous
+    /// secrets.
+    fn write_header(
+        &self,
+        header: &mut Header,
+        key: &MasterKey,
+    ) -> Result<Option<PathBuf>, VaultError> {
+        let generation: u64 = self.next_generation(key, Tracked::Header, header.generation(key)?);
+        header.seal_generation(key, generation)?;
         let bytes: Vec<u8> = serde_json::to_vec_pretty(header)?;
         let path: PathBuf = self.root.join(HEADER_FILE);
         self.heal_header_copy();
@@ -196,6 +277,7 @@ impl Vault {
         // The change is saved by now; a stale copy must not keep the previous secrets working.
         let copy: PathBuf = backup_of(&path);
         update_header_copy(&copy, &bytes);
+        self.record_generation(key, Tracked::Header, generation);
         Ok(is_stale_copy(&copy, &bytes).then_some(copy))
     }
 
@@ -277,6 +359,18 @@ impl Vault {
         Ok((key, header.origin()))
     }
 
+    /// What unlock needs from the header: the key that opens the vault's files, what the header
+    /// says of its logs, and its generation.
+    pub(super) fn open_for_unlock(&self, password: &str) -> Result<Unlocking, VaultError> {
+        let header: Header = self.read_header()?;
+        let key: MasterKey = header.files_key(&header.password.open(password)?)?;
+        Ok(Unlocking {
+            generation: header.generation(&key)?,
+            origin: header.origin(),
+            key,
+        })
+    }
+
     /// Wraps a new master key with the password and a new recovery key, and writes the header:
     /// of format 2 when `origin` describes the vault's logs, else of format 1.
     pub(super) fn write_new_header(
@@ -287,15 +381,19 @@ impl Vault {
     ) -> Result<Zeroizing<String>, VaultError> {
         let (recovery, recovery_key): (KeySlot, Zeroizing<String>) = self.new_recovery_slot(key)?;
         // A stale copy left in the folder is reported by the status once unlocked.
-        self.write_header(&Header {
-            version: origin.map_or(FORMAT_VERSION, |_| LOG_FORMAT_VERSION),
-            vault_id: origin.map(|origin| origin.vault),
-            genesis_device: origin.map(|origin| origin.genesis.clone()),
-            password: KeySlot::seal(password, key, self.kdf)?,
-            recovery: Some(recovery),
-            rekey: None,
-            recovery_key_unconfirmed: false,
-        })?;
+        self.write_header(
+            &mut Header {
+                version: origin.map_or(FORMAT_VERSION, |_| LOG_FORMAT_VERSION),
+                vault_id: origin.map(|origin| origin.vault),
+                genesis_device: origin.map(|origin| origin.genesis.clone()),
+                password: KeySlot::seal(password, key, self.kdf)?,
+                recovery: Some(recovery),
+                rekey: None,
+                recovery_key_unconfirmed: false,
+                generation: None,
+            },
+            key,
+        )?;
         Ok(recovery_key)
     }
 
@@ -306,13 +404,17 @@ impl Vault {
 
     /// Turns the header of format 1 into one of format 2 naming `origin`, keeping the key slots,
     /// the recovery slot and the flags. The caller holds the header lock.
-    pub(super) fn write_upgraded_header(&self, origin: &Origin) -> Result<(), VaultError> {
+    pub(super) fn write_upgraded_header(
+        &self,
+        origin: &Origin,
+        key: &MasterKey,
+    ) -> Result<(), VaultError> {
         let mut header: Header = self.read_header()?;
         header.version = LOG_FORMAT_VERSION;
         header.vault_id = Some(origin.vault);
         header.genesis_device = Some(origin.genesis.clone());
         // A stale copy left in the folder is reported by the status.
-        self.write_header(&header)?;
+        self.write_header(&mut header, key)?;
         Ok(())
     }
 
@@ -337,7 +439,8 @@ impl Vault {
         let mut header: Header = self.read_header()?;
         let key: MasterKey = header.password.open(current)?;
         header.set_password(password, &key, self.kdf)?;
-        self.write_header(&header)
+        let files_key: MasterKey = header.files_key(&key)?;
+        self.write_header(&mut header, &files_key)
     }
 
     /// Returns a new recovery key; the previous one stops working, except in the header copy
@@ -354,7 +457,8 @@ impl Vault {
         let recovery_key: Zeroizing<String> = new_recovery_key()?;
         header.recovery = Some(KeySlot::seal(&recovery_key, &key, self.kdf)?);
         header.recovery_key_unconfirmed = true;
-        let stale_copy: Option<PathBuf> = self.write_header(&header)?;
+        let files_key: MasterKey = header.files_key(&key)?;
+        let stale_copy: Option<PathBuf> = self.write_header(&mut header, &files_key)?;
         Ok((recovery_key, stale_copy))
     }
 
@@ -373,8 +477,9 @@ impl Vault {
             .ok_or(VaultError::WrongPassword)?
             .open(&canonical)?;
         header.set_password(password, &key, self.kdf)?;
+        let files_key: MasterKey = header.files_key(&key)?;
         // The unlock that follows heals a stale copy or reports it in the status.
-        self.write_header(&header)?;
+        self.write_header(&mut header, &files_key)?;
         Ok(())
     }
 
@@ -420,7 +525,7 @@ impl Vault {
         let mut header: Header = self.read_header()?;
         if header.recovery_key_unconfirmed {
             header.recovery_key_unconfirmed = false;
-            self.write_header(&header)?;
+            self.write_header(&mut header, &self.key()?)?;
         }
         Ok(())
     }
@@ -446,8 +551,9 @@ impl Vault {
             password: KeySlot::seal(password, &next, self.kdf)?,
         });
         // A stale copy left in the folder is reported by the status.
-        self.write_header(&header)?;
-        Ok(next.with_previous(&old))
+        let files_key: MasterKey = next.with_previous(&old);
+        self.write_header(&mut header, &files_key)?;
+        Ok(files_key)
     }
 
     /// Ends a re-key: the new password slot and a new recovery key for `next` replace the old
@@ -467,7 +573,7 @@ impl Vault {
         header.password = rekey.password;
         header.recovery = Some(KeySlot::seal(&recovery_key, &next.current(), self.kdf)?);
         header.recovery_key_unconfirmed = true;
-        self.write_header(&header)?;
+        self.write_header(&mut header, next)?;
         Ok(recovery_key)
     }
 }
@@ -707,7 +813,7 @@ mod tests {
         let mut header: Header = vault.read_header()?;
         let key: MasterKey = header.password.open(PASSWORD)?;
         header.password = KeySlot::seal(weak, &key, FAST_KDF)?;
-        vault.write_header(&header)?;
+        vault.write_header(&mut header, &key)?;
         vault.lock()?;
         let reopened: Vault = Vault::new(scratch.0.join("vault"), FAST_KDF);
         reopened.unlock(weak)?;

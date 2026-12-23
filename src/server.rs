@@ -38,7 +38,7 @@ use fortress_core::index::NodeId;
 use fortress_core::journal;
 use fortress_core::oplog::SecretProtector;
 use fortress_core::task::Task;
-use fortress_core::vault::{KeyMemory, Vault, VaultError};
+use fortress_core::vault::{KeyMemory, RollbackRecords, Vault, VaultError};
 use zeroize::Zeroizing;
 
 use error::{ApiError, blocking, internal};
@@ -156,6 +156,9 @@ pub struct VaultGuards {
     pub device_protector: Option<Arc<dyn SecretProtector>>,
     /// Keeps the key of the unlocked vault out of the page file.
     pub key_memory: Option<Arc<dyn KeyMemory>>,
+    /// Where this machine records the generations it saw of each vault's files, sealed with
+    /// `device_protector` when there is one, to tell when a vault was put back to an older copy.
+    pub generations_folder: Option<PathBuf>,
 }
 
 pub struct Settings {
@@ -256,7 +259,18 @@ fn new_vault(
     if let Some(memory) = &guards.key_memory {
         vault = vault.with_key_memory(Arc::clone(memory));
     }
-    vault
+    match rollback_records(guards) {
+        Some(records) => vault.with_rollback_records(records),
+        None => vault,
+    }
+}
+
+fn rollback_records(guards: &VaultGuards) -> Option<RollbackRecords> {
+    let records: RollbackRecords = RollbackRecords::new(guards.generations_folder.clone()?);
+    Some(match &guards.device_protector {
+        Some(protector) => records.with_protector(Arc::clone(protector)),
+        None => records,
+    })
 }
 
 impl AppState {

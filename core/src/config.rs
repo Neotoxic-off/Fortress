@@ -21,6 +21,7 @@ const CONFIG_FILE_NAME: &str = "config.json";
 const WEBVIEW_FOLDER_NAME: &str = "WebView2";
 const HANDOFF_FOLDER_NAME: &str = "handoff";
 const DEVICES_FOLDER_NAME: &str = "devices";
+const GENERATIONS_FOLDER_NAME: &str = "generations";
 const WINDOW_LOCK_NAME: &str = "window.lock";
 /// The delays Settings offers (web/src/idle.ts holds the same list).
 const AUTO_LOCK_CHOICES: [u8; 4] = [1, 5, 15, 30];
@@ -389,6 +390,12 @@ fn local_folder() -> Result<PathBuf> {
 /// backups and copies take to other machines.
 pub fn devices_folder() -> Result<PathBuf> {
     Ok(local_folder()?.join(DEVICES_FOLDER_NAME))
+}
+
+/// Where this machine records the generations it last saw of each vault's files: outside the
+/// vault folder, so putting back an older copy of the folder does not put back the record.
+pub fn generations_folder() -> Result<PathBuf> {
+    Ok(local_folder()?.join(GENERATIONS_FOLDER_NAME))
 }
 
 /// Where each process Explorer starts leaves the item it was given.
