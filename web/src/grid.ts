@@ -1,5 +1,13 @@
 import { fetchTextPreview } from "./api.js";
-import { cloneTemplate, element, icon, nameElement, required, type IconName } from "./dom.js";
+import {
+  cloneTemplate,
+  element,
+  icon,
+  nameElement,
+  nameNodes,
+  required,
+  type IconName,
+} from "./dom.js";
 import {
   extensionLabel,
   fileKind,
@@ -178,7 +186,7 @@ export function editTileName(
       done = true;
       const typed: string = field.value.trim();
       const renamed: string | null = commit && typed !== "" && typed !== name ? typed : null;
-      label.textContent = renamed ?? name;
+      label.replaceChildren(...nameNodes(renamed ?? name));
       field.replaceWith(label);
       resolve(renamed);
     };
