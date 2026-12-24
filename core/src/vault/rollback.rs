@@ -1,6 +1,7 @@
 //! Telling when a vault file was put back to an older copy: the index, the settings and the
 //! header each carry a generation, raised by every write and authenticated with the vault key,
-//! and this machine records the latest it saw of each, outside the vault folder.
+//! the log of the vault's creator only grows, so that one put back could hide the removal of a
+//! device, and this machine records the latest it saw of each, outside the vault folder.
 
 use std::fs;
 use std::io;
@@ -30,6 +31,8 @@ pub(super) enum Tracked {
     Index,
     Settings,
     Header,
+    /// The creator's log of a vault of format 2, by the number of its last frame.
+    CreatorLog,
 }
 
 impl Tracked {
@@ -38,11 +41,17 @@ impl Tracked {
             Self::Index => super::INDEX_FILE,
             Self::Settings => super::settings::SETTINGS_FILE,
             Self::Header => super::HEADER_FILE,
+            Self::CreatorLog => "the log of the PC that created the vault",
         }
     }
 }
 
-const TRACKED: [Tracked; 3] = [Tracked::Index, Tracked::Settings, Tracked::Header];
+const TRACKED: [Tracked; 4] = [
+    Tracked::Index,
+    Tracked::Settings,
+    Tracked::Header,
+    Tracked::CreatorLog,
+];
 
 /// The generation of each tracked file; 0 for one never written with a generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +60,9 @@ pub(super) struct Generations {
     index: u64,
     settings: u64,
     header: u64,
+    /// Left out while 0, so Fortress 1.0 still reads the record of a vault of format 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    creator_log: Option<u64>,
 }
 
 impl Generations {
@@ -59,6 +71,7 @@ impl Generations {
             Tracked::Index => self.index,
             Tracked::Settings => self.settings,
             Tracked::Header => self.header,
+            Tracked::CreatorLog => self.creator_log.unwrap_or(0),
         }
     }
 
@@ -67,6 +80,9 @@ impl Generations {
             Tracked::Index => self.index = generation,
             Tracked::Settings => self.settings = generation,
             Tracked::Header => self.header = generation,
+            Tracked::CreatorLog => {
+                self.creator_log = (generation > 0).then_some(generation);
+            }
         }
     }
 
@@ -111,14 +127,15 @@ impl Record {
 }
 
 /// What unlock found in the vault folder; `None` for a file that carries no generation to
-/// compare: the index of a vault of format 2, kept in logs, or settings that are missing or do
-/// not open, which give the defaults.
+/// compare: the index of a vault of format 2, kept in logs, settings that are missing or do not
+/// open, which give the defaults, or a creator's log that is damaged, which lets no device sync.
 pub(super) struct Found {
     pub index: Option<u64>,
     /// The index came from `index.bin.bak` or an unfinished save, `index.bin` being damaged.
     pub index_from_backup: bool,
     pub settings: Option<u64>,
     pub header: u64,
+    pub creator_log: Option<u64>,
 }
 
 impl Found {
@@ -127,6 +144,7 @@ impl Found {
             Tracked::Index => self.index,
             Tracked::Settings => self.settings,
             Tracked::Header => Some(self.header),
+            Tracked::CreatorLog => self.creator_log,
         }
     }
 }
@@ -333,7 +351,8 @@ impl Vault {
     pub(super) fn raise_stale(&self, key: &MasterKey, stale: &[Tracked]) {
         for file in stale {
             let raised: Result<(), VaultError> = match file {
-                Tracked::Index => Ok(()),
+                // The devices that hold the rest of the log give it back.
+                Tracked::Index | Tracked::CreatorLog => Ok(()),
                 Tracked::Settings => self.raise_settings(key),
                 Tracked::Header => self.raise_header(key),
             };
@@ -370,11 +389,13 @@ mod tests {
             index: 4,
             settings: 2,
             header: 3,
+            creator_log: None,
         },
         floor: Generations {
             index: 6,
             settings: 2,
             header: 3,
+            creator_log: None,
         },
     };
 
@@ -492,6 +513,75 @@ mod tests {
         new_recovery_key(&vault)?;
         vault.lock()?;
         tracked(&scratch).unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    /// Adds a folder on the creator, whose log then grows, and removes a device that was approved.
+    fn remove_a_device(vault: &Vault) -> Fallible<()> {
+        let device: crate::oplog::DeviceId = crate::oplog::Device::generate()?.id();
+        vault.approve_device(&device)?;
+        vault.remove_device(&device)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_with_an_older_creator_log_that_hides_a_removal_is_refused() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let on_this_pc = || tracked(&scratch).with_devices(scratch.0.join("devices"));
+        let vault: Vault = on_this_pc();
+        vault.create(PASSWORD)?;
+        add_folder(&vault)?;
+        vault.upgrade()?;
+        let log: PathBuf = crate::oplog::log_path(vault.root(), &vault.device_id()?);
+        let before: Vec<u8> = fs::read(&log)?;
+        remove_a_device(&vault)?;
+        let after: Vec<u8> = fs::read(&log)?;
+        vault.lock()?;
+        fs::write(&log, before)?;
+        let older: Result<(), VaultError> = on_this_pc().unlock(PASSWORD);
+        fs::write(&log, after)?;
+        let whole: Result<(), VaultError> = on_this_pc().unlock(PASSWORD);
+        assert!(older_copy_of(&older, "the log of the PC that created"));
+        assert!(whole.is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_after_an_upgrade_undone_and_done_again_raises_no_alarm() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = tracked(&scratch).with_devices(scratch.0.join("devices"));
+        vault.create(PASSWORD)?;
+        let saved: PathBuf = scratch.0.join("saved");
+        let files: [&str; 3] = ["vault.json", "vault.json.bak", super::super::INDEX_FILE];
+        copy_all(vault.root(), &saved, &files)?;
+        vault.upgrade()?;
+        for _ in 0..4 {
+            remove_a_device(&vault)?;
+        }
+        vault.lock()?;
+        copy_all(&saved, vault.root(), &files)?;
+        vault.unlock_with(PASSWORD, OlderCopy::Open)?;
+        vault.upgrade()?;
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_after_a_rekey_does_not_take_the_new_shorter_log_for_an_older_one() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = tracked(&scratch).with_devices(scratch.0.join("devices"));
+        vault.create(PASSWORD)?;
+        vault.upgrade()?;
+        for _ in 0..4 {
+            remove_a_device(&vault)?;
+        }
+        vault.begin_rekey(PASSWORD)?;
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+        vault.rekey(&crate::task::Task::new("re-key"))?;
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
         Ok(())
     }
 

@@ -47,7 +47,6 @@ const STATUS: Status = {
   unlocked: false,
   showing: false,
   minPasswordLength: 10,
-  format2Preview: false,
   hasRecoveryKey: true,
   recoveryKeyUnconfirmed: false,
   staleBackup: null,
@@ -213,7 +212,6 @@ describe("parseStatus", () => {
     ["a missing re-key flag", { ...STATUS, rekeyPending: undefined }, "rekeyPending"],
     ["a text backup time", { ...STATUS, lastBackup: "today" }, "lastBackup"],
     ["a missing files flag", { ...STATUS, holdsFiles: undefined }, "holdsFiles"],
-    ["a missing format 2 opt-in", { ...STATUS, format2Preview: undefined }, "format2Preview"],
     ["a missing format flag", { ...STATUS, logFormat: undefined }, "logFormat"],
   ])("rejects %s", (_: string, value: Readonly<Record<string, unknown>>, key: string): void => {
     const act: () => unknown = (): unknown => parseStatus(value);

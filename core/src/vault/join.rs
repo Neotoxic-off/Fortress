@@ -10,7 +10,7 @@ use super::header::log_origin_of;
 use super::log_session::log_key;
 use super::{BLOBS_DIR, HEADER_FILE, THUMBS_DIR, Vault, VaultError, write_atomic};
 use crate::journal;
-use crate::oplog::{Device, DeviceId, Devices, Origin, create_log_folder, log_path};
+use crate::oplog::{Device, DeviceId, Devices, Origin, VaultId, create_log_folder, log_path};
 
 const NOT_THIS_VAULT: &str = "The other device sent a vault this Fortress cannot open.";
 const FOLDER_IN_USE: &str =
@@ -22,6 +22,32 @@ pub struct JoinFiles {
     pub header: Vec<u8>,
     /// The creator's log, sealed with the vault key.
     pub log: Vec<u8>,
+}
+
+/// A vault folder just made by `Vault::write_joined`.
+pub struct Joined {
+    root: PathBuf,
+    vault: VaultId,
+    /// The key this device had in another copy of the vault, which the new one replaced.
+    previous: Option<Device>,
+}
+
+impl Joined {
+    /// Takes the folder away again, and gives the other copy its key back. Failures are journaled.
+    pub fn undo(self, devices: &Devices) {
+        remove_made(&self.root);
+        if let Some(previous) = self.previous
+            && let Err(error) = devices.save(&self.vault, &previous)
+        {
+            journal::error(&format!("could not put a device key back: {error}"));
+        }
+    }
+}
+
+fn remove_made(root: &Path) {
+    if let Err(error) = fs::remove_dir_all(root) {
+        journal::error(&format!("could not remove {}: {error}", root.display()));
+    }
 }
 
 impl Vault {
@@ -45,21 +71,24 @@ impl Vault {
         host: &DeviceId,
         device: &Device,
         devices: &Devices,
-    ) -> Result<(), VaultError> {
+    ) -> Result<Joined, VaultError> {
         let origin: Origin = log_origin_of(&files.header)?
             .filter(|origin| origin.genesis == *host)
             .ok_or_else(|| VaultError::Rejected(NOT_THIS_VAULT.to_owned()))?;
         if root.try_exists()? {
             return Err(VaultError::Rejected(FOLDER_IN_USE.to_owned()));
         }
+        let previous: Option<Device> = devices.load(&origin.vault)?;
         fs::create_dir(root)?;
         let written: Result<(), VaultError> = write_folder(root, files, &origin, device, devices);
-        if written.is_err()
-            && let Err(error) = fs::remove_dir_all(root)
-        {
-            journal::error(&format!("could not remove {}: {error}", root.display()));
+        if written.is_err() {
+            remove_made(root);
         }
-        written
+        written.map(|()| Joined {
+            root: root.to_path_buf(),
+            vault: origin.vault,
+            previous,
+        })
     }
 }
 
@@ -178,16 +207,34 @@ mod tests {
         let devices: Devices = Devices::new(scratch.0.join("keys"));
         let root: PathBuf = scratch.0.join("new");
         let other: Result<(), VaultError> =
-            Vault::write_joined(&root, &files, &device.id(), &device, &devices);
+            Vault::write_joined(&root, &files, &device.id(), &device, &devices).map(drop);
         let left: bool = root.exists();
         fs::create_dir(&root)?;
         fs::write(root.join("mine.txt"), b"mine")?;
         let in_use: Result<(), VaultError> =
-            Vault::write_joined(&root, &files, &host.device_id()?, &device, &devices);
+            Vault::write_joined(&root, &files, &host.device_id()?, &device, &devices).map(drop);
         assert!(matches!(other, Err(VaultError::Rejected(reason)) if reason == NOT_THIS_VAULT));
         assert!(!left);
         assert!(matches!(in_use, Err(VaultError::Rejected(reason)) if reason == FOLDER_IN_USE));
         assert!(root.join("mine.txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_join_undone_leaves_no_folder_and_gives_the_other_copy_its_key_back() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let host: Vault = host(&scratch)?;
+        let devices: Devices = Devices::new(scratch.0.join("keys"));
+        let (first, second): (Device, Device) = (Device::generate()?, Device::generate()?);
+        let files: JoinFiles = host.let_in(&first.id())?;
+        let creator: DeviceId = host.device_id()?;
+        let kept: Joined =
+            Vault::write_joined(&scratch.0.join("kept"), &files, &creator, &first, &devices)?;
+        let root: PathBuf = scratch.0.join("new");
+        Vault::write_joined(&root, &files, &creator, &second, &devices)?.undo(&devices);
+        let saved: Option<DeviceId> = devices.load(&kept.vault)?.map(|device| device.id());
+        assert!(!root.exists());
+        assert_eq!(saved, Some(first.id()));
         Ok(())
     }
 
@@ -202,7 +249,7 @@ mod tests {
         let devices: Devices = Devices::new(scratch.0.join("keys"));
         let root: PathBuf = scratch.0.join("new");
         let failed: Result<(), VaultError> =
-            Vault::write_joined(&root, &files, &host.device_id()?, &device, &devices);
+            Vault::write_joined(&root, &files, &host.device_id()?, &device, &devices).map(drop);
         assert!(failed.is_err());
         assert!(!root.exists());
         Ok(())

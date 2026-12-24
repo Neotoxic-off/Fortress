@@ -182,6 +182,8 @@ export class VaultCare {
   private readonly backUpNow: HTMLButtonElement = required("backup-now-button", HTMLButtonElement);
   /** Where the last backup went; the next one goes there unless the user picks another folder. */
   private backupFolder: string | null = null;
+  /** The backup under way was asked for by the Upgrade Vault question. */
+  private upgradeNext: boolean = false;
   private readonly reminder: HTMLElement = required("backup-reminder", HTMLElement);
 
   public constructor() {
@@ -189,8 +191,9 @@ export class VaultCare {
       "backup",
       {
         ...BACKUP_COPY,
-        finished: (): void => {
+        finished: (progress: ImportProgress): void => {
           void this.refreshBackupAge().catch(reportError);
+          this.goOnUpgrading(progress);
         },
       },
       noRefresh,
@@ -242,11 +245,20 @@ export class VaultCare {
     this.showBackupAge(await fetchStatus());
   }
 
-  /** Back Up First runs the usual backup; the user then asks for the upgrade again. */
+  /** Asks again whether to upgrade once the backup it waited for is whole. */
+  private goOnUpgrading(progress: ImportProgress): void {
+    const wanted: boolean = this.upgradeNext;
+    this.upgradeNext = false;
+    if (!wanted || progress.cancelled || progress.failures.length > 0) return;
+    void this.upgrade().catch(reportError);
+  }
+
+  /** Back Up First runs the usual backup, then asks again. */
   private async upgrade(): Promise<void> {
     const choice: UpgradeChoice = await askUpgrade();
     if (choice === "backup") {
       await (this.backupFolder === null ? this.backUpElsewhere() : this.backUp(null));
+      this.upgradeNext = this.backupPanel.running;
       return;
     }
     if (choice !== "upgrade") return;
@@ -280,6 +292,7 @@ export class VaultCare {
   }
 
   private async backUp(destination: string | null): Promise<void> {
+    this.upgradeNext = false;
     const started: ImportProgress = await startBackup(destination);
     leavePane("settings");
     this.backupPanel.follow(started, fetchBackupProgress);

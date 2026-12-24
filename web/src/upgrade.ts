@@ -20,16 +20,11 @@ const BUTTONS: Readonly<Record<UpgradeChoice, string>> = {
 
 const CHOICES: readonly UpgradeChoice[] = ["backup", "upgrade", "cancel"];
 
-/**
- * Offered while a vault of format 1 is open and the prerelease opt-in is on; a vault of format 2
- * says it is upgraded, opt-in or not.
- */
-export function upgradeRow(
-  status: Pick<Status, "unlocked" | "format2Preview" | "logFormat">,
-): UpgradeRow {
+/** Offered while a vault of format 1 is open; one of format 2 says it is upgraded. */
+export function upgradeRow(status: Pick<Status, "unlocked" | "logFormat">): UpgradeRow {
   if (!status.unlocked) return "hidden";
   if (status.logFormat) return "upgraded";
-  return status.format2Preview ? "offered" : "hidden";
+  return "offered";
 }
 
 /** The answer a closed question gives: Escape, or any value no button sets, cancels. */

@@ -15,7 +15,7 @@ const POLLS: u32 = 150;
 
 /// The PC that created the vault, upgraded, holding `notes.txt`.
 async fn creator() -> Fallible<(Server, Node)> {
-    let server: Server = Server::start_with(VaultState::Unlocked, false, true).await?;
+    let server: Server = Server::start(VaultState::Unlocked).await?;
     let node: Node = server.store("notes.txt", b"some notes").await?;
     server.post("/api/upgrade", json!({})).await?;
     Ok((server, node))

@@ -276,27 +276,29 @@ theme, the other preferences and the vault location are only remembered on each 
   throw away the files it finds without a place. It puts them in a folder named **Recovered**,
   with their original names. Move them where you want, or delete them. After updating from an older Fortress, a file deleted for good with the older version may come back there once if a piece of it was left behind; delete it again.
 
-### Prerelease: upgrading a vault
+### Upgrading a vault made before 1.1
 
-Fortress is getting ready to sync a vault between devices, which needs a new vault format. To try
-it, start Fortress with the environment variable `FORTRESS_FORMAT2=1`: Settings, under Vault, then
-offers **Upgrade Vault…** while a vault is open. It is off otherwise, and an upgrade cannot be
-undone from the app. Back up first (the dialog offers it): older Fortress versions cannot open an
-upgraded vault, and Fortress 1.0 opens it but cannot back it up, repair it or re-key it. Files,
-folders and the Trash are kept, and the password and recovery key stay the same.
+To share a vault between PCs, it needs the new vault format. New vaults have it. For a vault made
+with Fortress 1.0 or older, open Settings, under Vault, and choose **Upgrade Vault…**. Nothing forces
+you to: a vault you do not upgrade keeps working on one PC.
 
-The old list of files stays in the vault folder as `index.bin.v1` until you re-key the vault:
-it is the way back during the preview. To return to the vault as it was when upgraded,
-close Fortress, rename `index.bin.v1` to `index.bin`, and in `vault.json` set `"version": 1` and
-delete the `vaultId` and `genesisDevice` lines. Files imported after the upgrade stay in the
-folder and show up under **Recovered**; other changes made since are lost.
+**Back up first**: the question offers it, then asks again. Fortress 1.0 and older cannot open an
+upgraded vault, and an upgrade cannot be undone from the app. Files, folders and the Trash are kept,
+and the password and recovery key stay the same.
 
-### Prerelease: one vault on several PCs
+The old list of files stays in the vault folder as `index.bin.v1` until you re-key the vault. To
+return to the vault as it was when upgraded, close Fortress, rename `index.bin.v1` to `index.bin`,
+and in `vault.json` set `"version": 1` and delete the `vaultId` and `genesisDevice` lines. Fortress then says that the vault is older than the
+one it last opened: choose **Open It**. Files
+imported after the upgrade stay in the folder and show up under **Recovered**; other changes made
+since are lost.
 
-An upgraded vault can live on several PCs, which sync with each other directly: there is no account
+### One vault on several PCs
+
+A vault can live on several PCs, which sync with each other directly: there is no account
 and no server holding your files.
 
-1. On the PC that upgraded or created the vault, open Settings, under Devices, and choose **Add
+1. On the PC that created the vault, or upgraded it, open Settings, under Devices, and choose **Add
    Device…**. Copy the code it shows. It works once, for ten minutes, while the vault is unlocked.
 2. On the other PC, start Fortress and choose **Join from Another PC…**. Paste the code and choose
    where to keep the vault.
@@ -316,6 +318,8 @@ and no server holding your files.
   address in Settings, under Devices, on every PC.
 - **Windows may ask** whether Fortress may use the network the first time. Allowing it helps PCs
   connect directly.
+- **A PC named “New PC” that never syncs** did not get the vault, say because the first PC was locked
+  while it was being added. Remove it, then add it again.
 - **Removing a PC** is final and stops new changes from reaching it, once your other PCs learned of
   it at their next sync. It keeps what it already has.
   Only the PC that upgraded, created or last re-keyed the vault can add or remove others, so a

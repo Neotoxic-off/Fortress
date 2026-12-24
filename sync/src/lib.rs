@@ -23,7 +23,7 @@ use iroh::endpoint::{
     presets,
 };
 use iroh::{Endpoint, EndpointId, RelayMap, RelayUrl, SecretKey};
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
@@ -50,6 +50,8 @@ const MOST_PER_DEVICE: usize = 2;
 /// Bytes of a file kept at once as they arrive: what a lost connection makes this device fetch
 /// again.
 const KEPT_BYTES: usize = 256 * 1024;
+/// Between two exchanges of changes while files, which may take hours, go on.
+const EXCHANGE_EVERY: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 const JOURNAL_CHARS: usize = 300;
 const FINISHED: VarInt = VarInt::from_u32(0);
 const NOT_ALLOWED: VarInt = VarInt::from_u32(1);
@@ -114,7 +116,7 @@ impl Relays {
 /// What a sync brought to this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Received {
-    /// Logs that got longer here.
+    /// Logs that got longer here before the files were fetched.
     pub logs: usize,
     pub files: usize,
     /// Files the other device does not hold, or that did not check out.
@@ -133,6 +135,8 @@ struct Shared {
     /// Where devices were said to be, beside their relays.
     addresses: StdMutex<HashMap<DeviceId, EndpointAddr>>,
     tracker: Arc<Tracker>,
+    /// Told to exchange changes at once during a sync that receives files.
+    exchange: Notify,
     /// Connections being served, for each device.
     served: StdMutex<HashMap<DeviceId, usize>>,
     /// Everything that runs for the node; `None` once it left the network.
@@ -298,6 +302,7 @@ impl SyncNode {
             guests: Semaphore::new(MOST_GUESTS),
             addresses: StdMutex::default(),
             tracker: Arc::default(),
+            exchange: Notify::new(),
             served: StdMutex::default(),
             tasks: StdMutex::new(Some(JoinSet::new())),
         });
@@ -337,6 +342,11 @@ impl SyncNode {
     #[must_use]
     pub fn progress(&self) -> Progress {
         self.shared.tracker.read()
+    }
+
+    /// Exchanges changes now over the syncs this device leads that are receiving files.
+    pub fn exchange_now(&self) {
+        self.shared.exchange.notify_waiters();
     }
 
     /// Like `sync_with`, wherever `device` is now.
@@ -408,19 +418,44 @@ fn is_relayed(connection: &Connection) -> bool {
 }
 
 async fn lead(connection: &Connection, shared: &Arc<Shared>) -> Result<Received> {
+    let logs: usize = exchange_logs(connection, shared).await?;
+    let transfer = async {
+        tokio::join!(
+            fetch_files(connection, shared),
+            ask(connection, &Request::FetchFiles)
+        )
+    };
+    // A removal, above all, must not wait for the files.
+    let (files, theirs): (Result<Received>, Result<Answer>) = tokio::select! {
+        ended = transfer => ended,
+        failed = keep_exchanging(connection, shared) => return Err(failed),
+    };
+    done(theirs?)?;
+    Ok(Received { logs, ..files? })
+}
+
+/// Exchanges changes again and again; returns why it no longer can.
+async fn keep_exchanging(connection: &Connection, shared: &Arc<Shared>) -> anyhow::Error {
+    loop {
+        next_exchange(&shared.exchange).await;
+        if let Err(error) = exchange_logs(connection, shared).await {
+            return error;
+        }
+    }
+}
+
+/// Waits until `again` tells, `EXCHANGE_EVERY` at most.
+async fn next_exchange(again: &Notify) {
+    // An error is the end of the wait.
+    let _told: Result<(), _> = tokio::time::timeout(EXCHANGE_EVERY, again.notified()).await;
+}
+
+/// Brings the changes of each device to the other; returns how many logs got longer here.
+async fn exchange_logs(connection: &Connection, shared: &Arc<Shared>) -> Result<usize> {
     let first: usize = fetch_logs(connection, shared).await?;
     done(ask(connection, &Request::FetchLogs).await?)?;
     // The other device may only have learnt from this one that its own changes may travel.
-    let second: usize = fetch_logs(connection, shared).await?;
-    let (files, theirs): (Result<Received>, Result<Answer>) = tokio::join!(
-        fetch_files(connection, shared),
-        ask(connection, &Request::FetchFiles)
-    );
-    done(theirs?)?;
-    Ok(Received {
-        logs: first + second,
-        ..files?
-    })
+    Ok(first + fetch_logs(connection, shared).await?)
 }
 
 fn done(answer: Answer) -> Result<Vec<u8>> {

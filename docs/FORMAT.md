@@ -7,7 +7,9 @@ or type in it, written `core/src/file.rs` (`name`), or `src/file.rs` for the des
 code does not settle a detail, this document says so.
 
 Format versions described: **vault format 1** (`core/src/vault.rs`, `FORMAT_VERSION`), and
-**vault format 2** (`LOG_FORMAT_VERSION`), a prerelease whose index is kept in change logs.
+**vault format 2** (`LOG_FORMAT_VERSION`), whose index is kept in change logs, so that several
+devices can share a vault. New vaults are of format 2; an older one stays of format 1 until the user
+upgrades it. In `vault.json`, format 2 is written as `version` 3 (section 20, "Header").
 Sections 1 to 19 describe format 1; what format 2 changes is in section 20.
 
 ## Contents
@@ -148,7 +150,7 @@ field `recovery`).
 
 | Field                    | Type                 | Meaning                                                                             | Source                                          |
 | ------------------------ | -------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `version`                | integer              | Format version: `1`, or `2` (no release writes it yet)                              | `core/src/vault/header.rs` (`read_header`)      |
+| `version`                | integer              | `1` for format 1, `3` for format 2 (`2` in a preview)                               | `core/src/vault/header.rs` (`read_header`)      |
 | `vaultId`                | string or absent     | 64 hex digits naming the vault in its logs: required in format 2, absent in 1       | `core/src/vault/header.rs` (`Header`)           |
 | `genesisDevice`          | string or absent     | 64 hex digits: the device that created the vault; required in format 2, absent in 1 | `core/src/vault/header.rs` (`Header`)           |
 | `kdf.memoryKib`          | integer              | Argon2 memory cost in KiB                                                           | `core/src/crypto.rs` (`KdfParams`)              |
@@ -283,7 +285,7 @@ key derived from a secret.
 
 ### From the password
 
-1. Read `vault.json`. Check that `version` is 1 or 2 (`core/src/vault/header.rs`, `read_header`);
+1. Read `vault.json`. Check that `version` is 1, 2 or 3 (`core/src/vault/header.rs`, `read_header`);
    the key slots are the same in both formats.
 2. Derive the wrapping key: Argon2id v0x13 with the slot's `memoryKib`, `iterations` and
    `parallelism`, output length 32, salt = the slot's 16 `salt` bytes, password = **the UTF-8
@@ -774,7 +776,10 @@ unnoticed (`core/src/vault/rollback.rs`; `core/src/vault.rs`, `load`). Three fil
 (the record's `floor`, below) (`Vault::next_generation`):
 
 - `index.bin`: in its encrypted JSON (`StoredIndex`), raised by every save (`Vault::write_index`).
-  A format 2 vault keeps its index in logs and has none to check.
+  A format 2 vault keeps its index in logs and has none to check. The log of the device that created
+  it is compared instead, by the number of its last frame (`Vault::creator_log_seq`): it only grows,
+  and a copy put back from earlier could hide the removal of a device. A damaged one is not
+  compared, as no device then counts as approved; nor is any during a re-key.
 - `settings.bin`: in its encrypted JSON, raised by every save (`Vault::save_protection`). A
   missing file counts as 0; one that does not open is not compared (section 10 sets it aside).
 - `vault.json`: `generation` is `{"value": n, "nonce": "<48 hex>", "tag": "<32 hex>"}`. `tag` is
@@ -788,7 +793,7 @@ unnoticed (`core/src/vault/rollback.rs`; `core/src/vault.rs`, `load`). Three fil
 The record lives outside the vault folder, in `%LOCALAPPDATA%\Fortress\generations` (`core/src/config.rs`,
 `generations_folder`), one file per vault named by 64 hex digits that BLAKE3 `derive_key` makes with
 the context `fortress rollback record name v1` from the vault key (`RollbackRecords::path`). It
-holds `{"seen": {"index": n, "settings": n, "header": n}, "floor": {...}}` (`Record`): `seen` is
+holds `{"seen": {"index": n, "settings": n, "header": n, "creatorLog": n}, "floor": {...}}` (`Record`): `seen` is
 what the vault held when last opened or written on this PC, and `floor` the highest generation
 of each file this PC ever saw, never lowered. It is sealed with XChaCha20-Poly1305 under the key
 derived with `fortress rollback record v1`, the file name as associated data, as a 24-byte nonce
@@ -834,7 +839,7 @@ finished, replaces every file that only the old key opens.
 
 | Item              | Version marker                                                | Source                                                       |
 | ----------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| Vault             | `vault.json` `version`, 1 or 2 (2 only behind an opt-in)      | `core/src/vault.rs` (`FORMAT_VERSION`, `LOG_FORMAT_VERSION`) |
+| Vault             | `vault.json` `version`, 1, or 3 for format 2 (2 in a preview) | `core/src/vault.rs` (`FORMAT_VERSION`, `LOG_FORMAT_VERSION`) |
 | Log file          | the magic `FTL1`                                              | `core/src/oplog/log.rs` (`MAGIC`)                            |
 | Log frame         | version byte 1, signing domain `fortress/log-frame/v1`        | `core/src/oplog/frame.rs` (`VERSION`, `DOMAIN`)              |
 | FTB1 container    | the magic `FTB1`                                              | `core/src/crypto.rs` (`BLOB_MAGIC`)                          |
@@ -885,7 +890,7 @@ finished, replaces every file that only the old key opens.
 For a file the index lost, derive its size from the blob length (section 5) and read its name
 from `blobs/<id>.meta` (section 8).
 
-In a vault of format 2, step 1 accepts `version` 2, and steps 5 and 6 become reading and merging
+In a vault of format 2, step 1 accepts `version` 2 and 3, and steps 5 and 6 become reading and merging
 the logs (section 20); blobs are read as above. The pseudo-code below reads format 1 only.
 
 ## 17. Pseudo-code decryptor
@@ -1127,7 +1132,7 @@ complete. A failed seal removes both (`SealJob::run`).
 
 ## 20. Format 2: the change log
 
-Format 2 is a prerelease. In it there is no `index.bin`: each device appends what it changes to
+In format 2 there is no `index.bin`: each device appends what it changes to
 its own log in `log/`, and the index is rebuilt at unlock by merging every log, with the same
 result on every device whatever order the entries arrived in (`core/src/oplog.rs`). Blobs,
 sidecars, thumbnails, `exports.bin`, `vault.lock` and the FTB1 container are as in format 1, under
@@ -1136,11 +1141,9 @@ the same master key. Every name cited in this section without a file is in `core
 
 ### Turning it on
 
-Only a Fortress started with the environment variable `FORTRESS_FORMAT2` set to exactly `1` offers
-the upgrade; otherwise the upgrade request is refused with "Upgrading a vault is a prerelease
-feature that is not turned on." (`src/main.rs`, `format2_preview`; `src/server/session.rs`,
-`upgrade`, `UPGRADE_NOT_OFFERED`). Opening a vault already of format 2 needs no opt-in
-(`core/src/vault/header.rs`, `read_header`).
+Setup makes a vault of format 1, then upgrades it at once (`src/server/session.rs`, `setup`); were that
+to fail, the vault stays of format 1 and works. A vault of format 1 made before is upgraded when the
+user asks (`upgrade`), after a question that offers a backup first.
 
 ### Backups
 
@@ -1194,12 +1197,12 @@ join the new one.
 
 ### Header
 
-The header of section 3 with `version` 2 and two more fields (`core/src/vault/header.rs`,
+The header of section 3 with `version` 3 and two more fields (`core/src/vault/header.rs`,
 `Header`):
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "vaultId": "<64 lowercase hex digits>",
   "genesisDevice": "<64 lowercase hex digits>",
   "kdf": {...}, "salt": [...], "wrappedKey": {...}, "recovery": {...}
@@ -1212,8 +1215,12 @@ The header of section 3 with `version` 2 and two more fields (`core/src/vault/he
 - `genesisDevice`: the device id (below) of the device that created the vault. Only its log may
   open with `Genesis`, and only it may remove devices (`Origin`).
 
-`read_header` refuses a `version` above 2 as made by a newer Fortress (`VaultError::NewerFormat`),
-a version 2 header that lacks either field, and a version 1 header that has either. Format 1 never
+Fortress 1.0 wrote format 2 as `version` 2, behind an opt-in, and reads no log that names devices: it
+would show such a vault as empty. So `version` 2 is still read, means the same, and becomes 3 at the
+next unlock (`PREVIEW_LOG_FORMAT_VERSION`), which Fortress 1.0 refuses as made by a newer one.
+
+`read_header` refuses a `version` above 3 as made by a newer Fortress (`VaultError::NewerFormat`),
+a version 2 or 3 header that lacks either field, and a version 1 header that has either. Format 1 never
 writes the two fields; serde skips them when absent (`skip_serializing_if`).
 
 ### Device ids and the device key store
@@ -1504,7 +1511,7 @@ about every 10 s), then 0 and the content, or 1 and why it was refused (at most 
 | `fetchFiles` | none                            | empty, once the asked device fetched the files it lacks  |
 
 The device that connects leads: it fetches logs, asks for `fetchLogs`, fetches logs again, then both
-fetch files; the led device may not ask for a fetch. A device fetches files from one other at a time:
+fetch files, and it exchanges the logs again every 30 s until they are done; the led device may not ask for a fetch. A device fetches files from one other at a time:
 asked meanwhile, it answers at once and fetches the rest at a later sync. Frames are verified as in "Reading a log"
 before they are appended (`receive_log_part`). A blob grows in `blobs/<id>.incoming` and is renamed
 only once its whole content decrypts and matches its hash (`receive_blob_part`), so a cut transfer
@@ -1555,14 +1562,14 @@ the user types the password on it.
    `write_genesis_log`).
 4. Read the logs back as an unlock would; refuse unless the merge gives back the index exactly.
 5. Copy `index.bin` to `index.bin.v1`, flushed to disk (`keep_format_1_index`).
-6. Rewrite `vault.json` (and its copy, section 3) as version 2 with `vaultId` and this device as
+6. Record this device's key and head in the device key store (`LogSession::save_device`); a failure
+   stops the upgrade. A crash after this step leaves a key no vault uses.
+7. Rewrite `vault.json` (and its copy, section 3) as version 3 with `vaultId` and this device as
    `genesisDevice`, keeping the key slots and flags (`write_upgraded_header`). **This write is the
    commit point:** before it the folder is a vault of format 1, which never reads `log/`; after it,
    one of format 2, which never reads `index.bin`.
-7. Record this device's key and head in the device key store (`LogSession::keep_device`). A crash
-   before this step leaves no key behind.
 8. Remove `index.tmp`, `index.bin.bak` and `index.bin` (`remove_format_1_index`).
 
-`index.bin.v1` stays, unread: it is the way back to format 1 during the preview. Put it back as
+`index.bin.v1` stays, unread: it is the way back to format 1. Put it back as
 `index.bin`, and return `vault.json` and `vault.json.bak` to version 1 without `vaultId` and
 `genesisDevice`.

@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use super::check::file_nodes;
 use super::log_backup::log_files;
 use super::log_session::{LogSession, device_of, log_key, merged, read_logs, roster_of};
+use super::rollback::Tracked;
 use super::{BLOBS_DIR, FileInfo, Session, Vault, VaultError, remove_leftover, write_atomic};
 use crate::blob_meta;
 use crate::crypto::{BlobReader, ContentCheck, MasterKey, encrypted_size};
@@ -310,6 +311,9 @@ impl Vault {
             let next: Index = merged(session.origin(), &after)?;
             session.observe(&after)?;
             append_frame(&path, end_here, part)?;
+            if *device == session.origin().genesis {
+                self.record_generation(&key, Tracked::CreatorLog, end.head.seq);
+            }
             session.keep_roster(roster);
             let purged: Vec<NodeId> = file_nodes(index)
                 .into_iter()

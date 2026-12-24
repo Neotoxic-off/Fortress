@@ -12,8 +12,9 @@ use zeroize::Zeroizing;
 
 use super::rollback::Tracked;
 use super::{
-    FORMAT_VERSION, HEADER_FILE, LOG_FORMAT_VERSION, MIN_PASSWORD_CHARS, Session, Vault,
-    VaultError, acquire_writer_lock, backup_of, remove_leftover, write_atomic,
+    FORMAT_VERSION, HEADER_FILE, LOG_FORMAT_VERSION, MIN_PASSWORD_CHARS,
+    PREVIEW_LOG_FORMAT_VERSION, Session, Vault, VaultError, acquire_writer_lock, backup_of,
+    remove_leftover, write_atomic,
 };
 use crate::crypto::{
     KdfParams, MasterKey, WrappedKey, derive_key, from_hex, from_hex_bytes, random_bytes, to_hex,
@@ -80,6 +81,8 @@ pub(super) struct Unlocking {
     pub key: MasterKey,
     /// What the header says of the vault's logs, in format 2.
     pub origin: Option<Origin>,
+    /// The vault is of format 2 as Fortress 1.0 wrote it.
+    pub is_preview: bool,
     /// The header's generation; 0 when it has none sealed with `key`.
     pub generation: u64,
     /// The header as it was read, before the password was checked.
@@ -259,10 +262,14 @@ fn parse_header(bytes: &[u8]) -> Result<Header, VaultError> {
     let origin: Option<Origin> = header.origin();
     let any_log_field: bool = header.vault_id.is_some() || header.genesis_device.is_some();
     match (header.version, origin.is_some(), any_log_field) {
-        (FORMAT_VERSION, _, false) | (LOG_FORMAT_VERSION, true, _) => Ok(header),
-        (LOG_FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
-            "vault.json is of format {LOG_FORMAT_VERSION} but lacks vaultId or genesisDevice"
-        ))),
+        (FORMAT_VERSION, _, false) | (PREVIEW_LOG_FORMAT_VERSION | LOG_FORMAT_VERSION, true, _) => {
+            Ok(header)
+        }
+        (version @ (PREVIEW_LOG_FORMAT_VERSION | LOG_FORMAT_VERSION), ..) => {
+            Err(VaultError::Internal(anyhow!(
+                "vault.json is of version {version} but lacks vaultId or genesisDevice"
+            )))
+        }
         (FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
             "vault.json is of format {FORMAT_VERSION} but has vaultId or genesisDevice"
         ))),
@@ -303,6 +310,9 @@ impl Vault {
         key: &MasterKey,
     ) -> Result<Option<PathBuf>, VaultError> {
         let generation: u64 = self.next_generation(key, Tracked::Header, header.generation(key)?);
+        if header.version == PREVIEW_LOG_FORMAT_VERSION {
+            header.version = LOG_FORMAT_VERSION;
+        }
         header.seal_generation(key, generation)?;
         let bytes: Vec<u8> = serde_json::to_vec_pretty(header)?;
         let path: PathBuf = self.root.join(HEADER_FILE);
@@ -388,6 +398,7 @@ impl Vault {
         Ok(Unlocking {
             generation: header.generation(&key)?,
             origin: header.origin(),
+            is_preview: header.version == PREVIEW_LOG_FORMAT_VERSION,
             key,
             header: bytes,
         })
@@ -795,8 +806,22 @@ mod tests {
             .collect::<Result<_, _>>()?;
         assert_eq!(
             errors,
-            ["vault.json is of format 2 but lacks vaultId or genesisDevice"; 3]
+            ["vault.json is of version 3 but lacks vaultId or genesisDevice"; 3]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_raises_the_header_of_a_vault_upgraded_by_fortress_1_0() -> TestResult {
+        let dir: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&dir)?.with_devices(dir.0.join("devices"));
+        vault.create_folder(None, "Photos")?;
+        vault.upgrade()?;
+        vault.lock()?;
+        set_header_version(&vault, PREVIEW_LOG_FORMAT_VERSION)?;
+        vault.unlock(PASSWORD)?;
+        assert_eq!(vault.read_header()?.version, LOG_FORMAT_VERSION);
+        assert_eq!(vault.nodes()?.len(), 1);
         Ok(())
     }
 

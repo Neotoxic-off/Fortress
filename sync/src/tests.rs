@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 use fortress_core::index::Node;
 use fortress_core::oplog::Devices;
@@ -592,4 +593,26 @@ fn a_relay_of_ones_own_must_be_an_https_address() {
     assert!(mode("http://relay.example.org").is_err());
     assert!(mode("relay").is_err());
     assert!(matches!(Relays::Public.mode(), Ok(RelayMode::Default)));
+}
+
+#[tokio::test]
+async fn changes_are_exchanged_again_when_told_and_every_so_often() -> TestResult {
+    let again: Notify = Notify::new();
+    let early: Duration = EXCHANGE_EVERY / 4;
+    let told = async {
+        tokio::time::sleep(early).await;
+        again.notify_waiters();
+    };
+    let start: Instant = Instant::now();
+    tokio::join!(next_exchange(&again), told);
+    let when_told: Duration = start.elapsed();
+    let start: Instant = Instant::now();
+    next_exchange(&again).await;
+    let untold: Duration = start.elapsed();
+    assert!(
+        when_told >= early && when_told < EXCHANGE_EVERY,
+        "{when_told:?}"
+    );
+    assert!(untold >= EXCHANGE_EVERY, "{untold:?}");
+    Ok(())
 }

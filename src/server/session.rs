@@ -16,6 +16,7 @@ use super::{ApiError, AppState, SESSION_COOKIE, blocking, constant_time_eq};
 use crate::grants::GrantKind;
 use fortress_core::config::vault_root;
 use fortress_core::importer::{ImportProgress, Importer};
+use fortress_core::journal;
 use fortress_core::share;
 use fortress_core::vault::{MIN_PASSWORD_CHARS, OlderCopy, Vault, VaultError};
 
@@ -81,8 +82,6 @@ struct OpenStatus {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FormatStatus {
-    /// The prerelease upgrade to format 2 is offered: `FORTRESS_FORMAT2=1` at launch.
-    format2_preview: bool,
     /// Only known while unlocked: the vault is of format 2, kept in device logs.
     log_format: bool,
 }
@@ -144,10 +143,7 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
         unlocked,
         showing,
         min_password_length: MIN_PASSWORD_CHARS,
-        format: FormatStatus {
-            format2_preview: state.0.format2_preview,
-            log_format,
-        },
+        format: FormatStatus { log_format },
         open,
         one_drive_folders: state.0.one_drive_folders.clone(),
     }))
@@ -287,6 +283,11 @@ pub(super) async fn setup(
             state.switch_vault(Arc::clone(&vault))?;
             state.keep_chosen_protection(&vault)?;
             state.adopt_protection(&vault)?;
+            // Ready for other devices from the start. The vault works without: the user can
+            // upgrade it later, and must see the recovery key now.
+            if let Err(error) = vault.upgrade() {
+                journal::error(&format!("the new vault stays of format 1: {error}"));
+            }
             Ok(recovery_key)
         })
     })
@@ -507,17 +508,9 @@ pub(super) async fn rekey_progress(
     Ok(Json(state.0.rekey.progress()?))
 }
 
-const UPGRADE_NOT_OFFERED: &str =
-    "Upgrading a vault is a prerelease feature that is not turned on.";
-
-/// Converts the unlocked vault to format 2, behind the prerelease opt-in. The vault stays
+/// Converts the unlocked vault to format 2, which devices can share. The vault stays
 /// unlocked; no job may run meanwhile.
 pub(super) async fn upgrade(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
-    if !state.0.format2_preview {
-        return Err(ApiError(VaultError::Rejected(
-            UPGRADE_NOT_OFFERED.to_owned(),
-        )));
-    }
     let vault: Arc<Vault> = state.vault()?;
     blocking(move || state.while_idle(|| vault.upgrade())).await?;
     Ok(StatusCode::NO_CONTENT)

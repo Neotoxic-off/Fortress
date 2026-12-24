@@ -18,7 +18,7 @@ use super::{ApiError, AppState, COMPUTER_NAME, blocking, internal};
 use fortress_core::config::vault_root;
 use fortress_core::journal;
 use fortress_core::oplog::{DeviceId, Standing};
-use fortress_core::vault::{KnownDevice, Vault, VaultError};
+use fortress_core::vault::{Joined, KnownDevice, Vault, VaultError};
 use fortress_sync::{Arrived, Joining, LastSync, Pairing, Progress, Relays, SyncNode};
 
 const NOT_ADDING: &str = "No device is being added.";
@@ -317,6 +317,7 @@ pub(super) async fn start_join(
     Json(request): Json<JoinRequest>,
 ) -> Result<Json<JoinStarted>, ApiError> {
     stop_join(&state).await?;
+    let attempt: u64 = state.0.join_attempts.load(Ordering::Relaxed);
     let location: PathBuf = PathBuf::from(request.location);
     super::session::require_granted(&state, &location)?;
     let root: PathBuf = vault_root(&location);
@@ -334,7 +335,7 @@ pub(super) async fn start_join(
         root,
         relays,
     };
-    begin_join(&state, plan, tell)?;
+    begin_join(&state, attempt, plan, tell)?;
     let number: String = number.await.map_err(|_| rejected(JOIN_CANCELLED))??;
     Ok(Json(JoinStarted { number }))
 }
@@ -347,13 +348,18 @@ struct JoinPlan {
     relays: Relays,
 }
 
-fn begin_join(state: &AppState, plan: JoinPlan, tell: NumberSender) -> Result<(), ApiError> {
+/// `attempt` was read before the checks: a cancel or another join since then raised the count.
+fn begin_join(
+    state: &AppState,
+    attempt: u64,
+    plan: JoinPlan,
+    tell: NumberSender,
+) -> Result<(), ApiError> {
     // Held until the task is known, so its end is never overwritten.
     let mut slot: MutexGuard<'_, Join> = joining(state)?;
-    if let Join::Waiting { task, .. } = &*slot {
-        task.abort();
+    if state.0.join_attempts.fetch_add(1, Ordering::Relaxed) != attempt {
+        return Err(rejected(JOIN_CANCELLED));
     }
-    let attempt: u64 = state.0.join_attempts.fetch_add(1, Ordering::Relaxed);
     let task: AbortHandle = tokio::spawn(join(state.clone(), attempt, plan, tell)).abort_handle();
     *slot = Join::Waiting { attempt, task };
     Ok(())
@@ -432,18 +438,13 @@ fn write_and_show(state: &AppState, arrived: &Arrived, plan: &JoinPlan) -> Resul
         return Err(rejected(VAULT_OPEN));
     }
     let relays_before: Relays = state.relays()?;
-    arrived.write(&plan.root, &state.devices()).map_err(told)?;
+    let joined: Joined = arrived.write(&plan.root, &state.devices()).map_err(told)?;
     let shown: Result<(), ApiError> = keep_relays(state, &plan.relays)
         .and_then(|()| Ok(state.show_joined(plan.root.clone())?))
         .and_then(|()| state.remember_host(arrived.host().clone()));
     if shown.is_err() {
-        keep_relays(state, &relays_before)?;
-        if let Err(error) = std::fs::remove_dir_all(&plan.root) {
-            journal::error(&format!(
-                "could not remove {}: {error}",
-                plan.root.display()
-            ));
-        }
+        joined.undo(&state.devices());
+        note_join_end(keep_relays(state, &relays_before));
     }
     shown
 }
@@ -492,7 +493,9 @@ pub(super) async fn cancel_join(
 async fn stop_join(state: &AppState) -> Result<JoinStatus, ApiError> {
     let state: AppState = state.clone();
     blocking(move || {
-        let ended: Join = std::mem::take(&mut *joining(&state)?);
+        let mut slot: MutexGuard<'_, Join> = joining(&state)?;
+        state.0.join_attempts.fetch_add(1, Ordering::Relaxed);
+        let ended: Join = std::mem::take(&mut *slot);
         if let Join::Waiting { task, .. } = &ended {
             task.abort();
             return Ok(JoinStatus::Idle);

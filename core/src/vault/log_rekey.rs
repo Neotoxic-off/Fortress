@@ -16,6 +16,7 @@ use super::devices::own_name;
 use super::log_session::{LogSession, device_of, log_key, write_genesis_log};
 use super::migrate::{FORMAT_1_INDEX, remove_folder};
 use super::rekey::INCOMPLETE;
+use super::rollback::Tracked;
 use super::{Session, Vault, VaultError};
 use crate::crypto::MasterKey;
 use crate::journal;
@@ -85,6 +86,8 @@ impl Vault {
         // The old key opens it, so it must not outlive that key.
         remove_if_present(&self.root.join(FORMAT_1_INDEX)).context(INCOMPLETE)?;
         let recovery_key: Zeroizing<String> = self.finish_rekey_header(key, Some(log.origin()))?;
+        // The record may follow a longer log, from a copy of this vault whose re-key ended before.
+        self.record_generation(&key.current(), Tracked::CreatorLog, log.head_seq());
         match replace_logs(&rekeyed, &self.root) {
             Ok(()) => log.moved_to(&self.root),
             Err(error) => journal::error(&format!(

@@ -234,6 +234,9 @@ async fn rounds(
     let mut busy: HashSet<DeviceId> = HashSet::new();
     let mut syncs = FuturesUnordered::new();
     loop {
+        if everyone {
+            node.exchange_now();
+        }
         for peer in peers_to_call(&vault, everyone).await {
             if busy.insert(peer.clone()) {
                 let node: Arc<SyncNode> = Arc::clone(&node);

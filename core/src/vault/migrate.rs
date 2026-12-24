@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
 use super::log_session::write_genesis_log;
+use super::rollback::Tracked;
 use super::{
     INDEX_FILE, LogSession, Session, Vault, VaultError, backup_of, copy_synced, remove_leftover,
 };
@@ -43,8 +44,14 @@ impl Vault {
         let devices: Devices = self.devices()?;
         let mut log: LogSession = self.write_log(&session.key, &session.index)?;
         self.keep_format_1_index()?;
-        self.write_upgraded_header(log.origin(), &session.key)?;
-        log.keep_device(devices);
+        // Before the commit: a creator whose key was lost could add or remove no device.
+        log.save_device(devices)?;
+        if let Err(error) = self.write_upgraded_header(log.origin(), &session.key) {
+            log.forget_device();
+            return Err(error);
+        }
+        // The record may follow a longer log, from an upgrade that was undone by hand.
+        self.record_generation(&session.key, Tracked::CreatorLog, log.head_seq());
         self.remove_format_1_index();
         session.log = Some(log);
         Ok(())
@@ -197,8 +204,9 @@ mod tests {
         let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
         let before: Vec<Node> = vault.nodes()?;
         let (key, index): (MasterKey, Index) = vault.snapshot()?;
-        let log: LogSession = vault.write_log(&key, &index)?;
+        let mut log: LogSession = vault.write_log(&key, &index)?;
         vault.keep_format_1_index()?;
+        log.save_device(vault.devices()?)?;
         vault.write_upgraded_header(log.origin(), &key)?;
         vault.lock()?;
         fs::write(
@@ -207,7 +215,21 @@ mod tests {
         )?;
         vault.unlock(PASSWORD)?;
         assert!(vault.is_upgraded()?);
+        assert!(vault.is_creator()?);
         assert_eq!(vault.nodes()?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn an_upgrade_that_cannot_save_the_key_of_this_device_changes_nothing() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
+        fs::write(scratch.0.join("devices"), b"a file, not a folder")?;
+        let refused: Result<(), VaultError> = vault.upgrade();
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+        assert!(refused.is_err());
+        assert!(!vault.is_upgraded()?);
         Ok(())
     }
 

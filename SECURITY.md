@@ -29,9 +29,10 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   vault could undo a deletion, a new password or a stronger setting. The list of files, the
   protection settings and the header each count their writes, under the vault key, and this PC
   records the counts it last saw, outside the vault folder and sealed for your Windows account. At
-  unlock, a file older than that record makes Fortress say so before it opens anything. You can
+  unlock, a file older than that record, or a list of approved PCs older than it, makes Fortress say so before it opens anything. You can
   open it anyway, as after putting back a backup; Fortress then writes those files again, so a
-  copy taken earlier still counts as older afterwards. On another PC, or after the record was
+  copy taken earlier still counts as older afterwards. The list of approved PCs is the exception: it
+  catches up when another of your PCs syncs. On another PC, or after the record was
   deleted, there is nothing to compare with: the first unlock there only starts a record.
 - **Other programs reading Fortress's memory.** Fortress denies other programs running as you
   the right to read its memory or take a dump of it, keeps Windows Error Reporting from collecting
@@ -72,8 +73,7 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   [traces Windows may keep](docs/GUIDE.md#how-it-works).
 - **Losing both your password and your recovery key.** There is no back door: nobody can open the
   vault then, including the authors of Fortress.
-- **A removed device keeps what it has.** Removing a PC from a synced vault (format 2, a
-  prerelease) stops it from receiving anything new once your other PCs learned of it, at their
+- **A removed device keeps what it has.** Removing a PC from a synced vault stops it from receiving anything new once your other PCs learned of it, at their
   next sync, and it cannot join again without a new code that you confirm. It still opens the copy it already holds with the password. If it was stolen,
   also run Re-key Vault and change the password, then add your other PCs again.
 - **Who sees that your PCs sync.** What syncs is encrypted between your PCs, and a relay only

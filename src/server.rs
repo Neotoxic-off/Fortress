@@ -188,8 +188,6 @@ pub struct Settings {
     pub explorer_menu: ExplorerMenu,
     /// Started from a menu entry although the setting is off: the page says so.
     pub menu_is_off: bool,
-    /// `FORTRESS_FORMAT2=1` at launch: the page offers to upgrade a vault to format 2 (prerelease).
-    pub format2_preview: bool,
     pub protect_window: ProtectWindow,
     /// Where `OneDrive` syncs on this PC, so the page can warn about a vault or import there.
     pub one_drive_folders: Vec<String>,
@@ -220,7 +218,6 @@ struct Shared {
     handoffs: Handoffs,
     explorer_menu: ExplorerMenu,
     menu_is_off: bool,
-    format2_preview: bool,
     importer: Importer,
     exporter: Exporter,
     checker: Task,
@@ -317,7 +314,6 @@ impl AppState {
             handoffs: settings.handoffs,
             explorer_menu: settings.explorer_menu,
             menu_is_off: settings.menu_is_off,
-            format2_preview: settings.format2_preview,
             importer: Importer::default(),
             exporter: Exporter::default(),
             checker: Task::new("check"),

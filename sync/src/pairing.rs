@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use fortress_core::crypto::{from_hex, from_hex_bytes, random_bytes, to_hex};
 use fortress_core::oplog::{Device, DeviceId, Devices, MAX_LOG_BYTES};
-use fortress_core::vault::{JoinFiles, Vault, VaultError};
+use fortress_core::vault::{JoinFiles, Joined, Vault, VaultError};
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
@@ -741,10 +741,15 @@ pub struct Arrived {
 
 impl Arrived {
     /// Makes the vault at `root`, which must not exist. It writes files: not for a network thread.
-    pub fn write(&self, root: &Path, devices: &Devices) -> Result<()> {
+    pub fn write(&self, root: &Path, devices: &Devices) -> Result<Joined> {
         let host: DeviceId = device_of(&self.host.id)?;
-        Vault::write_joined(root, &self.files, &host, &self.device, devices)?;
-        Ok(())
+        Ok(Vault::write_joined(
+            root,
+            &self.files,
+            &host,
+            &self.device,
+            devices,
+        )?)
     }
 
     /// Where the creator is, for the first sync.

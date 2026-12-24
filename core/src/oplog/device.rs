@@ -140,7 +140,7 @@ impl Devices {
         }
     }
 
-    fn path(&self, vault: &VaultId) -> PathBuf {
+    pub(crate) fn path(&self, vault: &VaultId) -> PathBuf {
         self.folder.join(format!("{}.json", String::from(*vault)))
     }
 

@@ -49,7 +49,7 @@ mod settings;
 pub use backup::BackupTarget;
 pub use devices::KnownDevice;
 pub use exchange::{LogEnd, MissingBlob};
-pub use join::JoinFiles;
+pub use join::{JoinFiles, Joined};
 pub use rollback::{OlderCopy, RollbackRecords};
 
 use header::Unlocking;
@@ -73,7 +73,10 @@ const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
 /// The format `create` writes: the index in `index.bin`.
 const FORMAT_VERSION: u32 = 1;
 /// The format whose index is merged from each device's log in `log/`.
-const LOG_FORMAT_VERSION: u32 = 2;
+const LOG_FORMAT_VERSION: u32 = 3;
+/// The same format as the prerelease of Fortress 1.0 wrote it. That build would show a vault whose
+/// logs name devices as empty, so the header is raised to `LOG_FORMAT_VERSION`, which it refuses.
+const PREVIEW_LOG_FORMAT_VERSION: u32 = 2;
 const MAX_THUMBNAIL_SOURCE_BYTES: u64 = 96 * 1024 * 1024;
 const THUMBNAIL_SOURCE_TYPES: [&str; 5] = [
     "image/jpeg",
@@ -669,6 +672,11 @@ impl Vault {
         self.heal_header_copy();
         drop(changing);
         let (index, log): (Index, Option<LogSession>) = self.load(&opened, older)?;
+        if opened.is_preview
+            && let Err(error) = self.raise_header(&opened.key)
+        {
+            journal::error(&format!("could not raise the vault's format: {error}"));
+        }
         let pending_exports: Option<Vec<PendingExport>> =
             self.clean_interrupted_exports(&opened.key);
         self.start_session(Session {
@@ -700,7 +708,12 @@ impl Vault {
         older: OlderCopy,
     ) -> Result<(Index, Option<LogSession>), VaultError> {
         let key: &MasterKey = &opened.key;
+        let creator_log: Option<u64> = opened
+            .origin
+            .as_ref()
+            .and_then(|origin| self.creator_log_seq(key, origin));
         let found: Found = Found {
+            creator_log,
             index: None,
             index_from_backup: false,
             settings: self.settings_generation(key),

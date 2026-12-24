@@ -289,6 +289,11 @@ impl LogSession {
         self.device.id()
     }
 
+    /// The number of the last frame of this device's log.
+    pub(super) const fn head_seq(&self) -> u64 {
+        self.device.head.seq
+    }
+
     pub(super) fn secret(&self) -> Zeroizing<[u8; 32]> {
         Zeroizing::new(self.device.key.to_bytes())
     }
@@ -393,7 +398,21 @@ impl LogSession {
         self.path = log_path(root, &self.device.id());
     }
 
-    /// Records this device's key and head in `devices` from now on: once an upgrade committed.
+    /// Like `keep_device`, for a commit that must not go on without the key.
+    pub(super) fn save_device(&mut self, devices: Devices) -> io::Result<()> {
+        devices.save(&self.origin.vault, &self.device)?;
+        self.devices = Some(devices);
+        Ok(())
+    }
+
+    /// Removes the key `save_device` saved, for a vault that will not exist.
+    pub(super) fn forget_device(&mut self) {
+        if let Some(devices) = self.devices.take() {
+            super::remove_leftover(&devices.path(&self.origin.vault));
+        }
+    }
+
+    /// Records this device's key and head in `devices` from now on.
     /// A failure is only journaled: a device whose key is lost starts a new log at its next
     /// unlock, and the log written so far still counts.
     pub(super) fn keep_device(&mut self, devices: Devices) {
@@ -486,6 +505,19 @@ impl Vault {
             Some(protector) => devices.with_protector(Arc::clone(protector)),
             None => devices,
         })
+    }
+
+    /// How many frames the creator's log holds, 0 when it is gone. `None` when it is damaged or
+    /// cannot be read, or during a re-key: the next logs start again under the same key.
+    pub(super) fn creator_log_seq(&self, key: &MasterKey, origin: &Origin) -> Option<u64> {
+        if key.previous().is_some() {
+            return None;
+        }
+        let path: PathBuf = log_path(&self.root, &origin.genesis);
+        read_log_file(&origin.vault, &origin.genesis, key, &path)
+            .ok()
+            .filter(|log| log.damaged.is_none())
+            .map(|log| Head::of(&log).seq)
     }
 
     /// The index merged from every log of the vault `origin` describes, and this device's

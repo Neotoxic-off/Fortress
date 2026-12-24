@@ -11,6 +11,7 @@ use anyhow::anyhow;
 use zeroize::Zeroizing;
 
 use super::log_session::{LogSession, log_key, read_logs, roster_of};
+use super::rollback::Tracked;
 use super::{Session, Vault, VaultError};
 use crate::crypto::MasterKey;
 use crate::oplog::{DeviceId, Log, Op, Roster, Standing, read_log_file};
@@ -182,7 +183,12 @@ impl Vault {
                         device: device.clone(),
                         last_seq: last_seq(log, key, device)?,
                     };
-                    log.append(&log_key(key), vec![remove])
+                    log.append(&log_key(key), vec![remove])?;
+                    if key.previous().is_none() {
+                        // From here, a copy of this log without the removal is told as older.
+                        self.record_generation(key, Tracked::CreatorLog, log.head_seq());
+                    }
+                    Ok(())
                 }
             }
         })
