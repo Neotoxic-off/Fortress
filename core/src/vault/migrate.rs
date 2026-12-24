@@ -8,18 +8,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
-use anyhow::anyhow;
-
+use super::log_session::write_genesis_log;
 use super::{
     INDEX_FILE, LogSession, Session, Vault, VaultError, backup_of, copy_synced, remove_leftover,
 };
 use crate::crypto::MasterKey;
 use crate::index::Index;
-use crate::oplog::{Devices, Origin, VaultId, log_folder};
+use crate::oplog::{Devices, log_folder};
 
 /// The index of format 1, kept after the upgrade so an older Fortress could still be pointed
 /// at it by hand.
-const FORMAT_1_INDEX: &str = "index.bin.v1";
+pub(super) const FORMAT_1_INDEX: &str = "index.bin.v1";
 const ALREADY_UPGRADED: &str = "This vault is already upgraded.";
 const CHANGED_ON_DISK: &str = "vault.json in the vault folder is no longer of this format: lock the vault and unlock it again.";
 const REKEY_UNFINISHED: &str = "Finish the re-key before upgrading the vault.";
@@ -42,10 +41,9 @@ impl Vault {
         let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
         self.require_upgradable(session)?;
         let devices: Devices = self.devices()?;
-        let (origin, mut log): (Origin, LogSession) =
-            self.write_log(&session.key, &session.index)?;
+        let mut log: LogSession = self.write_log(&session.key, &session.index)?;
         self.keep_format_1_index()?;
-        self.write_upgraded_header(&origin, &session.key)?;
+        self.write_upgraded_header(log.origin(), &session.key)?;
         log.keep_device(devices);
         self.remove_format_1_index();
         session.log = Some(log);
@@ -65,32 +63,16 @@ impl Vault {
         Ok(())
     }
 
-    /// Writes the log of a new vault, this device its creator, that recreates `index`, then reads
-    /// the logs as an unlock would: the header is only rewritten once they give `index` back.
-    fn write_log(
-        &self,
-        key: &MasterKey,
-        index: &Index,
-    ) -> Result<(Origin, LogSession), VaultError> {
+    /// Writes the log that recreates `index` (see `write_genesis_log`): the header is only
+    /// rewritten once that log gives `index` back.
+    fn write_log(&self, key: &MasterKey, index: &Index) -> Result<LogSession, VaultError> {
         // vault.json may have been replaced since unlock: a log/ of format 2 is then not ours.
         if !self.header_is_format_1()? {
             return Err(VaultError::Rejected(CHANGED_ON_DISK.to_owned()));
         }
         // Nothing reads log/ in format 1: whatever it holds is left by an interrupted upgrade.
         remove_folder(&log_folder(&self.root))?;
-        let vault: VaultId = VaultId::generate()?;
-        let log: LogSession = self.write_genesis_log(key, vault, index)?;
-        let origin: Origin = Origin {
-            vault,
-            genesis: log.device_id(),
-        };
-        let (merged, _): (Index, LogSession) = self.open_logs(key, &origin)?;
-        if merged != *index {
-            return Err(VaultError::Internal(anyhow!(
-                "the new log does not give back the vault index, so the vault was not upgraded"
-            )));
-        }
-        Ok((origin, log))
+        write_genesis_log(&self.root, key, index)
     }
 
     fn keep_format_1_index(&self) -> io::Result<()> {
@@ -107,7 +89,7 @@ impl Vault {
     }
 }
 
-fn remove_folder(path: &Path) -> io::Result<()> {
+pub(super) fn remove_folder(path: &Path) -> io::Result<()> {
     match fs::remove_dir_all(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
@@ -122,7 +104,7 @@ mod tests {
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
     use crate::vault::log_session::UPGRADE_BATCH_OPS;
     use crate::vault::tests::{names, read_back};
-    use crate::vault::{HEADER_FILE, LOG_FORMAT_VERSION, NOT_IN_LOG_FORMAT};
+    use crate::vault::{HEADER_FILE, LOG_FORMAT_VERSION};
 
     fn at(scratch: &ScratchDir) -> Vault {
         Vault::new(scratch.0.join("vault"), FAST_KDF).with_devices(scratch.0.join("devices"))
@@ -215,9 +197,9 @@ mod tests {
         let (vault, _): (Vault, Node) = filled_vault(&scratch)?;
         let before: Vec<Node> = vault.nodes()?;
         let (key, index): (MasterKey, Index) = vault.snapshot()?;
-        let (origin, _): (Origin, LogSession) = vault.write_log(&key, &index)?;
+        let log: LogSession = vault.write_log(&key, &index)?;
         vault.keep_format_1_index()?;
-        vault.write_upgraded_header(&origin, &key)?;
+        vault.write_upgraded_header(log.origin(), &key)?;
         vault.lock()?;
         fs::write(
             scratch.0.join("vault").join(INDEX_FILE),
@@ -303,10 +285,6 @@ mod tests {
         vault.upgrade()?;
         let refused: Result<(), VaultError> = vault.upgrade();
         assert!(is_rejected_as(&refused, ALREADY_UPGRADED));
-        assert!(matches!(
-            vault.begin_rekey(PASSWORD),
-            Err(VaultError::Rejected(ref reason)) if reason == NOT_IN_LOG_FORMAT
-        ));
         Ok(())
     }
 
@@ -353,7 +331,7 @@ mod tests {
             std::collections::BTreeSet::from([id]),
         );
         let (key, _): (MasterKey, Index) = vault.snapshot()?;
-        let refused: Result<(Origin, LogSession), VaultError> = vault.write_log(&key, &odd);
+        let refused: Result<LogSession, VaultError> = vault.write_log(&key, &odd);
         assert!(matches!(refused, Err(VaultError::Internal(_))));
         assert_eq!(header_version(&scratch)?, 1);
         assert!(!vault.is_upgraded()?);

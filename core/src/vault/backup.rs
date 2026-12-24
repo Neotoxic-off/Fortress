@@ -12,8 +12,11 @@ use std::sync::MutexGuard;
 use anyhow::{Context, Result, bail};
 
 use super::check::{ListedFile, announce, blob_problem, file_nodes, for_each_file};
+use super::log_backup::{
+    ListedLog, copy_logs, listed_logs, log_files, logs_mark, remove_other_indexes,
+};
 use super::{
-    BLOBS_DIR, HEADER_FILE, INDEX_FILE, META_EXTENSION, THUMBS_DIR, Vault, VaultError,
+    BLOBS_DIR, HEADER_FILE, INDEX_FILE, META_EXTENSION, Session, THUMBS_DIR, Vault, VaultError,
     acquire_writer_lock, backup_of, copy_synced, load_index, remove_leftover, save_index,
     write_atomic,
 };
@@ -21,6 +24,7 @@ use crate::blob_meta;
 use crate::config::vault_root;
 use crate::crypto::{BlobReader, MasterKey, decrypt_bytes};
 use crate::index::{Index, NodeId};
+use crate::oplog::log_folder;
 use crate::repair;
 use crate::task::Task;
 
@@ -29,9 +33,12 @@ const AROUND_VAULT: &str = "Choose a folder that does not hold the Fortress vaul
 /// A backup made before a re-key no longer opens with the vault's key, so it is refused the same.
 pub(super) const OTHER_VAULT: &str = "That folder holds another Fortress vault, or a backup made before this vault was re-keyed, and backing up there would erase it. Back up into a new, empty folder and check that backup. Then delete the old backup folder yourself: it still opens with the old password and recovery key.";
 const HOLDS_MORE: &str = "The backup in that folder was opened as a vault and files were added to it since, and backing up there would erase them. Open that vault and export what you want to keep, or back up into another folder.";
-/// BLAKE3 of the `index.bin` the last backup wrote: another index there means that the backup was
-/// used as a vault since.
+/// BLAKE3 of the `index.bin`, or of the logs, the last backup wrote: others there mean that the
+/// backup was used as a vault since.
 const MARK_FILE: &str = "backup.mark";
+/// The mark while a backup with logs is being written: it matches none, so a backup that stopped
+/// there is compared with the vault before the next run.
+pub(super) const UNFINISHED: &str = "unfinished";
 const INCOMPLETE: &str =
     "Some files could not be copied, so the backup was left as it was. Try again.";
 const COPY_FAILED: &str = "Its encrypted file could not be copied";
@@ -52,6 +59,24 @@ fn canonical(path: &Path) -> io::Result<PathBuf> {
         }
         (resolved, _, _) => resolved,
     }
+}
+
+/// Refuses a backup whose folders are links or junctions, which a crafted one may hold: the
+/// backup would write to, and remove from, wherever they point.
+fn refuse_links(root: &Path) -> Result<(), VaultError> {
+    for folder in [
+        root.join(BLOBS_DIR),
+        root.join(THUMBS_DIR),
+        log_folder(root),
+    ] {
+        if fs::symlink_metadata(&folder).is_ok_and(|found| found.is_symlink()) {
+            return Err(VaultError::Rejected(format!(
+                "{} is a link to another folder, so nothing was backed up there. Choose another folder.",
+                folder.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn unusable(error: &io::Error) -> VaultError {
@@ -157,15 +182,18 @@ fn index_mark(root: &Path) -> io::Result<String> {
     Ok(blake3::hash(&index).to_hex().to_string())
 }
 
-/// True when the index in `root` is the one the last backup wrote there. A backup made before
-/// marks existed has none, and nothing tells what happened to it.
+/// True when the index or the logs in `root` are the ones the last backup wrote there. A backup
+/// of format 1 made before marks existed has none, and nothing tells what happened to it.
 fn index_is_marked(root: &Path) -> io::Result<bool> {
     let mark: PathBuf = root.join(MARK_FILE);
     if !mark.try_exists()? {
-        return Ok(true);
+        return Ok(log_files(&log_folder(root))?.is_empty());
     }
     let marked: String = fs::read_to_string(mark)?;
-    Ok(root.join(INDEX_FILE).try_exists()? && marked == index_mark(root)?)
+    Ok(
+        (root.join(INDEX_FILE).try_exists()? && marked == index_mark(root)?)
+            || marked == logs_mark(root)?,
+    )
 }
 
 /// Mirror: what the vault no longer lists leaves the backup too, overwritten with zeros first.
@@ -222,9 +250,9 @@ impl Vault {
     /// Checks the folder the user picked: the backup goes into it when it already holds this
     /// vault's backup, else into a "Fortress Vault" folder inside it, which is created.
     pub fn backup_target(&self, picked: &Path) -> Result<BackupTarget, VaultError> {
-        self.require_index_file()?;
         let root: PathBuf = Self::held_backup(picked).unwrap_or_else(|| vault_root(picked));
         self.refuse_overlap(&root)?;
+        refuse_links(&root)?;
         if root.exists() && !self.holds_same_vault(&root)? {
             return Err(VaultError::Rejected(OTHER_VAULT.to_owned()));
         }
@@ -250,8 +278,9 @@ impl Vault {
             None => load_index(&key, &backup_of(&index))?,
             opened => opened,
         };
-        Ok(held.is_some_and(|(theirs, _)| {
-            file_nodes(&theirs)
+        let held: [Option<Index>; 2] = [held.map(|(theirs, _)| theirs), self.merged_logs(root)?];
+        Ok(held.iter().flatten().any(|theirs| {
+            file_nodes(theirs)
                 .iter()
                 .any(|file| ours.get(&file.node.id).is_err() && !ours.is_purged(&file.node.id))
         }))
@@ -270,15 +299,17 @@ impl Vault {
     }
 
     /// Mirroring removes whatever this vault does not list, so the folder must hold this vault's
-    /// files only: an index there must open with this key, or with no index every file must.
+    /// files only: an index or a log there must open with this key, or with neither every file
+    /// must.
     pub(super) fn holds_same_vault(&self, root: &Path) -> Result<bool, VaultError> {
         let key: MasterKey = self.key()?;
         let index: PathBuf = root.join(INDEX_FILE);
         let indexes: [PathBuf; 2] = [index.clone(), backup_of(&index)];
-        if indexes.iter().any(|path| path.exists()) {
-            any_index_opens(&key, &indexes)
-        } else {
-            files_open(&key, root).map_err(|error| unusable(&error))
+        let any_index: bool = indexes.iter().any(|path| path.exists());
+        match self.logs_open(root)? {
+            Some(true) => Ok(true),
+            None if !any_index => files_open(&key, root).map_err(|error| unusable(&error)),
+            _ => any_index_opens(&key, &indexes),
         }
     }
 
@@ -287,12 +318,20 @@ impl Vault {
         Ok(fs::read(self.root.join(HEADER_FILE))?)
     }
 
+    /// The key, the index and, in format 2, the logs that give it, all of one moment.
+    fn backup_snapshot(&self) -> Result<(MasterKey, Index, Option<Vec<ListedLog>>), VaultError> {
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        let logs: Option<Vec<ListedLog>> = session.log.as_ref().map(listed_logs).transpose()?;
+        Ok((session.key.clone(), session.index.clone(), logs))
+    }
+
     /// Mirrors the vault into `target`; a file that could not be copied is listed as a failure
     /// of `task`, and the backup then stays as it was before this run.
     pub fn back_up(&self, target: &BackupTarget, task: &Task) -> Result<()> {
-        self.require_index_file()?;
-        let (key, index): (MasterKey, Index) = self.snapshot()?;
         let header: Vec<u8> = self.header_bytes()?;
+        let (key, index, logs): (MasterKey, Index, Option<Vec<ListedLog>>) =
+            self.backup_snapshot()?;
         let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
         let copied: Vec<Result<()>> = for_each_file(task, &files, |file| {
@@ -308,13 +347,23 @@ impl Vault {
         if !complete {
             bail!(INCOMPLETE);
         }
-        save_index(&target.root, &key, &index)?;
-        let mark: String = index_mark(&target.root)?;
-        write_atomic(&target.root.join(MARK_FILE), mark.as_bytes())?;
+        let mark: PathBuf = target.root.join(MARK_FILE);
+        if let Some(logs) = &logs {
+            write_atomic(&mark, UNFINISHED.as_bytes())?;
+            copy_logs(logs, &target.root)?;
+        } else {
+            save_index(&target.root, &key, &index)?;
+            write_atomic(&mark, index_mark(&target.root)?.as_bytes())?;
+        }
         let header_path: PathBuf = target.root.join(HEADER_FILE);
         write_atomic(&header_path, &header)?;
         write_atomic(&backup_of(&header_path), &header)?;
         remove_unlisted(&target.root, &index)?;
+        if let Some(logs) = &logs {
+            remove_other_indexes(logs, &target.root)?;
+            // Last, as it covers every log left there.
+            write_atomic(&mark, logs_mark(&target.root)?.as_bytes())?;
+        }
         Ok(())
     }
 

@@ -52,7 +52,6 @@ function view(overrides: Partial<PaletteView> = {}): PaletteView {
     canExport: false,
     viewMode: "grid",
     hasPhotos: false,
-    canBackUp: true,
     ...overrides,
   };
 }
@@ -135,9 +134,8 @@ describe("rankMatches", () => {
 });
 
 describe("paletteActions", () => {
-  it("offers Back Up only while the vault can be backed up", () => {
+  it("always offers Back Up", () => {
     expect(labels(paletteActions(view()))).toContain("Back Up Vault…");
-    expect(labels(paletteActions(view({ canBackUp: false })))).not.toContain("Back Up Vault…");
   });
 
   it("offers Export only when something is selected", () => {

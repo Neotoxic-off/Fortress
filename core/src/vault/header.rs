@@ -27,6 +27,8 @@ use crate::recovery;
 /// Far past any header Fortress writes (a few kilobytes), so a crafted one is never read whole.
 const MAX_HEADER_BYTES: u64 = 1024 * 1024;
 const KDF_TOO_COSTLY: &str = "vault.json asks for a far costlier key derivation than Fortress ever writes, so it was not run: the file may have been altered.";
+const CHANGED_MEANWHILE: &str =
+    "The vault was changed by another Fortress window while it was being unlocked. Try again.";
 /// Derives from the vault key the key that seals the header's generation.
 const GENERATION_CONTEXT: &str = "fortress header generation v1";
 const GENERATION_DOMAIN: &[u8] = b"fortress/header-generation/v1";
@@ -80,6 +82,8 @@ pub(super) struct Unlocking {
     pub origin: Option<Origin>,
     /// The header's generation; 0 when it has none sealed with `key`.
     pub generation: u64,
+    /// The header as it was read, before the password was checked.
+    header: Vec<u8>,
 }
 
 /// Everything in the header but its generation, after `value`: what the generation's tag binds.
@@ -246,6 +250,28 @@ fn update_header_copy(copy: &Path, bytes: &[u8]) {
     }
 }
 
+/// The header `bytes` hold, refused unless it is whole and of a format this build reads.
+fn parse_header(bytes: &[u8]) -> Result<Header, VaultError> {
+    let header: Header = serde_json::from_slice(bytes)?;
+    if header.version > LOG_FORMAT_VERSION {
+        return Err(VaultError::NewerFormat);
+    }
+    let origin: Option<Origin> = header.origin();
+    let any_log_field: bool = header.vault_id.is_some() || header.genesis_device.is_some();
+    match (header.version, origin.is_some(), any_log_field) {
+        (FORMAT_VERSION, _, false) | (LOG_FORMAT_VERSION, true, _) => Ok(header),
+        (LOG_FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
+            "vault.json is of format {LOG_FORMAT_VERSION} but lacks vaultId or genesisDevice"
+        ))),
+        (FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
+            "vault.json is of format {FORMAT_VERSION} but has vaultId or genesisDevice"
+        ))),
+        (version, ..) => Err(VaultError::Internal(anyhow!(
+            "vault format {version} is not supported"
+        ))),
+    }
+}
+
 /// The header's bytes; `None` when it is missing, or unreadable, which is logged.
 fn read_header_bytes(path: &Path) -> Option<Vec<u8>> {
     match read_limited(path) {
@@ -321,31 +347,17 @@ impl Vault {
         acquire_writer_lock(&self.root).map(Some)
     }
 
-    fn read_header(&self) -> Result<Header, VaultError> {
-        let bytes: Vec<u8> = match read_limited(&self.root.join(HEADER_FILE)) {
+    fn read_header_file(&self) -> Result<Vec<u8>, VaultError> {
+        match read_limited(&self.root.join(HEADER_FILE)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(VaultError::NotInitialized);
+                Err(VaultError::NotInitialized)
             }
-            other => other?,
-        };
-        let header: Header = serde_json::from_slice(&bytes)?;
-        if header.version > LOG_FORMAT_VERSION {
-            return Err(VaultError::NewerFormat);
+            other => Ok(other?),
         }
-        let origin: Option<Origin> = header.origin();
-        let any_log_field: bool = header.vault_id.is_some() || header.genesis_device.is_some();
-        match (header.version, origin.is_some(), any_log_field) {
-            (FORMAT_VERSION, _, false) | (LOG_FORMAT_VERSION, true, _) => Ok(header),
-            (LOG_FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
-                "vault.json is of format {LOG_FORMAT_VERSION} but lacks vaultId or genesisDevice"
-            ))),
-            (FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
-                "vault.json is of format {FORMAT_VERSION} but has vaultId or genesisDevice"
-            ))),
-            (version, ..) => Err(VaultError::Internal(anyhow!(
-                "vault format {version} is not supported"
-            ))),
-        }
+    }
+
+    fn read_header(&self) -> Result<Header, VaultError> {
+        parse_header(&self.read_header_file()?)
     }
 
     /// The key that opens the vault's files, from the password, with what the header says of
@@ -362,13 +374,25 @@ impl Vault {
     /// What unlock needs from the header: the key that opens the vault's files, what the header
     /// says of its logs, and its generation.
     pub(super) fn open_for_unlock(&self, password: &str) -> Result<Unlocking, VaultError> {
-        let header: Header = self.read_header()?;
+        let bytes: Vec<u8> = self.read_header_file()?;
+        let header: Header = parse_header(&bytes)?;
         let key: MasterKey = header.files_key(&header.password.open(password)?)?;
         Ok(Unlocking {
             generation: header.generation(&key)?,
             origin: header.origin(),
             key,
+            header: bytes,
         })
+    }
+
+    /// Refuses once locked when another window wrote the header while `opened` was made from it:
+    /// after a re-key there, its key and logs are no longer the vault's.
+    pub(super) fn require_same_header(&self, opened: &Unlocking) -> Result<(), VaultError> {
+        if self.read_header_file()? == opened.header {
+            Ok(())
+        } else {
+            Err(VaultError::Rejected(CHANGED_MEANWHILE.to_owned()))
+        }
     }
 
     /// Wraps a new master key with the password and a new recovery key, and writes the header:
@@ -566,19 +590,24 @@ impl Vault {
     }
 
     /// Ends a re-key: the new password slot and a new recovery key for `next` replace the old
-    /// slots in one header write, so the old key is no longer in the header. Only once every file
-    /// opens with `next`. Returns the new recovery key, unconfirmed until the user saves it.
+    /// slots in one header write, so the old key is no longer in the header. In format 2 the same
+    /// write names `origin`, the new logs. Only once every file opens with `next`. Returns the new
+    /// recovery key, unconfirmed until the user saves it. The caller holds the header lock.
     pub(super) fn finish_rekey_header(
         &self,
         next: &MasterKey,
+        origin: Option<&Origin>,
     ) -> Result<Zeroizing<String>, VaultError> {
-        let _changing: MutexGuard<'_, ()> = self.header_change()?;
         let mut header: Header = self.read_header()?;
         let rekey: Rekey = header
             .rekey
             .take()
             .ok_or_else(|| VaultError::Rejected("No re-key is under way.".to_owned()))?;
         let recovery_key: Zeroizing<String> = new_recovery_key()?;
+        if let Some(origin) = origin {
+            header.vault_id = Some(origin.vault);
+            header.genesis_device = Some(origin.genesis.clone());
+        }
         header.password = rekey.password;
         header.recovery = Some(KeySlot::seal(&recovery_key, &next.current(), self.kdf)?);
         header.recovery_key_unconfirmed = true;
@@ -621,6 +650,21 @@ mod tests {
         assert!(matches!(
             vault.unlock(PASSWORD),
             Err(VaultError::Internal(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn header_written_by_another_window_while_unlocking_is_refused() -> TestResult {
+        let dir: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&dir)?;
+        let same: Unlocking = vault.open_for_unlock(PASSWORD)?;
+        let unchanged: bool = vault.require_same_header(&same).is_ok();
+        vault.begin_rekey(PASSWORD)?;
+        assert!(unchanged);
+        assert!(matches!(
+            vault.require_same_header(&same),
+            Err(VaultError::Rejected(reason)) if reason == CHANGED_MEANWHILE
         ));
         Ok(())
     }

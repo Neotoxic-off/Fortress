@@ -32,6 +32,8 @@ use crate::{exif, index};
 mod backup;
 mod check;
 mod header;
+mod log_backup;
+mod log_rekey;
 mod log_session;
 mod migrate;
 mod pending_exports;
@@ -61,7 +63,6 @@ const META_EXTENSION: &str = "meta";
 const NOT_SAVED: &str = "Fortress could not finish saving it in the vault, so it was left out and the original was kept.";
 const THUMBS_DIR: &str = "thumbs";
 const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
-const NOT_IN_LOG_FORMAT: &str = "This is not available in this vault format yet.";
 /// The format `create` writes: the index in `index.bin`.
 const FORMAT_VERSION: u32 = 1;
 /// The format whose index is merged from each device's log in `log/`.
@@ -590,19 +591,6 @@ impl Vault {
             .map_err(|_| VaultError::Internal(anyhow!("vault header lock poisoned")))
     }
 
-    /// Refuses, in a vault of format 2, an operation that still reads or writes `index.bin`.
-    fn require_index_file(&self) -> Result<(), VaultError> {
-        let in_logs: bool = self
-            .session()?
-            .as_ref()
-            .is_some_and(|session| session.log.is_some());
-        if in_logs {
-            Err(VaultError::Rejected(NOT_IN_LOG_FORMAT.to_owned()))
-        } else {
-            Ok(())
-        }
-    }
-
     fn require_unlocked(&self) -> Result<(), VaultError> {
         if self.is_unlocked()? {
             Ok(())
@@ -653,6 +641,7 @@ impl Vault {
         }
         let writer_lock: File = acquire_writer_lock(&self.root)?;
         let changing: MutexGuard<'_, ()> = self.header_change()?;
+        self.require_same_header(&opened)?;
         self.heal_header_copy();
         drop(changing);
         let (index, log): (Index, Option<LogSession>) = self.load(&opened, older)?;

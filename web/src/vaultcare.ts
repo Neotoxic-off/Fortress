@@ -18,7 +18,6 @@ import { reportError, showToast } from "./toast.js";
 import {
   askUpgrade,
   installUpgradeDialog,
-  NOT_IN_FORMAT,
   type UpgradeChoice,
   type UpgradeRow,
   UPGRADED_MESSAGE,
@@ -164,27 +163,13 @@ const BACKUP_COPY: PanelCopy = {
 
 const noRefresh = (): Promise<void> => Promise.resolve();
 
-/** The Upgrade Vault row, and the vault actions format 2 refuses, turned off with the reason. */
+/** The Upgrade Vault row. */
 function showFormat(status: Status): void {
   const row: UpgradeRow = upgradeRow(status);
   required("upgrade-row", HTMLElement).hidden = row === "hidden";
   required("upgrade-vault-button", HTMLButtonElement).hidden = row !== "offered";
   required("upgrade-status", HTMLElement).textContent = row === "upgraded" ? UPGRADED_NOTE : "";
-  for (const id of UNPORTED_BUTTONS) {
-    const action: HTMLButtonElement = required(id, HTMLButtonElement);
-    action.disabled = status.logFormat;
-    action.title = status.logFormat ? NOT_IN_FORMAT : "";
-  }
 }
-
-/** Vault actions that a vault of format 2 refuses until they are ported to it. */
-const UNPORTED_BUTTONS: readonly string[] = [
-  "backup-now-button",
-  "backup-vault-button",
-  "backup-reminder-button",
-  "repair-vault-button",
-  "rekey-button",
-];
 
 /**
  * The Vault section of Settings: Check Vault, Back Up Vault and Repair from Backup, each followed in
@@ -249,7 +234,7 @@ export class VaultCare {
     required("backup-reminder-button", HTMLButtonElement).textContent =
       folder === null ? "Back Up…" : "Back Up Now";
     required("backup-reminder-text", HTMLElement).textContent = `${label}.`;
-    this.reminder.hidden = status.logFormat || !backupDue(status, nowInSeconds());
+    this.reminder.hidden = !backupDue(status, nowInSeconds());
     showFormat(status);
   }
 

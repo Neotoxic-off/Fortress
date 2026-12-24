@@ -21,7 +21,8 @@ use crate::oplog::{
     open_frame, read_log_file, seal_frame,
 };
 
-/// Frames are sealed under key epoch 0 until re-keying reaches this format.
+/// Every frame is sealed under key epoch 0: a re-key starts new logs under a new vault id rather
+/// than a new epoch, as no device can sign the logs of the others again.
 const EPOCH: u32 = 0;
 
 const LOG_EXTENSION: &str = "log";
@@ -33,7 +34,7 @@ type AppendFrame = fn(&Path, u64, &[u8]) -> io::Result<()>;
 
 /// This device's log: where its next frame goes and the clock that stamps its changes.
 pub(super) struct LogSession {
-    vault: VaultId,
+    origin: Origin,
     device: Device,
     /// Where this device records its key and head; `None` while an upgrade has not committed,
     /// so an interrupted one leaves no key behind.
@@ -60,16 +61,22 @@ fn now_millis() -> Result<u64, VaultError> {
 }
 
 /// The device whose log `path` is, `None` for a file named otherwise.
-fn device_of(path: &Path) -> Option<DeviceId> {
+pub(super) fn device_of(path: &Path) -> Option<DeviceId> {
     if path.extension()?.to_str()? != LOG_EXTENSION {
         return None;
     }
     DeviceId::try_from(path.file_stem()?.to_str()?.to_owned()).ok()
 }
 
+/// The key the logs are sealed with: during a re-key still the previous one, as the logs change
+/// key all at once when it finishes.
+pub(super) fn log_key(key: &MasterKey) -> MasterKey {
+    key.previous().unwrap_or_else(|| key.current())
+}
+
 /// Every log of `vault` in `root`. A damaged log keeps the frames before the damage, and one
 /// that cannot be read at all is left out; both are journaled.
-fn read_logs(
+pub(super) fn read_logs(
     root: &Path,
     vault: &VaultId,
     key: &MasterKey,
@@ -145,12 +152,17 @@ impl Tail {
 }
 
 /// The index `logs` give on a device whose wall clock reads `now`.
-fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>, now: u64) -> Index {
+fn merged_at(origin: &Origin, logs: &BTreeMap<DeviceId, Log>, now: u64) -> Index {
     let entries: Vec<Entry> = logs
         .iter()
         .flat_map(|(device, log)| entries_of(device, log))
         .collect();
     merge(origin, &entries, now)
+}
+
+/// The index `logs` give now.
+pub(super) fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> Result<Index, VaultError> {
+    Ok(merged_at(origin, logs, now_millis()?))
 }
 
 /// The latest stamp in `logs` this device stamps after at wall time `now`. A stamp further
@@ -178,9 +190,9 @@ fn clock_after(logs: &BTreeMap<DeviceId, Log>, now: u64) -> Hlc {
 }
 
 impl LogSession {
-    fn new(root: &Path, vault: VaultId, devices: Option<Devices>, tail: Tail) -> Self {
+    fn new(root: &Path, origin: Origin, devices: Option<Devices>, tail: Tail) -> Self {
         Self {
-            vault,
+            origin,
             path: log_path(root, &tail.device.id()),
             device: tail.device,
             devices,
@@ -191,7 +203,7 @@ impl LogSession {
     }
 
     /// Appends the ops that take `old` to `new` to this device's log; a log not yet begun
-    /// opens with `DeviceJoin`.
+    /// opens with `DeviceJoin`. `key` is the key of the session (see `log_key`).
     pub(super) fn record(
         &mut self,
         key: &MasterKey,
@@ -205,7 +217,7 @@ impl LogSession {
         if self.device.head == Head::EMPTY {
             ops.insert(0, Op::DeviceJoin);
         }
-        self.append(key, ops)
+        self.append(&log_key(key), ops)
     }
 
     fn append(&mut self, key: &MasterKey, ops: Vec<Op>) -> Result<(), VaultError> {
@@ -224,7 +236,7 @@ impl LogSession {
     /// Seals `changes` as one batch, then appends its frames.
     fn append_changes(&mut self, key: &MasterKey, changes: &[Change]) -> Result<(), VaultError> {
         let mut sealer: BatchSealer<'_> = BatchSealer {
-            vault: &self.vault,
+            vault: &self.origin.vault,
             key,
             signer: &self.device.key,
             head: self.device.head,
@@ -255,13 +267,28 @@ impl LogSession {
         let Some(devices): Option<&Devices> = self.devices.as_ref() else {
             return;
         };
-        if let Err(error) = devices.save(&self.vault, &self.device) {
+        if let Err(error) = devices.save(&self.origin.vault, &self.device) {
             journal::error(&format!("could not record this device's log head: {error}"));
         }
     }
 
-    pub(super) fn device_id(&self) -> DeviceId {
-        self.device.id()
+    pub(super) const fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
+    /// The folder that holds the logs, this device's and the others'.
+    pub(super) fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(&self.path)
+    }
+
+    /// This device's log file, and where its whole frames end.
+    pub(super) fn own_log(&self) -> (&Path, u64) {
+        (&self.path, self.end)
+    }
+
+    /// The logs were moved, with their folder, to the vault folder `root`.
+    pub(super) fn moved_to(&mut self, root: &Path) {
+        self.path = log_path(root, &self.device.id());
     }
 
     /// Records this device's key and head in `devices` from now on: once an upgrade committed.
@@ -310,6 +337,36 @@ impl BatchSealer<'_> {
     }
 }
 
+/// Writes into `root` the first log of a new vault id, this device its creator, that recreates
+/// `index`: `Genesis` in a batch of its own, then the ops in batches of at most
+/// `UPGRADE_BATCH_OPS`. The log is read back as an unlock would, and refused unless it gives
+/// `index`. The device's key is not recorded yet (`LogSession::keep_device`).
+pub(super) fn write_genesis_log(
+    root: &Path,
+    key: &MasterKey,
+    index: &Index,
+) -> Result<LogSession, VaultError> {
+    create_log_folder(root)?;
+    let vault: VaultId = VaultId::generate()?;
+    let tail: Tail = Tail::fresh(root, &vault, key)?;
+    let origin: Origin = Origin {
+        vault,
+        genesis: tail.device.id(),
+    };
+    let mut session: LogSession = LogSession::new(root, origin, None, tail);
+    session.append(key, vec![Op::Genesis { vault }])?;
+    let ops: Vec<Op> = diff(&Index::default(), index).map_err(internal)?;
+    for batch in ops.chunks(UPGRADE_BATCH_OPS) {
+        session.append(key, batch.to_vec())?;
+    }
+    if merged(&session.origin, &read_logs(root, &vault, key)?)? != *index {
+        return Err(VaultError::Internal(anyhow!(
+            "the new log does not give back the vault index, so it was not used"
+        )));
+    }
+    Ok(session)
+}
+
 impl Vault {
     pub(super) fn devices(&self) -> Result<Devices, VaultError> {
         let folder: &PathBuf = self.devices_folder.as_ref().ok_or_else(|| {
@@ -332,7 +389,9 @@ impl Vault {
         origin: &Origin,
     ) -> Result<(Index, LogSession), VaultError> {
         let devices: Devices = self.devices()?;
+        self.settle_rekeyed_logs(origin)?;
         create_log_folder(&self.root)?;
+        let key: &MasterKey = &log_key(key);
         let vault: VaultId = origin.vault;
         let loaded: Option<Device> = devices.load(&vault)?;
         let own: Option<DeviceId> = loaded.as_ref().map(Device::id);
@@ -353,29 +412,10 @@ impl Vault {
             .get(&tail.device.id())
             .and_then(|log| log.frames.last()?.changes.last())
             .map_or_else(Hlc::default, |change| change.hlc);
-        let mut session: LogSession = LogSession::new(&self.root, vault, Some(devices), tail);
+        let mut session: LogSession =
+            LogSession::new(&self.root, origin.clone(), Some(devices), tail);
         session.clock = clock_after(&logs, now).max(own_latest);
-        Ok((merged(origin, &logs, now), session))
-    }
-
-    /// Writes this device's first log in `vault`: `Genesis` in a batch of its own, then the ops
-    /// that recreate `index` in batches of at most `UPGRADE_BATCH_OPS`. Its key is not recorded
-    /// yet (`LogSession::keep_device`).
-    pub(super) fn write_genesis_log(
-        &self,
-        key: &MasterKey,
-        vault: VaultId,
-        index: &Index,
-    ) -> Result<LogSession, VaultError> {
-        create_log_folder(&self.root)?;
-        let tail: Tail = Tail::fresh(&self.root, &vault, key)?;
-        let mut session: LogSession = LogSession::new(&self.root, vault, None, tail);
-        session.append(key, vec![Op::Genesis { vault }])?;
-        let ops: Vec<Op> = diff(&Index::default(), index).map_err(internal)?;
-        for batch in ops.chunks(UPGRADE_BATCH_OPS) {
-            session.append(key, batch.to_vec())?;
-        }
-        Ok(session)
+        Ok((merged_at(origin, &logs, now), session))
     }
 
     /// Creates an empty vault of format 2, left locked: this device's log opened with
@@ -404,7 +444,7 @@ impl Vault {
             genesis: tail.device.id(),
         };
         let mut session: LogSession =
-            LogSession::new(&self.root, vault, Some(self.devices()?), tail);
+            LogSession::new(&self.root, origin.clone(), Some(self.devices()?), tail);
         session.append(&key, vec![Op::Genesis { vault }])?;
         self.write_new_header(password, &key, Some(&origin))
     }
@@ -419,8 +459,8 @@ mod tests {
     use crate::index::{IndexError, Node, NodeId};
     use crate::task::Task;
     use crate::testing::{FAST_KDF, FlipProtector, PASSWORD, ScratchDir, TestResult, import};
+    use crate::vault::Session;
     use crate::vault::tests::{names, relock};
-    use crate::vault::{BackupTarget, Session};
 
     /// The vault in `scratch` as the device whose keys are in `devices` sees it.
     fn as_device(scratch: &ScratchDir, devices: &str) -> Vault {
@@ -676,7 +716,7 @@ mod tests {
     fn read_vault_id(vault: &Vault) -> Result<VaultId, Box<dyn std::error::Error>> {
         let guard: std::sync::MutexGuard<'_, Option<Session>> = vault.session()?;
         let session: &Session = guard.as_ref().ok_or("locked")?;
-        Ok(session.log.as_ref().ok_or("no log")?.vault)
+        Ok(session.log.as_ref().ok_or("no log")?.origin.vault)
     }
 
     const FAR_AHEAD: Hlc = Hlc {
@@ -788,47 +828,6 @@ mod tests {
             Err(VaultError::Internal(_))
         ));
         assert!(matches!(vault.nodes(), Err(VaultError::Locked)));
-        Ok(())
-    }
-
-    fn is_not_in_this_format(error: &VaultError) -> bool {
-        matches!(error, VaultError::Rejected(reason) if reason == super::super::NOT_IN_LOG_FORMAT)
-    }
-
-    fn refused(result: anyhow::Result<impl Sized>) -> bool {
-        result
-            .err()
-            .and_then(|error| error.downcast::<VaultError>().ok())
-            .is_some_and(|error| is_not_in_this_format(&error))
-    }
-
-    #[test]
-    fn operations_that_still_use_index_bin_are_refused_in_format_2() -> TestResult {
-        let scratch: ScratchDir = ScratchDir::new()?;
-        let vault: Vault = new_log_vault(&scratch)?;
-        let drive: PathBuf = scratch.0.join("drive");
-        fs::create_dir(&drive)?;
-        let target: BackupTarget = BackupTarget::lock(drive.clone())?;
-        let task: Task = Task::new("guarded");
-        let refusals: [bool; 6] = [
-            vault
-                .backup_target(&drive)
-                .err()
-                .is_some_and(|error| is_not_in_this_format(&error)),
-            vault
-                .repair_source(&drive)
-                .err()
-                .is_some_and(|error| is_not_in_this_format(&error)),
-            vault
-                .begin_rekey(PASSWORD)
-                .err()
-                .is_some_and(|error| is_not_in_this_format(&error)),
-            refused(vault.back_up(&target, &task)),
-            refused(vault.repair_from(&target, &task)),
-            refused(vault.rekey(&task)),
-        ];
-        assert_eq!(refusals, [true; 6]);
-        assert!(!vault.root().join(super::super::INDEX_FILE).exists());
         Ok(())
     }
 

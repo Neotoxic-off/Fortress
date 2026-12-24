@@ -77,11 +77,12 @@ Fortress Vault/
   exports.bin.bad       a damaged exports.bin set aside (optional)
   settings.bin          encrypted protection settings (optional)
   settings.bin.bad      a settings.bin that did not open, set aside (optional)
-  backup.mark           only in a backup: BLAKE3 (hex) of the index.bin the backup wrote
+  backup.mark           only in a backup: BLAKE3 (hex) of the index or logs the backup wrote
   vault.lock            empty file, locked while a window has the vault open
   index.bin.v1          format 2 only: the format 1 index the upgrade kept (section 20)
   log/                  format 2 only (section 20)
     <device id>.log     one device's change log (FTL1)
+  rekeyed/log/          format 2 only: the new log of a re-key about to finish (section 20)
   blobs/
     <id>                one encrypted file (FTB1)
     <id>.meta           encrypted sidecar: the file's name, type, date, size (FTB1)
@@ -109,6 +110,7 @@ Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
 | `.rekey`          | `core/src/vault/rekey.rs` (`REKEY_EXTENSION`)        |
 | `index.bin.v1`    | `core/src/vault/migrate.rs` (`FORMAT_1_INDEX`)       |
 | `log/<id>.log`    | `core/src/oplog/log.rs` (`log_folder`, `log_path`)   |
+| `rekeyed/`        | `core/src/vault/log_rekey.rs` (`REKEYED_FOLDER`)     |
 
 In format 2 the index is not kept in `index.bin`: it is merged from the logs in `log/`. The logs,
 the device keys kept outside the folder, device removal and the upgrade from format 1 are in
@@ -232,6 +234,8 @@ The steps, each safe to interrupt:
    the new key. Then one header write puts `rekey.password` in the password slot, seals the new
    key under a new recovery key in `recovery`, sets `recoveryKeyUnconfirmed` and removes `rekey`;
    the old key is no longer anywhere in the header. Only then is the new recovery key shown.
+
+In format 2 there is no index file to save or read back; section 20 says what becomes of the logs.
 
 `recoveryKeyUnconfirmed` is `true` from a re-key or a recovery key replacement until the user
 confirms that they wrote the new key down, and absent otherwise, also after creating a vault. It
@@ -1138,12 +1142,55 @@ feature that is not turned on." (`src/main.rs`, `format2_preview`; `src/server/s
 `upgrade`, `UPGRADE_NOT_OFFERED`). Opening a vault already of format 2 needs no opt-in
 (`core/src/vault/header.rs`, `read_header`).
 
-In a vault of format 2, Back Up Vault, Repair from Backup and Re-key Vault are refused with "This is
-not available in this vault format yet." (`core/src/vault.rs`, `NOT_IN_LOG_FORMAT`,
-`require_index_file`, called by `backup_target` and `back_up` in `core/src/vault/backup.rs`,
-`repair_source` and `repair_from` in `core/src/vault/restore.rs`, `begin_rekey` and `rekey` in
-`core/src/vault/rekey.rs`). So a vault of format 2 never holds `rekey` in its header, and every
-frame is sealed under key epoch 0 (`core/src/vault/log_session.rs`, `EPOCH`).
+### Backups
+
+A backup of a vault of format 2 is as in section 14, with the logs in place of the index
+(`core/src/vault/log_backup.rs`). The logs and their lengths are listed at the same moment as the
+files (`backup_snapshot`, `listed_logs`); once every blob is copied, each log is copied up to that
+length through a `.tmp` file (`copy_logs`), so the backup never names a file it does not hold. Then
+the header is written, other logs and any `index.bin` left by a backup of format 1 are removed
+(`remove_other_indexes`), and `backup.mark` is written last: BLAKE3, over the logs in the order of
+their names, of each file name followed by the BLAKE3 hash of its content (`logs_mark`).
+
+A folder is this vault's backup when a frame of one of its logs, or its index, opens with the vault
+key (`holds_same_vault`, `logs_open`). The device keys are not in a backup: opened on another PC,
+it gets a log of that PC's own.
+
+`backup.mark` holds `unfinished` from before the first log is copied until the end. A backup whose
+mark is missing or matches neither its logs nor its index is compared with the vault first: it is
+refused when it lists a file the vault does not know, or when one of its logs is damaged or cannot
+be read (`holds_more`, `merged_logs`). In both formats, a backup whose `blobs`, `thumbs` or `log`
+is a link or a junction is refused (`refuse_links`).
+
+### Re-keying
+
+A device cannot sign the logs of the others again, so a re-key does not rewrite the logs: the vault
+goes on in one new log under a new `vaultId` (`core/src/vault/log_rekey.rs`). Every frame is sealed
+under key epoch 0 (`core/src/vault/log_session.rs`, `EPOCH`).
+
+While the header holds `rekey`, every other file is written with the new key but the logs stay
+under the old one (`log_key`), changes made meanwhile included. The last step of section 3 is then
+(`finish_log_rekey`), with the vault closed to changes:
+
+1. Refuse, keeping the old key, when a log cannot be read or holds a frame of a newer Fortress
+   (`require_readable_logs`).
+2. Write into `rekeyed/log/` the log of a new device key under a new `vaultId`, as an upgrade does,
+   and read it back: it must give the index exactly (`write_genesis_log`).
+3. Record that device key (section "Device ids"), and delete `index.bin.v1`, which the old key
+   opens.
+4. Write the header of section 3's last step, which also names the new `vaultId` and
+   `genesisDevice`. **This write is the commit point.**
+5. Remove `log/`, move `rekeyed/log/` in its place and remove `rekeyed/` (`replace_logs`).
+
+At unlock, a `rekeyed/` folder holding the log of the header's `genesisDevice`, which `log/` lacks,
+means that step 5 did not end: it is done then, or the unlock fails. Any other `rekeyed/` is left by
+a run that stopped before step 4, and is removed (`settle_rekeyed_logs`). When step 5 fails while
+the vault is open, its logs stay in use in `rekeyed/log/`, and another re-key ends step 5 before
+anything else, or is refused. Unlock reads the header again once it holds the writer lock, and
+refuses when another window changed it meanwhile (`require_same_header`).
+
+The device that re-keys is the creator from then on. The other devices keep the old vault and must
+join the new one.
 
 ### Header
 
@@ -1381,9 +1428,8 @@ Only entries of logs that count are applied (`core/src/oplog/roster.rs`, `counte
 Only the creator removes a device (`cuts`): when the creator's log counts, each `deviceRemove` in it
 cuts the named device's entries numbered past `lastSeq`; two removals of one device keep the lower
 number. A `deviceRemove` in any other log is ignored, so a stolen device cannot remove the others,
-and one naming the creator is ignored too. Losing the creator device therefore leaves no way to
-remove devices; a re-key from the password that names a new creator is planned for that case and
-not built yet.
+and one naming the creator is ignored too. When the creator device is lost, a re-key on another
+device makes that one the creator.
 
 ### The merge
 

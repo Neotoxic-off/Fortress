@@ -7,11 +7,7 @@ export type UpgradeRow = "hidden" | "offered" | "upgraded";
 /** The answer to the Upgrade Vault question. */
 export type UpgradeChoice = "backup" | "upgrade" | "cancel";
 
-/** The server's reason for refusing what format 2 does not do yet. */
-export const NOT_IN_FORMAT: string = "This is not available in this vault format yet.";
-
-export const UPGRADED_NOTE: string =
-  "Upgraded. Back up, repair and re-key are not available in this vault format yet.";
+export const UPGRADED_NOTE: string = "Upgraded.";
 
 export const UPGRADED_MESSAGE: string = "Vault upgraded.";
 
@@ -26,7 +22,7 @@ const CHOICES: readonly UpgradeChoice[] = ["backup", "upgrade", "cancel"];
 
 /**
  * Offered while a vault of format 1 is open and the prerelease opt-in is on; a vault of format 2
- * says why some vault actions are unavailable, opt-in or not.
+ * says it is upgraded, opt-in or not.
  */
 export function upgradeRow(
   status: Pick<Status, "unlocked" | "format2Preview" | "logFormat">,

@@ -30,7 +30,7 @@ use crate::task::Task;
 /// A re-encrypted copy waits under this extension until it decrypts whole.
 pub const REKEY_EXTENSION: &str = "rekey";
 const NOT_PENDING: &str = "No re-key is under way.";
-const INCOMPLETE: &str = "Some files could not be re-encrypted, so the vault still opens with its previous key as well. Keep your current recovery key and try Re-key Vault again.";
+pub(super) const INCOMPLETE: &str = "Some files could not be re-encrypted, so the vault still opens with its previous key as well. Keep your current recovery key and try Re-key Vault again.";
 const DAMAGED: &str = "It was damaged before the re-key: no key opens it. Its encrypted file was left as it is. If an older backup holds it, open that backup with the password it had, export the file, then import it here.";
 const PARTLY_DAMAGED: &str = "Part of it is damaged, and only the previous key opens the rest. If an older backup holds it, export it from there and import it here. Then delete the damaged one for good and run Re-key Vault again.";
 const UNLISTED: &str = "The vault does not list this encrypted file and no key opens it. It was left as it is in the vault's blobs folder.";
@@ -227,7 +227,6 @@ impl Vault {
     /// new key. The current recovery key keeps working until `rekey` finishes.
     pub fn begin_rekey(&self, password: &str) -> Result<(), VaultError> {
         self.require_unlocked()?;
-        self.require_index_file()?;
         let key: MasterKey = self.start_rekey_header(password)?;
         self.set_key(key)
     }
@@ -236,12 +235,13 @@ impl Vault {
     /// from the header and returns the new recovery key. A file that fails is listed in `task`;
     /// the old key stays if it could still open any of it.
     pub fn rekey(&self, task: &Task) -> Result<Zeroizing<String>> {
-        self.require_index_file()?;
         let key: MasterKey = self.key()?;
         if key.previous().is_none() {
             bail!(NOT_PENDING);
         }
-        self.save_index_with_session_key()?;
+        if !self.is_upgraded()? {
+            self.save_index_with_session_key()?;
+        }
         if !self.rekey_files(&key, task)? {
             bail!(INCOMPLETE);
         }
@@ -250,7 +250,7 @@ impl Vault {
 
     /// Drops the old key only once it opens nothing the new one does not: a file written with the
     /// old key while the run went on is re-encrypted first, and both copies of the index are read
-    /// back. Anything else keeps the old key in the header.
+    /// back, or in format 2 the new log. Anything else keeps the old key in the header.
     fn finish_rekey(&self, key: &MasterKey) -> Result<Zeroizing<String>> {
         let (_, index): (MasterKey, Index) = self.snapshot()?;
         let files: Vec<EncryptedFile> = self.encrypted_files()?;
@@ -258,8 +258,13 @@ impl Vault {
             // What no key opens was reported by the first pass.
             settled.context(INCOMPLETE)?;
         }
+        if self.is_upgraded()? {
+            return self.finish_log_rekey(key);
+        }
         self.require_index_opens(&key.current())?;
-        let recovery_key: Zeroizing<String> = self.finish_rekey_header(key)?;
+        let changing: MutexGuard<'_, ()> = self.header_change()?;
+        let recovery_key: Zeroizing<String> = self.finish_rekey_header(key, None)?;
+        drop(changing);
         self.set_key(key.current())?;
         Ok(recovery_key)
     }
@@ -309,7 +314,8 @@ impl Vault {
         Ok(complete)
     }
 
-    /// Every file of the vault folder encrypted with the vault key, but the index and header.
+    /// Every file of the vault folder encrypted with the vault key, but the index, the logs and
+    /// the header.
     fn encrypted_files(&self) -> io::Result<Vec<EncryptedFile>> {
         let blobs: PathBuf = self.root.join(BLOBS_DIR);
         let thumbs: PathBuf = self.root.join(THUMBS_DIR);

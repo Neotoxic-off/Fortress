@@ -282,18 +282,18 @@ Fortress is getting ready to sync a vault between devices, which needs a new vau
 it, start Fortress with the environment variable `FORTRESS_FORMAT2=1`: Settings, under Vault, then
 offers **Upgrade Vault…** while a vault is open. It is off otherwise, and an upgrade cannot be
 undone from the app. Back up first (the dialog offers it): older Fortress versions cannot open an
-upgraded vault, and Back Up Vault, Repair from Backup and Re-key Vault are not available for it
-yet. Files, folders and the Trash are kept, and the password and recovery key stay the same.
+upgraded vault, and Fortress 1.0 opens it but cannot back it up, repair it or re-key it. Files,
+folders and the Trash are kept, and the password and recovery key stay the same.
 
-The old list of files stays in the vault folder as `index.bin.v1` (until re-keying reaches the new
-format): it is the way back during the preview. To return to the vault as it was when upgraded,
+The old list of files stays in the vault folder as `index.bin.v1` until you re-key the vault:
+it is the way back during the preview. To return to the vault as it was when upgraded,
 close Fortress, rename `index.bin.v1` to `index.bin`, and in `vault.json` set `"version": 1` and
 delete the `vaultId` and `genesisDevice` lines. Files imported after the upgrade stay in the
 folder and show up under **Recovered**; other changes made since are lost.
 
 In an upgraded vault, only the device that upgraded or created it will be able to remove another
-device from it, so a lost or stolen device cannot shut the others out. Keep that device: if it is
-lost, a way to hand that role to another device with the password is planned but not built yet.
+device from it, so a lost or stolen device cannot shut the others out. If that device is lost, run
+**Re-key Vault** on another one: it takes over that role.
 
 ### Where do my originals go?
 

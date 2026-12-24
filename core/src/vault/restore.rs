@@ -26,7 +26,6 @@ const DAMAGED_TOO: &str = "Its copy in the backup is damaged too.";
 impl Vault {
     /// Checks the folder the user picked: this vault's backup, or the folder that holds it.
     pub fn repair_source(&self, picked: &Path) -> Result<BackupTarget, VaultError> {
-        self.require_index_file()?;
         let root: PathBuf =
             Self::held_backup(picked).ok_or_else(|| VaultError::Rejected(NO_VAULT.to_owned()))?;
         self.refuse_overlap(&root)?;
@@ -38,7 +37,6 @@ impl Vault {
 
     /// Counts what `source` repaired; what it could not is listed as a failure of `task`.
     pub fn repair_from(&self, source: &BackupTarget, task: &Task) -> Result<()> {
-        self.require_index_file()?;
         let (key, index): (MasterKey, Index) = self.snapshot()?;
         let files: Vec<ListedFile<'_>> = file_nodes(&index);
         announce(task, &files)?;
