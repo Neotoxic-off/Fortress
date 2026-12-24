@@ -16,9 +16,9 @@ use crate::crypto::MasterKey;
 use crate::index::Index;
 use crate::journal;
 use crate::oplog::{
-    Batch, Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, Op, Origin,
-    Position, VaultId, append_frame, create_log_folder, diff, log_folder, log_path, merge,
-    open_frame, read_log_file, seal_frame,
+    Batch, Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, LogError,
+    Op, Origin, Position, Roster, Standing, VaultId, append_frame, create_log_folder, diff,
+    log_folder, log_path, merge, open_frame, read_log_file, seal_frame,
 };
 
 /// Every frame is sealed under key epoch 0: a re-key starts new logs under a new vault id rather
@@ -44,6 +44,8 @@ pub(super) struct LogSession {
     end: u64,
     /// The latest stamp this device made or saw.
     clock: Hlc,
+    /// What this device calls itself when it opens a log.
+    name: Option<String>,
     /// Writes a frame to the log; tests make it fail.
     append: AppendFrame,
 }
@@ -105,7 +107,10 @@ pub(super) fn read_logs(
 }
 
 /// The entries of `device`'s log, numbered from 1.
-fn entries_of<'a>(device: &'a DeviceId, log: &'a Log) -> impl Iterator<Item = Entry> + 'a {
+pub(super) fn entries_of<'a>(
+    device: &'a DeviceId,
+    log: &'a Log,
+) -> impl Iterator<Item = Entry> + 'a {
     log.frames
         .iter()
         .flat_map(|frame| &frame.changes)
@@ -160,6 +165,39 @@ fn merged_at(origin: &Origin, logs: &BTreeMap<DeviceId, Log>, now: u64) -> Index
     merge(origin, &entries, now)
 }
 
+/// Who the devices of the vault `origin` describes are, from its `logs`.
+pub(super) fn roster_of(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> Roster {
+    let entries: Vec<Entry> = logs
+        .iter()
+        .flat_map(|(device, log)| entries_of(device, log))
+        .collect();
+    Roster::of(origin, &entries, creator_log_whole(origin, logs))
+}
+
+fn creator_log_whole(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> bool {
+    logs.get(&origin.genesis)
+        .is_some_and(|log| log.damaged.is_none())
+}
+
+/// Fails when the creator's log is in `root` but left out of `logs` for a reason that may pass:
+/// without it the vault looks empty, and nothing tells whether this device was removed.
+fn require_creator_log(
+    root: &Path,
+    origin: &Origin,
+    key: &MasterKey,
+    logs: &BTreeMap<DeviceId, Log>,
+) -> Result<(), VaultError> {
+    if logs.contains_key(&origin.genesis) {
+        return Ok(());
+    }
+    let path: PathBuf = log_path(root, &origin.genesis);
+    match read_log_file(&origin.vault, &origin.genesis, key, &path) {
+        Err(LogError::Newer { .. }) => Err(VaultError::NewerFormat),
+        Err(error @ (LogError::Unreadable(_) | LogError::TooLarge)) => Err(internal(error)),
+        Ok(_) | Err(LogError::NotALog) => Ok(()),
+    }
+}
+
 /// The index `logs` give now.
 pub(super) fn merged(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> Result<Index, VaultError> {
     Ok(merged_at(origin, logs, now_millis()?))
@@ -198,6 +236,7 @@ impl LogSession {
             devices,
             end: tail.end,
             clock: Hlc::default(),
+            name: None,
             append: append_frame,
         }
     }
@@ -210,17 +249,40 @@ impl LogSession {
         old: &Index,
         new: &Index,
     ) -> Result<(), VaultError> {
-        let mut ops: Vec<Op> = diff(old, new).map_err(internal)?;
+        let ops: Vec<Op> = diff(old, new).map_err(internal)?;
         if ops.is_empty() {
             return Ok(());
         }
-        if self.device.head == Head::EMPTY {
-            ops.insert(0, Op::DeviceJoin);
-        }
-        self.append(&log_key(key), ops)
+        self.append_after_opening(&log_key(key), ops)
     }
 
-    fn append(&mut self, key: &MasterKey, ops: Vec<Op>) -> Result<(), VaultError> {
+    /// Appends `ops`, opening a log not yet begun with `DeviceJoin` and this device's name.
+    pub(super) fn append_after_opening(
+        &mut self,
+        key: &MasterKey,
+        ops: Vec<Op>,
+    ) -> Result<(), VaultError> {
+        if self.device.head != Head::EMPTY {
+            return self.append(key, ops);
+        }
+        let mut opened: Vec<Op> = vec![Op::DeviceJoin];
+        opened.extend(self.naming());
+        opened.extend(ops);
+        self.append(key, opened)
+    }
+
+    /// The op that names this device, `None` when it has no name a log may hold.
+    fn naming(&self) -> Option<Op> {
+        let name: String = self.name.clone()?;
+        Some(Op::DeviceName { name }).filter(Op::is_valid)
+    }
+
+    pub(super) fn device_id(&self) -> DeviceId {
+        self.device.id()
+    }
+
+    /// Appends `ops` as one batch; `key` is the key of the logs (see `log_key`).
+    pub(super) fn append(&mut self, key: &MasterKey, ops: Vec<Op>) -> Result<(), VaultError> {
         let now: u64 = now_millis()?;
         let mut changes: Vec<Change> = Vec::with_capacity(ops.len());
         for op in ops {
@@ -338,13 +400,14 @@ impl BatchSealer<'_> {
 }
 
 /// Writes into `root` the first log of a new vault id, this device its creator, that recreates
-/// `index`: `Genesis` in a batch of its own, then the ops in batches of at most
-/// `UPGRADE_BATCH_OPS`. The log is read back as an unlock would, and refused unless it gives
-/// `index`. The device's key is not recorded yet (`LogSession::keep_device`).
+/// `index`: `Genesis` in a batch of its own, then the `name` of this device, then the ops in
+/// batches of at most `UPGRADE_BATCH_OPS`. The log is read back as an unlock would, and refused
+/// unless it gives `index`. The device's key is not recorded yet (`LogSession::keep_device`).
 pub(super) fn write_genesis_log(
     root: &Path,
     key: &MasterKey,
     index: &Index,
+    name: Option<String>,
 ) -> Result<LogSession, VaultError> {
     create_log_folder(root)?;
     let vault: VaultId = VaultId::generate()?;
@@ -354,7 +417,11 @@ pub(super) fn write_genesis_log(
         genesis: tail.device.id(),
     };
     let mut session: LogSession = LogSession::new(root, origin, None, tail);
+    session.name = name;
     session.append(key, vec![Op::Genesis { vault }])?;
+    if let Some(naming) = session.naming() {
+        session.append(key, vec![naming])?;
+    }
     let ops: Vec<Op> = diff(&Index::default(), index).map_err(internal)?;
     for batch in ops.chunks(UPGRADE_BATCH_OPS) {
         session.append(key, batch.to_vec())?;
@@ -396,13 +463,24 @@ impl Vault {
         let loaded: Option<Device> = devices.load(&vault)?;
         let own: Option<DeviceId> = loaded.as_ref().map(Device::id);
         let logs: BTreeMap<DeviceId, Log> = read_logs(&self.root, &vault, key)?;
+        require_creator_log(&self.root, origin, key, &logs)?;
+        let roster: Roster = roster_of(origin, &logs);
+        let name: Option<String> = own
+            .as_ref()
+            .and_then(|id| roster.name(id).map(str::to_owned))
+            .or_else(|| self.device_name.clone());
+        // What a removed device adds to its log never counts, so its edits here would vanish. When
+        // the creator's log cannot tell, this device may have been removed.
+        let loaded: Option<Device> = loaded.filter(|device| {
+            creator_log_whole(origin, &logs) && roster.standing(&device.id()) != Standing::Removed
+        });
         let tail: Tail = match Tail::kept(loaded, &logs) {
             Some(tail) => tail,
             None => Tail::fresh(&self.root, &vault, key)?,
         };
         if own.is_some_and(|id| id != tail.device.id()) {
             journal::error(
-                "this device's log is damaged, a copy or put back: this device starts a new log",
+                "this device's log or the creator's is damaged, this log is a copy or was put back, or this device was removed: it starts a new log",
             );
         }
         let now: u64 = now_millis()?;
@@ -415,6 +493,7 @@ impl Vault {
         let mut session: LogSession =
             LogSession::new(&self.root, origin.clone(), Some(devices), tail);
         session.clock = clock_after(&logs, now).max(own_latest);
+        session.name = name;
         Ok((merged_at(origin, &logs, now), session))
     }
 

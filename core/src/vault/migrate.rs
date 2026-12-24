@@ -72,7 +72,7 @@ impl Vault {
         }
         // Nothing reads log/ in format 1: whatever it holds is left by an interrupted upgrade.
         remove_folder(&log_folder(&self.root))?;
-        write_genesis_log(&self.root, key, index)
+        write_genesis_log(&self.root, key, index, self.device_name.clone())
     }
 
     fn keep_format_1_index(&self) -> io::Result<()> {

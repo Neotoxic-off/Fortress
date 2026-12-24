@@ -45,6 +45,8 @@ use error::{ApiError, blocking, internal};
 pub use reauth::Hello;
 pub use update::Updater;
 
+/// The variable in which Windows gives the name of this PC.
+const COMPUTER_NAME: &str = "COMPUTERNAME";
 const SESSION_COOKIE: &str = "fortress_session";
 const LAUNCH_PATH: &str = "/launch";
 const MAX_THUMBNAIL_UPLOAD: usize = 4 * 1024 * 1024;
@@ -253,6 +255,9 @@ fn new_vault(
     guards: &VaultGuards,
 ) -> Vault {
     let mut vault: Vault = Vault::new(root, kdf).with_devices(devices_folder.to_path_buf());
+    if let Ok(name) = std::env::var(COMPUTER_NAME) {
+        vault = vault.with_device_name(name);
+    }
     if let Some(protector) = &guards.device_protector {
         vault = vault.with_device_protector(Arc::clone(protector));
     }

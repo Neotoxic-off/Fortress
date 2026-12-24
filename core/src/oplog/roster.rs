@@ -3,11 +3,99 @@
 //! `DeviceJoin` in any other. An op that opens a log found later in it makes the log damaged,
 //! so none of it counts. Only the creator removes a device: its
 //! `DeviceRemove` cuts the entries of the device it names after the number it gives. A
-//! removal from any other log is ignored, and the creator is never removed.
+//! removal from any other log is ignored, and the creator is never removed. Only the creator
+//! approves a device too (`DeviceAdd`): that changes nothing in the merge, and tells whose log
+//! may travel to the other devices (`Roster`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{DeviceId, Entry, Op, Origin};
+
+/// What a device is to the vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// It created the vault, or re-keyed it last.
+    Creator,
+    /// The creator let it take part.
+    Approved,
+    /// The creator did not approve it yet.
+    Waiting,
+    /// The creator removed it, for good.
+    Removed,
+}
+
+/// Who the devices of a vault are, from the entries of its logs.
+pub struct Roster {
+    creator: DeviceId,
+    approved: BTreeSet<DeviceId>,
+    /// Each removed device, with the last of its entries that counts.
+    removed: BTreeMap<DeviceId, u64>,
+    names: BTreeMap<DeviceId, String>,
+    creator_log_whole: bool,
+}
+
+impl Roster {
+    /// The devices of the vault `origin` describes, whatever the order of `entries`.
+    /// `creator_log_whole` is false when the creator's log is missing or damaged: a removal may
+    /// then be lost, so no device counts as approved.
+    #[must_use]
+    pub fn of(origin: &Origin, entries: &[Entry], creator_log_whole: bool) -> Self {
+        let mut ordered: Vec<&Entry> = entries.iter().collect();
+        ordered.sort_by_key(|entry| (&entry.device, entry.seq));
+        let members: BTreeSet<&DeviceId> = members(origin, &ordered);
+        let removed: BTreeMap<&DeviceId, u64> = cuts(origin, &ordered, &members);
+        let mut approved: BTreeSet<DeviceId> = BTreeSet::new();
+        let mut names: BTreeMap<DeviceId, String> = BTreeMap::new();
+        for entry in counted(origin, &ordered) {
+            match &entry.op {
+                Op::DeviceAdd { device } if entry.device == origin.genesis => {
+                    approved.insert(device.clone());
+                }
+                Op::DeviceName { name } => {
+                    names.insert(entry.device.clone(), name.clone());
+                }
+                _ => {}
+            }
+        }
+        Self {
+            creator: origin.genesis.clone(),
+            approved,
+            removed: removed
+                .into_iter()
+                .map(|(device, last)| (device.clone(), last))
+                .collect(),
+            names,
+            creator_log_whole,
+        }
+    }
+
+    /// A removal is final: no approval, before or after it, brings the device back.
+    #[must_use]
+    pub fn standing(&self, device: &DeviceId) -> Standing {
+        if *device == self.creator {
+            Standing::Creator
+        } else if self.removed.contains_key(device) {
+            Standing::Removed
+        } else if self.creator_log_whole && self.approved.contains(device) {
+            Standing::Approved
+        } else {
+            Standing::Waiting
+        }
+    }
+
+    /// What `device` last called itself.
+    #[must_use]
+    pub fn name(&self, device: &DeviceId) -> Option<&str> {
+        self.names.get(device).map(String::as_str)
+    }
+
+    /// The creator and every device it approved or removed; one may come twice.
+    pub fn devices(&self) -> impl Iterator<Item = &DeviceId> {
+        std::iter::once(&self.creator)
+            .chain(&self.approved)
+            .chain(self.removed.keys())
+    }
+}
 
 /// The entries of `ordered`, sorted as `merge` sorts them, that count in the vault `origin`
 /// describes.
@@ -79,4 +167,110 @@ fn cuts<'a>(
         }
     }
     cuts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::oplog::{Hlc, VaultId};
+    use crate::testing::TestResult;
+
+    type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn device(letter: &str) -> Fallible<DeviceId> {
+        Ok(DeviceId::try_from(letter.repeat(64))?)
+    }
+
+    fn entry(letter: &str, seq: u64, op: Op) -> Fallible<Entry> {
+        Ok(Entry {
+            device: device(letter)?,
+            seq,
+            hlc: Hlc {
+                millis: seq,
+                counter: 0,
+            },
+            op,
+        })
+    }
+
+    /// Creator "a", and "b" and "c" that joined; then `more`.
+    fn roster(more: Vec<Entry>) -> Fallible<Roster> {
+        roster_when(more, true)
+    }
+
+    fn roster_when(more: Vec<Entry>, creator_log_whole: bool) -> Fallible<Roster> {
+        let vault: VaultId = VaultId::generate()?;
+        let origin: Origin = Origin {
+            vault,
+            genesis: device("a")?,
+        };
+        let mut entries: Vec<Entry> = more;
+        entries.push(entry("c", 1, Op::DeviceJoin)?);
+        entries.push(entry("b", 1, Op::DeviceJoin)?);
+        entries.push(entry("a", 1, Op::Genesis { vault })?);
+        Ok(Roster::of(&origin, &entries, creator_log_whole))
+    }
+
+    fn add(letter: &str) -> Fallible<Op> {
+        Ok(Op::DeviceAdd {
+            device: device(letter)?,
+        })
+    }
+
+    fn remove(letter: &str, last_seq: u64) -> Fallible<Op> {
+        Ok(Op::DeviceRemove {
+            device: device(letter)?,
+            last_seq,
+        })
+    }
+
+    #[test]
+    fn only_an_approval_in_the_log_of_the_creator_counts() -> TestResult {
+        let roster: Roster = roster(vec![
+            entry("a", 2, add("b")?)?,
+            entry("b", 2, add("c")?)?,
+            entry("c", 2, add("c")?)?,
+        ])?;
+        let standings: [Standing; 3] =
+            [device("a")?, device("b")?, device("c")?].map(|id| roster.standing(&id));
+        assert_eq!(
+            standings,
+            [Standing::Creator, Standing::Approved, Standing::Waiting]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn no_approval_brings_a_removed_device_back() -> TestResult {
+        let roster: Roster = roster(vec![
+            entry("a", 2, add("b")?)?,
+            entry("a", 3, remove("b", 1)?)?,
+            entry("a", 4, add("b")?)?,
+        ])?;
+        assert_eq!(roster.standing(&device("b")?), Standing::Removed);
+        Ok(())
+    }
+
+    #[test]
+    fn no_device_is_approved_while_the_log_of_the_creator_is_not_whole() -> TestResult {
+        let roster: Roster = roster_when(vec![entry("a", 2, add("b")?)?], false)?;
+        assert_eq!(roster.standing(&device("b")?), Standing::Waiting);
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_has_the_last_name_it_gave_before_it_was_removed() -> TestResult {
+        let name = |name: &str| Op::DeviceName {
+            name: name.to_owned(),
+        };
+        let roster: Roster = roster(vec![
+            entry("b", 4, name("Too late"))?,
+            entry("b", 3, name("Laptop"))?,
+            entry("b", 2, name("PC"))?,
+            entry("a", 2, remove("b", 3)?)?,
+        ])?;
+        assert_eq!(roster.name(&device("b")?), Some("Laptop"));
+        assert_eq!(roster.name(&device("c")?), None);
+        Ok(())
+    }
 }

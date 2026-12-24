@@ -12,6 +12,7 @@ use std::sync::MutexGuard;
 use anyhow::{Context, Result, bail};
 use zeroize::Zeroizing;
 
+use super::devices::own_name;
 use super::log_session::{LogSession, device_of, log_key, write_genesis_log};
 use super::migrate::{FORMAT_1_INDEX, remove_folder};
 use super::rekey::INCOMPLETE;
@@ -76,7 +77,9 @@ impl Vault {
         }
         require_readable_logs(old, &log_key(key))?;
         remove_folder(&rekeyed)?;
-        let mut log: LogSession = write_genesis_log(&rekeyed, &key.current(), &session.index)?;
+        let name: Option<String> = own_name(old, key)?.or_else(|| self.device_name.clone());
+        let mut log: LogSession =
+            write_genesis_log(&rekeyed, &key.current(), &session.index, name)?;
         // Before the commit: a creator whose key was lost could remove no device.
         log.keep_device(devices);
         // The old key opens it, so it must not outlive that key.
@@ -219,7 +222,7 @@ mod tests {
         vault.begin_rekey(PASSWORD)?;
         let (key, index) = vault.snapshot()?;
         let rekeyed: PathBuf = vault.root().join(REKEYED_FOLDER);
-        write_genesis_log(&rekeyed, &key.current(), &index)?;
+        write_genesis_log(&rekeyed, &key.current(), &index, None)?;
         vault.lock()?;
         vault.unlock(PASSWORD)?;
         assert_eq!(origin(&vault)?, before);

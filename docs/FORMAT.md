@@ -1378,6 +1378,8 @@ ignored; an unknown `op` makes the batch unparsable, so the frame counts as newe
 | -------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
 | `genesis`      | `vault`: the `vaultId`                                | first entry of the creator's log                           |
 | `deviceJoin`   | none                                                  | first entry of every other device's log                    |
+| `deviceAdd`    | `device`: a device id                                 | the creator approves the device: its log may be sent on    |
+| `deviceName`   | `name`: 1 to 64 characters, no control character      | what the device whose log holds it calls itself            |
 | `deviceRemove` | `device`: a device id, `lastSeq`: integer             | the device's entries numbered past `lastSeq` stop counting |
 | `create`       | `id`, `name`, `place`, `modified`, `kind`             | a new item, with its first name and place                  |
 | `rename`       | `id`, `name`                                          | the item's name                                            |
@@ -1399,8 +1401,8 @@ Example: `{"op":"deviceRemove","device":"<64 hex>","lastSeq":4}`.
 
 Each vault action is logged as the ops that take the old index to the new one, in this order:
 creations, renames, places, then purges of items gone and tombstones added
-(`core/src/oplog/diff.rs`, `diff`). A device's first batch opens with `deviceJoin`
-(`core/src/vault/log_session.rs`, `LogSession::record`).
+(`core/src/oplog/diff.rs`, `diff`). A device's first batch opens with `deviceJoin`, then its
+`deviceName` when it has one (`core/src/vault/log_session.rs`, `append_after_opening`).
 
 ### Clocks: `hlc`
 
@@ -1425,6 +1427,20 @@ Only entries of logs that count are applied (`core/src/oplog/roster.rs`, `counte
 - Any other log counts when its entry 1 is `deviceJoin`.
 - A log holding `genesis` or `deviceJoin` past entry 1 is damaged: none of it counts.
 
+Whoever has the vault folder and the password can write a log there, so no approval is needed for a
+log in the folder to count. An approval decides which logs travel between devices: a device is
+**approved** when the creator's log, if it counts, holds a `deviceAdd` naming it and no
+`deviceRemove` does, in any order (`Roster::standing`). A removal is final: at its next unlock a
+removed device takes a new id, which waits for an approval (`Vault::open_logs`). A device's name is
+the last `deviceName` of its log that counts (`Roster::name`).
+
+While the creator's log is missing or damaged, a removal may be lost: no device then counts as
+approved, and a device starts a new log rather than add to one that may be cut. When that log is there
+but cannot be read, or is from a newer Fortress, the unlock fails (`require_creator_log`). A
+creator's log cut exactly at the end of a frame, or replaced by an older copy, reads as whole: a sync
+must remember where the creator's log ended when it last saw it. A device is not removed while its
+own log is damaged or cannot be read, as the cut would lose the entries that are not seen.
+
 Only the creator removes a device (`cuts`): when the creator's log counts, each `deviceRemove` in it
 cuts the named device's entries numbered past `lastSeq`; two removals of one device keep the lower
 number. A `deviceRemove` in any other log is ignored, so a stolen device cannot remove the others,
@@ -1439,7 +1455,7 @@ repeats, on a device whose wall clock reads `now`:
 1. **Order.** Sort every entry by, in turn (`merge`, `rank`):
    1. `create` before any other op, so every edit finds its item;
    2. within each, entries stamped later than `now + MAX_DRIFT_MILLIS` before the others; roster
-      ops (`genesis`, `deviceJoin`, `deviceRemove`) are never held back this way;
+      ops (`genesis` and those that start with `device`) are never held back this way;
    3. the stamp, then the device id (as text);
    4. the entry's `seq`, then the op itself (Rust's derived order of `Op`), which only a device
       that forked its log can need.
@@ -1478,7 +1494,7 @@ is held in memory only; nothing writes `index.bin` in format 2.
    any `log/` folder: format 1 never reads it, so it is left by an interrupted upgrade
    (`write_log`).
 3. Make a new `vaultId` and a new device key, and write this device's log: `genesis` in a batch of
-   its own, then the ops that recreate the index in batches of at most `UPGRADE_BATCH_OPS` = 256
+   its own, then the device's name, then the ops that recreate the index in batches of at most `UPGRADE_BATCH_OPS` = 256
    ops, so a damaged frame loses only the items after it (`core/src/vault/log_session.rs`,
    `write_genesis_log`).
 4. Read the logs back as an unlock would; refuse unless the merge gives back the index exactly.

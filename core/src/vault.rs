@@ -31,6 +31,7 @@ use crate::{exif, index};
 
 mod backup;
 mod check;
+mod devices;
 mod header;
 mod log_backup;
 mod log_rekey;
@@ -44,6 +45,7 @@ mod rollback;
 mod settings;
 
 pub use backup::BackupTarget;
+pub use devices::KnownDevice;
 pub use rollback::{OlderCopy, RollbackRecords};
 
 use header::Unlocking;
@@ -267,6 +269,8 @@ pub struct Vault {
     header_change: Mutex<()>,
     /// Where this device keeps its key for each vault of format 2 (`oplog::Devices`).
     devices_folder: Option<PathBuf>,
+    /// What this device calls itself in the logs of a vault of format 2.
+    device_name: Option<String>,
     /// Seals the device keys in `devices_folder`.
     device_protector: Option<Arc<dyn SecretProtector>>,
     key_memory: Option<Arc<dyn KeyMemory>>,
@@ -463,6 +467,7 @@ impl Vault {
             session: Mutex::new(None),
             header_change: Mutex::new(()),
             devices_folder: None,
+            device_name: None,
             device_protector: None,
             key_memory: None,
             rollback_records: None,
@@ -477,6 +482,16 @@ impl Vault {
     pub fn with_devices(self, folder: PathBuf) -> Self {
         Self {
             devices_folder: Some(folder),
+            ..self
+        }
+    }
+
+    /// The vault, calling this device `name` in the logs it opens from now on. A name a log may
+    /// not hold is left out.
+    #[must_use]
+    pub fn with_device_name(self, name: String) -> Self {
+        Self {
+            device_name: Some(name),
             ..self
         }
     }

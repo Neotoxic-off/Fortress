@@ -25,6 +25,7 @@ pub use log::{
     read_log_file,
 };
 pub use merge::merge;
+pub use roster::{Roster, Standing};
 
 use crate::crypto::{from_hex, random_bytes, to_hex};
 use crate::index::{NodeId, NodeKind, validate_name};
@@ -161,6 +162,14 @@ pub enum Op {
     },
     /// The first op of the log of every other device that writes to the vault.
     DeviceJoin,
+    /// The creator lets `device` take part: its changes may travel to the other devices.
+    DeviceAdd {
+        device: DeviceId,
+    },
+    /// What the device whose log holds it calls itself.
+    DeviceName {
+        name: String,
+    },
     /// `device` left the vault: its entries numbered past `last_seq` no longer count. Only the
     /// creator's log may hold one that counts.
     DeviceRemove {
@@ -192,18 +201,42 @@ pub enum Op {
 /// Most items one purge may name; a larger purge is split, so no frame grows past its limit.
 pub const MAX_PURGE_IDS: usize = 10_000;
 
+/// Longest name a device may give itself, in characters.
+const MAX_DEVICE_NAME_CHARS: usize = 64;
+
+fn is_device_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= MAX_DEVICE_NAME_CHARS
+        && !name.chars().any(char::is_control)
+}
+
 impl Op {
-    /// False for a name the index would refuse, or a purge too large for one frame. Where a
-    /// roster op may stand in a log is checked by `merge`, which sees the whole log.
-    fn is_valid(&self) -> bool {
+    /// False for a name the index would refuse, a device name out of bounds, or a purge too large
+    /// for one frame. Where a roster op may stand in a log is checked by `merge`, which sees the
+    /// whole log.
+    pub(crate) fn is_valid(&self) -> bool {
         match self {
             Self::Create { name, .. } | Self::Rename { name, .. } => validate_name(name).is_ok(),
             Self::Purge { ids } => ids.len() <= MAX_PURGE_IDS,
+            Self::DeviceName { name } => is_device_name(name),
             Self::Place { .. }
             | Self::Genesis { .. }
             | Self::DeviceJoin
+            | Self::DeviceAdd { .. }
             | Self::DeviceRemove { .. } => true,
         }
+    }
+
+    /// True for the ops that say who belongs to the vault and change no item.
+    const fn is_about_devices(&self) -> bool {
+        matches!(
+            self,
+            Self::Genesis { .. }
+                | Self::DeviceJoin
+                | Self::DeviceAdd { .. }
+                | Self::DeviceName { .. }
+                | Self::DeviceRemove { .. }
+        )
     }
 
     /// True for the ops that may only open a log.
@@ -283,7 +316,7 @@ mod tests {
 
     #[test]
     fn roster_ops_read_back_what_they_write() -> TestResult {
-        let ops: [Op; 3] = [
+        let ops: [Op; 5] = [
             Op::Genesis {
                 vault: VaultId([1; 32]),
             },
@@ -291,6 +324,12 @@ mod tests {
             Op::DeviceRemove {
                 device: DeviceId::try_from("b".repeat(64))?,
                 last_seq: 4,
+            },
+            Op::DeviceAdd {
+                device: DeviceId::try_from("c".repeat(64))?,
+            },
+            Op::DeviceName {
+                name: "Desk PC".to_owned(),
             },
         ];
         let json: Vec<String> = ops
@@ -306,6 +345,8 @@ mod tests {
                     r#"{{"op":"deviceRemove","device":"{}","lastSeq":4}}"#,
                     "b".repeat(64)
                 ),
+                format!(r#"{{"op":"deviceAdd","device":"{}"}}"#, "c".repeat(64)),
+                r#"{"op":"deviceName","name":"Desk PC"}"#.to_owned(),
             ]
         );
         for (op, text) in ops.iter().zip(&json) {

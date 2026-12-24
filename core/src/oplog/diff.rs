@@ -171,7 +171,11 @@ mod tests {
                 Op::Rename { .. } => "rename",
                 Op::Place { .. } => "place",
                 Op::Purge { .. } => "purge",
-                Op::Genesis { .. } | Op::DeviceJoin | Op::DeviceRemove { .. } => "roster",
+                Op::Genesis { .. }
+                | Op::DeviceJoin
+                | Op::DeviceAdd { .. }
+                | Op::DeviceName { .. }
+                | Op::DeviceRemove { .. } => "roster",
             })
             .collect();
         assert_eq!(kinds, ["create", "rename", "place"]);

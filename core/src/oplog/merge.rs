@@ -54,11 +54,7 @@ pub fn merge(origin: &Origin, entries: &[Entry], now: u64) -> Index {
 /// item, then edits stamped past `latest`, then the rest. A roster op is never held back: who
 /// belongs to the vault does not depend on stamps.
 fn rank(entry: &Entry, latest: u64) -> (bool, bool) {
-    let in_reach: bool = entry.hlc.millis <= latest
-        || matches!(
-            entry.op,
-            Op::Genesis { .. } | Op::DeviceJoin | Op::DeviceRemove { .. }
-        );
+    let in_reach: bool = entry.hlc.millis <= latest || entry.op.is_about_devices();
     (!matches!(entry.op, Op::Create { .. }), in_reach)
 }
 
@@ -96,7 +92,11 @@ fn replay<'a>(ordered: &[&'a Entry]) -> (Drafts<'a>, BTreeSet<NodeId>) {
                 }
             }
             Op::Purge { ids } => purged.extend(ids.iter().cloned()),
-            Op::Genesis { .. } | Op::DeviceJoin | Op::DeviceRemove { .. } => {}
+            Op::Genesis { .. }
+            | Op::DeviceJoin
+            | Op::DeviceAdd { .. }
+            | Op::DeviceName { .. }
+            | Op::DeviceRemove { .. } => {}
         }
     }
     (drafts, purged)
@@ -638,6 +638,25 @@ mod tests {
             node(&index, 2).map(|found| found.parent.clone()),
             Ok(Some(id(1)))
         );
+    }
+
+    #[test]
+    fn approvals_and_device_names_change_no_item_whatever_their_date() {
+        let kept: Entry = entry(2, 1, 10, folder(1, "Photos", None));
+        let with_devices: [Entry; 4] = [
+            kept.clone(),
+            entry(1, 1, 5, Op::DeviceAdd { device: device(2) }),
+            entry(1, 2, u64::MAX, Op::DeviceAdd { device: device(3) }),
+            entry(
+                2,
+                2,
+                u64::MAX,
+                Op::DeviceName {
+                    name: "Laptop".to_owned(),
+                },
+            ),
+        ];
+        assert_eq!(merged(&with_devices), merged(&[kept]));
     }
 
     #[test]
