@@ -21,8 +21,8 @@ pub use frame::{Batch, Frame, FrameError, Position, open_frame, seal_frame};
 
 pub use hlc::{ClockError, Hlc, MAX_DRIFT_MILLIS};
 pub use log::{
-    Damage, Log, LogError, append_frame, create_log_folder, log_folder, log_path, read_log,
-    read_log_file,
+    Damage, Log, LogError, MAX_LOG_BYTES, append_frame, create_log_folder, empty_log_bytes,
+    log_folder, log_path, read_log, read_log_bytes, read_log_file,
 };
 pub use merge::merge;
 pub use roster::{Roster, Standing};
@@ -204,6 +204,17 @@ pub const MAX_PURGE_IDS: usize = 10_000;
 /// Longest name a device may give itself, in characters.
 const MAX_DEVICE_NAME_CHARS: usize = 64;
 
+/// Largest file an op may list, past what any Windows volume holds: the arithmetic on sizes then
+/// never overflows.
+const MAX_FILE_BYTES: u64 = 1 << 53;
+
+const fn has_real_size(kind: &NodeKind) -> bool {
+    match kind {
+        NodeKind::File { size, .. } => *size <= MAX_FILE_BYTES,
+        NodeKind::Folder => true,
+    }
+}
+
 fn is_device_name(name: &str) -> bool {
     !name.trim().is_empty()
         && name.chars().count() <= MAX_DEVICE_NAME_CHARS
@@ -211,12 +222,13 @@ fn is_device_name(name: &str) -> bool {
 }
 
 impl Op {
-    /// False for a name the index would refuse, a device name out of bounds, or a purge too large
+    /// False for a name the index would refuse, a file no disk holds, a device name out of bounds, or a purge too large
     /// for one frame. Where a roster op may stand in a log is checked by `merge`, which sees the
     /// whole log.
     pub(crate) fn is_valid(&self) -> bool {
         match self {
-            Self::Create { name, .. } | Self::Rename { name, .. } => validate_name(name).is_ok(),
+            Self::Create { name, kind, .. } => validate_name(name).is_ok() && has_real_size(kind),
+            Self::Rename { name, .. } => validate_name(name).is_ok(),
             Self::Purge { ids } => ids.len() <= MAX_PURGE_IDS,
             Self::DeviceName { name } => is_device_name(name),
             Self::Place { .. }
@@ -228,7 +240,7 @@ impl Op {
     }
 
     /// True for the ops that say who belongs to the vault and change no item.
-    const fn is_about_devices(&self) -> bool {
+    pub(crate) const fn is_about_devices(&self) -> bool {
         matches!(
             self,
             Self::Genesis { .. }
@@ -281,6 +293,28 @@ impl Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_larger_than_any_volume_is_no_valid_op() -> TestResult {
+        let created = |size: u64| -> Result<Op, Box<dyn std::error::Error>> {
+            Ok(Op::Create {
+                id: NodeId::generate()?,
+                name: "film.mkv".to_owned(),
+                place: Place::Folder { parent: None },
+                modified: 0,
+                kind: NodeKind::File {
+                    size,
+                    mime: String::new(),
+                    taken: None,
+                    hash: None,
+                    zone: None,
+                },
+            })
+        };
+        assert!(created(MAX_FILE_BYTES)?.is_valid());
+        assert!(!created(MAX_FILE_BYTES + 1)?.is_valid());
+        Ok(())
+    }
     use crate::testing::TestResult;
 
     #[test]

@@ -210,16 +210,20 @@ fn rekey_or_settle(
 
 /// The sidecar an import would write for a listed file.
 fn sidecar_of(key: &MasterKey, node: &Node) -> Result<Vec<u8>> {
+    blob_meta::encode(key, &meta_of(node)?)
+}
+
+/// What the sidecar of a listed file says.
+pub(super) fn meta_of(node: &Node) -> Result<BlobMeta> {
     let NodeKind::File { size, mime, .. }: &NodeKind = &node.kind else {
         bail!("a folder has no sidecar");
     };
-    let meta: BlobMeta = BlobMeta {
+    Ok(BlobMeta {
         name: node.name.clone(),
         mime: mime.clone(),
         modified: node.modified,
         size: *size,
-    };
-    blob_meta::encode(key, &meta)
+    })
 }
 
 impl Vault {
@@ -227,8 +231,7 @@ impl Vault {
     /// new key. The current recovery key keeps working until `rekey` finishes.
     pub fn begin_rekey(&self, password: &str) -> Result<(), VaultError> {
         self.require_unlocked()?;
-        let key: MasterKey = self.start_rekey_header(password)?;
-        self.set_key(key)
+        self.start_rekey_header(password)
     }
 
     /// Re-encrypts every file the vault folder holds with the new key, then drops the old one

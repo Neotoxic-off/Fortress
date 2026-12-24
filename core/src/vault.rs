@@ -32,6 +32,7 @@ use crate::{exif, index};
 mod backup;
 mod check;
 mod devices;
+mod exchange;
 mod header;
 mod log_backup;
 mod log_rekey;
@@ -46,6 +47,7 @@ mod settings;
 
 pub use backup::BackupTarget;
 pub use devices::KnownDevice;
+pub use exchange::{LogEnd, MissingBlob};
 pub use rollback::{OlderCopy, RollbackRecords};
 
 use header::Unlocking;
@@ -267,6 +269,9 @@ pub struct Vault {
     session: Mutex<Option<Session>>,
     /// Held while the header is read, changed and written back, so no change is lost.
     header_change: Mutex<()>,
+    /// Held while a part of a file from another device is added and checked, so no two calls write
+    /// the same file.
+    receiving: Mutex<()>,
     /// Where this device keeps its key for each vault of format 2 (`oplog::Devices`).
     devices_folder: Option<PathBuf>,
     /// What this device calls itself in the logs of a vault of format 2.
@@ -467,6 +472,7 @@ impl Vault {
             session: Mutex::new(None),
             header_change: Mutex::new(()),
             devices_folder: None,
+            receiving: Mutex::new(()),
             device_name: None,
             device_protector: None,
             key_memory: None,
@@ -704,6 +710,7 @@ impl Vault {
         self.raise_stale(key, &stale);
         let (index, log): (Index, LogSession) = self.open_logs(key, origin)?;
         self.repair_files(&index);
+        self.wipe_purged(&index);
         Ok((index, Some(log)))
     }
 
@@ -763,6 +770,7 @@ impl Vault {
             self.blob_path(id),
             self.meta_path(id),
             self.thumbnail_path(id),
+            self.incoming_path(id),
         ] {
             wipe_leftover(&path);
         }

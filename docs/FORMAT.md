@@ -1411,7 +1411,7 @@ milliseconds since the Unix epoch) and `counter` (`u32`). Stamps compare by `mil
 `counter`.
 
 - Each change takes `tick`: `(now, 0)` when the wall clock `now` is past the latest stamp, else the
-  latest stamp with `counter` + 1; a full counter fails (`Hlc::tick`).
+  latest stamp with `counter` + 1; after a full counter, `millis` + 1 and 0 (`Hlc::tick`).
 - At unlock the latest stamp is the highest of every log's stamps that is at most
   `now + MAX_DRIFT_MILLIS`, where `MAX_DRIFT_MILLIS` = 300 000 (5 minutes), and of this device's
   own last stamp. A stamp further ahead moves no clock, so a bad or hostile log cannot pin or

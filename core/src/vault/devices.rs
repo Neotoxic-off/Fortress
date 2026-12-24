@@ -57,7 +57,7 @@ impl Members {
 /// How many entries the log of `device` holds, 0 without a log. Refused unless the log is read
 /// whole: a removal at a lower number would cut the others for good.
 fn last_seq(log: &LogSession, key: &MasterKey, device: &DeviceId) -> Result<u64, VaultError> {
-    let path: PathBuf = log.folder().join(format!("{}.log", device.as_str()));
+    let path: PathBuf = log.file_of(device);
     match read_log_file(&log.origin().vault, device, &log_key(key), &path) {
         Ok(theirs) if theirs.damaged.is_none() => Ok(theirs
             .frames

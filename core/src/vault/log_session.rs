@@ -44,6 +44,8 @@ pub(super) struct LogSession {
     end: u64,
     /// The latest stamp this device made or saw.
     clock: Hlc,
+    /// Who the devices are, once asked for; forgotten when an op may change it.
+    roster: Option<Roster>,
     /// What this device calls itself when it opens a log.
     name: Option<String>,
     /// Writes a frame to the log; tests make it fail.
@@ -236,6 +238,7 @@ impl LogSession {
             devices,
             end: tail.end,
             clock: Hlc::default(),
+            roster: None,
             name: None,
             append: append_frame,
         }
@@ -283,6 +286,9 @@ impl LogSession {
 
     /// Appends `ops` as one batch; `key` is the key of the logs (see `log_key`).
     pub(super) fn append(&mut self, key: &MasterKey, ops: Vec<Op>) -> Result<(), VaultError> {
+        if ops.iter().any(Op::is_about_devices) {
+            self.roster = None;
+        }
         let now: u64 = now_millis()?;
         let mut changes: Vec<Change> = Vec::with_capacity(ops.len());
         for op in ops {
@@ -334,6 +340,12 @@ impl LogSession {
         }
     }
 
+    /// Moves the clock past what `logs`, received from another device, hold.
+    pub(super) fn observe(&mut self, logs: &BTreeMap<DeviceId, Log>) -> Result<(), VaultError> {
+        self.clock = self.clock.max(clock_after(logs, now_millis()?));
+        Ok(())
+    }
+
     pub(super) const fn origin(&self) -> &Origin {
         &self.origin
     }
@@ -341,6 +353,25 @@ impl LogSession {
     /// The folder that holds the logs, this device's and the others'.
     pub(super) fn folder(&self) -> &Path {
         self.path.parent().unwrap_or(&self.path)
+    }
+
+    /// The file that holds the log of `device`.
+    pub(super) fn file_of(&self, device: &DeviceId) -> PathBuf {
+        self.folder()
+            .join(format!("{}.{LOG_EXTENSION}", device.as_str()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn append_with(&mut self, append: AppendFrame) {
+        self.append = append;
+    }
+
+    pub(super) const fn known_roster(&self) -> Option<&Roster> {
+        self.roster.as_ref()
+    }
+
+    pub(super) fn keep_roster(&mut self, roster: Roster) -> &Roster {
+        self.roster.insert(roster)
     }
 
     /// This device's log file, and where its whole frames end.

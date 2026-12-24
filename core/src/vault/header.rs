@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 use super::rollback::Tracked;
 use super::{
-    FORMAT_VERSION, HEADER_FILE, LOG_FORMAT_VERSION, MIN_PASSWORD_CHARS, Vault, VaultError,
-    acquire_writer_lock, backup_of, remove_leftover, write_atomic,
+    FORMAT_VERSION, HEADER_FILE, LOG_FORMAT_VERSION, MIN_PASSWORD_CHARS, Session, Vault,
+    VaultError, acquire_writer_lock, backup_of, remove_leftover, write_atomic,
 };
 use crate::crypto::{
     KdfParams, MasterKey, WrappedKey, derive_key, from_hex, from_hex_bytes, random_bytes, to_hex,
@@ -569,12 +569,15 @@ impl Vault {
     }
 
     /// Starts a re-key, or restarts an unfinished one with its new key: the header gets the new
-    /// key and the password slot that will open it. Returns the key that opens the vault's files
-    /// from now on. The current recovery key keeps working until the re-key finishes.
-    pub(super) fn start_rekey_header(&self, password: &str) -> Result<MasterKey, VaultError> {
+    /// key and the password slot that will open it, and the session the key that opens the vault's
+    /// files from now on. The current recovery key keeps working until the re-key finishes. The
+    /// session stays locked from the check of what is still to arrive to the new key, so nothing
+    /// arrives in between; deriving the keys, which is slow, comes before.
+    pub(super) fn start_rekey_header(&self, password: &str) -> Result<(), VaultError> {
         let _changing: MutexGuard<'_, ()> = self.header_change()?;
         let mut header: Header = self.read_header()?;
         let old: MasterKey = header.password.open(password)?;
+        let starting: bool = header.rekey.is_none();
         let next: MasterKey = match &header.rekey {
             Some(rekey) => unwrap_key_with(&rekey.next_key, &old)?,
             None => MasterKey::generate()?,
@@ -583,10 +586,16 @@ impl Vault {
             next_key: wrap_key_with(&next, &old)?,
             password: KeySlot::seal(password, &next, self.kdf)?,
         });
-        // A stale copy left in the folder is reported by the status.
         let files_key: MasterKey = next.with_previous(&old);
+        let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
+        if starting {
+            self.require_all_received(session)?;
+        }
+        // A stale copy left in the folder is reported by the status.
         self.write_header(&mut header, &files_key)?;
-        Ok(files_key)
+        session.key = files_key;
+        Ok(())
     }
 
     /// Ends a re-key: the new password slot and a new recovery key for `next` replace the old

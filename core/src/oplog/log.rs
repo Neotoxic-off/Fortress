@@ -11,12 +11,12 @@ use crate::crypto::MasterKey;
 
 const MAGIC: &[u8; 4] = b"FTL1";
 /// Largest log read whole; a longer one waits for compaction rather than filling memory.
-const MAX_LOG_BYTES: u64 = 1 << 30;
+pub const MAX_LOG_BYTES: u64 = 1 << 30;
 const GENESIS_PREV: [u8; 32] = [0; 32];
 /// Stamps rise with every change of a log: a device stamps after all it made before.
 const NOT_LATER: &str = "stamped no later than the change before it";
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Log {
     pub frames: Vec<Frame>,
     /// Bytes of whole frames, magic included: where the next frame goes.
@@ -188,8 +188,20 @@ pub fn read_log_file(
     key: &MasterKey,
     path: &Path,
 ) -> Result<Log, LogError> {
+    read_log(vault, device, key, &read_log_bytes(path)?)
+}
+
+/// The bytes of a log that holds no frame yet.
+#[must_use]
+pub fn empty_log_bytes() -> Vec<u8> {
+    MAGIC.to_vec()
+}
+
+/// The bytes of the log file at `path`; an absent file, or one a crash left before its magic was
+/// whole, gives those of an empty log.
+pub fn read_log_bytes(path: &Path) -> Result<Vec<u8>, LogError> {
     let file: File = match File::open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Log::EMPTY),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(empty_log_bytes()),
         other => other?,
     };
     if file.metadata()?.len() > MAX_LOG_BYTES {
@@ -197,7 +209,10 @@ pub fn read_log_file(
     }
     let mut bytes: Vec<u8> = Vec::new();
     io::Read::read_to_end(&mut io::Read::take(file, MAX_LOG_BYTES + 1), &mut bytes)?;
-    read_log(vault, device, key, &bytes)
+    if bytes.len() < MAGIC.len() && MAGIC.starts_with(&bytes) {
+        return Ok(empty_log_bytes());
+    }
+    Ok(bytes)
 }
 
 impl From<io::Error> for LogError {
@@ -215,7 +230,8 @@ pub fn append_frame(path: &Path, end: u64, frame: &[u8]) -> io::Result<()> {
         .create(true)
         .truncate(false)
         .open(path)?;
-    if file.metadata()?.len() == 0 {
+    if file.metadata()?.len() < MAGIC.len() as u64 {
+        file.set_len(0)?;
         file.write_all(MAGIC)?;
     } else {
         file.set_len(end)?;

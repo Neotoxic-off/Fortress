@@ -19,7 +19,7 @@ pub struct Hlc {
 pub enum ClockError {
     /// A received stamp is further ahead of this clock than `MAX_DRIFT_MILLIS`.
     TooFarAhead,
-    /// More changes in one millisecond than the counter holds.
+    /// No later stamp exists.
     Exhausted,
 }
 
@@ -27,7 +27,7 @@ impl std::fmt::Display for ClockError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::TooFarAhead => "a change is dated too far past this device's clock",
-            Self::Exhausted => "too many changes in one millisecond",
+            Self::Exhausted => "no later date can be given to a change",
         })
     }
 }
@@ -44,11 +44,12 @@ impl Hlc {
                 counter: 0,
             });
         }
-        let counter: u32 = self.counter.checked_add(1).ok_or(ClockError::Exhausted)?;
-        Ok(Self {
-            millis: self.millis,
-            counter,
-        })
+        // A stamp received with its counter at the end must not stop the changes made here.
+        let (millis, counter): (u64, u32) = match self.counter.checked_add(1) {
+            Some(counter) => (self.millis, counter),
+            None => (self.millis.checked_add(1).ok_or(ClockError::Exhausted)?, 0),
+        };
+        Ok(Self { millis, counter })
     }
 
     /// The latest stamp once `remote` has been seen at wall time `now`.
@@ -80,8 +81,9 @@ mod tests {
     }
 
     #[test]
-    fn tick_of_a_full_counter_fails() {
-        assert_eq!(at(100, u32::MAX).tick(100), Err(ClockError::Exhausted));
+    fn tick_of_a_full_counter_goes_on_in_the_next_millisecond_until_there_is_none() {
+        assert_eq!(at(100, u32::MAX).tick(100), Ok(at(101, 0)));
+        assert_eq!(at(u64::MAX, u32::MAX).tick(100), Err(ClockError::Exhausted));
     }
 
     #[test]

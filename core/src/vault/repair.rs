@@ -73,12 +73,24 @@ impl Vault {
 
     /// The part of the repair that changes no index: committed blobs get their final name and
     /// unfinished writes go.
-    // shortcut: a vault of format 2 gets only this part: listing unlisted blobs under Recovered
-    // and wiping those deleted for good waits until sync can tell a blob that arrived before
-    // its log from a lost one.
+    // shortcut: a vault of format 2 gets only this part and `wipe_purged`: listing unlisted blobs
+    // under Recovered waits until a lost blob can be told from one whose log did not arrive.
     pub(super) fn repair_files(&self, index: &Index) {
         self.promote_listed_staging(index);
         self.remove_interrupted_writes(index);
+    }
+
+    /// Wipes what a stop between a deletion for good and its wipe left of the files.
+    pub(super) fn wipe_purged(&self, index: &Index) {
+        for extension in ["", META_EXTENSION] {
+            match self.unlisted(extension, index) {
+                Ok(ids) => ids
+                    .iter()
+                    .filter(|id| index.is_purged(id))
+                    .for_each(|id| self.wipe_item_files(id)),
+                Err(error) => journal::error(&format!("could not look for deleted files: {error}")),
+            }
+        }
     }
 
     /// A staged blob the index lists was committed, but its rename after the save never ran.
