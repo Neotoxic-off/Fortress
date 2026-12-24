@@ -315,7 +315,7 @@ and no server holding your files.
   large vault, make the first sync with both PCs on the same network.
 - **Relay:** PCs find each other through a relay, so sync needs the Internet even at home, except
   the first time. Fortress uses the public relays of n0, or your own (iroh-relay) once you enter its
-  address in Settings, under Devices, on every PC.
+  address in Settings, under Devices, on every PC. [How to run one](RELAY.md).
 - **Windows may ask** whether Fortress may use the network the first time. Allowing it helps PCs
   connect directly.
 - **A PC named “New PC” that never syncs** did not get the vault, say because the first PC was locked
