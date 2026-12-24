@@ -99,8 +99,14 @@ impl Vault {
         self.with_log(|log| Ok(log.device_id()))
     }
 
+    /// True on the device that created the vault, which alone approves and removes others.
+    pub fn is_creator(&self) -> Result<bool, VaultError> {
+        self.with_log(|log| Ok(log.device_id() == log.origin().genesis))
+    }
+
     /// The secret key of this device, which proves to the others who it is on the network. A
-    /// device that never wrote to the vault gets another one at its next unlock.
+    /// device that never wrote to the vault, and did not join it (`write_joined`), gets another
+    /// one at its next unlock.
     pub fn device_secret(&self) -> Result<Zeroizing<[u8; 32]>, VaultError> {
         self.with_log(|log| Ok(log.secret()))
     }

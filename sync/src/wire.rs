@@ -10,9 +10,15 @@ use fortress_core::index::NodeId;
 use fortress_core::oplog::{DeviceId, Head, MAX_LOG_BYTES};
 use fortress_core::vault::LogEnd;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 const REQUEST_LIMIT: usize = 4 * 1024;
+/// The bidirectional marks, embeddings, overrides and isolates of Unicode.
+const REORDERING: [char; 12] = [
+    '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
 const DONE: u8 = 0;
 const REFUSED: u8 = 1;
 /// The answer is still being made.
@@ -77,8 +83,13 @@ pub enum Request {
     FetchFiles,
 }
 
-impl Request {
-    /// Longest answer read. A log part holds at least one batch, however long: a large import
+/// A request and the longest answer read to it.
+pub trait Ask: Serialize {
+    fn answer_limit(&self) -> usize;
+}
+
+impl Ask for Request {
+    /// A log part holds at least one batch, however long: a large import
     /// is one.
     fn answer_limit(&self) -> usize {
         match self {
@@ -110,12 +121,13 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// The first `most` characters of `text`, without control characters: on one line of the journal.
+/// The first `most` characters of `text` on one line, without control characters nor those that
+/// change the order the text is read in.
 pub fn printable(text: &str, most: usize) -> String {
     text.chars()
         .take(most)
         .map(|character| {
-            if character.is_control() {
+            if character.is_control() || REORDERING.contains(&character) {
                 ' '
             } else {
                 character
@@ -178,7 +190,10 @@ impl Reply {
 
 /// Sends `request` on a stream of its own; the reply is then read as it arrives. Fails when the
 /// connection does, or when the other device stays quiet.
-pub async fn ask_for(connection: &Connection, request: &Request) -> Result<Result<Reply, Refused>> {
+pub async fn ask_for(
+    connection: &Connection,
+    request: &impl Ask,
+) -> Result<Result<Reply, Refused>> {
     let (mut send, receive): (SendStream, RecvStream) = in_time(connection.open_bi()).await?;
     in_time(send.write_all(&serde_json::to_vec(request)?)).await?;
     send.finish()?;
@@ -198,14 +213,14 @@ pub async fn ask_for(connection: &Connection, request: &Request) -> Result<Resul
 }
 
 /// Like `ask_for`, for an answer of use only once whole.
-pub async fn ask(connection: &Connection, request: &Request) -> Result<Answer> {
+pub async fn ask(connection: &Connection, request: &impl Ask) -> Result<Answer> {
     match ask_for(connection, request).await? {
         Ok(mut reply) => Ok(Ok(reply.rest().await?)),
         Err(refused) => Ok(Err(refused)),
     }
 }
 
-pub async fn read_request(receive: &mut RecvStream) -> Result<Request> {
+pub async fn read_request<T: DeserializeOwned>(receive: &mut RecvStream) -> Result<T> {
     let bytes: Vec<u8> = in_time(receive.read_to_end(REQUEST_LIMIT)).await?;
     Ok(serde_json::from_slice(&bytes)?)
 }

@@ -40,6 +40,13 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
 - **A fake library beside the program.** Windows loads the libraries `fortress.exe` needs from
   System32 only, so a DLL that a download left in the folder Fortress runs from, such as
   Downloads, is never loaded.
+- **A stranger who tries to join or read a synced vault.** A PC gets a vault only with a code that
+  works once, for ten minutes, and only after you confirm on the PC that created the vault that
+  both show the same number: someone who stole the code, or changed it on its way, shows another
+  one. Neither the password nor
+  the vault key is ever sent. Only the PCs you added are answered, each proved by its own key, and
+  everything that arrives is checked before the vault takes it. A vault with no other PC never
+  goes on the network to sync, and locking stops the sync.
 - **Accidental loss while importing.** An original is erased only after its encrypted copy has
   been checked and saved in the vault.
 
@@ -65,10 +72,16 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   [traces Windows may keep](docs/GUIDE.md#how-it-works).
 - **Losing both your password and your recovery key.** There is no back door: nobody can open the
   vault then, including the authors of Fortress.
-- **A removed device in a format 2 vault.** Format 2 is a prerelease, off unless turned on, and
-  hidden in 1.0. In it, removing a device does not change the vault key: a removed device that
-  still has that key can join again under a new device key. Fortress 1.1 fixes this, with joins
-  the creating device approves and a re-key of format 2 vaults.
+- **A removed device keeps what it has.** Removing a PC from a synced vault (format 2, a
+  prerelease) stops it from receiving anything new once your other PCs learned of it, at their
+  next sync, and it cannot join again without a new code that you confirm. It still opens the copy it already holds with the password. If it was stolen,
+  also run Re-key Vault and change the password, then add your other PCs again.
+- **Who sees that your PCs sync.** What syncs is encrypted between your PCs, and a relay only
+  carries encrypted data. A relay, yours or the public ones of n0, does see the IP addresses of
+  your PCs, when they are on and how much they exchange. So does your network. Someone who knows
+  the id of one of your devices and how to reach it can also learn its other network addresses,
+  though nothing of the vault: a device id appears only in the vault folder, in a pairing code and
+  to the relay.
 - **What could not be tested without real hardware.** The automated tests check the server side
   of each protection with simulated events. Locking on Win+L, on sleep (including Modern Standby),
   the Windows Hello prompt and the refusal of a real memory dumper have not been checked on real

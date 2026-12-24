@@ -15,6 +15,7 @@ describe("SETTINGS_SECTIONS", () => {
       "explorer",
       "security",
       "vault",
+      "devices",
       "updates",
       "about",
     ]);

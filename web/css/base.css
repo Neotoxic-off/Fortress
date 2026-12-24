@@ -292,6 +292,21 @@ a {
   transition: border-color var(--motion-fast) var(--ease);
 }
 
+.field textarea {
+  padding: 12px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--fill-control);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  resize: none;
+  outline: none;
+  transition: border-color var(--motion-fast) var(--ease);
+}
+
+.field textarea:focus-visible,
 .field input:focus-visible,
 .move-name-row input:focus-visible {
   border-color: var(--color-accent);

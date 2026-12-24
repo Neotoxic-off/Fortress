@@ -72,7 +72,7 @@ fn rejected<T>(reason: &str) -> Result<T, VaultError> {
 /// The log of `device` in `session`, with its bytes; refused when it is damaged or cannot be read.
 /// This device's own counts up to its last recorded batch: what a failed append left past it is
 /// cut by the next one, so it must not travel.
-fn whole_log(
+pub(super) fn whole_log(
     session: &LogSession,
     key: &MasterKey,
     device: &DeviceId,
@@ -108,18 +108,27 @@ fn whole_logs(
         .collect()
 }
 
-/// What `device` is to the vault. The logs are read for it only when the answer may have changed,
-/// so a stranger that keeps asking costs nothing.
+/// Asks `question` of the devices of the vault. The logs are read for it only when the answer may
+/// have changed, so a stranger that keeps asking costs nothing.
+fn ask_roster<T>(
+    session: &mut LogSession,
+    key: &MasterKey,
+    question: impl FnOnce(&Roster) -> T,
+) -> Result<T, VaultError> {
+    if let Some(roster) = session.known_roster() {
+        return Ok(question(roster));
+    }
+    let roster: Roster = roster_of(session.origin(), &parsed(whole_logs(session, key)?));
+    Ok(question(session.keep_roster(roster)))
+}
+
+/// What `device` is to the vault.
 fn standing_in(
     session: &mut LogSession,
     key: &MasterKey,
     device: &DeviceId,
 ) -> Result<Standing, VaultError> {
-    if let Some(roster) = session.known_roster() {
-        return Ok(roster.standing(device));
-    }
-    let roster: Roster = roster_of(session.origin(), &parsed(whole_logs(session, key)?));
-    Ok(session.keep_roster(roster).standing(device))
+    ask_roster(session, key, |roster| roster.standing(device))
 }
 
 /// True when a log of `held` bytes still opens at the next unlock with `more` bytes added.
@@ -191,7 +200,7 @@ fn grown_log(
 
 impl Vault {
     /// Runs `action` on the open vault, unless a re-key is under way: its files then change key.
-    fn while_syncable<T>(
+    pub(super) fn while_syncable<T>(
         &self,
         action: impl FnOnce(&mut LogSession, &MasterKey, &mut Index) -> Result<T, VaultError>,
     ) -> Result<T, VaultError> {
@@ -213,6 +222,26 @@ impl Vault {
             let standing: Standing = standing_in(log, &log_key(key), device)?;
             Ok(*device != log.device_id()
                 && matches!(standing, Standing::Creator | Standing::Approved))
+        })
+    }
+
+    /// The other devices this one syncs with: the creator, and those it approved.
+    pub fn sync_peers(&self) -> Result<Vec<DeviceId>, VaultError> {
+        self.while_syncable(|log, key, _| {
+            let own: DeviceId = log.device_id();
+            ask_roster(log, &log_key(key), |roster| {
+                roster
+                    .devices()
+                    .filter(|device| **device != own)
+                    .filter(|device| {
+                        matches!(
+                            roster.standing(device),
+                            Standing::Creator | Standing::Approved
+                        )
+                    })
+                    .cloned()
+                    .collect()
+            })
         })
     }
 

@@ -23,6 +23,9 @@ import {
   parseStringList,
   parseUpdateStatus,
   SchemaError,
+  parseDevices,
+  parseJoin,
+  parseSync,
 } from "./schema.js";
 import type { ImportProgress, Status } from "./schema.js";
 
@@ -564,5 +567,75 @@ describe("parseReauthStatus", () => {
     ["no object", null],
   ])("refuses %s", (_: string, body: unknown): void => {
     expect(() => parseReauthStatus(body)).toThrow(SchemaError);
+  });
+});
+
+const SYNC: Readonly<Record<string, unknown>> = {
+  on: true,
+  syncing: false,
+  arrivals: 2,
+  filesLeft: 1,
+  lastSyncs: [{ id: "b", at: 1_800_000_000, relayed: false }],
+  pairing: { state: "idle" },
+};
+
+describe("parseSync", () => {
+  it.each<[Readonly<Record<string, unknown>>]>([
+    [{ state: "idle" }],
+    [{ state: "waiting", secondsLeft: 60 }],
+    [{ state: "asking", name: "Laptop", number: "123 456" }],
+    [{ state: "sending" }],
+    [{ state: "added", name: "Laptop" }],
+    [{ state: "declined" }],
+    [{ state: "failed", reason: "It left." }],
+  ])("reads a sync whose pairing is %j", (pairing: Readonly<Record<string, unknown>>) => {
+    expect(parseSync({ ...SYNC, pairing })).toEqual({ ...SYNC, pairing });
+  });
+
+  it.each<[string, unknown]>([
+    ["an unknown pairing", { ...SYNC, pairing: { state: "open" } }],
+    ["a number that is missing", { ...SYNC, pairing: { state: "asking", name: "Laptop" } }],
+    ["last syncs that are no list", { ...SYNC, lastSyncs: {} }],
+    ["no object", null],
+  ])("rejects %s", (_: string, value: unknown) => {
+    expect(() => parseSync(value)).toThrow(SchemaError);
+  });
+});
+
+describe("parseDevices", () => {
+  const device: Readonly<Record<string, unknown>> = {
+    id: "b",
+    name: null,
+    standing: "approved",
+    isThisOne: false,
+  };
+
+  it("reads the list", () => {
+    const list: Readonly<Record<string, unknown>> = {
+      devices: [device],
+      canManage: true,
+      relay: null,
+    };
+    expect(parseDevices(list)).toEqual(list);
+  });
+
+  it("rejects an unknown standing", () => {
+    const devices: unknown[] = [{ ...device, standing: "admin" }];
+    expect(() => parseDevices({ devices, canManage: true, relay: null })).toThrow(SchemaError);
+  });
+});
+
+describe("parseJoin", () => {
+  it.each<[Readonly<Record<string, unknown>>]>([
+    [{ state: "idle" }],
+    [{ state: "waiting" }],
+    [{ state: "joined" }],
+    [{ state: "failed", reason: "It was declined." }],
+  ])("reads %j", (join: Readonly<Record<string, unknown>>) => {
+    expect(parseJoin(join)).toEqual(join);
+  });
+
+  it("rejects a failure without a reason", () => {
+    expect(() => parseJoin({ state: "failed" })).toThrow(SchemaError);
   });
 });

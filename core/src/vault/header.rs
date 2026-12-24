@@ -272,6 +272,14 @@ fn parse_header(bytes: &[u8]) -> Result<Header, VaultError> {
     }
 }
 
+/// What the header `bytes` say of the logs of a vault; `None` for a vault of format 1.
+pub(super) fn log_origin_of(bytes: &[u8]) -> Result<Option<Origin>, VaultError> {
+    if bytes.len() as u64 > MAX_HEADER_BYTES {
+        return Ok(None);
+    }
+    Ok(parse_header(bytes)?.origin())
+}
+
 /// The header's bytes; `None` when it is missing, or unreadable, which is logged.
 fn read_header_bytes(path: &Path) -> Option<Vec<u8>> {
     match read_limited(path) {

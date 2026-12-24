@@ -291,9 +291,36 @@ close Fortress, rename `index.bin.v1` to `index.bin`, and in `vault.json` set `"
 delete the `vaultId` and `genesisDevice` lines. Files imported after the upgrade stay in the
 folder and show up under **Recovered**; other changes made since are lost.
 
-In an upgraded vault, only the device that upgraded or created it will be able to remove another
-device from it, so a lost or stolen device cannot shut the others out. If that device is lost, run
-**Re-key Vault** on another one: it takes over that role.
+### Prerelease: one vault on several PCs
+
+An upgraded vault can live on several PCs, which sync with each other directly: there is no account
+and no server holding your files.
+
+1. On the PC that upgraded or created the vault, open Settings, under Devices, and choose **Add
+   Device…**. Copy the code it shows. It works once, for ten minutes, while the vault is unlocked.
+2. On the other PC, start Fortress and choose **Join from Another PC…**. Paste the code and choose
+   where to keep the vault.
+3. Both PCs show a number. If it is the same, choose **Same Number, Add It** on the first PC. If it
+   is not, choose **Don’t Add**: someone else used the code.
+4. Type the vault's password on the new PC. Its files then start to arrive.
+
+- **When it syncs:** while the vault is unlocked on both PCs, usually within half a minute of a change.
+  Locking stops it, and the next sync goes on from there. **Sync Now** does it at once.
+- **A file that has not arrived yet** is listed, but does not open: Fortress says so. Check Vault
+  and Back Up Vault name such files too, so back up a new PC only once it is up to date.
+- **Speed:** PCs on the same network, or that find a direct way to each other, sync fast. When they
+  cannot, the data goes through a relay, which is slow for large files; Settings says so. For a
+  large vault, make the first sync with both PCs on the same network.
+- **Relay:** PCs find each other through a relay, so sync needs the Internet even at home, except
+  the first time. Fortress uses the public relays of n0, or your own (iroh-relay) once you enter its
+  address in Settings, under Devices, on every PC.
+- **Windows may ask** whether Fortress may use the network the first time. Allowing it helps PCs
+  connect directly.
+- **Removing a PC** is final and stops new changes from reaching it, once your other PCs learned of
+  it at their next sync. It keeps what it already has.
+  Only the PC that upgraded, created or last re-keyed the vault can add or remove others, so a
+  stolen PC cannot shut the others out. If that PC is lost, run **Re-key Vault** on another one:
+  it takes over, and the other PCs must be added again.
 
 ### Where do my originals go?
 

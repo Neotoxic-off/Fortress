@@ -3,6 +3,8 @@
 //! bytes. The device that connects leads: it fetches what the other has, then asks it to do the
 //! same. The vault checks all that arrives (`fortress_core::vault`).
 
+mod pairing;
+mod progress;
 mod wire;
 
 use std::collections::HashMap;
@@ -10,6 +12,7 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
+use fortress_core::crypto::from_hex;
 use fortress_core::index::NodeId;
 use fortress_core::journal;
 use fortress_core::oplog::{DeviceId, Head};
@@ -19,10 +22,17 @@ use iroh::endpoint::{
     Builder, Connection, Incoming, QuicTransportConfig, RecvStream, RelayMode, SendStream, VarInt,
     presets,
 };
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey};
+use iroh::{Endpoint, EndpointId, RelayMap, RelayUrl, SecretKey};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
+use zeroize::Zeroizing;
 
+pub use iroh::EndpointAddr;
+pub use pairing::{Arrived, Joining, Number, Pairing};
+pub use progress::{LastSync, Progress};
+
+use pairing::{Invitation, MOST_GUESTS};
+use progress::{Fetching, Tracker};
 use wire::{
     Answer, Refused, Reply, Request, WireEnd, ask, ask_for, printable, read_request, write_answer,
 };
@@ -45,6 +55,8 @@ const FINISHED: VarInt = VarInt::from_u32(0);
 const NOT_ALLOWED: VarInt = VarInt::from_u32(1);
 const TOO_MANY: VarInt = VarInt::from_u32(2);
 const ONLY_THE_LEADER: &str = "Only the device that connected may ask that.";
+const NOT_A_RELAY: &str = "A relay address looks like https://relay.example.org.";
+const UNREACHABLE: &str = "The other device cannot be reached.";
 const UNAVAILABLE: &str = "The other device could not answer.";
 
 /// The servers that help two devices find a way to each other, and carry their encrypted bytes
@@ -55,20 +67,47 @@ pub enum Relays {
     Public,
     /// The user's own, by its `https` address.
     Own(String),
+    /// None, and nothing leaves this PC.
+    #[cfg(any(test, feature = "test-support"))]
+    Loopback,
 }
 
 impl Relays {
+    /// The user's own relay at `address`, which must be an `https` one.
+    pub fn own(address: &str) -> Result<Self> {
+        let relays: Self = Self::Own(address.trim().to_owned());
+        relays.mode()?;
+        Ok(relays)
+    }
+
     fn mode(&self) -> Result<RelayMode> {
         match self {
             Self::Public => Ok(RelayMode::Default),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Loopback => Ok(RelayMode::Disabled),
             Self::Own(address) => {
-                let url: RelayUrl = address.parse().context("not a relay address")?;
+                let url: RelayUrl = address.parse().context(NOT_A_RELAY)?;
                 if url.scheme() != "https" {
-                    bail!("a relay address starts with https://");
+                    bail!(NOT_A_RELAY);
                 }
                 Ok(RelayMode::custom([url]))
             }
         }
+    }
+
+    fn builder(&self) -> Result<Builder> {
+        let builder: Builder = Endpoint::builder(presets::Minimal).relay_mode(self.mode()?);
+        #[cfg(any(test, feature = "test-support"))]
+        if *self == Self::Loopback {
+            return Ok(builder.clear_ip_transports().bind_addr("127.0.0.1:0")?);
+        }
+        Ok(builder)
+    }
+
+    /// The address of each. A device waits on one of them, so it is found by its id alone.
+    fn urls(&self) -> Result<Vec<RelayUrl>> {
+        let map: RelayMap = self.mode()?.relay_map();
+        Ok(map.urls())
     }
 }
 
@@ -87,6 +126,13 @@ struct Shared {
     /// One fetch of each kind at a time, so two connections never fetch the same thing.
     fetching_logs: Mutex<()>,
     fetching_files: Mutex<()>,
+    /// The code given to add a device, until it is replaced or taken back.
+    invitation: StdMutex<Option<Invitation>>,
+    /// Places for devices that say they have the code.
+    guests: Semaphore,
+    /// Where devices were said to be, beside their relays.
+    addresses: StdMutex<HashMap<DeviceId, EndpointAddr>>,
+    tracker: Arc<Tracker>,
     /// Connections being served, for each device.
     served: StdMutex<HashMap<DeviceId, usize>>,
     /// Everything that runs for the node; `None` once it left the network.
@@ -160,6 +206,7 @@ impl Drop for Closing {
 /// The open vault on the network, until `close` or dropped.
 pub struct SyncNode {
     endpoint: Endpoint,
+    relays: Relays,
     shared: Arc<Shared>,
 }
 
@@ -194,6 +241,14 @@ async fn on_vault<T: Send + 'static>(
     Ok(tokio::task::spawn_blocking(move || work(&shared.vault)).await?)
 }
 
+/// The DNS servers of this PC alone: iroh would ask public ones when they do not answer.
+fn resolver() -> DnsResolver {
+    DnsResolver::builder()
+        .with_system_defaults()
+        .disable_fallback()
+        .build()
+}
+
 fn device_of(endpoint: &EndpointId) -> Result<DeviceId> {
     DeviceId::try_from(fortress_core::crypto::to_hex(endpoint.as_bytes()))
         .map_err(|_| anyhow!("not a device id"))
@@ -219,25 +274,19 @@ fn refusal(error: &VaultError) -> Refused {
 impl SyncNode {
     /// Puts the open vault on the network under this device's key.
     pub async fn open(vault: Arc<Vault>, relays: &Relays) -> Result<Self> {
-        let builder: Builder = Endpoint::builder(presets::Minimal).relay_mode(relays.mode()?);
-        Self::bind(vault, builder).await
-    }
-
-    async fn bind(vault: Arc<Vault>, builder: Builder) -> Result<Self> {
-        let key: SecretKey = SecretKey::from_bytes(&*vault.device_secret()?);
+        let reading: Arc<Vault> = Arc::clone(&vault);
+        let secret: Zeroizing<[u8; 32]> =
+            tokio::task::spawn_blocking(move || reading.device_secret()).await??;
+        let key: SecretKey = SecretKey::from_bytes(&secret);
         let limits: QuicTransportConfig = QuicTransportConfig::builder()
             .max_concurrent_bidi_streams(VarInt::from_u32(MOST_STREAMS))
             .max_concurrent_uni_streams(VarInt::from_u32(0))
             .build();
-        // The resolver of iroh asks public servers when the one of this PC does not answer.
-        let resolver: DnsResolver = DnsResolver::builder()
-            .with_system_defaults()
-            .disable_fallback()
-            .build();
-        let endpoint: Endpoint = builder
-            .dns_resolver(resolver)
+        let endpoint: Endpoint = relays
+            .builder()?
+            .dns_resolver(resolver())
             .secret_key(key)
-            .alpns(vec![PROTOCOL.to_vec()])
+            .alpns(vec![PROTOCOL.to_vec(), pairing::PROTOCOL.to_vec()])
             .transport_config(limits)
             .bind()
             .await?;
@@ -245,22 +294,77 @@ impl SyncNode {
             vault,
             fetching_logs: Mutex::new(()),
             fetching_files: Mutex::new(()),
+            invitation: StdMutex::default(),
+            guests: Semaphore::new(MOST_GUESTS),
+            addresses: StdMutex::default(),
+            tracker: Arc::default(),
             served: StdMutex::default(),
             tasks: StdMutex::new(Some(JoinSet::new())),
         });
         shared.spawn(accept_all(endpoint.clone(), Arc::clone(&shared)));
-        Ok(Self { endpoint, shared })
+        Ok(Self {
+            endpoint,
+            relays: relays.clone(),
+            shared,
+        })
     }
 
     /// Where this device can be reached now: its id, its relay and its own addresses.
-    #[must_use]
-    pub fn address(&self) -> EndpointAddr {
+    fn address(&self) -> EndpointAddr {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.relays == Relays::Loopback {
+            return self
+                .endpoint
+                .bound_sockets()
+                .into_iter()
+                .fold(EndpointAddr::new(self.endpoint.id()), |address, socket| {
+                    address.with_ip_addr(socket)
+                });
+        }
         self.endpoint.addr()
+    }
+
+    /// Remembers that a device may be found at `address`, beside its relays.
+    pub fn remember(&self, address: EndpointAddr) -> Result<()> {
+        self.shared
+            .addresses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(device_of(&address.id)?, address);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn progress(&self) -> Progress {
+        self.shared.tracker.read()
+    }
+
+    /// Like `sync_with`, wherever `device` is now.
+    pub async fn sync_device(&self, device: &DeviceId) -> Result<Received> {
+        let id: [u8; 32] = from_hex(device.as_str()).context("not a device id")?;
+        let known: Option<EndpointAddr> = self
+            .shared
+            .addresses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(device)
+            .cloned();
+        let address: EndpointAddr = match known {
+            Some(address) => address,
+            None => EndpointAddr::new(EndpointId::from_bytes(&id)?),
+        };
+        let relays: Vec<RelayUrl> = self.relays.urls()?;
+        self.sync_with(
+            relays
+                .into_iter()
+                .fold(address, EndpointAddr::with_relay_url),
+        )
+        .await
     }
 
     /// Syncs with the device at `address` both ways: changes first, then files. What arrived
     /// stays when it stops halfway, and the next sync goes on from there.
-    pub async fn sync_with(&self, address: EndpointAddr) -> Result<Received> {
+    async fn sync_with(&self, address: EndpointAddr) -> Result<Received> {
         let device: DeviceId = device_of(&address.id)?;
         if !is_allowed(&self.shared, &device).await? {
             bail!("that device does not take part in the vault");
@@ -268,23 +372,39 @@ impl SyncNode {
         let connecting = self.endpoint.connect(address, PROTOCOL);
         let connection: Connection = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
             .await
-            .context("the other device cannot be reached")??;
+            .context(UNREACHABLE)?
+            .context(UNREACHABLE)?;
         let _closing: Closing = Closing(connection.clone());
         self.shared.spawn(serve(
             connection.clone(),
             Arc::clone(&self.shared),
-            device,
+            device.clone(),
             Side::Leading,
         ));
-        lead(&connection, &self.shared).await
+        let received: Received = lead(&connection, &self.shared).await?;
+        self.shared.tracker.synced(&device, is_relayed(&connection));
+        Ok(received)
     }
 
-    /// Leaves the network. A sync under way stops where it is; what it was writing to the vault
-    /// ends at the latest when the vault locks.
-    pub async fn close(&self) {
+    /// Stops all that runs at once: nothing is asked of the vault from here on. A sync under way
+    /// stops where it is; what it was writing to the vault ends at the latest when that locks.
+    pub fn stop(&self) {
+        self.cancel_pairing();
         self.shared.stop();
+    }
+
+    /// Stops, and tells the other devices.
+    pub async fn close(&self) {
+        self.stop();
         self.endpoint.close().await;
     }
+}
+
+fn is_relayed(connection: &Connection) -> bool {
+    connection
+        .paths()
+        .iter()
+        .any(|path| path.is_selected() && path.is_relay())
 }
 
 async fn lead(connection: &Connection, shared: &Arc<Shared>) -> Result<Received> {
@@ -310,6 +430,7 @@ fn done(answer: Answer) -> Result<Vec<u8>> {
 /// Brings every log that goes further on the other device up to there; returns how many did.
 async fn fetch_logs(connection: &Connection, shared: &Arc<Shared>) -> Result<usize> {
     let _one: tokio::sync::MutexGuard<'_, ()> = shared.fetching_logs.lock().await;
+    let _fetching: Fetching = Fetching::begin(&shared.tracker);
     let answer: Vec<u8> = done(ask(connection, &Request::LogEnds).await?)?;
     let theirs: Vec<WireEnd> = serde_json::from_slice(&answer)?;
     let own: DeviceId = on_vault(shared, Vault::device_id).await??;
@@ -350,6 +471,7 @@ async fn fetch_log(
             bail!("the other device gave less than it said it holds");
         }
         at = next;
+        shared.tracker.arrived();
     }
     Ok(at.head.seq > start)
 }
@@ -357,12 +479,21 @@ async fn fetch_log(
 /// Fetches every file missing here. One the other device does not hold, or that does not check
 /// out, is left for the next sync and does not stop the others.
 async fn fetch_files(connection: &Connection, shared: &Arc<Shared>) -> Result<Received> {
-    let _one: tokio::sync::MutexGuard<'_, ()> = shared.fetching_files.lock().await;
+    // Files may take hours to come from one device: a sync with another does not wait for them.
+    let Ok(_one): Result<tokio::sync::MutexGuard<'_, ()>, _> = shared.fetching_files.try_lock()
+    else {
+        return Ok(Received::default());
+    };
+    let _fetching: Fetching = Fetching::begin(&shared.tracker);
     let missing: Vec<MissingBlob> = on_vault(shared, Vault::missing_blobs).await??;
     let mut received: Received = Received::default();
+    let count: usize = missing.len();
+    shared.tracker.files_left(count);
     for blob in missing {
         if fetch_file(connection, shared, &blob).await? {
             received.files += 1;
+            shared.tracker.files_left(count - received.files);
+            shared.tracker.arrived();
         } else {
             received.files_left += 1;
         }
@@ -491,6 +622,9 @@ async fn welcome(incoming: Incoming, shared: Arc<Shared>) -> Result<()> {
         .await
         .context("no handshake in time")??;
     let device: DeviceId = device_of(&connection.remote_id())?;
+    if connection.alpn() == pairing::PROTOCOL {
+        return pairing::receive_guest(connection, shared, device).await;
+    }
     if !is_allowed(&shared, &device).await.unwrap_or(false) {
         connection.close(NOT_ALLOWED, b"not allowed");
         return Ok(());
@@ -536,13 +670,17 @@ async fn answer_one(
         connection.close(NOT_ALLOWED, b"not allowed");
         return Ok(());
     }
-    write_answer(&mut send, answer_to(connection, shared, side, request)).await
+    write_answer(
+        &mut send,
+        answer_to(connection, shared, (device, side), request),
+    )
+    .await
 }
 
 async fn answer_to(
     connection: &Connection,
     shared: &Arc<Shared>,
-    side: Side,
+    (device, side): (&DeviceId, Side),
     request: Request,
 ) -> Result<Answer> {
     let given: Result<Vec<u8>, VaultError> = match request {
@@ -567,7 +705,13 @@ async fn answer_to(
             return Ok(Err(Refused::new(ONLY_THE_LEADER)));
         }
         Request::FetchLogs => return Ok(outcome(fetch_logs(connection, shared).await)),
-        Request::FetchFiles => return Ok(outcome(fetch_files(connection, shared).await)),
+        Request::FetchFiles => {
+            let fetched: Result<Received> = fetch_files(connection, shared).await;
+            if fetched.is_ok() {
+                shared.tracker.synced(device, is_relayed(connection));
+            }
+            return Ok(outcome(fetched));
+        }
     };
     Ok(given.map_err(|error| refusal(&error)))
 }

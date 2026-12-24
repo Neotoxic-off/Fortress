@@ -92,7 +92,7 @@ impl Server {
         Ok(reply.status)
     }
 
-    async fn lock(&self) -> Fallible<()> {
+    pub(super) async fn lock(&self) -> Fallible<()> {
         let reply: Reply = self.post("/api/lock", json!({})).await?;
         if reply.status != 204 {
             return Err(format!("lock answered {}", reply.status).into());

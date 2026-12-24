@@ -34,6 +34,7 @@ mod check;
 mod devices;
 mod exchange;
 mod header;
+mod join;
 mod log_backup;
 mod log_rekey;
 mod log_session;
@@ -48,6 +49,7 @@ mod settings;
 pub use backup::BackupTarget;
 pub use devices::KnownDevice;
 pub use exchange::{LogEnd, MissingBlob};
+pub use join::JoinFiles;
 pub use rollback::{OlderCopy, RollbackRecords};
 
 use header::Unlocking;
@@ -64,6 +66,7 @@ const BLOBS_DIR: &str = "blobs";
 const STAGING_EXTENSION: &str = "part";
 /// The encrypted sidecar next to a blob, holding the file's name for the Recovered folder.
 const META_EXTENSION: &str = "meta";
+const NOT_HERE_YET: &str = "This file is not on this device. It may still arrive with a sync, once a device that has it is on.";
 const NOT_SAVED: &str = "Fortress could not finish saving it in the vault, so it was left out and the original was kept.";
 const THUMBS_DIR: &str = "thumbs";
 const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
@@ -1157,12 +1160,32 @@ impl Vault {
             .map(|(_, passed)| *passed))
     }
 
+    /// True when the encrypted file of `id` is not in the vault folder but may still arrive from
+    /// another device of the vault.
+    fn awaits(&self, id: &NodeId) -> Result<bool, VaultError> {
+        if self.blob_path(id).try_exists()? {
+            return Ok(false);
+        }
+        match self.sync_peers() {
+            Ok(peers) => Ok(!peers.is_empty()),
+            // Of format 1, or in the middle of a re-key: nothing arrives.
+            Err(VaultError::Rejected(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn open_container(&self, id: &NodeId) -> Result<File, VaultError> {
+        if self.awaits(id)? {
+            return Err(VaultError::Rejected(NOT_HERE_YET.to_owned()));
+        }
+        Ok(File::open(self.blob_path(id))?)
+    }
+
     /// The file's content, not yet compared with its hash: the caller feeds what it reads to a
     /// `ContentCheck` of `FileInfo::hash` and lets nothing out unless it passes.
     pub fn open_blob(&self, id: &NodeId) -> Result<(BlobReader<File>, FileInfo), VaultError> {
         let (key, info): (MasterKey, FileInfo) = self.key_and_file(id)?;
-        let reader: BlobReader<File> =
-            BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?;
+        let reader: BlobReader<File> = BlobReader::open(self.open_container(id)?, &key, info.size)?;
         Ok((reader, info))
     }
 
@@ -1192,7 +1215,7 @@ impl Vault {
             return Ok(None);
         }
         let source: Zeroizing<Vec<u8>> = Zeroizing::new(
-            BlobReader::open(File::open(self.blob_path(id))?, &key, info.size)?
+            BlobReader::open(self.open_container(id)?, &key, info.size)?
                 .read_range(0, info.size - 1)?,
         );
         let mut check: ContentCheck = ContentCheck::new(info.hash.as_deref());

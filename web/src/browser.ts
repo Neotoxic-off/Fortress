@@ -102,7 +102,7 @@ import {
   type SortKey,
   type SortOrder,
 } from "./sort.js";
-import { forgetThumbnails } from "./thumbs.js";
+import { forgetThumbnails, retryMissingThumbnails } from "./thumbs.js";
 import { reportError, showToast, TOAST_MILLISECONDS } from "./toast.js";
 import { UndoSlot } from "./undo.js";
 
@@ -496,6 +496,15 @@ export class Browser implements BrowserControl, PaletteHost {
     this.sort = preferences().sort;
     this.setNodes(await fetchNodes());
     this.render();
+  }
+
+  /** Like `reload`, after files arrived: those without a preview get another chance at one. */
+  public async reloadArrivals(): Promise<void> {
+    retryMissingThumbnails();
+    for (const tile of this.tiles.values()) {
+      if (tile.querySelector(".no-thumb") !== null) delete tile.dataset["signature"];
+    }
+    await this.reload();
   }
 
   public reset(): void {

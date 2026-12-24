@@ -1,0 +1,850 @@
+//! Letting a new device in. The creator shows a code that says where it is and holds a secret good
+//! for one device and ten minutes. The new device connects with it, both show the same number, and
+//! nothing of the vault leaves before the user confirms on the creator that they match: someone
+//! who got hold of the code would show another number. Each device draws a part of the number, the
+//! new one bound to its part before it sees the other's, so someone between the two, who may have
+//! altered the code too, cannot pick a key that gives the number they want.
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail};
+use fortress_core::crypto::{from_hex, from_hex_bytes, random_bytes, to_hex};
+use fortress_core::oplog::{Device, DeviceId, Devices, MAX_LOG_BYTES};
+use fortress_core::vault::{JoinFiles, Vault, VaultError};
+use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::wire::{Answer, Ask, Refused, ask, printable, read_request, write_answer};
+use crate::{
+    CONNECT_TIMEOUT, FINISHED, NOT_ALLOWED, Relays, Shared, SyncNode, UNREACHABLE, device_of, note,
+    on_vault, resolver,
+};
+
+pub const PROTOCOL: &[u8] = b"fortress/pair/1";
+const CODE_LIFE: Duration = Duration::from_mins(10);
+/// How long the creator waits for a relay before it gives a code without one, good on the local
+/// network only.
+const RELAY_WAIT: Duration = Duration::from_secs(10);
+/// For a device that connects to show that it has the code, then to ask for the vault.
+const GREETING_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
+/// For the new device to say that it wrote its vault, once everything was sent.
+const WRITTEN_TIMEOUT: Duration = Duration::from_mins(5);
+/// Devices without a proven code served at once, so they leave room for those of the vault.
+pub const MOST_GUESTS: usize = 4;
+/// How a device that joins closes the connection when it did not get its vault.
+const GAVE_UP: VarInt = VarInt::from_u32(3);
+const CODE_PREFIX: &str = "fortress1-";
+const SECRET_BYTES: usize = 16;
+const NONCE_BYTES: usize = 16;
+const MOST_ADDRESSES: usize = 8;
+const MOST_CODE_CHARS: usize = 2048;
+const MOST_NAME_CHARS: usize = 64;
+const NUMBER_CONTEXT: &str = "fortress pairing number v1";
+const COMMITMENT_CONTEXT: &str = "fortress pairing commitment v1";
+
+const NOT_A_CODE: &str = "That is not a Fortress pairing code. Copy the whole code again.";
+const CODE_USED: &str = "That code is no longer valid. Make a new one on the other device.";
+const DECLINED: &str = "The other device did not let this one in.";
+const NOT_THE_CREATOR: &str = "Only the device that created the vault can add devices.";
+const GUEST_LEFT: &str = "The other device left before it got the vault. Make a new code.";
+const UNSURE: &str = "The connection was lost at the very end. If the other device did not get the vault, remove it from the list and make a new code.";
+const CODE_REFUSED: &str =
+    "That code is no longer valid, or the connection was lost. Make a new one on the other device.";
+const HOST_LEFT: &str =
+    "The connection to the other device was lost. Make a new code on that device.";
+const NO_ONE_ASKS: &str = "No device is asking to join.";
+
+/// The number both devices show, as "123 456".
+pub type Number = String;
+type Nonce = [u8; NONCE_BYTES];
+
+/// Where adding a device stands, on the creator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pairing {
+    /// No code is valid.
+    Idle,
+    /// A code is valid, and no device used it yet.
+    Waiting {
+        left: Duration,
+    },
+    /// A device used the code: does it show this number?
+    Asking {
+        name: String,
+        number: Number,
+    },
+    /// The user let the device in, and it is being given what the vault starts from.
+    Sending,
+    /// How it ended.
+    Added {
+        name: String,
+    },
+    Declined,
+    Failed {
+        reason: String,
+    },
+}
+
+struct Guest {
+    device: DeviceId,
+    name: String,
+    /// This device's part of the number, and what the guest bound itself to before it saw it.
+    nonce: Nonce,
+    commitment: String,
+    /// `None` until the guest gave its part.
+    number: Option<Number>,
+    /// `None` until the user answered.
+    decision: watch::Sender<Option<bool>>,
+    /// Once the device has what the vault starts from, or why it does not.
+    ended: Option<Result<(), String>>,
+}
+
+impl Guest {
+    fn state(&self, left: Option<Duration>) -> Pairing {
+        let name: String = self.name.clone();
+        match (&self.ended, *self.decision.borrow()) {
+            (Some(Ok(())), _) => Pairing::Added { name },
+            (_, Some(false)) => Pairing::Declined,
+            (Some(Err(reason)), _) => Pairing::Failed {
+                reason: reason.clone(),
+            },
+            (None, Some(true)) => Pairing::Sending,
+            (None, None) => match (left, self.number.clone()) {
+                (Some(_), Some(number)) => Pairing::Asking { name, number },
+                (Some(left), None) => Pairing::Waiting { left },
+                (None, _) => Pairing::Idle,
+            },
+        }
+    }
+}
+
+/// A code the creator gave.
+pub struct Invitation {
+    secret: [u8; SECRET_BYTES],
+    until: Instant,
+    guest: Option<Guest>,
+}
+
+/// What a code holds.
+struct Code {
+    host: EndpointAddr,
+    secret: [u8; SECRET_BYTES],
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "camelCase", deny_unknown_fields)]
+enum Request {
+    /// The device `name` has the code of this secret, and is bound to a part of the number.
+    /// Answered with the other part.
+    Hello {
+        secret: String,
+        name: String,
+        commitment: String,
+    },
+    /// The part `Hello` was bound to.
+    Reveal { nonce: String },
+    /// What the vault starts from, once the user confirmed.
+    Files,
+}
+
+impl Ask for Request {
+    fn answer_limit(&self) -> usize {
+        match self {
+            Self::Hello { .. } | Self::Reveal { .. } => 1024,
+            // A header is far smaller than the room this leaves for it.
+            Self::Files => usize::try_from(MAX_LOG_BYTES)
+                .unwrap_or(usize::MAX)
+                .saturating_add(2 * 1024 * 1024),
+        }
+    }
+}
+
+/// Compares every byte, so the time it takes tells nothing about where they differ.
+fn same_secret(left: &[u8; SECRET_BYTES], right: &[u8; SECRET_BYTES]) -> bool {
+    left.iter()
+        .zip(right)
+        .fold(0_u8, |differ, (a, b)| differ | (a ^ b))
+        == 0
+}
+
+/// What binds a device to `nonce` without telling it.
+fn commitment_of(nonce: &Nonce) -> String {
+    to_hex(&blake3::derive_key(COMMITMENT_CONTEXT, nonce))
+}
+
+/// `parts`: the secret of the code, then the nonce of the host and that of the guest.
+fn number_of(host: &DeviceId, guest: &DeviceId, parts: [&[u8; 16]; 3]) -> Number {
+    let mut hasher: blake3::Hasher = blake3::Hasher::new_derive_key(NUMBER_CONTEXT);
+    hasher.update(host.as_str().as_bytes());
+    hasher.update(guest.as_str().as_bytes());
+    for part in parts {
+        hasher.update(part);
+    }
+    let mut first: [u8; 8] = [0; 8];
+    hasher.finalize_xof().fill(&mut first);
+    let number: u64 = u64::from_le_bytes(first) % 1_000_000;
+    format!("{:03} {:03}", number / 1000, number % 1000)
+}
+
+impl Code {
+    /// Id, secret, relay as a length byte and its address, then each IP address as its length, its
+    /// bytes and its port: in hex, after `CODE_PREFIX`.
+    fn text(&self) -> Result<String> {
+        let mut bytes: Vec<u8> = self.host.id.as_bytes().to_vec();
+        bytes.extend(self.secret);
+        let relay: String = self
+            .host
+            .relay_urls()
+            .next()
+            .map_or_default(ToString::to_string);
+        bytes.push(u8::try_from(relay.len()).context("the relay address is too long")?);
+        bytes.extend(relay.as_bytes());
+        for address in self.host.ip_addrs().take(MOST_ADDRESSES) {
+            match address.ip() {
+                IpAddr::V4(ip) => {
+                    bytes.push(4);
+                    bytes.extend(ip.octets());
+                }
+                IpAddr::V6(ip) => {
+                    bytes.push(16);
+                    bytes.extend(ip.octets());
+                }
+            }
+            bytes.extend(address.port().to_be_bytes());
+        }
+        Ok(format!("{CODE_PREFIX}{}", to_hex(&bytes)))
+    }
+
+    /// Spaces and line breaks, which a copy may add, are ignored.
+    fn parse(text: &str) -> Option<Self> {
+        if text.len() > MOST_CODE_CHARS {
+            return None;
+        }
+        let compact: String = text.split_whitespace().collect();
+        let bytes: Vec<u8> = from_hex_bytes(compact.strip_prefix(CODE_PREFIX)?)?;
+        let (id, rest): (&[u8; 32], &[u8]) = bytes.split_first_chunk()?;
+        let (secret, rest): (&[u8; SECRET_BYTES], &[u8]) = rest.split_first_chunk()?;
+        let (length, rest): (&u8, &[u8]) = rest.split_first()?;
+        let (relay, mut rest): (&[u8], &[u8]) = rest.split_at_checked(usize::from(*length))?;
+        let mut host: EndpointAddr = EndpointAddr::new(EndpointId::from_bytes(id).ok()?);
+        if !relay.is_empty() {
+            let relay: RelayUrl = std::str::from_utf8(relay).ok()?.parse().ok()?;
+            if relay.scheme() != "https" {
+                return None;
+            }
+            host = host.with_relay_url(relay);
+        }
+        for _ in 0..MOST_ADDRESSES {
+            let Some((length, after)): Option<(&u8, &[u8])> = rest.split_first() else {
+                break;
+            };
+            let (ip, after): (&[u8], &[u8]) = after.split_at_checked(usize::from(*length))?;
+            let (port, after): (&[u8; 2], &[u8]) = after.split_first_chunk()?;
+            let ip: IpAddr = <[u8; 4]>::try_from(ip)
+                .map(IpAddr::from)
+                .or_else(|_| <[u8; 16]>::try_from(ip).map(IpAddr::from))
+                .ok()?;
+            host = host.with_ip_addr(SocketAddr::new(ip, u16::from_be_bytes(*port)));
+            rest = after;
+        }
+        rest.is_empty().then_some(Self {
+            host,
+            secret: *secret,
+        })
+    }
+}
+
+impl Relays {
+    /// The relays the device that gave `code` uses, else these when the code names none.
+    pub fn for_code(&self, code: &str) -> Result<Self> {
+        let code: Code = Code::parse(code).context(NOT_A_CODE)?;
+        let Some(relay) = code.host.relay_urls().next() else {
+            return Ok(self.clone());
+        };
+        if Self::Public.urls()?.contains(relay) {
+            return Ok(Self::Public);
+        }
+        Self::own(relay.as_str())
+    }
+}
+
+impl SyncNode {
+    /// A code that lets one device join within `CODE_LIFE`; any code given before stops working.
+    pub async fn invite(&self) -> Result<String> {
+        // Without a relay in time the code still works on the local network.
+        if !self.relays.urls()?.is_empty()
+            && tokio::time::timeout(RELAY_WAIT, self.endpoint.online())
+                .await
+                .is_err()
+        {
+            fortress_core::journal::error(
+                "no relay answered: the pairing code is for the local network",
+            );
+        }
+        if !on_vault(&self.shared, Vault::is_creator).await?? {
+            return Err(VaultError::Rejected(NOT_THE_CREATOR.to_owned()).into());
+        }
+        let host: EndpointAddr = self.address();
+        let secret: [u8; SECRET_BYTES] = random_bytes()?;
+        let text: String = Code { host, secret }.text()?;
+        *self.shared.invitation() = Some(Invitation {
+            secret,
+            until: Instant::now() + CODE_LIFE,
+            guest: None,
+        });
+        Ok(text)
+    }
+
+    #[must_use]
+    pub fn pairing(&self) -> Pairing {
+        self.shared
+            .invitation()
+            .as_ref()
+            .map_or(Pairing::Idle, |invitation| {
+                match (&invitation.guest, left_of(invitation)) {
+                    (Some(guest), left) => guest.state(left),
+                    (None, Some(left)) => Pairing::Waiting { left },
+                    (None, None) => Pairing::Idle,
+                }
+            })
+    }
+
+    /// The user's answer to `Pairing::Asking`. `number` is the one they were shown, so an answer
+    /// never goes to another device than the one on the screen.
+    pub fn answer_pairing(&self, number: &str, accepted: bool) -> Result<()> {
+        let invitation = self.shared.invitation();
+        let guest: &Guest = invitation
+            .as_ref()
+            .filter(|invitation| left_of(invitation).is_some())
+            .and_then(|invitation| invitation.guest.as_ref())
+            .filter(|guest| {
+                guest.number.as_deref() == Some(number)
+                    && guest.ended.is_none()
+                    && guest.decision.borrow().is_none()
+            })
+            .context(NO_ONE_ASKS)?;
+        guest.decision.send_replace(Some(accepted));
+        Ok(())
+    }
+
+    /// True while a code may still bring a device, or tells why it did not: at most `CODE_LIFE`.
+    #[must_use]
+    pub fn holds_code(&self) -> bool {
+        self.shared.invitation().as_ref().is_some_and(|invitation| {
+            let added: bool = invitation
+                .guest
+                .as_ref()
+                .is_some_and(|guest| matches!(guest.ended, Some(Ok(()))));
+            !added && left_of(invitation).is_some()
+        })
+    }
+
+    /// Takes the code back, and turns away a device that waits for an answer.
+    pub fn cancel_pairing(&self) {
+        self.shared.invitation().take();
+    }
+}
+
+/// How long `invitation` is still valid; `None` once it is not.
+fn left_of(invitation: &Invitation) -> Option<Duration> {
+    invitation
+        .until
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+}
+
+impl Shared {
+    fn invitation(&self) -> std::sync::MutexGuard<'_, Option<Invitation>> {
+        self.invitation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// True while the code waits for a device to use it.
+    fn takes_guests(&self) -> bool {
+        self.invitation()
+            .as_ref()
+            .is_some_and(|invitation| left_of(invitation).is_some() && invitation.guest.is_none())
+    }
+
+    /// Binds the code to `device` when it knows the secret; the first one to use it keeps it.
+    /// Answers with this device's part of the number.
+    fn greet(&self, device: &DeviceId, hello: Hello) -> Result<Answer> {
+        let refused: Refused = Refused::new(CODE_USED);
+        let nonce: Nonce = random_bytes()?;
+        let mut slot = self.invitation();
+        let Some(invitation) = slot
+            .as_mut()
+            .filter(|invitation| left_of(invitation).is_some())
+        else {
+            return Ok(Err(refused));
+        };
+        let known: bool = from_hex::<SECRET_BYTES>(&hello.secret)
+            .is_some_and(|secret| same_secret(&secret, &invitation.secret));
+        if !known || invitation.guest.is_some() {
+            return Ok(Err(refused));
+        }
+        invitation.guest = Some(Guest {
+            device: device.clone(),
+            name: printable(&hello.name, MOST_NAME_CHARS),
+            nonce,
+            commitment: hello.commitment,
+            number: None,
+            decision: watch::Sender::new(None),
+            ended: None,
+        });
+        Ok(Ok(nonce.to_vec()))
+    }
+
+    /// Takes the part of the number `device` was bound to: from here the user is asked.
+    fn number_with(&self, host: &DeviceId, device: &DeviceId, nonce: &str) -> Answer {
+        let refused: Refused = Refused::new(CODE_USED);
+        let mut slot = self.invitation();
+        let Some(invitation) = slot.as_mut() else {
+            return Err(refused);
+        };
+        let secret: [u8; SECRET_BYTES] = invitation.secret;
+        let guest: Option<&mut Guest> = invitation
+            .guest
+            .as_mut()
+            .filter(|guest| guest.device == *device && guest.number.is_none());
+        let (Some(guest), Some(nonce)) = (guest, from_hex::<NONCE_BYTES>(nonce)) else {
+            return Err(refused);
+        };
+        if commitment_of(&nonce) != guest.commitment {
+            return Err(refused);
+        }
+        guest.number = Some(number_of(host, device, [&secret, &guest.nonce, &nonce]));
+        Ok(Vec::new())
+    }
+
+    /// Records how letting `device` in ended.
+    fn end_with(&self, device: &DeviceId, ended: Result<(), String>) {
+        let mut slot = self.invitation();
+        if let Some(guest) = slot
+            .as_mut()
+            .and_then(|invitation| invitation.guest.as_mut())
+            .filter(|guest| guest.device == *device)
+        {
+            guest.ended = Some(ended);
+        }
+    }
+
+    /// Follows the user's answer about `device`; `None` when it did not use the code.
+    fn decision_on(&self, device: &DeviceId) -> Option<(watch::Receiver<Option<bool>>, Instant)> {
+        let slot = self.invitation();
+        let invitation: &Invitation = slot.as_ref()?;
+        let guest: &Guest = invitation.guest.as_ref()?;
+        (guest.device == *device).then(|| (guest.decision.subscribe(), invitation.until))
+    }
+}
+
+/// What `Request::Hello` holds.
+struct Hello {
+    secret: String,
+    name: String,
+    commitment: String,
+}
+
+/// Serves a device that wants to join. A stranger learns only that it has no valid code.
+pub(crate) async fn receive_guest(
+    connection: Connection,
+    shared: Arc<Shared>,
+    device: DeviceId,
+) -> Result<()> {
+    let place = shared.guests.try_acquire();
+    if place.is_err() || !shared.takes_guests() {
+        connection.close(NOT_ALLOWED, b"not allowed");
+        return Ok(());
+    }
+    let host: DeviceId = on_vault(&shared, Vault::device_id).await??;
+    let greeting = greeted(&connection, &shared, &host, &device);
+    let welcome: Result<bool> = tokio::time::timeout(GREETING_TIMEOUT, greeting)
+        .await
+        .unwrap_or_else(|_| Err(anyhow!("no greeting in time")));
+    let ended: Result<()> = match &welcome {
+        Ok(true) => bring_in(&connection, &shared, &device).await,
+        // Only the device that used the code is told of.
+        Ok(false) | Err(_) => Err(anyhow!(GUEST_LEFT)),
+    };
+    shared.end_with(&device, ended.map_err(|error| error.to_string()));
+    if welcome.is_ok() {
+        // The guest closes once it read the answer.
+        let _closed: Result<_, _> =
+            tokio::time::timeout(GREETING_TIMEOUT, connection.closed()).await;
+    }
+    connection.close(FINISHED, b"");
+    welcome.map(drop)
+}
+
+/// Agrees on the number with a device that has the code; false when it does not.
+async fn greeted(
+    connection: &Connection,
+    shared: &Shared,
+    host: &DeviceId,
+    device: &DeviceId,
+) -> Result<bool> {
+    // One request after the other: a guest has nothing to ask at once.
+    let (mut send, mut receive): (SendStream, RecvStream) = connection.accept_bi().await?;
+    let answer: Answer = match read_request(&mut receive).await? {
+        Request::Hello {
+            secret,
+            name,
+            commitment,
+        } => shared.greet(
+            device,
+            Hello {
+                secret,
+                name,
+                commitment,
+            },
+        )?,
+        Request::Reveal { .. } | Request::Files => Err(Refused::new(CODE_USED)),
+    };
+    let known: bool = answer.is_ok();
+    write_answer(&mut send, async { Ok(answer) }).await?;
+    if !known {
+        return Ok(false);
+    }
+    let (mut send, mut receive): (SendStream, RecvStream) = connection.accept_bi().await?;
+    let Request::Reveal { nonce } = read_request(&mut receive).await? else {
+        bail!("a greeting without its number");
+    };
+    let answer: Answer = shared.number_with(host, device, &nonce);
+    let agreed: bool = answer.is_ok();
+    write_answer(&mut send, async { Ok(answer) }).await?;
+    Ok(agreed)
+}
+
+/// Lets the device in once the user accepts it, and out again when it did not get its vault: it
+/// would stay in the list, and keep the vault on the network, for nothing.
+async fn bring_in(connection: &Connection, shared: &Arc<Shared>, device: &DeviceId) -> Result<()> {
+    let mut approved: bool = false;
+    let failure: anyhow::Error = match give_files(connection, shared, device, &mut approved).await {
+        Err(error) => error,
+        Ok(()) => match tokio::time::timeout(WRITTEN_TIMEOUT, connection.closed()).await {
+            Ok(ConnectionError::ApplicationClosed(close)) if close.error_code == FINISHED => {
+                return Ok(());
+            }
+            Ok(ConnectionError::ApplicationClosed(_)) => anyhow!(GUEST_LEFT),
+            // It may have its vault: a removal is final, so the user decides.
+            _ => return Err(anyhow!(UNSURE)),
+        },
+    };
+    if approved {
+        let guest: DeviceId = device.clone();
+        if let Err(error) = on_vault(shared, move |vault| vault.remove_device(&guest)).await? {
+            note(
+                "a device that did not join stays in the list",
+                &error.into(),
+            );
+        }
+    }
+    Err(failure)
+}
+
+/// Fails with what the user is told when the device did not get what the vault starts from.
+async fn give_files(
+    connection: &Connection,
+    shared: &Arc<Shared>,
+    device: &DeviceId,
+    approved: &mut bool,
+) -> Result<()> {
+    let mut refused: Option<Refused> = None;
+    let answered: Result<()> = async {
+        let (mut send, mut receive): (SendStream, RecvStream) =
+            tokio::time::timeout(GREETING_TIMEOUT, connection.accept_bi())
+                .await
+                .context("the vault was not asked for")??;
+        let Request::Files = read_request(&mut receive).await? else {
+            bail!("a second greeting");
+        };
+        write_answer(&mut send, async {
+            let answer: Answer = tokio::select! {
+                accepted = accepted(shared, device) => match accepted {
+                    Ok(()) => {
+                        *approved = true;
+                        files_for(shared, device).await?
+                    }
+                    Err(refused) => Err(refused),
+                },
+                _ = connection.closed() => bail!("the device left"),
+            };
+            refused = answer.as_ref().err().cloned();
+            Ok(answer)
+        })
+        .await
+    }
+    .await;
+    answered.map_err(|error| {
+        note("a device could not be let in", &error);
+        anyhow!(GUEST_LEFT)
+    })?;
+    refused.map_or(Ok(()), |reason| Err(reason.into()))
+}
+
+/// Waits until the user lets the device in, or tells why it does not come in.
+async fn accepted(shared: &Shared, device: &DeviceId) -> Result<(), Refused> {
+    let Some((mut decision, until)) = shared.decision_on(device) else {
+        return Err(Refused::new(CODE_USED));
+    };
+    let answered = decision.wait_for(Option::is_some);
+    match tokio::time::timeout_at(until.into(), answered).await {
+        Ok(Ok(accepted)) if *accepted == Some(true) => Ok(()),
+        // An error: the code was taken back or replaced.
+        Ok(_) => Err(Refused::new(DECLINED)),
+        Err(_) => Err(Refused::new(CODE_USED)),
+    }
+}
+
+/// Approves the device and gives it what the vault starts from: the length of the header, the
+/// header, and the creator's log.
+async fn files_for(shared: &Arc<Shared>, device: &DeviceId) -> Result<Answer> {
+    let guest: DeviceId = device.clone();
+    let files: JoinFiles = match on_vault(shared, move |vault| vault.let_in(&guest)).await? {
+        Ok(files) => files,
+        Err(error) => return Ok(Err(crate::refusal(&error))),
+    };
+    let length: [u8; 4] = u32::try_from(files.header.len())?.to_be_bytes();
+    Ok(Ok([&length[..], &files.header, &files.log].concat()))
+}
+
+/// A device on its way into a vault, once the creator took its code. Dropping it gives up.
+pub struct Joining {
+    /// For the user to compare with the one the creator shows.
+    pub number: Number,
+    host: EndpointAddr,
+    device: Device,
+    link: Link,
+}
+
+/// The way to the creator. Dropping it tells the creator that this device left.
+struct Link {
+    connection: Connection,
+    endpoint: Endpoint,
+    /// This device has its vault.
+    joined: bool,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let end: VarInt = if self.joined { FINISHED } else { GAVE_UP };
+        self.connection.close(end, b"");
+        // An endpoint dropped before it is closed sends nothing more, the news included.
+        let endpoint: Endpoint = self.endpoint.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { endpoint.close().await });
+        }
+    }
+}
+
+impl Joining {
+    /// Connects to the device that gave `code`, under a new key, as the device `name`.
+    pub async fn start(code: &str, relays: &Relays, name: &str) -> Result<Self> {
+        let code: Code = Code::parse(code).context(NOT_A_CODE)?;
+        let device: Device = Device::generate()?;
+        let endpoint: Endpoint = relays
+            .builder()?
+            .dns_resolver(resolver())
+            .secret_key(SecretKey::from_bytes(device.key.as_bytes()))
+            .bind()
+            .await?;
+        let connecting = endpoint.connect(code.host.clone(), PROTOCOL);
+        let connection: Connection = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
+            .await
+            .context(UNREACHABLE)?
+            .context(UNREACHABLE)?;
+        let link: Link = Link {
+            connection,
+            endpoint,
+            joined: false,
+        };
+        let own: DeviceId = device.id();
+        let agreeing = agree(&link.connection, &code, &own, name);
+        let number: Number = tokio::time::timeout(CONNECT_TIMEOUT, agreeing)
+            .await
+            .context(CODE_REFUSED)??;
+        Ok(Self {
+            number,
+            host: code.host,
+            device,
+            link,
+        })
+    }
+
+    /// Waits until the user confirmed on the creator, and receives what the vault starts from.
+    pub async fn receive(self) -> Result<Arrived> {
+        let content: Vec<u8> = ask(&self.link.connection, &Request::Files)
+            .await
+            .map_err(|error| lost(&error, HOST_LEFT))??;
+        let (length, rest): (&[u8; 4], &[u8]) = content
+            .split_first_chunk()
+            .ok_or_else(|| anyhow!("The other device sent no vault."))?;
+        let (header, log): (&[u8], &[u8]) = rest
+            .split_at_checked(usize::try_from(u32::from_be_bytes(*length))?)
+            .ok_or_else(|| anyhow!("The other device sent half a vault."))?;
+        Ok(Arrived {
+            files: JoinFiles {
+                header: header.to_vec(),
+                log: log.to_vec(),
+            },
+            host: self.host,
+            device: self.device,
+            link: self.link,
+        })
+    }
+}
+
+/// Greets the creator, and returns the number to compare.
+async fn agree(
+    connection: &Connection,
+    code: &Code,
+    device: &DeviceId,
+    name: &str,
+) -> Result<Number> {
+    let nonce: Nonce = random_bytes()?;
+    let hello: Request = Request::Hello {
+        secret: to_hex(&code.secret),
+        name: name.to_owned(),
+        commitment: commitment_of(&nonce),
+    };
+    let refused = |error: anyhow::Error| lost(&error, CODE_REFUSED);
+    let theirs: Vec<u8> = ask(connection, &hello).await.map_err(refused)??;
+    let theirs: Nonce = theirs.try_into().map_err(|_| anyhow!(CODE_REFUSED))?;
+    let reveal: Request = Request::Reveal {
+        nonce: to_hex(&nonce),
+    };
+    ask(connection, &reveal).await.map_err(refused)??;
+    let host: DeviceId = device_of(&code.host.id)?;
+    Ok(number_of(&host, device, [&code.secret, &theirs, &nonce]))
+}
+
+/// What the user is told of a connection that failed; its cause, which may repeat words of the
+/// other device, goes to the journal.
+fn lost(error: &anyhow::Error, told: &'static str) -> anyhow::Error {
+    note("joining a vault failed", error);
+    anyhow!(told)
+}
+
+/// What a vault starts from, on the device that joins. The creator takes this device out again
+/// when it is dropped before `keep`.
+pub struct Arrived {
+    files: JoinFiles,
+    host: EndpointAddr,
+    device: Device,
+    link: Link,
+}
+
+impl Arrived {
+    /// Makes the vault at `root`, which must not exist. It writes files: not for a network thread.
+    pub fn write(&self, root: &Path, devices: &Devices) -> Result<()> {
+        let host: DeviceId = device_of(&self.host.id)?;
+        Vault::write_joined(root, &self.files, &host, &self.device, devices)?;
+        Ok(())
+    }
+
+    /// Where the creator is, for the first sync.
+    #[must_use]
+    pub const fn host(&self) -> &EndpointAddr {
+        &self.host
+    }
+
+    /// Tells the creator that this device has its vault.
+    pub fn keep(mut self) {
+        self.link.joined = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(relay: Option<&str>, addresses: &[&str]) -> Result<Code> {
+        let mut host: EndpointAddr = EndpointAddr::new(SecretKey::from_bytes(&[5; 32]).public());
+        if let Some(relay) = relay {
+            host = host.with_relay_url(relay.parse()?);
+        }
+        for address in addresses {
+            host = host.with_ip_addr(address.parse()?);
+        }
+        Ok(Code {
+            host,
+            secret: [9; SECRET_BYTES],
+        })
+    }
+
+    #[test]
+    fn a_code_gives_back_what_it_holds_whatever_spaces_the_copy_added() -> Result<()> {
+        for (relay, addresses) in [
+            (None, &[][..]),
+            (
+                Some("https://relay.example.org/"),
+                &["192.168.1.7:4000", "[2001:db8::1]:4001"][..],
+            ),
+        ] {
+            let code: Code = code(relay, addresses)?;
+            let mut text: String = code.text()?;
+            text.insert_str(30, " \r\n ");
+            let read: Code = Code::parse(&text).context("not read")?;
+            assert_eq!((read.host, read.secret), (code.host, code.secret));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_code_cut_altered_or_with_a_plain_http_relay_is_refused() -> Result<()> {
+        let text: String = code(Some("https://r.example/"), &["10.0.0.1:1"])?.text()?;
+        let plain: String = code(Some("http://r.example/"), &[])?.text()?;
+        let bad: [&str; 6] = [
+            "",
+            "fortress1-",
+            &text[..text.len() - 2],
+            &text[1..],
+            &format!("{text}00"),
+            &plain,
+        ];
+        for text in bad {
+            assert!(Code::parse(text).is_none(), "{text}");
+        }
+        assert!(Code::parse(&"0".repeat(MOST_CODE_CHARS + 1)).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_relays_of_a_code_are_the_public_ones_or_the_one_it_names() -> Result<()> {
+        let public: String = Relays::Public.urls()?[0].to_string();
+        let own: Relays = Relays::own("https://mine.example/")?;
+        let of = |relay: Option<&str>| own.for_code(&code(relay, &[])?.text()?);
+        assert_eq!(of(None)?, own);
+        assert_eq!(of(Some(&public))?, Relays::Public);
+        assert_eq!(
+            of(Some("https://theirs.example/"))?,
+            Relays::own("https://theirs.example/")?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_number_depends_on_both_devices_the_secret_and_what_each_drew() -> Result<()> {
+        let device = |seed: u8| device_of(&SecretKey::from_bytes(&[seed; 32]).public());
+        let (host, guest, thief): (DeviceId, DeviceId, DeviceId) =
+            (device(1)?, device(2)?, device(3)?);
+        let (zero, one): ([u8; 16], [u8; 16]) = ([0; 16], [1; 16]);
+        let number: Number = number_of(&host, &guest, [&zero; 3]);
+        assert_eq!(number.len(), 7);
+        assert_eq!(number, number_of(&host, &guest, [&zero; 3]));
+        assert_ne!(number, number_of(&host, &thief, [&zero; 3]));
+        for parts in [
+            [&one, &zero, &zero],
+            [&zero, &one, &zero],
+            [&zero, &zero, &one],
+        ] {
+            assert_ne!(number, number_of(&host, &guest, parts));
+        }
+        Ok(())
+    }
+}

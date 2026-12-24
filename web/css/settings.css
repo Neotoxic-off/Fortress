@@ -369,3 +369,44 @@
   text-align: center;
   user-select: none;
 }
+
+.settings-note {
+  margin-bottom: 18px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-secondary);
+}
+
+.settings-after-card {
+  margin-top: 14px;
+}
+
+.relay-fields {
+  flex-direction: row;
+  gap: 10px;
+}
+
+.relay-fields input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pair-name {
+  margin-top: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The number both PCs show while a device is added. */
+.pair-number {
+  margin: 8px 0;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--fill-control);
+  font-family: var(--font-mono);
+  font-size: 32px;
+  line-height: 40px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}

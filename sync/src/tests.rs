@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use fortress_core::index::Node;
+use fortress_core::oplog::Devices;
 use fortress_core::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
 
 use super::*;
@@ -49,20 +50,11 @@ fn joined(scratch: &ScratchDir, a: &Vault, name: &str) -> Fallible<Vault> {
 
 /// `vault` on this PC's loopback only: no relay, nothing leaves the PC.
 async fn local(vault: &Arc<Vault>) -> Fallible<SyncNode> {
-    let builder: Builder = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .clear_ip_transports()
-        .bind_addr("127.0.0.1:0")?;
-    Ok(SyncNode::bind(Arc::clone(vault), builder).await?)
+    Ok(SyncNode::open(Arc::clone(vault), &Relays::Loopback).await?)
 }
 
 fn loopback(node: &SyncNode) -> EndpointAddr {
-    node.endpoint
-        .bound_sockets()
-        .into_iter()
-        .fold(EndpointAddr::new(node.endpoint.id()), |address, socket| {
-            address.with_ip_addr(socket)
-        })
+    node.address()
 }
 
 fn names(vault: &Vault) -> Fallible<Vec<String>> {
@@ -368,6 +360,225 @@ async fn two_devices_that_connect_to_each_other_at_once_end_level() -> TestResul
     assert_eq!(names(&a)?, ["notes.txt", "photo.txt"]);
     assert_eq!(a.nodes()?, b.nodes()?);
     assert_eq!((a.missing_blobs()?, b.missing_blobs()?), (vec![], vec![]));
+    Ok(())
+}
+
+/// The creator "a" on the network, and a code it gave.
+async fn inviting(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, SyncNode, String)> {
+    let (a, _): (Arc<Vault>, Arc<Vault>) = paired(scratch)?;
+    let on_a: SyncNode = local(&a).await?;
+    let code: String = on_a.invite().await?;
+    Ok((a, on_a, code))
+}
+
+/// Joins at `root` as the app does.
+async fn finish(joining: Joining, root: &Path, devices: &Devices) -> Result<EndpointAddr> {
+    let arrived: Arrived = joining.receive().await?;
+    arrived.write(root, devices)?;
+    let host: EndpointAddr = arrived.host().clone();
+    arrived.keep();
+    Ok(host)
+}
+
+fn said<T>(result: Result<T>) -> String {
+    result.map_or_else(|error| error.to_string(), |_| "done".to_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let waiting: bool = matches!(on_a.pairing(), Pairing::Waiting { .. });
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let asked: Pairing = on_a.pairing();
+    let number: Number = joining.number.clone();
+    let devices_before: usize = a.known_devices()?.len();
+    let root = scratch.0.join("new-vault");
+    let keys = scratch.0.join("new-keys");
+    let finishing = tokio::spawn({
+        let (root, keys) = (root.clone(), keys.clone());
+        async move { finish(joining, &root, &Devices::new(keys)).await }
+    });
+    // Longer than a device may stay quiet: it is told to wait.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let nothing_yet: bool = !root.exists() && a.known_devices()?.len() == devices_before;
+    let other_number: bool = on_a.answer_pairing("000 00x", true).is_err();
+    on_a.answer_pairing(&number, true)?;
+    let host: EndpointAddr = finishing.await??;
+    let joined: Arc<Vault> = Arc::new(Vault::new(root, FAST_KDF).with_devices(keys));
+    joined.unlock(PASSWORD)?;
+    let on_joined: SyncNode = local(&joined).await?;
+    let received: Received = on_joined.sync_with(host).await?;
+    let (theirs, ours): (Progress, Progress) = (on_joined.progress(), on_a.progress());
+    let ended: Pairing = on_a.pairing();
+    on_joined.close().await;
+    on_a.close().await;
+    assert_eq!(
+        ended,
+        Pairing::Added {
+            name: "New PC".to_owned()
+        }
+    );
+    assert!(theirs.arrivals > 0);
+    assert_eq!((theirs.files_left, theirs.fetching), (0, 0));
+    assert_eq!((theirs.last_syncs.len(), ours.last_syncs.len()), (1, 1));
+    assert!(waiting && nothing_yet && other_number);
+    assert_eq!(
+        asked,
+        Pairing::Asking {
+            name: "New PC".to_owned(),
+            number
+        }
+    );
+    assert_eq!(received.files, 1);
+    assert_eq!(content(&joined, "notes.txt")?, b"some notes");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_the_user_declines_gets_nothing() -> TestResult {
+    for cancelled in [false, true] {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+        let before: usize = a.known_devices()?.len();
+        let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+        if cancelled {
+            on_a.cancel_pairing();
+        } else {
+            on_a.answer_pairing(&joining.number, false)?;
+        }
+        let root = scratch.0.join("new-vault");
+        let refused: Result<EndpointAddr> =
+            finish(joining, &root, &Devices::new(scratch.0.join("new-keys"))).await;
+        on_a.close().await;
+        assert!(refused.is_err());
+        assert!(!root.exists());
+        assert_eq!(a.known_devices()?.len(), before);
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_leaves_before_the_answer_can_no_longer_be_let_in() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let before: usize = a.known_devices()?.len();
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let number: Number = joining.number.clone();
+    let leaving = tokio::spawn(async move {
+        finish(
+            joining,
+            Path::new("never made"),
+            &Devices::new("never".into()),
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    leaving.abort();
+    let mut state: Pairing = on_a.pairing();
+    for _ in 0..50 {
+        if !matches!(state, Pairing::Asking { .. }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        state = on_a.pairing();
+    }
+    let answered: Result<()> = on_a.answer_pairing(&number, true);
+    on_a.close().await;
+    assert!(matches!(state, Pairing::Failed { .. }), "{state:?}");
+    assert!(answered.is_err());
+    assert_eq!(a.known_devices()?.len(), before);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_is_found_where_it_was_said_to_be() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, on_b): (SyncNode, SyncNode) = (local(&a).await?, local(&b).await?);
+    on_b.remember(on_a.address())?;
+    let received: Received = on_b.sync_device(&a.device_id()?).await?;
+    on_a.close().await;
+    on_b.close().await;
+    assert_eq!(received.files, 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_works_once_and_a_wrong_or_replaced_one_never() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (_a, on_a, replaced): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let code: String = on_a.invite().await?;
+    let old: String = said(Joining::start(&replaced, &Relays::Loopback, "Old code").await);
+    let still_waiting: bool = matches!(on_a.pairing(), Pairing::Waiting { .. });
+    let _first: Joining = Joining::start(&code, &Relays::Loopback, "First").await?;
+    let second: String = said(Joining::start(&code, &Relays::Loopback, "Second").await);
+    let asking: Pairing = on_a.pairing();
+    on_a.close().await;
+    assert!(still_waiting);
+    assert!(old.contains("no longer valid"), "{old}");
+    assert!(second.contains("no longer valid"), "{second}");
+    assert!(matches!(asking, Pairing::Asking { name, .. } if name == "First"));
+    Ok(())
+}
+
+async fn pairing_of(node: &SyncNode, done: impl Fn(&Pairing) -> bool) -> Pairing {
+    let mut state: Pairing = node.pairing();
+    for _ in 0..100 {
+        if done(&state) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        state = node.pairing();
+    }
+    state
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_could_not_write_its_vault_is_taken_out_again() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let peers: usize = a.sync_peers()?.len();
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    on_a.answer_pairing(&joining.number, true)?;
+    let arrived: Arrived = joining.receive().await?;
+    let approved: usize = a.sync_peers()?.len();
+    drop(arrived);
+    let ended: Pairing = pairing_of(&on_a, |state| matches!(state, Pairing::Failed { .. })).await;
+    on_a.close().await;
+    assert_eq!(approved, peers + 1);
+    assert!(matches!(ended, Pairing::Failed { .. }), "{ended:?}");
+    assert_eq!(a.sync_peers()?.len(), peers);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_guests_are_sent_away_and_the_code_still_works() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (_a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let stranger: Endpoint = Relays::Loopback.builder()?.bind().await?;
+    let mut silent: Vec<Connection> = Vec::new();
+    for _ in 0..pairing::MOST_GUESTS {
+        silent.push(stranger.connect(on_a.address(), pairing::PROTOCOL).await?);
+    }
+    for connection in &silent {
+        tokio::time::timeout(Duration::from_secs(10), connection.closed()).await?;
+    }
+    let joining: Result<Joining> = Joining::start(&code, &Relays::Loopback, "New PC").await;
+    on_a.close().await;
+    assert!(joining.is_ok(), "{}", said(joining));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_creator_gives_codes() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (_, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let on_b: SyncNode = local(&b).await?;
+    let refused: Result<String> = on_b.invite().await;
+    on_b.close().await;
+    assert!(refused.is_err());
+    assert_eq!(on_b.pairing(), Pairing::Idle);
     Ok(())
 }
 

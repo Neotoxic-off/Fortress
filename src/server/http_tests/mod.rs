@@ -27,6 +27,7 @@ use fortress_core::vault::{KeyMemory, Vault};
 
 mod auto_lock;
 mod boundary;
+mod devices;
 mod explorer;
 mod files;
 mod nodes;
@@ -256,6 +257,7 @@ impl Server {
             input_idle: Box::new(move || idle.input_idle()),
             clock: Box::new(move || clock.now()),
             hello: Arc::clone(&hello) as Arc<dyn Hello>,
+            fixed_relays: Some(fortress_sync::Relays::Loopback),
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());
         let server: Server = Self {

@@ -1,6 +1,7 @@
 //! The local HTTP API the window talks to. It listens on 127.0.0.1 only and
 //! answers only requests that carry the session cookie handed to the window.
 
+mod devices;
 mod error;
 mod explorer;
 mod files;
@@ -11,11 +12,12 @@ mod recent;
 mod session;
 mod sharing;
 mod showing;
+mod syncing;
 mod transfer;
 mod update;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LockResult, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -41,8 +43,11 @@ use fortress_core::task::Task;
 use fortress_core::vault::{KeyMemory, RollbackRecords, Vault, VaultError};
 use zeroize::Zeroizing;
 
+use devices::Join;
 use error::{ApiError, blocking, internal};
+use fortress_sync::Relays;
 pub use reauth::Hello;
+use syncing::SyncState;
 pub use update::Updater;
 
 /// The variable in which Windows gives the name of this PC.
@@ -80,6 +85,8 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "api.js",
     "browser.js",
     "clipboard.js",
+    "devices.js",
+    "devicespanel.js",
     "dialogs.js",
     "dom.js",
     "drag.js",
@@ -87,6 +94,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "grid.js",
     "idle.js",
     "imports.js",
+    "joining.js",
     "main.js",
     "markdown.js",
     "menu.js",
@@ -110,6 +118,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "shortcuts.js",
     "sidebar.js",
     "sort.js",
+    "syncwatch.js",
     "theme.js",
     "titlebar.js",
     "thumbs.js",
@@ -193,6 +202,8 @@ pub struct Settings {
     /// Times the grace of a confirmation that it is still the user.
     pub clock: Clock,
     pub hello: Arc<dyn Hello>,
+    /// In place of the relays the user chose, for tests.
+    pub fixed_relays: Option<Relays>,
 }
 
 struct Shared {
@@ -242,6 +253,10 @@ struct Shared {
     reauth_until: Mutex<Option<Instant>>,
     /// The user left the PC while a job kept the vault open: it locks once the job ends.
     leave_pending: AtomicBool,
+    sync: SyncState,
+    join: Mutex<Join>,
+    /// Numbers each use of a code.
+    join_attempts: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -326,6 +341,9 @@ impl AppState {
             last_media: Mutex::new(Instant::now()),
             reauth_until: Mutex::default(),
             leave_pending: AtomicBool::new(false),
+            sync: SyncState::new(settings.fixed_relays),
+            join: Mutex::default(),
+            join_attempts: AtomicU64::default(),
         }))
     }
 
@@ -627,6 +645,8 @@ impl AppState {
     fn lock_vault(&self, vault: &Vault) -> Result<(), VaultError> {
         self.while_idle(|| {
             vault.lock()?;
+            // After the lock, so a sync that was starting is stopped too (`start_sync`).
+            self.stop_sync()?;
             crate::window::remove_crash_reports(&self.0.webview_folder);
             Ok(self.forget_session()?)
         })
@@ -665,6 +685,7 @@ impl AppState {
         }
         *slot = Some(vault);
         drop(slot);
+        self.stop_sync()?;
         self.forget_session()
     }
 }
@@ -788,6 +809,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/update/install", post(update::install_update))
         .route("/api/pick", post(session::pick))
         .merge(session_routes())
+        .merge(device_routes(&state))
         .route("/api/show", post(showing::show_only))
         .route("/api/nodes", get(nodes::list_nodes))
         .route("/api/folders", post(nodes::create_folder))
@@ -856,6 +878,33 @@ fn confirmed(state: &AppState, route: MethodRouter<AppState>) -> MethodRouter<Ap
         state.clone(),
         reauth::require_reauth,
     ))
+}
+
+/// Adding a device lets it read the whole vault, and removing one is final: both ask the user to
+/// confirm it is them. The answer about a device follows a code that did.
+fn device_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route("/api/devices", get(devices::list_devices))
+        .route(
+            "/api/devices/invite",
+            confirmed(state, post(devices::invite)),
+        )
+        .route("/api/devices/answer", post(devices::answer_pairing))
+        .route("/api/devices/cancel", post(devices::cancel_pairing))
+        .route(
+            "/api/devices/remove",
+            confirmed(state, post(devices::remove_device)),
+        )
+        .route("/api/devices/relay", post(devices::choose_relay))
+        .route(
+            "/api/sync",
+            get(devices::sync_status).post(devices::sync_now),
+        )
+        .route(
+            "/api/join",
+            get(devices::join_status).post(devices::start_join),
+        )
+        .route("/api/join/cancel", post(devices::cancel_join))
 }
 
 /// Opening, unlocking and locking the vault, its password and recovery key, and the

@@ -5,9 +5,10 @@ export const SETTINGS_SECTIONS: readonly [
   "explorer",
   "security",
   "vault",
+  "devices",
   "updates",
   "about",
-] = ["appearance", "privacy", "explorer", "security", "vault", "updates", "about"];
+] = ["appearance", "privacy", "explorer", "security", "vault", "devices", "updates", "about"];
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 

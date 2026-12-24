@@ -10,12 +10,13 @@ import {
   VAULT_FOLDER_NAME,
   type PasswordCheck,
 } from "./model.js";
+import { JoinStep } from "./joining.js";
 import { isInOneDrive } from "./onedrive.js";
 import type { Status } from "./schema.js";
 import { RecoverPanel, showRecoveryKey } from "./security.js";
 import { errorMessage, reportError } from "./toast.js";
 
-type WizardStep = "welcome" | "missing" | "location" | "password";
+type WizardStep = "welcome" | "missing" | "location" | "password" | "join";
 
 const HTTP_UNAUTHORIZED: number = 401;
 
@@ -31,12 +32,14 @@ export class Onboarding {
     missing: required("step-missing", HTMLElement),
     location: required("step-location", HTMLElement),
     password: required("step-password", HTMLElement),
+    join: required("step-join", HTMLElement),
   };
   private readonly stepFocus: Readonly<Record<WizardStep, HTMLElement>> = {
     welcome: required("welcome-start", HTMLButtonElement),
     missing: required("missing-retry", HTMLButtonElement),
     location: required("location-next", HTMLButtonElement),
     password: required("password-new", HTMLInputElement),
+    join: required("join-code", HTMLTextAreaElement),
   };
   private readonly locationPath: HTMLElement = required("location-path", HTMLElement);
   private readonly locationError: HTMLElement = required("location-error", HTMLElement);
@@ -55,6 +58,7 @@ export class Onboarding {
   private readonly unlockError: HTMLElement = required("unlock-error", HTMLElement);
   private readonly lockPath: HTMLElement = required("lock-path", HTMLElement);
   private readonly recoverPanel: RecoverPanel;
+  private readonly joinStep: JoinStep;
   private location: string = "";
   private oneDriveFolders: readonly string[] = [];
   private minimumLength: number = 0;
@@ -63,6 +67,9 @@ export class Onboarding {
   public constructor(onReady: () => void) {
     this.onReady = onReady;
     this.recoverPanel = new RecoverPanel(this.lockPanel, onReady);
+    this.joinStep = new JoinStep(() => {
+      this.showStep("welcome");
+    }, onReady);
     this.installWelcome();
     this.installMissing();
     this.installLocation();
@@ -81,6 +88,7 @@ export class Onboarding {
     this.renderLocation();
     showMessage(this.locationError, "");
     this.clearPasswords();
+    this.joinStep.reset(status);
     this.showStep("welcome");
   }
 
@@ -102,6 +110,9 @@ export class Onboarding {
   private installWelcome(): void {
     onClick("welcome-start", () => {
       this.showStep("location");
+    });
+    onClick("welcome-join", () => {
+      this.showStep("join");
     });
     onClick("welcome-open", () => {
       void this.openExisting().catch(reportError);

@@ -236,6 +236,9 @@ pub struct Config {
     /// The folder that backup went into, so the next one takes a single click.
     #[serde(default)]
     pub backup_folders: BTreeMap<PathBuf, PathBuf>,
+    /// The user's own relay for the sync between devices; none for the public ones.
+    #[serde(default)]
+    pub sync_relay: Option<String>,
 }
 
 /// Saved preferences load field by field over the defaults: a field that is missing (saved
@@ -542,6 +545,7 @@ mod tests {
                 PathBuf::from("D:/Vaults/Fortress Vault"),
                 PathBuf::from("E:/Backup/Fortress Vault"),
             )]),
+            sync_relay: Some("https://relay.example".to_owned()),
         };
         store.save(&config)?;
         assert_eq!(store.load()?, Some(config));

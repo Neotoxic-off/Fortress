@@ -163,6 +163,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         hello: Arc::new(WindowsHello {
             window: Arc::clone(&window_handle),
         }),
+        fixed_relays: None,
     });
     let (menu_state, signal) = (state.clone(), native.handoff_signal());
     thread::spawn(move || watch_explorer(handoff_watch, &menu_state, signal));

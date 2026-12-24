@@ -43,6 +43,7 @@ const ALERTS: readonly [
   "show-only",
   "first-import",
   "older-copy",
+  "remove-device",
 ] = [
   "delete",
   "export-warning",
@@ -51,6 +52,7 @@ const ALERTS: readonly [
   "show-only",
   "first-import",
   "older-copy",
+  "remove-device",
 ];
 
 type AlertName = (typeof ALERTS)[number];
@@ -86,6 +88,11 @@ export function installDialogs(): void {
 /** Asks before deleting for good; resolves true only when the user confirms. */
 export function confirmDelete(title: string): Promise<boolean> {
   return ask("delete", title);
+}
+
+/** Says what removing a PC does and does not; resolves true to go on. */
+export function confirmRemoveDevice(title: string): Promise<boolean> {
+  return ask("remove-device", title);
 }
 
 /** Says what Show Only These guards and what it does not; resolves true to go on. */

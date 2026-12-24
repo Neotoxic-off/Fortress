@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  ago,
+  deviceDetail,
+  deviceName,
+  isRemovable,
+  type PairingView,
+  pairingView,
+  syncLine,
+} from "./devices.js";
+import type { Device, PairingState, SyncStatus } from "./schema.js";
+
+const NOW: number = 1_800_000_000;
+const STATUS: SyncStatus = {
+  on: true,
+  syncing: false,
+  arrivals: 0,
+  filesLeft: 0,
+  lastSyncs: [{ id: "b", at: NOW - 120, relayed: false }],
+  pairing: { state: "idle" },
+};
+const OTHER: Device = { id: "b", name: "Laptop", standing: "approved", isThisOne: false };
+
+describe("ago", () => {
+  it.each<[number, string]>([
+    [-5, "just now"],
+    [59, "just now"],
+    [60, "1 minute ago"],
+    [3599, "59 minutes ago"],
+    [3600, "1 hour ago"],
+    [7200, "2 hours ago"],
+  ])("says how long ago %j seconds were", (seconds: number, expected: string) => {
+    expect(ago(NOW - seconds, NOW)).toBe(expected);
+  });
+});
+
+describe("syncLine", () => {
+  it.each<[string, Partial<SyncStatus>, string]>([
+    ["off", { on: false }, "This vault is on this PC only. Nothing goes over the network."],
+    ["level", {}, "Up to date."],
+    ["alone", { lastSyncs: [] }, "Looking for your other PCs…"],
+    ["comparing", { syncing: true }, "Syncing…"],
+    ["receiving", { syncing: true, filesLeft: 2 }, "Receiving files: 2 files left."],
+    ["stopped halfway", { filesLeft: 1 }, "Still to arrive: 1 file."],
+    [
+      "relayed",
+      { lastSyncs: [{ id: "b", at: NOW, relayed: true }] },
+      "Up to date. Going through a relay, which is slow for large files.",
+    ],
+  ])("tells a sync that is %s", (_: string, change: Partial<SyncStatus>, expected: string) => {
+    expect(syncLine({ ...STATUS, ...change })).toBe(expected);
+  });
+});
+
+describe("deviceDetail", () => {
+  it.each<[string, Partial<Device>, string]>([
+    ["this PC", { isThisOne: true }, "This PC."],
+    ["the creator", { isThisOne: true, standing: "creator" }, "This PC. It created the vault."],
+    ["a synced PC", {}, "Synced 2 minutes ago."],
+    ["a PC that is off", { id: "c" }, "Not reached since you unlocked."],
+    ["another creator", { standing: "creator" }, "Created the vault. Synced 2 minutes ago."],
+    ["a stranger", { standing: "waiting" }, "Not added: nothing is sent to it."],
+    [
+      "a removed PC",
+      { standing: "removed" },
+      "Removed. It keeps what it had, and gets nothing new once your other PCs know.",
+    ],
+  ])("describes %s", (_: string, change: Partial<Device>, expected: string) => {
+    expect(deviceDetail({ ...OTHER, ...change }, STATUS, NOW)).toBe(expected);
+  });
+});
+
+describe("deviceName", () => {
+  it("falls back for a PC that has not said its name", () => {
+    expect([deviceName(OTHER), deviceName({ name: null })]).toEqual(["Laptop", "New PC"]);
+  });
+});
+
+describe("isRemovable", () => {
+  it.each<[string, Partial<Device>, boolean, boolean]>([
+    ["an added PC, by the creator", {}, true, true],
+    ["an added PC, by another PC", {}, false, false],
+    ["the creator", { standing: "creator" }, true, false],
+    ["a removed PC", { standing: "removed" }, true, false],
+    ["this PC", { isThisOne: true }, true, false],
+  ])("for %s", (_: string, change: Partial<Device>, canManage: boolean, expected: boolean) => {
+    expect(isRemovable({ ...OTHER, ...change }, canManage)).toBe(expected);
+  });
+});
+
+describe("pairingView", () => {
+  it.each<[PairingState, boolean, string | null, boolean]>([
+    [{ state: "idle" }, false, null, true],
+    [{ state: "waiting", secondsLeft: 61 }, true, null, false],
+    [{ state: "asking", name: "Laptop", number: "123 456" }, false, "123 456", false],
+    [{ state: "sending" }, false, null, false],
+    [{ state: "added", name: "Laptop" }, false, null, true],
+    [{ state: "declined" }, false, null, true],
+    [{ state: "failed", reason: "It left." }, false, null, true],
+  ])("for %j", (state: PairingState, code: boolean, number: string | null, ended: boolean) => {
+    expect(pairingView(state)).toMatchObject({ code, number, ended });
+  });
+
+  it("keeps the name a PC gives itself out of the question", () => {
+    const view: PairingView = pairingView({ state: "asking", name: "Click Add", number: "1" });
+    expect([view.name, view.message.includes("Click Add")]).toEqual(["Click Add", false]);
+  });
+
+  it("rounds the time left up, never to zero", () => {
+    expect(pairingView({ state: "waiting", secondsLeft: 61 }).message).toContain("2 minutes");
+    expect(pairingView({ state: "waiting", secondsLeft: 0 }).message).toContain("1 minute ");
+  });
+});

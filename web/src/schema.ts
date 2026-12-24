@@ -377,6 +377,137 @@ export function parseErrorCode(value: unknown): string | null {
   return isString(code) ? code : null;
 }
 
+const STANDINGS: readonly ["creator", "approved", "waiting", "removed"] = [
+  "creator",
+  "approved",
+  "waiting",
+  "removed",
+];
+
+/** A PC of the vault, as src/server/devices.rs lists it. */
+export interface Device {
+  readonly id: string;
+  /** What the PC calls itself; null before its first sync. */
+  readonly name: string | null;
+  readonly standing: (typeof STANDINGS)[number];
+  readonly isThisOne: boolean;
+}
+
+export interface DeviceList {
+  readonly devices: readonly Device[];
+  /** This PC created the vault: it may add and remove others. */
+  readonly canManage: boolean;
+  /** The user's own relay; null for the public ones. */
+  readonly relay: string | null;
+}
+
+function parseDevice(value: unknown): Device {
+  const read: FieldReader = fields(value, "A device");
+  return {
+    id: read("id", isString),
+    name: read("name", isNullableString),
+    standing: read("standing", oneOf(STANDINGS)),
+    isThisOne: read("isThisOne", isBoolean),
+  };
+}
+
+export function parseDevices(value: unknown): DeviceList {
+  const read: FieldReader = fields(value, "The device list");
+  return {
+    devices: parseList(isObject(value) ? value["devices"] : undefined, "The devices", parseDevice),
+    canManage: read("canManage", isBoolean),
+    relay: read("relay", isNullableString),
+  };
+}
+
+/** Where adding a device stands, on the PC that adds it. */
+export type PairingState =
+  | { readonly state: "idle" | "sending" | "declined" }
+  | { readonly state: "waiting"; readonly secondsLeft: number }
+  | { readonly state: "asking"; readonly name: string; readonly number: string }
+  | { readonly state: "added"; readonly name: string }
+  | { readonly state: "failed"; readonly reason: string };
+
+export interface DeviceSync {
+  readonly id: string;
+  /** In seconds since 1970. */
+  readonly at: number;
+  readonly relayed: boolean;
+}
+
+export interface SyncStatus {
+  /** The vault is on the network: it has another device, or is being given one. */
+  readonly on: boolean;
+  readonly syncing: boolean;
+  /** Grows each time something arrived. */
+  readonly arrivals: number;
+  readonly filesLeft: number;
+  /** The last sync with each device since the vault was unlocked. */
+  readonly lastSyncs: readonly DeviceSync[];
+  readonly pairing: PairingState;
+}
+
+function parsePairing(value: unknown): PairingState {
+  const read: FieldReader = fields(value, "The pairing");
+  const state: PairingState["state"] = read(
+    "state",
+    oneOf(["idle", "waiting", "asking", "sending", "added", "declined", "failed"]),
+  );
+  switch (state) {
+    case "waiting":
+      return { state, secondsLeft: read("secondsLeft", isNumber) };
+    case "asking":
+      return { state, name: read("name", isString), number: read("number", isString) };
+    case "added":
+      return { state, name: read("name", isString) };
+    case "failed":
+      return { state, reason: read("reason", isString) };
+    default:
+      return { state };
+  }
+}
+
+function parseDeviceSync(value: unknown): DeviceSync {
+  const read: FieldReader = fields(value, "A sync");
+  return {
+    id: read("id", isString),
+    at: read("at", isNumber),
+    relayed: read("relayed", isBoolean),
+  };
+}
+
+export function parseSync(value: unknown): SyncStatus {
+  const read: FieldReader = fields(value, "The sync status");
+  const parts: JsonObject = isObject(value) ? value : {};
+  return {
+    on: read("on", isBoolean),
+    syncing: read("syncing", isBoolean),
+    arrivals: read("arrivals", isNumber),
+    filesLeft: read("filesLeft", isNumber),
+    lastSyncs: parseList(parts["lastSyncs"], "The last syncs", parseDeviceSync),
+    pairing: parsePairing(parts["pairing"]),
+  };
+}
+
+export function parseInvitation(value: unknown): string {
+  return fields(value, "The code")("code", isString);
+}
+
+/** The number to compare, on the PC that joins. */
+export function parseJoinStarted(value: unknown): string {
+  return fields(value, "The join reply")("number", isString);
+}
+
+export type JoinState =
+  | { readonly state: "idle" | "waiting" | "joined" }
+  | { readonly state: "failed"; readonly reason: string };
+
+export function parseJoin(value: unknown): JoinState {
+  const read: FieldReader = fields(value, "The join status");
+  const state: JoinState["state"] = read("state", oneOf(["idle", "waiting", "joined", "failed"]));
+  return state === "failed" ? { state, reason: read("reason", isString) } : { state };
+}
+
 /** How the user may confirm it is them, and whether a confirmation still holds. */
 export interface ReauthStatus {
   readonly hello: boolean;

@@ -19,7 +19,7 @@ use crate::journal;
 use crate::oplog::{
     Batch, Change, Device, DeviceId, Devices, Entry, Frame, FrameError, Head, Hlc, Log, LogError,
     Op, Origin, Position, Roster, Standing, VaultId, append_frame, create_log_folder, diff,
-    log_folder, log_path, merge, open_frame, read_log_file, seal_frame,
+    empty_log_bytes, log_folder, log_path, merge, open_frame, read_log_file, seal_frame,
 };
 
 /// Every frame is sealed under key epoch 0: a re-key starts new logs under a new vault id rather
@@ -144,11 +144,15 @@ impl Tail {
         })
     }
 
-    /// `loaded` when `logs` holds its log sound and as it left it; `None` when that log is
+    /// `loaded` when `logs` holds its log sound and as it left it, or when it wrote none yet, as
+    /// a device that just joined; `None` when that log is
     /// damaged, or is a copy or was put back from a backup: this device then starts a new log.
     fn kept(loaded: Option<Device>, logs: &BTreeMap<DeviceId, Log>) -> Option<Self> {
         let device: Device = loaded?;
-        let log: &Log = logs.get(&device.id())?;
+        let Some(log): Option<&Log> = logs.get(&device.id()) else {
+            let end: u64 = empty_log_bytes().len() as u64;
+            return (device.head == Head::EMPTY).then_some(Self { device, end });
+        };
         (log.damaged.is_none() && device.wrote(log)).then(|| Self {
             device: Device {
                 head: Head::of(log),

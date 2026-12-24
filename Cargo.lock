@@ -1162,6 +1162,7 @@ dependencies = [
  "axum",
  "ed25519-dalek",
  "fortress-core",
+ "fortress-sync",
  "fortress-win",
  "futures-util",
  "image",
@@ -1200,6 +1201,7 @@ name = "fortress-sync"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "fortress-core",
  "iroh",
  "serde",

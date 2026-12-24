@@ -351,6 +351,9 @@
           </li>
         </ul>
         <div class="sheet-actions">
+          <button id="welcome-join" type="button" class="button secondary">
+            Join from Another PC…
+          </button>
           <button id="welcome-open" type="button" class="button secondary">
             Open Existing Vault…
           </button>
@@ -410,6 +413,56 @@
         <div class="sheet-actions">
           <button id="location-back" type="button" class="button secondary">Back</button>
           <button id="location-next" type="button" class="button primary">Continue</button>
+        </div>
+      </section>
+
+      <section id="step-join" class="sheet" aria-labelledby="join-title" hidden>
+        <h1 id="join-title" class="title">Join a vault from another PC</h1>
+        <form id="join-form" class="fields" novalidate>
+          <p class="lede">
+            On the PC that created the vault, open Settings, then Devices, and choose Add Device.
+            Paste the code it shows here.
+          </p>
+          <label class="field">
+            <span class="field-label">Code</span>
+            <textarea
+              id="join-code"
+              rows="4"
+              autocomplete="off"
+              spellcheck="false"
+              required
+            ></textarea>
+          </label>
+          <div class="path-card">
+            <svg class="icon path-icon" aria-hidden="true"><use href="#i-folder" /></svg>
+            <div class="path-text">
+              <span class="path-label">Vault location on this PC</span>
+              <span id="join-path" class="path-value"></span>
+            </div>
+            <button id="join-change" type="button" class="button secondary small">Change…</button>
+          </div>
+          <p id="join-onedrive" class="onedrive-warning" hidden>
+            This folder is inside OneDrive. Sync conflicts can damage a vault there. Choose a folder
+            OneDrive does not sync.
+          </p>
+          <p id="join-error" class="error" role="alert" hidden></p>
+          <div class="sheet-actions">
+            <button id="join-back" type="button" class="button secondary">Back</button>
+            <button id="join-submit" type="submit" class="button primary">Continue</button>
+          </div>
+        </form>
+        <div id="join-waiting" class="fields" hidden>
+          <p class="lede">
+            The other PC now shows a number. If it is this one, confirm it there. If it is not,
+            cancel: someone else used the code.
+          </p>
+          <p id="join-number" class="pair-number" aria-live="polite"></p>
+          <p class="hint">
+            You then type the vault’s password here. It is never sent from one PC to the other.
+          </p>
+          <div class="sheet-actions">
+            <button id="join-cancel" type="button" class="button secondary">Cancel</button>
+          </div>
         </div>
       </section>
 
@@ -795,6 +848,19 @@
                 Vault
               </button>
               <button
+                id="settings-tab-devices"
+                type="button"
+                class="settings-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="settings-devices"
+                tabindex="-1"
+                data-section="devices"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-all" /></svg>
+                Devices
+              </button>
+              <button
                 id="settings-tab-updates"
                 type="button"
                 class="settings-tab"
@@ -1075,6 +1141,69 @@
                       Upgrade Vault…
                     </button>
                   </div>
+                </div>
+              </div>
+            </section>
+
+            <section
+              id="settings-devices"
+              class="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-devices"
+              hidden
+            >
+              <h3 class="settings-heading">Devices</h3>
+              <p id="devices-note" class="settings-note" hidden></p>
+              <div id="devices-content" hidden>
+                <div class="settings-card">
+                  <div class="settings-row">
+                    <div class="settings-row-text">
+                      <p class="settings-row-title">Sync</p>
+                      <p id="sync-line" class="settings-row-status"></p>
+                      <p class="settings-row-detail">
+                        Your PCs sync with each other, encrypted, while the vault is unlocked on
+                        both. Locking stops it.
+                      </p>
+                    </div>
+                    <div class="settings-control">
+                      <button id="sync-now-button" type="button" class="button secondary">
+                        Sync Now
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <h4 class="settings-subheading">PCs with this vault</h4>
+                <div id="device-list" class="settings-card"></div>
+                <div class="settings-after-card">
+                  <button id="add-device-button" type="button" class="button primary">
+                    Add Device…
+                  </button>
+                </div>
+                <h4 class="settings-subheading">Relay</h4>
+                <div class="settings-card">
+                  <form id="relay-form" class="settings-row settings-row-stacked" novalidate>
+                    <div class="settings-row-text">
+                      <label for="relay-address" class="settings-row-title">Your own relay</label>
+                      <p id="relay-detail" class="settings-row-detail">
+                        PCs find each other through a relay, which also carries the encrypted data
+                        when they cannot connect directly. It sees their IP addresses, never what
+                        the vault holds. Leave this empty for the public relays of n0, which are
+                        slow for large files. Every PC must use the same relay.
+                      </p>
+                    </div>
+                    <div class="relay-fields field">
+                      <input
+                        id="relay-address"
+                        type="url"
+                        placeholder="https://relay.example.org"
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-describedby="relay-detail"
+                      />
+                      <button type="submit" class="button secondary">Save</button>
+                    </div>
+                    <p id="relay-error" class="error" role="alert" hidden></p>
+                  </form>
                 </div>
               </div>
             </section>
@@ -1511,6 +1640,53 @@
       </div>
     </dialog>
 
+    <dialog
+      id="remove-device-dialog"
+      class="alert"
+      aria-labelledby="remove-device-title"
+      aria-describedby="remove-device-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="remove-device-title" class="alert-title"></h2>
+      <p id="remove-device-detail" class="alert-detail">
+        It gets no new changes or files, and this is final. It keeps what it already has, and still
+        opens that with the password. If the PC was stolen, also run Re-key Vault and change the
+        password.
+      </p>
+      <div class="alert-actions">
+        <button id="remove-device-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="remove-device-confirm" type="button" class="button danger">Remove</button>
+      </div>
+    </dialog>
+
+    <dialog id="pair-dialog" class="panel-dialog" aria-labelledby="pair-title">
+      <h2 id="pair-title" class="dialog-title">Add Device</h2>
+      <div id="pair-code-step" class="fields">
+        <p class="dialog-detail">
+          On the other PC, open Fortress and choose “Join from Another PC”, then paste this code.
+          Keep this window open: a lock cancels the code.
+        </p>
+        <label class="field">
+          <span class="field-label">Code</span>
+          <textarea id="pair-code" rows="6" readonly spellcheck="false"></textarea>
+        </label>
+        <button id="pair-copy" type="button" class="button secondary">Copy Code</button>
+      </div>
+      <p id="pair-message" class="dialog-detail" aria-live="polite"></p>
+      <p id="pair-name" class="pair-name" hidden></p>
+      <p id="pair-number" class="pair-number" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="pair-close" type="button" class="button secondary">Cancel</button>
+        <button id="pair-decline" type="button" class="button secondary" hidden>Don’t Add</button>
+        <button id="pair-accept" type="button" class="button primary" hidden>
+          Same Number, Add It
+        </button>
+      </div>
+    </dialog>
+
     <dialog id="password-dialog" class="panel-dialog" aria-labelledby="change-title">
       <form id="change-form" class="fields" novalidate>
         <h2 id="change-title" class="dialog-title">Change Password</h2>
@@ -1574,6 +1750,9 @@
           get a new recovery key at the end.
         </p>
         <p class="dialog-detail">Keep your current recovery key until the re-key finishes.</p>
+        <p class="dialog-detail">
+          Other PCs with this vault stop syncing: add each of them again afterwards.
+        </p>
         <p class="dialog-detail">
           A large vault takes a while. Until it ends the vault cannot lock, import, export or delete
           for good. If Fortress stops halfway, nothing is lost: run Re-key Vault again to finish.

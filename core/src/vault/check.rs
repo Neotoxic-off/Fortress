@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-use super::{BLOBS_DIR, Vault};
+use super::{BLOBS_DIR, NOT_HERE_YET, Vault};
 use crate::crypto::{BlobReader, MasterKey, OtherContent};
 use crate::index::{Index, Node, NodeId, NodeKind};
 use crate::journal;
@@ -154,7 +154,12 @@ impl Vault {
         for (file, problem) in files.iter().zip(problems) {
             if let Some(problem) = problem {
                 ensure_blobs_present(&self.root)?;
-                task.fail(&file.node.name, &problem.to_string())?;
+                let reason: String = if self.awaits(&file.node.id)? {
+                    NOT_HERE_YET.to_owned()
+                } else {
+                    problem.to_string()
+                };
+                task.fail(&file.node.name, &reason)?;
             }
         }
         // Imports and deletions made during the check changed the blob folder: compare it with

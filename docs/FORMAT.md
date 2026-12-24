@@ -1244,7 +1244,8 @@ Unknown fields are refused (`deny_unknown_fields`); a file that does not parse i
 absent (`Devices::load`). At unlock the device keeps its key only when its log is in the folder,
 undamaged, and was written by it: the log ends at the recorded head, or one batch past it, when
 Fortress stopped between writing a batch and recording the head (`Device::wrote`;
-`core/src/vault/log_session.rs`, `Tail::kept`). Otherwise (no key, a damaged log, or a log that
+`core/src/vault/log_session.rs`, `Tail::kept`). It also keeps a key recorded with `headSeq` 0 when it has
+no log yet, as after joining (`Vault::write_joined`). Otherwise (no key, a damaged log, or a log that
 ends elsewhere, as in a copied folder or one put back from a backup) the device makes a new key
 and starts a new log rather than write a second history under the same id (`Tail::fresh`). The
 head is recorded after every batch; a failure to record it is only journaled
@@ -1482,6 +1483,61 @@ repeats, on a device whose wall clock reads `now`:
 
 The result is the index of section 6, with the purged ids as tombstones (`Index::from_parts`). It
 is held in memory only; nothing writes `index.bin` in format 2.
+
+### Sync between devices
+
+Devices exchange logs and blobs over QUIC (iroh 1.x), each known by the Ed25519 key of its log: the
+TLS handshake proves the key on both sides (`sync/src/lib.rs`). A device is found by its id through
+the relays, the public ones of n0 or the one in `config.json` (`syncRelay`). A device answers only
+those that count as the creator or as approved (`Vault::may_sync_with`), asked again at each request.
+
+ALPN `fortress/sync/1` (`sync/src/wire.rs`). Each request is one bidirectional stream: a JSON object
+of at most 4096 bytes, then the end of the stream. The answer is any number of bytes 2 ("wait", one
+about every 10 s), then 0 and the content, or 1 and why it was refused (at most 1200 bytes).
+
+| `ask`        | Fields                          | Answer                                                   |
+| ------------ | ------------------------------- | -------------------------------------------------------- |
+| `logEnds`    | none                            | JSON list of where each log ends: device, seq, hash      |
+| `logPart`    | `after`: where the asker's ends | the frames that follow, whole batches                    |
+| `blobPart`   | `id`, `offset`                  | encrypted bytes of the blob from `offset`, at most 8 MiB |
+| `fetchLogs`  | none                            | empty, once the asked device fetched the asker's logs    |
+| `fetchFiles` | none                            | empty, once the asked device fetched the files it lacks  |
+
+The device that connects leads: it fetches logs, asks for `fetchLogs`, fetches logs again, then both
+fetch files; the led device may not ask for a fetch. A device fetches files from one other at a time:
+asked meanwhile, it answers at once and fetches the rest at a later sync. Frames are verified as in "Reading a log"
+before they are appended (`receive_log_part`). A blob grows in `blobs/<id>.incoming` and is renamed
+only once its whole content decrypts and matches its hash (`receive_blob_part`), so a cut transfer
+goes on where it stopped. Silence of 45 s ends a connection.
+
+### Adding a device
+
+The creator makes a code (`sync/src/pairing.rs`): `fortress1-`, then in hex its device id (32 bytes),
+a random secret (16), the length of its relay's address (1) and that address, then for each of up to
+8 IP addresses its length (4 or 16), its bytes and its port (2, big-endian). It works once, for ten
+minutes, while the vault is unlocked, and is kept in memory only.
+
+The new device makes its key and connects with ALPN `fortress/pair/1`, framed as above:
+
+1. `hello` with `secret` (hex), `name` and `commitment`: the hex of BLAKE3 in key derivation mode,
+   context `fortress pairing commitment v1`, over a random 16-byte nonce. A wrong, used or expired
+   secret is refused. The answer is a random 16-byte nonce of the creator.
+2. `reveal` with `nonce` (hex), which must match the commitment. Both devices then show a number:
+   the first 8 bytes of BLAKE3 in key derivation mode, context `fortress pairing number v1`, over
+   the creator's id and the new device's id (64 hex digits each), the secret, the creator's nonce
+   and the new device's, read as a little-endian `u64`, modulo 1 000 000. The ids are those the
+   handshake proved. Each side is bound to its part before it knows the other's, so a device between
+   the two, even one that altered the code, has one chance in a million to show the same number.
+3. `files`, answered once the user confirmed the number on the creator, which then writes the
+   `deviceAdd` (`Vault::let_in`): the length of `vault.json` (4 bytes, big-endian), `vault.json`, and
+   the creator's log.
+
+The new device closes the connection with code 0 once it wrote its vault. When it closes with
+another code, or the files could not be sent, the creator removes it again (`bring_in`).
+
+The new device refuses a `vault.json` whose `genesisDevice` is not the device it connected to, and
+makes the folder with the header last (`Vault::write_joined`). It got nothing that opens the vault:
+the user types the password on it.
 
 ### Upgrading from format 1
 

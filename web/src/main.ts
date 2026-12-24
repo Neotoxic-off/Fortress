@@ -4,12 +4,13 @@ import {
   fetchHandoff,
   fetchNodes,
   fetchStatus,
+  fetchSync,
   lockVault,
   reportMediaPlaying,
 } from "./api.js";
 import { Browser } from "./browser.js";
 import { dismissHandoff, dismissImportDuplicates, installDialogs } from "./dialogs.js";
-import { cloneTemplate, required } from "./dom.js";
+import { cloneTemplate, isTyping, required } from "./dom.js";
 import {
   afterFirstImportNote,
   askHandoff,
@@ -39,6 +40,7 @@ import {
   type HandoffStarted,
   parseStringList,
   type Status,
+  type SyncStatus,
 } from "./schema.js";
 import {
   dismissRecoveryKey,
@@ -49,6 +51,7 @@ import {
 import { SettingsPage } from "./settings.js";
 import { lockThenHide, ShareMonitor } from "./share.js";
 import { shellShortcut, type ShellShortcut } from "./shortcuts.js";
+import { SyncWatch } from "./syncwatch.js";
 import { applyBackgroundMotion } from "./theme.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
@@ -116,6 +119,7 @@ class Shell {
   private readonly idle: IdleLock;
   private readonly settings: SettingsPage;
   private readonly security: SecuritySettings;
+  private readonly sync: SyncWatch;
 
   public constructor(settings: SettingsPage) {
     this.settings = settings;
@@ -135,6 +139,16 @@ class Shell {
       },
     });
     this.palette = new CommandPalette(this.browser);
+    this.sync = new SyncWatch({
+      fetch: fetchSync,
+      onStatus: (status: SyncStatus): void => {
+        this.settings.devices.show(status);
+      },
+      onArrival: (): Promise<void> => this.browser.reloadArrivals(),
+      mayReload: (): boolean => this.onApp() && !isTyping(document.activeElement),
+      onError: reportError,
+      repeat: repeatInWindow,
+    });
     this.idle = new IdleLock({
       onIdle: async (): Promise<void> => {
         // An import or export ends before the vault locks: what it already did stays.
@@ -247,6 +261,8 @@ class Shell {
   private show(screen: Screen | typeof ONLY): void {
     for (const [name, element] of Object.entries(this.screens)) element.hidden = name !== screen;
     showNoticesOnApp(screen === "app");
+    if (screen === "app") this.sync.start();
+    else this.sync.stop();
     if (screen === "app" || screen === ONLY) {
       this.idle.start();
       return;

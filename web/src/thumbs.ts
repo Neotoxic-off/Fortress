@@ -1,4 +1,4 @@
-import { fetchThumbnail, fileUrl, storeThumbnail } from "./api.js";
+import { fetchThumbnail, fileUrl, isHere, storeThumbnail } from "./api.js";
 import { fileKind, type FileNode, type NodeId } from "./model.js";
 
 export interface Size {
@@ -12,6 +12,8 @@ const JPEG_QUALITY: number = 0.85;
 const CAPTURE_TIMEOUT_MILLISECONDS: number = 15_000;
 
 const cache: Map<NodeId, Promise<string | null>> = new Map<NodeId, Promise<string | null>>();
+/** The files without a thumbnail that were not on this PC when it was asked for. */
+const missing: Set<NodeId> = new Set<NodeId>();
 const createdUrls: Set<string> = new Set<string>();
 let captures: Promise<void> = Promise.resolve();
 /** Bumped on lock, so work started before it never hands out a URL. */
@@ -45,18 +47,29 @@ export function thumbnailUrl(file: FileNode): Promise<string | null> {
   return pending;
 }
 
+/** Lets the files that were not on this PC try again: they may have arrived since. */
+export function retryMissingThumbnails(): void {
+  for (const id of missing) cache.delete(id);
+  missing.clear();
+}
+
 /** Revokes every thumbnail URL handed out, after the vault locks. */
 export function forgetThumbnails(): void {
   generation += 1;
   for (const url of createdUrls) URL.revokeObjectURL(url);
   createdUrls.clear();
+  missing.clear();
   cache.clear();
 }
 
 async function loadThumbnail(file: FileNode, startedIn: number): Promise<string | null> {
   const image: Blob | null =
     (await fetchThumbnail(file.id)) ?? (await captureIfVideo(file, startedIn));
-  if (image === null || startedIn !== generation) return null;
+  if (startedIn !== generation) return null;
+  if (image === null) {
+    if (!(await isHere(file.id))) missing.add(file.id);
+    return null;
+  }
   const url: string = URL.createObjectURL(image);
   createdUrls.add(url);
   return url;

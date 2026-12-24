@@ -9,12 +9,17 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
+blake3.workspace = true
 fortress-core = { path = "../core" }
 iroh.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 zeroize.workspace = true
+
+[features]
+# `Relays::Loopback`, for tests that must not leave this PC.
+test-support = []
 
 [dev-dependencies]
 fortress-core = { path = "../core", features = ["test-support"] }

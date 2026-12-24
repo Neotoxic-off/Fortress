@@ -1,11 +1,15 @@
 import type { NodeId, VaultNode } from "./model.js";
 import {
+  parseDevices,
   parseErrorCode,
   parseErrorMessage,
   parseExplorerMenu,
   parseHandoffOffer,
   parseHandoffStarted,
   parseImportProgress,
+  parseInvitation,
+  parseJoin,
+  parseJoinStarted,
   parseNode,
   parseNewRecoveryKey,
   parseNodes,
@@ -18,15 +22,19 @@ import {
   parseSealStarted,
   parseStatus,
   parseStringList,
+  parseSync,
   parseUpdateStatus,
+  type DeviceList,
   type HandoffOffer,
   type HandoffStarted,
   type ImportProgress,
+  type JoinState,
   type NewRecoveryKey,
   type Preferences,
   type ReauthStatus,
   type SealStarted,
   type Status,
+  type SyncStatus,
   type UpdateStatus,
 } from "./schema.js";
 
@@ -239,6 +247,57 @@ export async function lockVault(): Promise<void> {
   await post("/api/lock", {});
 }
 
+/** The PCs of the vault. Slow on a large vault: `fetchSync` is the one to poll. */
+export async function fetchDevices(): Promise<DeviceList> {
+  return parseDevices(await getJson("/api/devices"));
+}
+
+export async function fetchSync(): Promise<SyncStatus> {
+  return parseSync(await getJson("/api/sync"));
+}
+
+/** Syncs with every device now, rather than within half a minute. */
+export async function syncNow(): Promise<void> {
+  await post("/api/sync", {});
+}
+
+/** Makes the code another PC joins with; one made before stops working. */
+export async function inviteDevice(): Promise<string> {
+  return parseInvitation(await readJson(await post("/api/devices/invite", {})));
+}
+
+/** Lets in, or not, the PC that shows `number`. */
+export async function answerPairing(number: string, accept: boolean): Promise<void> {
+  await post("/api/devices/answer", { number, accept });
+}
+
+export async function cancelPairing(): Promise<void> {
+  await post("/api/devices/cancel", {});
+}
+
+export async function removeDevice(id: string): Promise<void> {
+  await post("/api/devices/remove", { id });
+}
+
+/** The user's own relay, or null for the public ones. */
+export async function chooseRelay(relay: string | null): Promise<void> {
+  await post("/api/devices/relay", { relay });
+}
+
+/** Uses a code of another PC; returns the number both PCs show until it is confirmed there. */
+export async function startJoin(code: string, location: string): Promise<string> {
+  return parseJoinStarted(await readJson(await post("/api/join", { code, location })));
+}
+
+export async function fetchJoin(): Promise<JoinState> {
+  return parseJoin(await getJson("/api/join"));
+}
+
+/** Answers `joined` when it came too late. */
+export async function cancelJoin(): Promise<JoinState> {
+  return parseJoin(await readJson(await post("/api/join/cancel", {})));
+}
+
 /** From here until the vault locks, the server answers for these files and nothing else. */
 export async function showOnly(ids: readonly NodeId[]): Promise<void> {
   await post("/api/show", { ids });
@@ -403,6 +462,11 @@ export async function fetchThumbnail(id: NodeId): Promise<Blob | null> {
   if (response.status === 404) return null;
   if (!response.ok) throw await failure(response);
   return response.blob();
+}
+
+/** False for a file listed here that has not arrived from another PC. */
+export async function isHere(id: NodeId): Promise<boolean> {
+  return (await fetch(fileUrl(id), { method: "HEAD" })).ok;
 }
 
 export async function storeThumbnail(id: NodeId, image: Blob): Promise<void> {

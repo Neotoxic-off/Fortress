@@ -16,9 +16,9 @@ use super::log_backup::{
     ListedLog, copy_logs, listed_logs, log_files, logs_mark, remove_other_indexes,
 };
 use super::{
-    BLOBS_DIR, HEADER_FILE, INDEX_FILE, META_EXTENSION, Session, THUMBS_DIR, Vault, VaultError,
-    acquire_writer_lock, backup_of, copy_synced, load_index, remove_leftover, save_index,
-    write_atomic,
+    BLOBS_DIR, HEADER_FILE, INDEX_FILE, META_EXTENSION, NOT_HERE_YET, Session, THUMBS_DIR, Vault,
+    VaultError, acquire_writer_lock, backup_of, copy_synced, load_index, remove_leftover,
+    save_index, write_atomic,
 };
 use crate::blob_meta;
 use crate::config::vault_root;
@@ -313,7 +313,7 @@ impl Vault {
         }
     }
 
-    fn header_bytes(&self) -> Result<Vec<u8>, VaultError> {
+    pub(super) fn header_bytes(&self) -> Result<Vec<u8>, VaultError> {
         let _changing: MutexGuard<'_, ()> = self.header_change()?;
         Ok(fs::read(self.root.join(HEADER_FILE))?)
     }
@@ -372,6 +372,9 @@ impl Vault {
         let id: &NodeId = &file.node.id;
         let blob: PathBuf = target.join(BLOBS_DIR).join(id.as_str());
         if blob_problem(key, &blob, file).is_some() {
+            if self.awaits(id)? {
+                bail!(NOT_HERE_YET);
+            }
             copy_checked(&self.blob_path(id), &blob, |copy| {
                 BlobReader::open(copy, key, file.size)?
                     .verify_content(file.hash)

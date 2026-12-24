@@ -1,3 +1,4 @@
+import { DevicesPanel } from "./devicespanel.js";
 import { element, required } from "./dom.js";
 import { installExplorerSetting } from "./explorer.js";
 import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
@@ -18,6 +19,7 @@ import { reportError } from "./toast.js";
 /** The Settings page, in place of the files: a menu of sections; every change is saved at once. */
 export class SettingsPage {
   public readonly security: SecuritySettings = new SecuritySettings();
+  public readonly devices: DevicesPanel = new DevicesPanel();
   private readonly opener: HTMLButtonElement = required("settings-button", HTMLButtonElement);
   private readonly tabs: ReadonlyMap<SettingsSection, HTMLButtonElement> = sectionTabs();
   private readonly refreshExplorer: () => Promise<void> = installExplorerSetting();
@@ -49,6 +51,7 @@ export class SettingsPage {
     showPreferences(preferences());
     void this.security.refresh().catch(reportError);
     void this.refreshExplorer().catch(reportError);
+    if (this.section === "devices") void this.devices.refresh().catch(reportError);
     showPane("settings");
     this.tabs.get(this.section)?.focus();
   }
@@ -76,6 +79,7 @@ export class SettingsPage {
 
   private select(section: SettingsSection): void {
     this.section = section;
+    if (section === "devices") void this.devices.refresh().catch(reportError);
     for (const [name, tab] of this.tabs) {
       const selected: boolean = name === section;
       tab.setAttribute("aria-selected", String(selected));

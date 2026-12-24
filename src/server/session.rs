@@ -229,7 +229,7 @@ pub(super) async fn pick(
     ))
 }
 
-fn require_granted(state: &AppState, path: &std::path::Path) -> Result<(), ApiError> {
+pub(super) fn require_granted(state: &AppState, path: &std::path::Path) -> Result<(), ApiError> {
     if *path == state.0.default_location || state.0.grants.contains(GrantKind::Location, path)? {
         Ok(())
     } else {
@@ -350,11 +350,13 @@ pub(super) async fn unlock(
         OlderCopy::Refuse
     };
     let vault: Arc<Vault> = state.vault()?;
+    let unlocking: AppState = state.clone();
     blocking(move || {
         vault.unlock_with(&password, older)?;
-        state.adopt_protection(&vault)
+        unlocking.adopt_protection(&vault)
     })
     .await?;
+    state.start_sync_soon();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -469,9 +471,12 @@ pub(super) async fn start_rekey(
     // From here no other job may start, so none can write with the key the re-key drops.
     let reserving: AppState = state.clone();
     blocking(move || reserving.while_idle(|| reserving.0.rekey.reserve())).await?;
+    // The other devices know the old key and the old logs: they join again afterwards.
+    state.stop_sync()?;
     let started: Arc<Vault> = Arc::clone(&vault);
     if let Err(error) = blocking(move || started.begin_rekey(&password)).await {
         state.0.rekey.release()?;
+        state.start_sync_soon();
         return Err(error);
     }
     let shared: AppState = state.clone();
