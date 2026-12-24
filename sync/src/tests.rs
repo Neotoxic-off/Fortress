@@ -597,22 +597,86 @@ fn a_relay_of_ones_own_must_be_an_https_address() {
 
 #[tokio::test]
 async fn changes_are_exchanged_again_when_told_and_every_so_often() -> TestResult {
-    let again: Notify = Notify::new();
+    let (tell, mut again) = watch::channel(());
     let early: Duration = EXCHANGE_EVERY / 4;
     let told = async {
         tokio::time::sleep(early).await;
-        again.notify_waiters();
+        tell.send_replace(());
     };
     let start: Instant = Instant::now();
-    tokio::join!(next_exchange(&again), told);
+    tokio::join!(next_exchange(&mut again), told);
     let when_told: Duration = start.elapsed();
+    // While the last exchange went on, so before the next wait.
+    tell.send_replace(());
     let start: Instant = Instant::now();
-    next_exchange(&again).await;
+    next_exchange(&mut again).await;
+    let told_early: Duration = start.elapsed();
+    let start: Instant = Instant::now();
+    next_exchange(&mut again).await;
     let untold: Duration = start.elapsed();
     assert!(
         when_told >= early && when_told < EXCHANGE_EVERY,
         "{when_told:?}"
     );
+    assert!(told_early < early, "{told_early:?}");
     assert!(untold >= EXCHANGE_EVERY, "{untold:?}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_go_on_being_exchanged_while_a_file_does_not_arrive() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_b, slow): (SyncNode, Endpoint) = (local(&b).await?, by_hand(&a).await?);
+    let address: EndpointAddr = at(&slow);
+    let (tell, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let serving = tokio::spawn(async move {
+        let connection: Connection = slow.accept().await.context("closed")?.await?;
+        let mut held = Vec::new();
+        while let Ok((mut send, mut receive)) = connection.accept_bi().await {
+            let request: Request = read_request(&mut receive).await?;
+            let is_file: bool = matches!(request, Request::BlobPart { .. });
+            if is_file {
+                held.push(send);
+            } else {
+                send.write_all(b"\0[]").await?;
+                send.finish()?;
+            }
+            tell.send(is_file)?;
+        }
+        anyhow::Ok(())
+    });
+    let syncing = tokio::spawn(async move { on_b.sync_with(address).await });
+    let exchanged_after = async {
+        while asked.recv().await != Some(true) {}
+        while asked.recv().await != Some(false) {}
+    };
+    let exchanged = tokio::time::timeout(EXCHANGE_EVERY * 3, exchanged_after).await;
+    let still_syncing: bool = !syncing.is_finished();
+    syncing.abort();
+    serving.abort();
+    assert!(exchanged.is_ok());
+    assert!(still_syncing);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_past_its_life_lets_no_one_in() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let before: usize = a.known_devices()?.len();
+    on_a.expire_code();
+    let unused: (bool, Pairing) = (on_a.holds_code(), on_a.pairing());
+    let late: Result<Joining> = Joining::start(&code, &Relays::Loopback, "Late").await;
+    let code: String = on_a.invite().await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "Slow user").await?;
+    on_a.expire_code();
+    let answered: Result<()> = on_a.answer_pairing(&joining.number, true);
+    drop(joining);
+    on_a.close().await;
+    assert_eq!(unused, (false, Pairing::Idle));
+    assert!(late.is_err());
+    assert!(answered.is_err());
+    assert_eq!(a.known_devices()?.len(), before);
     Ok(())
 }

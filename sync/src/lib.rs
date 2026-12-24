@@ -23,7 +23,7 @@ use iroh::endpoint::{
     presets,
 };
 use iroh::{Endpoint, EndpointId, RelayMap, RelayUrl, SecretKey};
-use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
@@ -136,7 +136,7 @@ struct Shared {
     addresses: StdMutex<HashMap<DeviceId, EndpointAddr>>,
     tracker: Arc<Tracker>,
     /// Told to exchange changes at once during a sync that receives files.
-    exchange: Notify,
+    exchange: watch::Sender<()>,
     /// Connections being served, for each device.
     served: StdMutex<HashMap<DeviceId, usize>>,
     /// Everything that runs for the node; `None` once it left the network.
@@ -302,7 +302,7 @@ impl SyncNode {
             guests: Semaphore::new(MOST_GUESTS),
             addresses: StdMutex::default(),
             tracker: Arc::default(),
-            exchange: Notify::new(),
+            exchange: watch::Sender::new(()),
             served: StdMutex::default(),
             tasks: StdMutex::new(Some(JoinSet::new())),
         });
@@ -346,7 +346,7 @@ impl SyncNode {
 
     /// Exchanges changes now over the syncs this device leads that are receiving files.
     pub fn exchange_now(&self) {
-        self.shared.exchange.notify_waiters();
+        self.shared.exchange.send_replace(());
     }
 
     /// Like `sync_with`, wherever `device` is now.
@@ -418,6 +418,8 @@ fn is_relayed(connection: &Connection) -> bool {
 }
 
 async fn lead(connection: &Connection, shared: &Arc<Shared>) -> Result<Received> {
+    // From here on, so none told during an exchange is missed.
+    let again: watch::Receiver<()> = shared.exchange.subscribe();
     let logs: usize = exchange_logs(connection, shared).await?;
     let transfer = async {
         tokio::join!(
@@ -428,16 +430,20 @@ async fn lead(connection: &Connection, shared: &Arc<Shared>) -> Result<Received>
     // A removal, above all, must not wait for the files.
     let (files, theirs): (Result<Received>, Result<Answer>) = tokio::select! {
         ended = transfer => ended,
-        failed = keep_exchanging(connection, shared) => return Err(failed),
+        failed = keep_exchanging(connection, shared, again) => return Err(failed),
     };
     done(theirs?)?;
     Ok(Received { logs, ..files? })
 }
 
 /// Exchanges changes again and again; returns why it no longer can.
-async fn keep_exchanging(connection: &Connection, shared: &Arc<Shared>) -> anyhow::Error {
+async fn keep_exchanging(
+    connection: &Connection,
+    shared: &Arc<Shared>,
+    mut again: watch::Receiver<()>,
+) -> anyhow::Error {
     loop {
-        next_exchange(&shared.exchange).await;
+        next_exchange(&mut again).await;
         if let Err(error) = exchange_logs(connection, shared).await {
             return error;
         }
@@ -445,9 +451,9 @@ async fn keep_exchanging(connection: &Connection, shared: &Arc<Shared>) -> anyho
 }
 
 /// Waits until `again` tells, `EXCHANGE_EVERY` at most.
-async fn next_exchange(again: &Notify) {
+async fn next_exchange(again: &mut watch::Receiver<()>) {
     // An error is the end of the wait.
-    let _told: Result<(), _> = tokio::time::timeout(EXCHANGE_EVERY, again.notified()).await;
+    let _told: Result<_, _> = tokio::time::timeout(EXCHANGE_EVERY, again.changed()).await;
 }
 
 /// Brings the changes of each device to the other; returns how many logs got longer here.
@@ -500,13 +506,18 @@ async fn fetch_log(
         let after: WireEnd = WireEnd::from(&at);
         let part: Vec<u8> = done(ask(connection, &Request::LogPart { after }).await?)?;
         let device: DeviceId = at.device.clone();
-        let next: LogEnd =
-            on_vault(shared, move |vault| vault.receive_log_part(&device, &part)).await??;
+        let tracker: Arc<Tracker> = Arc::clone(&shared.tracker);
+        // Told with the change: it stays even when this sync stops meanwhile.
+        let received = on_vault(shared, move |vault| {
+            let end: LogEnd = vault.receive_log_part(&device, &part)?;
+            tracker.arrived();
+            Ok(end)
+        });
+        let next: LogEnd = received.await??;
         if next.head.seq <= at.head.seq {
             bail!("the other device gave less than it said it holds");
         }
         at = next;
-        shared.tracker.arrived();
     }
     Ok(at.head.seq > start)
 }

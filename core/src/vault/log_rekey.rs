@@ -23,9 +23,9 @@ use crate::journal;
 use crate::oplog::{DeviceId, Devices, LogError, Origin, log_folder, log_path, read_log_file};
 
 /// Holds the new `log` folder until the header names its creator.
-const REKEYED_FOLDER: &str = "rekeyed";
+pub(super) const REKEYED_FOLDER: &str = "rekeyed";
 
-fn remove_if_present(path: &Path) -> io::Result<()> {
+pub(super) fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
@@ -82,10 +82,17 @@ impl Vault {
         let mut log: LogSession =
             write_genesis_log(&rekeyed, &key.current(), &session.index, name)?;
         // Before the commit: a creator whose key was lost could remove no device.
-        log.keep_device(devices);
+        log.save_device(devices)?;
         // The old key opens it, so it must not outlive that key.
         remove_if_present(&self.root.join(FORMAT_1_INDEX)).context(INCOMPLETE)?;
-        let recovery_key: Zeroizing<String> = self.finish_rekey_header(key, Some(log.origin()))?;
+        let recovery_key: Zeroizing<String> =
+            match self.finish_rekey_header(key, Some(log.origin())) {
+                Ok(recovery_key) => recovery_key,
+                Err(error) => {
+                    log.forget_device();
+                    return Err(error.into());
+                }
+            };
         // The record may follow a longer log, from a copy of this vault whose re-key ended before.
         self.record_generation(&key.current(), Tracked::CreatorLog, log.head_seq());
         match replace_logs(&rekeyed, &self.root) {
@@ -125,6 +132,7 @@ mod tests {
     use crate::index::Node;
     use crate::task::Task;
     use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+    use crate::vault::RollbackRecords;
     use crate::vault::tests::read_back;
     use crate::vault::{HEADER_FILE, rekey::REKEY_EXTENSION};
 
@@ -307,16 +315,21 @@ mod tests {
         use crate::testing::{SHARE_READ, hold_open};
         let scratch: ScratchDir = ScratchDir::new()?;
         let (vault, _): (Vault, Node) = upgraded(&scratch)?;
+        vault.lock()?;
+        let records: RollbackRecords = RollbackRecords::new(scratch.0.join("records"));
+        let vault: Vault = window(&scratch).with_rollback_records(records);
+        vault.unlock(PASSWORD)?;
         let old_log: PathBuf = log_folder(vault.root()).join(&log_names(&vault)?[0]);
         let held: fs::File = hold_open(&old_log, SHARE_READ)?;
         vault.begin_rekey(PASSWORD)?;
         vault.rekey(&Task::new("rekey"))?;
         let edited: Node = import(&vault, &scratch, "edited.txt", b"after")?;
         vault.lock()?;
-        let blocked: bool = vault.unlock(PASSWORD).is_err();
+        let blocked: Result<(), VaultError> = vault.unlock(PASSWORD);
         drop(held);
         vault.unlock(PASSWORD)?;
-        assert!(blocked);
+        // Blocked by the log, and not taken for an older copy.
+        assert!(matches!(blocked, Err(VaultError::Internal(_))));
         assert_eq!(read_back(&vault, &edited)?, b"after");
         assert!(!vault.root().join(REKEYED_FOLDER).exists());
         Ok(())

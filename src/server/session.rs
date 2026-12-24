@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use super::{ApiError, AppState, SESSION_COOKIE, blocking, constant_time_eq};
 use crate::grants::GrantKind;
-use fortress_core::config::vault_root;
+use fortress_core::config::{Protection, vault_root};
 use fortress_core::importer::{ImportProgress, Importer};
 use fortress_core::journal;
 use fortress_core::share;
@@ -279,9 +279,10 @@ pub(super) async fn setup(
     let recovery_key: Zeroizing<String> = blocking(move || {
         state.while_idle(|| {
             let vault: Arc<Vault> = Arc::new(state.vault_at(vault_root(&location)));
+            let protection: Protection = state.protection_of_a_new_vault()?;
             let recovery_key: Zeroizing<String> = vault.create(&password)?;
             state.switch_vault(Arc::clone(&vault))?;
-            state.keep_chosen_protection(&vault)?;
+            vault.save_protection(protection)?;
             state.adopt_protection(&vault)?;
             // Ready for other devices from the start. The vault works without: the user can
             // upgrade it later, and must see the recovery key now.

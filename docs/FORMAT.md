@@ -1238,14 +1238,15 @@ machines. It is kept per OS account in `devices/<vaultId>.json` inside the folde
 (`Devices::save`, `core/src/vault.rs`, `write_atomic`):
 
 ```json
-{ "secret": "<64 hex digits>", "headSeq": 12, "headHash": "<64 hex digits>" }
+{ "sealedSecret": "<hex digits>", "headSeq": 12, "headHash": "<64 hex digits>" }
 ```
 
-| Field      | Meaning                                                                  |
-| ---------- | ------------------------------------------------------------------------ |
-| `secret`   | the 32-byte Ed25519 secret key (seed) of this device in this vault, hex  |
-| `headSeq`  | `seq` of the last frame this device wrote to its log; 0 before the first |
-| `headHash` | the hash (below) of that frame; 64 zero digits before the first          |
+| Field          | Meaning                                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `sealedSecret` | the 32-byte Ed25519 secret key (seed) of this device in this vault, sealed with DPAPI for the Windows account, hex                      |
+| `secret`       | the same key unsealed, in place of `sealedSecret`: written where nothing can seal it, and sealed at the next unlock where something can |
+| `headSeq`      | `seq` of the last frame this device wrote to its log; 0 before the first                                                                |
+| `headHash`     | the hash (below) of that frame; 64 zero digits before the first                                                                         |
 
 Unknown fields are refused (`deny_unknown_fields`); a file that does not parse is treated as
 absent (`Devices::load`). At unlock the device keeps its key only when its log is in the folder,
@@ -1254,7 +1255,9 @@ Fortress stopped between writing a batch and recording the head (`Device::wrote`
 `core/src/vault/log_session.rs`, `Tail::kept`). It also keeps a key recorded with `headSeq` 0 when it has
 no log yet, as after joining (`Vault::write_joined`). Otherwise (no key, a damaged log, or a log that
 ends elsewhere, as in a copied folder or one put back from a backup) the device makes a new key
-and starts a new log rather than write a second history under the same id (`Tail::fresh`). The
+and starts a new log rather than write a second history under the same id (`Tail::fresh`). The key it
+had is set apart in `devices/<vaultId>.<device id>.json` (`Devices::set_apart`), and is in use again
+once the copy of the vault that holds its log is opened (`own_tail`). The
 head is recorded after every batch; a failure to record it is only journaled
 (`LogSession::write_batch`, `record_head`).
 
@@ -1495,7 +1498,8 @@ is held in memory only; nothing writes `index.bin` in format 2.
 
 Devices exchange logs and blobs over QUIC (iroh 1.x), each known by the Ed25519 key of its log: the
 TLS handshake proves the key on both sides (`sync/src/lib.rs`). A device is found by its id through
-the relays, the public ones of n0 or the one in `config.json` (`syncRelay`). A device answers only
+the relays, the public ones of n0 or the one `config.json` holds for the vault folder
+(`syncRelays`). A device answers only
 those that count as the creator or as approved (`Vault::may_sync_with`), asked again at each request.
 
 ALPN `fortress/sync/1` (`sync/src/wire.rs`). Each request is one bidirectional stream: a JSON object

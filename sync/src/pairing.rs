@@ -343,6 +343,14 @@ impl SyncNode {
         })
     }
 
+    /// Ends the life of the code now, as if it was given long ago.
+    #[cfg(test)]
+    pub fn expire_code(&self) {
+        if let Some(invitation) = self.shared.invitation().as_mut() {
+            invitation.until = Instant::now();
+        }
+    }
+
     /// Takes the code back, and turns away a device that waits for an answer.
     pub fn cancel_pairing(&self) {
         self.shared.invitation().take();

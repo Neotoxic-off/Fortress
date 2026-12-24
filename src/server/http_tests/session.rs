@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{Fallible, ONE_DRIVE, Reply, Server, VaultState};
 use crate::grants::GrantKind;
-use fortress_core::config::vault_root;
+use fortress_core::config::{Preferences, vault_root};
 use fortress_core::testing::{FAST_KDF, PASSWORD, TestResult};
 #[cfg(windows)]
 use fortress_core::testing::{SHARE_READ, hold_open};
@@ -386,5 +386,30 @@ async fn unlock_of_an_older_copy_is_a_conflict_until_the_user_opens_it_knowingly
     );
     assert_eq!(opened.status, 204);
     assert_eq!(server.unlock_status(PASSWORD).await?, 204);
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_vault_starts_with_the_default_protection() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let mut relaxed: Value = server.get("/api/preferences").await?.json()?;
+    relaxed["contentProtection"] = json!(false);
+    relaxed["autoLockMinutes"] = json!(30);
+    server.confirm().await?;
+    let changed: Reply = server.put("/api/preferences", relaxed).await?;
+    server.post("/api/lock", json!({})).await?;
+    let location: String = server.default_location.display().to_string();
+    let made: Reply = server
+        .post(
+            "/api/setup",
+            json!({ "location": location, "password": PASSWORD }),
+        )
+        .await?;
+    let shown: Value = server.get("/api/preferences").await?.json()?;
+    let default: Value = serde_json::to_value(Preferences::default())?;
+    assert!(changed.status < 300 && made.status == 200);
+    for key in ["contentProtection", "autoLockMinutes", "checkUpdates"] {
+        assert_eq!(shown[key], default[key], "{key}");
+    }
     Ok(())
 }

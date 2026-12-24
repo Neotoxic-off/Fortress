@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::exchange::whole_log;
 use super::header::log_origin_of;
+use super::log_rekey::remove_if_present;
 use super::log_session::log_key;
 use super::{BLOBS_DIR, HEADER_FILE, THUMBS_DIR, Vault, VaultError, write_atomic};
 use crate::journal;
@@ -29,18 +30,44 @@ pub struct Joined {
     root: PathBuf,
     vault: VaultId,
     /// The key this device had in another copy of the vault, which the new one replaced.
-    previous: Option<Device>,
+    previous: Option<DeviceId>,
 }
 
 impl Joined {
     /// Takes the folder away again, and gives the other copy its key back. Failures are journaled.
     pub fn undo(self, devices: &Devices) {
         remove_made(&self.root);
-        if let Some(previous) = self.previous
-            && let Err(error) = devices.save(&self.vault, &previous)
-        {
+        if let Err(error) = restore_key(devices, &self.vault, self.previous.as_ref()) {
             journal::error(&format!("could not put a device key back: {error}"));
         }
+    }
+}
+
+/// Puts `device` in use in `vault`, and the key of `previous` aside.
+fn replace_key(
+    devices: &Devices,
+    vault: &VaultId,
+    device: &Device,
+    previous: Option<&DeviceId>,
+) -> Result<(), VaultError> {
+    if let Some(previous) = previous {
+        devices.set_apart(vault, previous)?;
+    }
+    if let Err(error) = devices.save(vault, device) {
+        restore_key(devices, vault, previous)?;
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+fn restore_key(
+    devices: &Devices,
+    vault: &VaultId,
+    previous: Option<&DeviceId>,
+) -> std::io::Result<()> {
+    match previous {
+        Some(previous) => devices.bring_back(vault, previous),
+        None => remove_if_present(&devices.path(vault)),
     }
 }
 
@@ -78,9 +105,10 @@ impl Vault {
         if root.try_exists()? {
             return Err(VaultError::Rejected(FOLDER_IN_USE.to_owned()));
         }
-        let previous: Option<Device> = devices.load(&origin.vault)?;
+        let previous: Option<DeviceId> = devices.load(&origin.vault)?.map(|known| known.id());
         fs::create_dir(root)?;
-        let written: Result<(), VaultError> = write_folder(root, files, &origin, device, devices);
+        let written: Result<(), VaultError> = write_folder(root, files, &origin)
+            .and_then(|()| replace_key(devices, &origin.vault, device, previous.as_ref()));
         if written.is_err() {
             remove_made(root);
         }
@@ -92,23 +120,15 @@ impl Vault {
     }
 }
 
-/// The header goes last in the folder, which is no vault without it. The key goes after it: it
-/// replaces the one this device may have in another copy of the vault, so only for one that works.
-fn write_folder(
-    root: &Path,
-    files: &JoinFiles,
-    origin: &Origin,
-    device: &Device,
-    devices: &Devices,
-) -> Result<(), VaultError> {
+/// The header goes last in the folder, which is no vault without it.
+fn write_folder(root: &Path, files: &JoinFiles, origin: &Origin) -> Result<(), VaultError> {
     for folder in [BLOBS_DIR, THUMBS_DIR] {
         fs::create_dir(root.join(folder))?;
     }
     create_log_folder(root)?;
     let log: PathBuf = log_path(root, &origin.genesis);
     write_atomic(&log, &files.log)?;
-    write_atomic(&root.join(HEADER_FILE), &files.header)?;
-    Ok(devices.save(&origin.vault, device)?)
+    Ok(write_atomic(&root.join(HEADER_FILE), &files.header)?)
 }
 
 #[cfg(test)]

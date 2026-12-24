@@ -59,9 +59,7 @@ bytes_per_second = 4194304
 max_burst_bytes = 8388608
 ```
 
-Anyone who knows the address can use the relay. To keep it to your own PCs, list the ids of their
-devices, which are the names of the files in the `log` folder of the vault, without `.log`. A new PC
-must be in the list before it is added to the vault, so this suits a relay whose PCs rarely change.
+Anyone who knows the address can use the relay, within that limit.
 
 ## 3. Start it
 

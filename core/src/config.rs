@@ -236,9 +236,9 @@ pub struct Config {
     /// The folder that backup went into, so the next one takes a single click.
     #[serde(default)]
     pub backup_folders: BTreeMap<PathBuf, PathBuf>,
-    /// The user's own relay for the sync between devices; none for the public ones.
+    /// The user's own relay for the sync of each vault folder; none for the public ones.
     #[serde(default)]
-    pub sync_relay: Option<String>,
+    pub sync_relays: BTreeMap<PathBuf, String>,
 }
 
 /// Saved preferences load field by field over the defaults: a field that is missing (saved
@@ -310,6 +310,24 @@ impl ConfigStore {
         change(&mut config);
         self.save(&config)?;
         Ok(config)
+    }
+
+    /// The user's own relay for the vault at `vault`.
+    pub fn sync_relay(&self, vault: &Path) -> Result<Option<String>> {
+        Ok(self
+            .load()?
+            .and_then(|config| config.sync_relays.get(vault).cloned()))
+    }
+
+    /// Uses `relay` for the vault at `vault` from now on, the public ones when `None`.
+    pub fn choose_sync_relay(&self, vault: &Path, relay: Option<String>) -> Result<()> {
+        self.update(|config| {
+            match relay {
+                Some(relay) => config.sync_relays.insert(vault.to_path_buf(), relay),
+                None => config.sync_relays.remove(vault),
+            };
+        })?;
+        Ok(())
     }
 
     /// Remembers that Back Up Vault of the vault at `vault` into `folder` finished at `at`.
@@ -545,7 +563,10 @@ mod tests {
                 PathBuf::from("D:/Vaults/Fortress Vault"),
                 PathBuf::from("E:/Backup/Fortress Vault"),
             )]),
-            sync_relay: Some("https://relay.example".to_owned()),
+            sync_relays: BTreeMap::from([(
+                PathBuf::from("vault"),
+                "https://relay.example".to_owned(),
+            )]),
         };
         store.save(&config)?;
         assert_eq!(store.load()?, Some(config));

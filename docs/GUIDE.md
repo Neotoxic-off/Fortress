@@ -265,6 +265,8 @@ theme, the other preferences and the vault location are only remembered on each 
 - **Restore or move:** copy the `Fortress Vault` folder to the new place while Fortress is
   closed, or plug in the backup drive. Start Fortress, choose **Open Existing Vault…** and pick
   that folder. Your password and recovery key work as before.
+  A backup of a vault shared by several PCs opens, but no longer syncs: the PC counts as a new one in
+  it. To share it again, run **Re-key Vault** there, then add the other PCs.
 - **Check Vault** (Settings, under Vault) reads and decrypts every file and lists any that is
   damaged or missing, or holds the content of another file. It changes nothing. Fortress also
   refuses to show, export or share a file that holds the content of another file. Files imported by
@@ -318,7 +320,8 @@ and no server holding your files.
   large vault, make the first sync with both PCs on the same network.
 - **Relay:** PCs find each other through a relay, so sync needs the Internet even at home, except
   the first time. Fortress uses the public relays of n0, or your own (iroh-relay) once you enter its
-  address in Settings, under Devices, on every PC. [How to run one](RELAY.md).
+  address in Settings, under Devices, on every PC. Each vault has its own choice, tied to its folder:
+  enter it again if you move the vault. [How to run one](RELAY.md).
 - **Windows may ask** whether Fortress may use the network the first time. Allowing it helps PCs
   connect directly.
 - **A PC named “New PC” that never syncs** did not get the vault, say because the first PC was locked

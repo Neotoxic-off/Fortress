@@ -31,8 +31,8 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   records the counts it last saw, outside the vault folder and sealed for your Windows account. At
   unlock, a file older than that record, or a list of approved PCs older than it, makes Fortress say so before it opens anything. You can
   open it anyway, as after putting back a backup; Fortress then writes those files again, so a
-  copy taken earlier still counts as older afterwards. The list of approved PCs is the exception: it
-  catches up when another of your PCs syncs. On another PC, or after the record was
+  copy taken earlier still counts as older afterwards. The list of approved PCs is the exception: once
+  you opened an older one, Fortress does not warn about that copy again. On another PC, or after the record was
   deleted, there is nothing to compare with: the first unlock there only starts a record.
 - **Other programs reading Fortress's memory.** Fortress denies other programs running as you
   the right to read its memory or take a dump of it, keeps Windows Error Reporting from collecting

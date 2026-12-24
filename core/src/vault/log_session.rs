@@ -12,6 +12,7 @@ use anyhow::anyhow;
 use ed25519_dalek::SigningKey;
 use zeroize::Zeroizing;
 
+use super::log_rekey::REKEYED_FOLDER;
 use super::{Vault, VaultError};
 use crate::crypto::MasterKey;
 use crate::index::Index;
@@ -144,6 +145,10 @@ impl Tail {
         })
     }
 
+    fn has_written(&self) -> bool {
+        self.device.head != Head::EMPTY
+    }
+
     /// `loaded` when `logs` holds its log sound and as it left it, or when it wrote none yet, as
     /// a device that just joined; `None` when that log is
     /// damaged, or is a copy or was put back from a backup: this device then starts a new log.
@@ -161,6 +166,45 @@ impl Tail {
             end: log.end,
         })
     }
+}
+
+/// This device in the copy of `vault` that holds `logs`: `loaded`, the key in use, or else the one
+/// set apart for this copy, which is then in use again. `None` when a new one must be made; the key
+/// in use is then set apart, for the copy it belongs to. Only a device that `counts` is taken.
+fn own_tail(
+    devices: &Devices,
+    vault: &VaultId,
+    loaded: Option<Device>,
+    logs: &BTreeMap<DeviceId, Log>,
+    counts: impl Fn(&Device) -> bool,
+) -> io::Result<Option<Tail>> {
+    let in_use: Option<DeviceId> = loaded.as_ref().map(Device::id);
+    let kept: Option<Tail> = Tail::kept(loaded.filter(&counts), logs);
+    if kept.as_ref().is_some_and(Tail::has_written) {
+        return Ok(kept);
+    }
+    let mut others: Vec<Tail> = devices
+        .apart(vault)?
+        .into_iter()
+        .filter(&counts)
+        .filter_map(|device| Tail::kept(Some(device), logs))
+        .collect();
+    // One that wrote here is surely of this copy; one that joined and wrote nothing may be.
+    others.sort_by_key(|tail| !tail.has_written());
+    let other: Option<Tail> = others
+        .into_iter()
+        .next()
+        .filter(|tail| kept.is_none() || tail.has_written());
+    if other.is_none() && kept.is_some() {
+        return Ok(kept);
+    }
+    if let Some(device) = &in_use {
+        devices.set_apart(vault, device)?;
+    }
+    if let Some(tail) = &other {
+        devices.bring_back(vault, &tail.device.id())?;
+    }
+    Ok(other)
 }
 
 /// The index `logs` give on a device whose wall clock reads `now`.
@@ -398,7 +442,8 @@ impl LogSession {
         self.path = log_path(root, &self.device.id());
     }
 
-    /// Like `keep_device`, for a commit that must not go on without the key.
+    /// Records this device's key and head in `devices` from now on. Must succeed before a header
+    /// names this device: a creator whose key was lost could add or remove no device.
     pub(super) fn save_device(&mut self, devices: Devices) -> io::Result<()> {
         devices.save(&self.origin.vault, &self.device)?;
         self.devices = Some(devices);
@@ -410,14 +455,6 @@ impl LogSession {
         if let Some(devices) = self.devices.take() {
             super::remove_leftover(&devices.path(&self.origin.vault));
         }
-    }
-
-    /// Records this device's key and head in `devices` from now on.
-    /// A failure is only journaled: a device whose key is lost starts a new log at its next
-    /// unlock, and the log written so far still counts.
-    pub(super) fn keep_device(&mut self, devices: Devices) {
-        self.devices = Some(devices);
-        self.record_head();
     }
 }
 
@@ -461,7 +498,7 @@ impl BatchSealer<'_> {
 /// Writes into `root` the first log of a new vault id, this device its creator, that recreates
 /// `index`: `Genesis` in a batch of its own, then the `name` of this device, then the ops in
 /// batches of at most `UPGRADE_BATCH_OPS`. The log is read back as an unlock would, and refused
-/// unless it gives `index`. The device's key is not recorded yet (`LogSession::keep_device`).
+/// unless it gives `index`. The device's key is not recorded yet (`LogSession::save_device`).
 pub(super) fn write_genesis_log(
     root: &Path,
     key: &MasterKey,
@@ -513,7 +550,13 @@ impl Vault {
         if key.previous().is_some() {
             return None;
         }
-        let path: PathBuf = log_path(&self.root, &origin.genesis);
+        let in_place: PathBuf = log_path(&self.root, &origin.genesis);
+        // The last re-key may not have moved its log in place yet.
+        let path: PathBuf = if in_place.exists() {
+            in_place
+        } else {
+            log_path(&self.root.join(REKEYED_FOLDER), &origin.genesis)
+        };
         read_log_file(&origin.vault, &origin.genesis, key, &path)
             .ok()
             .filter(|log| log.damaged.is_none())
@@ -543,18 +586,16 @@ impl Vault {
             .or_else(|| self.device_name.clone());
         // What a removed device adds to its log never counts, so its edits here would vanish. When
         // the creator's log cannot tell, this device may have been removed.
-        let loaded: Option<Device> = loaded.filter(|device| {
+        let counts = |device: &Device| {
             creator_log_whole(origin, &logs) && roster.standing(&device.id()) != Standing::Removed
-        });
-        let tail: Tail = match Tail::kept(loaded, &logs) {
-            Some(tail) => tail,
-            None => Tail::fresh(&self.root, &vault, key)?,
         };
-        if own.is_some_and(|id| id != tail.device.id()) {
+        let kept: Option<Tail> = own_tail(&devices, &vault, loaded, &logs, counts)?;
+        if kept.is_none() && own.is_some() {
             journal::error(
                 "this device's log or the creator's is damaged, this log is a copy or was put back, or this device was removed: it starts a new log",
             );
         }
+        let tail: Tail = kept.map_or_else(|| Tail::fresh(&self.root, &vault, key), Ok)?;
         let now: u64 = now_millis()?;
         // Its own stamps must keep rising even when the wall clock went back further than the
         // drift limit: the log is damaged from a change stamped no later than the one before.
@@ -750,6 +791,41 @@ mod tests {
         damage(&other)?;
         first.unlock(PASSWORD)?;
         assert_eq!(names(&first)?, ["Mine"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_that_changed_an_older_copy_is_itself_again_in_the_vault() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_log_vault(&scratch)?;
+        let copy: Vault =
+            Vault::new(scratch.0.join("copy"), FAST_KDF).with_devices(scratch.0.join("first"));
+        for folder in ["blobs", "thumbs", "log"] {
+            fs::create_dir_all(copy.root().join(folder))?;
+        }
+        let log: PathBuf = only_log(&scratch)?;
+        let log_name: &std::ffi::OsStr = log.file_name().ok_or("no name")?;
+        fs::copy(&log, copy.root().join("log").join(log_name))?;
+        fs::copy(
+            vault.root().join("vault.json"),
+            copy.root().join("vault.json"),
+        )?;
+        vault.create_folder(None, "Later")?;
+        vault.lock()?;
+        for round in 0..2 {
+            copy.unlock(PASSWORD)?;
+            let in_copy: bool = copy.is_creator()?;
+            copy.create_folder(None, &format!("In the copy {round}"))?;
+            let logs_of_copy: usize = fs::read_dir(copy.root().join("log"))?.count();
+            copy.lock()?;
+            vault.unlock(PASSWORD)?;
+            let in_vault: bool = vault.is_creator()?;
+            vault.create_folder(None, &format!("In the vault {round}"))?;
+            vault.lock()?;
+            assert_eq!((in_copy, in_vault), (false, true));
+            // The copy finds its own key again too.
+            assert_eq!(logs_of_copy, 2);
+        }
         Ok(())
     }
 

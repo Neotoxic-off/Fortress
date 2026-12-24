@@ -289,6 +289,12 @@ async fn a_pc_with_a_locked_vault_joins_another_and_keeps_its_own() -> TestResul
     let (host, _): (Server, Node) = creator().await?;
     let guest: Server = Server::start(VaultState::Unlocked).await?;
     let own: Value = guest.get("/api/status").await?.json()?;
+    guest
+        .post(
+            "/api/devices/relay",
+            json!({ "relay": "https://mine.example" }),
+        )
+        .await?;
     guest.post("/api/lock", json!({})).await?;
     let code: String = code_of(&host).await?;
     let location: String = guest.default_location.display().to_string();
@@ -304,12 +310,14 @@ async fn a_pc_with_a_locked_vault_joins_another_and_keeps_its_own() -> TestResul
     wait_for(&guest, "/api/join", |join| join["state"] == "joined").await?;
     let shown: Value = guest.get("/api/status").await?.json()?;
     let own_path: &str = own["vaultPath"].as_str().ok_or("no path")?;
+    let relay_here: Option<String> = guest.state.0.config.sync_relay(own_path.as_ref())?;
     guest.grants.allow(GrantKind::Location, [own_path.into()])?;
     guest.post("/api/open", json!({ "path": own_path })).await?;
     let unlocked: Reply = guest
         .post("/api/unlock", json!({ "password": PASSWORD }))
         .await?;
     let back: Value = guest.get("/api/status").await?.json()?;
+    assert_eq!(relay_here.as_deref(), Some("https://mine.example"));
     assert_ne!(shown["vaultPath"], own["vaultPath"]);
     assert_eq!(unlocked.status, 204);
     assert_eq!(back["vaultPath"], own["vaultPath"]);

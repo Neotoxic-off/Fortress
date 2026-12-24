@@ -1,7 +1,7 @@
 //! The devices of the vault: the list, adding one with a code, removing one, and joining the
 //! vault of another device.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -105,12 +105,13 @@ pub(super) async fn list_devices(
     State(state): State<AppState>,
 ) -> Result<Json<DeviceList>, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
+    let relay: Option<String> = state.0.config.sync_relay(vault.root())?;
     let (known, can_manage): (Vec<KnownDevice>, bool) =
         blocking(move || Ok((vault.known_devices()?, vault.is_creator()?))).await?;
     Ok(Json(DeviceList {
         devices: known.into_iter().map(Device::from).collect(),
         can_manage,
-        relay: state.0.config.load()?.and_then(|config| config.sync_relay),
+        relay,
     }))
 }
 
@@ -279,19 +280,19 @@ pub(super) async fn choose_relay(
         Some(address) => Relays::own(address).map_err(told)?,
         None => Relays::Public,
     };
-    keep_relays(&state, &relays)?;
+    keep_relays(&state, state.vault()?.root(), &relays)?;
     state.stop_sync()?;
     state.start_sync(Alone::StaysOff).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn keep_relays(state: &AppState, relays: &Relays) -> Result<(), ApiError> {
+/// Uses `relays` for the vault at `root` from now on.
+fn keep_relays(state: &AppState, root: &Path, relays: &Relays) -> Result<(), ApiError> {
     let own: Option<String> = match relays {
         Relays::Own(address) => Some(address.clone()),
         _ => None,
     };
-    state.0.config.update(|config| config.sync_relay = own)?;
-    Ok(())
+    Ok(state.0.config.choose_sync_relay(root, own)?)
 }
 
 fn joining(state: &AppState) -> Result<MutexGuard<'_, Join>, ApiError> {
@@ -437,14 +438,13 @@ fn write_and_show(state: &AppState, arrived: &Arrived, plan: &JoinPlan) -> Resul
     {
         return Err(rejected(VAULT_OPEN));
     }
-    let relays_before: Relays = state.relays()?;
     let joined: Joined = arrived.write(&plan.root, &state.devices()).map_err(told)?;
-    let shown: Result<(), ApiError> = keep_relays(state, &plan.relays)
+    let shown: Result<(), ApiError> = keep_relays(state, &plan.root, &plan.relays)
         .and_then(|()| Ok(state.show_joined(plan.root.clone())?))
         .and_then(|()| state.remember_host(arrived.host().clone()));
     if shown.is_err() {
         joined.undo(&state.devices());
-        note_join_end(keep_relays(state, &relays_before));
+        note_join_end(keep_relays(state, &plan.root, &Relays::Public));
     }
     shown
 }

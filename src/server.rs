@@ -522,10 +522,13 @@ impl AppState {
             .unwrap_or_else(|| Preferences::default().protection()))
     }
 
-    /// A new vault keeps the protection chosen before it existed: there was nothing to protect.
-    fn keep_chosen_protection(&self, vault: &Vault) -> Result<(), VaultError> {
-        let chosen: Protection = self.preferences().map_err(|error| error.0)?.protection();
-        vault.save_protection(chosen)
+    /// What protects a new vault: the first one keeps what was chosen before it existed. Another
+    /// one does not take over the settings of the vault it replaces.
+    fn protection_of_a_new_vault(&self) -> Result<Protection, VaultError> {
+        if self.vault().is_ok() {
+            return Ok(Preferences::default().protection());
+        }
+        Ok(self.preferences().map_err(|error| error.0)?.protection())
     }
 
     fn preferences(&self) -> Result<Preferences, ApiError> {

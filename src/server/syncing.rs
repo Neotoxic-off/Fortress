@@ -83,11 +83,15 @@ impl SyncState {
 }
 
 impl AppState {
+    /// The relays of the vault shown, the public ones while there is none.
     pub(super) fn relays(&self) -> Result<Relays, ApiError> {
         if let Some(fixed) = &self.0.sync.fixed_relays {
             return Ok(fixed.clone());
         }
-        let own: Option<String> = self.0.config.load()?.and_then(|config| config.sync_relay);
+        let own: Option<String> = match self.vault() {
+            Ok(vault) => self.0.config.sync_relay(vault.root())?,
+            Err(_) => None,
+        };
         Ok(own.map_or(Relays::Public, Relays::Own))
     }
 

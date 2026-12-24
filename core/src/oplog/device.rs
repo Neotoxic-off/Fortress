@@ -1,7 +1,8 @@
 //! This device's identity in a format 2 vault: an Ed25519 key, kept outside the vault folder in
 //! `devices/<vault id>.json` with where its log ended. A vault folder copied to another machine,
 //! or put back from a backup, holds a log that no longer ends there, so the device then takes a
-//! new key rather than write a second history under the same id.
+//! new key rather than write a second history under the same id. The key of the other copy waits
+//! in `devices/<vault id>.<device id>.json` until that copy is opened again.
 
 use std::fs;
 use std::io;
@@ -144,6 +145,54 @@ impl Devices {
         self.folder.join(format!("{}.json", String::from(*vault)))
     }
 
+    fn path_apart(&self, vault: &VaultId, device: &DeviceId) -> PathBuf {
+        let name: String = format!("{}.{}.json", String::from(*vault), device.as_str());
+        self.folder.join(name)
+    }
+
+    /// Keeps the key of `device`, the one in use, for the copy of `vault` it belongs to, so
+    /// another key can take its place.
+    pub fn set_apart(&self, vault: &VaultId, device: &DeviceId) -> io::Result<()> {
+        fs::rename(self.path(vault), self.path_apart(vault, device))
+    }
+
+    /// Puts the key of `device` in use again, in place of the one that is.
+    pub fn bring_back(&self, vault: &VaultId, device: &DeviceId) -> io::Result<()> {
+        fs::rename(self.path_apart(vault, device), self.path(vault))
+    }
+
+    /// The keys set apart for other copies of `vault`. One that cannot be used is journaled.
+    pub fn apart(&self, vault: &VaultId) -> io::Result<Vec<Device>> {
+        let items: fs::ReadDir = match fs::read_dir(&self.folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            other => other?,
+        };
+        let start: String = format!("{}.", String::from(*vault));
+        let mut found: Vec<Device> = Vec::new();
+        for item in items {
+            let path: PathBuf = item?.path();
+            let is_apart: bool = path
+                .file_name()
+                .and_then(|name| name.to_str()?.strip_prefix(&start)?.strip_suffix(".json"))
+                .is_some_and(|id| DeviceId::try_from(id.to_owned()).is_ok());
+            if !is_apart {
+                continue;
+            }
+            match self.read(&fs::read(&path).map(Zeroizing::new)?) {
+                Ok((_, device)) => found.push(device),
+                Err(reason) => journal::error(&format!("{} left out: {reason}", path.display())),
+            }
+        }
+        Ok(found)
+    }
+
+    fn read(&self, bytes: &[u8]) -> Result<(Stored, Device), String> {
+        let stored: Stored =
+            serde_json::from_slice(bytes).map_err(|error| format!("damaged: {error}"))?;
+        let device: Device = self.parse(&stored)?;
+        Ok((stored, device))
+    }
+
     /// This device in `vault`, `None` when it never wrote to that vault or its file cannot be
     /// used: damaged, or sealed for another account or by a protector that fails. Such a file is
     /// kept aside and reported, never overwritten. A key found in plain hex is sealed now, when
@@ -168,10 +217,7 @@ impl Devices {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Nothing),
             other => Zeroizing::new(other?),
         };
-        let parsed: Result<(Stored, Device), String> = serde_json::from_slice::<Stored>(&bytes)
-            .map_err(|error| format!("damaged: {error}"))
-            .and_then(|stored| self.parse(&stored).map(|device| (stored, device)));
-        let (stored, device): (Stored, Device) = match parsed {
+        let (stored, device): (Stored, Device) = match self.read(&bytes) {
             Ok(found) => found,
             Err(reason) => {
                 let kept: PathBuf = set_aside(&path)?;
