@@ -57,6 +57,7 @@ export class Onboarding {
   private unlocking: boolean = false;
   private readonly unlockError: HTMLElement = required("unlock-error", HTMLElement);
   private readonly lockPath: HTMLElement = required("lock-path", HTMLElement);
+  private readonly welcomeBack: HTMLButtonElement = required("welcome-back", HTMLButtonElement);
   private readonly recoverPanel: RecoverPanel;
   private readonly joinStep: JoinStep;
   private location: string = "";
@@ -64,8 +65,10 @@ export class Onboarding {
   private minimumLength: number = 0;
   private busy: boolean = false;
 
-  public constructor(onReady: () => void) {
+  /** `onOtherVault` shows this wizard in place of the lock screen; `onReady` goes back. */
+  public constructor(onReady: () => void, onOtherVault: () => void) {
     this.onReady = onReady;
+    onClick("other-vault-button", onOtherVault);
     this.recoverPanel = new RecoverPanel(this.lockPanel, onReady);
     this.joinStep = new JoinStep(() => {
       this.showStep("welcome");
@@ -89,6 +92,7 @@ export class Onboarding {
     showMessage(this.locationError, "");
     this.clearPasswords();
     this.joinStep.reset(status);
+    this.welcomeBack.hidden = !status.initialized;
     this.showStep("welcome");
   }
 
@@ -108,6 +112,7 @@ export class Onboarding {
   }
 
   private installWelcome(): void {
+    this.welcomeBack.addEventListener("click", this.onReady);
     onClick("welcome-start", () => {
       this.showStep("location");
     });

@@ -301,11 +301,14 @@ and no server holding your files.
 1. On the PC that created the vault, or upgraded it, open Settings, under Devices, and choose **Add
    Device…**. Copy the code it shows. It works once, for ten minutes, while the vault is unlocked.
 2. On the other PC, start Fortress and choose **Join from Another PC…**. Paste the code and choose
-   where to keep the vault.
+   where to keep the vault. If that PC already has a vault, lock it and choose **Use Another
+   Vault…** first.
 3. Both PCs show a number. If it is the same, choose **Same Number, Add It** on the first PC. If it
    is not, choose **Don’t Add**: someone else used the code.
 4. Type the vault's password on the new PC. Its files then start to arrive.
 
+- **Several vaults on one PC:** Fortress opens one at a time, and only that one syncs. To change,
+  lock it, choose **Use Another Vault…**, then **Open Existing Vault…**. The other stays where it is.
 - **When it syncs:** while the vault is unlocked on both PCs, usually within half a minute of a change.
   Locking stops it, and the next sync goes on from there. **Sync Now** does it at once.
 - **A file that has not arrived yet** is listed, but does not open: Fortress says so. Check Vault

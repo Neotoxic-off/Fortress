@@ -163,9 +163,14 @@ class Shell {
       now: (): number => Date.now(),
       repeat: repeatInWindow,
     });
-    this.onboarding = new Onboarding(() => {
-      void this.refresh().catch(reportError);
-    });
+    this.onboarding = new Onboarding(
+      () => {
+        void this.refresh().catch(reportError);
+      },
+      () => {
+        void this.showOtherVault().catch(reportError);
+      },
+    );
   }
 
   public install(): void {
@@ -210,6 +215,13 @@ class Shell {
         await this.showApp(status);
         break;
     }
+  }
+
+  /** The setup wizard over a locked vault, which stays the one in use until another replaces it. */
+  private async showOtherVault(): Promise<void> {
+    const status: Status = await fetchStatus();
+    this.show("onboarding");
+    this.onboarding.showWizard(status);
   }
 
   private async showApp(status: Status): Promise<void> {

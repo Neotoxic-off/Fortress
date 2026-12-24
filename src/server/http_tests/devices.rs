@@ -285,6 +285,38 @@ async fn a_join_does_not_lock_a_vault_opened_meanwhile() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pc_with_a_locked_vault_joins_another_and_keeps_its_own() -> TestResult {
+    let (host, _): (Server, Node) = creator().await?;
+    let guest: Server = Server::start(VaultState::Unlocked).await?;
+    let own: Value = guest.get("/api/status").await?.json()?;
+    guest.post("/api/lock", json!({})).await?;
+    let code: String = code_of(&host).await?;
+    let location: String = guest.default_location.display().to_string();
+    let started: Value = guest
+        .post("/api/join", json!({ "code": code, "location": location }))
+        .await?
+        .json()?;
+    host.post(
+        "/api/devices/answer",
+        json!({ "number": started["number"], "accept": true }),
+    )
+    .await?;
+    wait_for(&guest, "/api/join", |join| join["state"] == "joined").await?;
+    let shown: Value = guest.get("/api/status").await?.json()?;
+    let own_path: &str = own["vaultPath"].as_str().ok_or("no path")?;
+    guest.grants.allow(GrantKind::Location, [own_path.into()])?;
+    guest.post("/api/open", json!({ "path": own_path })).await?;
+    let unlocked: Reply = guest
+        .post("/api/unlock", json!({ "password": PASSWORD }))
+        .await?;
+    let back: Value = guest.get("/api/status").await?.json()?;
+    assert_ne!(shown["vaultPath"], own["vaultPath"]);
+    assert_eq!(unlocked.status, 204);
+    assert_eq!(back["vaultPath"], own["vaultPath"]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_vault_does_not_go_on_the_network_during_a_rekey() -> TestResult {
     let (host, _): (Server, Node) = creator().await?;
     host.state.0.rekey.mark_running()?;
