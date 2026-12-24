@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
 use ed25519_dalek::SigningKey;
+use zeroize::Zeroizing;
 
 use super::{Vault, VaultError};
 use crate::crypto::MasterKey;
@@ -282,6 +283,10 @@ impl LogSession {
 
     pub(super) fn device_id(&self) -> DeviceId {
         self.device.id()
+    }
+
+    pub(super) fn secret(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.device.key.to_bytes())
     }
 
     /// Appends `ops` as one batch; `key` is the key of the logs (see `log_key`).

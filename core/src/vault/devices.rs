@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
 use anyhow::anyhow;
+use zeroize::Zeroizing;
 
 use super::log_session::{LogSession, log_key, read_logs, roster_of};
 use super::{Session, Vault, VaultError};
@@ -91,6 +92,29 @@ impl Vault {
         };
         let members: Members = Members::read(log, &session.key)?;
         action(log, &session.key, &members)
+    }
+
+    /// The id of this device in the open vault.
+    pub fn device_id(&self) -> Result<DeviceId, VaultError> {
+        self.with_log(|log| Ok(log.device_id()))
+    }
+
+    /// The secret key of this device, which proves to the others who it is on the network. A
+    /// device that never wrote to the vault gets another one at its next unlock.
+    pub fn device_secret(&self) -> Result<Zeroizing<[u8; 32]>, VaultError> {
+        self.with_log(|log| Ok(log.secret()))
+    }
+
+    fn with_log<T>(
+        &self,
+        action: impl FnOnce(&LogSession) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        session
+            .log
+            .as_ref()
+            .map_or_else(|| rejected(NO_DEVICES), action)
     }
 
     /// Every device that wrote to the vault, or that its creator approved or removed, and this

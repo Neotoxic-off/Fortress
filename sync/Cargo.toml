@@ -1,0 +1,23 @@
+[package]
+name = "fortress-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Carries the changes and files of a Fortress vault between its devices, peer to peer"
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+fortress-core = { path = "../core" }
+iroh.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+fortress-core = { path = "../core", features = ["test-support"] }
+
+[lints]
+workspace = true

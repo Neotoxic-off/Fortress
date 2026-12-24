@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
 use anyhow::anyhow;
+use zeroize::Zeroizing;
 
 use super::check::file_nodes;
 use super::log_backup::log_files;
 use super::log_session::{LogSession, device_of, log_key, merged, read_logs, roster_of};
 use super::{BLOBS_DIR, FileInfo, Session, Vault, VaultError, remove_leftover, write_atomic};
 use crate::blob_meta;
-use crate::crypto::{BlobReader, MasterKey, encrypted_size};
+use crate::crypto::{BlobReader, ContentCheck, MasterKey, encrypted_size};
 use crate::index::{Index, Node, NodeId};
 use crate::journal;
 use crate::oplog::{
@@ -383,17 +384,34 @@ impl Vault {
         }
         file.sync_all()?;
         drop(file);
-        let checked: anyhow::Result<()> = File::open(&incoming)
-            .map_err(anyhow::Error::from)
-            .and_then(|blob| {
-                BlobReader::open(blob, &key, info.size)?.verify_content(info.hash.as_deref())
-            });
+        let checked: anyhow::Result<()> = self.check_received(&incoming, &key, &info);
+        if !self.is_unlocked()? {
+            // It stays, whole, to be checked after the next unlock.
+            return Err(VaultError::Locked);
+        }
         if let Err(error) = checked {
             journal::error(&format!("blob {} was refused: {error:#}", id.as_str()));
             remove_leftover(&incoming);
             return rejected(BAD_BLOB);
         }
         self.place_received(id, &incoming).map(|()| true)
+    }
+
+    /// Reads the file received at `incoming` whole, as `BlobReader::verify_content` does, and stops
+    /// when the vault locks: the key must not stay in use for the rest of a large file.
+    fn check_received(
+        &self,
+        incoming: &Path,
+        key: &MasterKey,
+        info: &FileInfo,
+    ) -> anyhow::Result<()> {
+        let mut reader: BlobReader<File> = BlobReader::open(File::open(incoming)?, key, info.size)?;
+        let mut check: ContentCheck = ContentCheck::new(info.hash.as_deref());
+        for index in 0..reader.chunk_count() {
+            self.require_unlocked()?;
+            check.update(&Zeroizing::new(reader.read_chunk(index)?));
+        }
+        check.finish()
     }
 
     /// Gives a checked file its name, with its sidecar, unless it was deleted for good or a

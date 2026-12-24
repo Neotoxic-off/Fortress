@@ -11,7 +11,18 @@ yanked = "deny"
 
 [licenses]
 # The licenses found in Cargo.lock, all compatible with shipping fortress.exe under MIT.
-allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0"]
+# The last three come with iroh: spez, foldhash and slotmap, and the root certificates of
+# webpki-roots.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "BSD-2-Clause",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+]
 
 [sources]
 unknown-registry = "deny"

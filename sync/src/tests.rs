@@ -1,0 +1,384 @@
+use std::fs;
+use std::path::Path;
+
+use fortress_core::index::Node;
+use fortress_core::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+
+use super::*;
+
+type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// The vault of the PC `name`: its own folder and its own device keys.
+fn on_pc(scratch: &ScratchDir, name: &str) -> Vault {
+    Vault::new(scratch.0.join(name).join("vault"), FAST_KDF)
+        .with_devices(scratch.0.join(name).join("devices"))
+        .with_device_name(name.to_owned())
+}
+
+fn copy_into(from: &Path, to: &Path, name: &str) -> TestResult {
+    fs::create_dir_all(to)?;
+    fs::copy(from.join(name), to.join(name))?;
+    Ok(())
+}
+
+/// PC "a", which created the vault and holds `notes.txt`, and PC "b", which got the header and
+/// a's log and is approved, though it does not know it yet.
+fn paired(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, Arc<Vault>)> {
+    let a: Vault = on_pc(scratch, "a");
+    a.create(PASSWORD)?;
+    import(&a, scratch, "notes.txt", b"some notes")?;
+    a.upgrade()?;
+    let b: Vault = joined(scratch, &a, "b")?;
+    a.approve_device(&b.device_id()?)?;
+    Ok((Arc::new(a), Arc::new(b)))
+}
+
+/// The PC `name`, which got the header and the creator's log of `a`; not approved.
+fn joined(scratch: &ScratchDir, a: &Vault, name: &str) -> Fallible<Vault> {
+    let vault: Vault = on_pc(scratch, name);
+    for folder in ["blobs", "thumbs"] {
+        fs::create_dir_all(vault.root().join(folder))?;
+    }
+    copy_into(a.root(), vault.root(), "vault.json")?;
+    let log: String = format!("{}.log", a.device_id()?.as_str());
+    copy_into(&a.root().join("log"), &vault.root().join("log"), &log)?;
+    vault.unlock(PASSWORD)?;
+    vault.rename_this_device(name)?;
+    Ok(vault)
+}
+
+/// `vault` on this PC's loopback only: no relay, nothing leaves the PC.
+async fn local(vault: &Arc<Vault>) -> Fallible<SyncNode> {
+    let builder: Builder = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")?;
+    Ok(SyncNode::bind(Arc::clone(vault), builder).await?)
+}
+
+fn loopback(node: &SyncNode) -> EndpointAddr {
+    node.endpoint
+        .bound_sockets()
+        .into_iter()
+        .fold(EndpointAddr::new(node.endpoint.id()), |address, socket| {
+            address.with_ip_addr(socket)
+        })
+}
+
+fn names(vault: &Vault) -> Fallible<Vec<String>> {
+    let mut names: Vec<String> = vault.nodes()?.into_iter().map(|node| node.name).collect();
+    names.sort();
+    Ok(names)
+}
+
+fn content(vault: &Vault, name: &str) -> Fallible<Vec<u8>> {
+    let node: Node = vault
+        .nodes()?
+        .into_iter()
+        .find(|node| node.name == name)
+        .ok_or("no such file")?;
+    let (mut reader, info) = vault.open_file(&node.id)?;
+    Ok(reader.read_range(0, info.size - 1)?)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_sync_brings_both_devices_level_whichever_connects() -> TestResult {
+    for creator_connects in [true, false] {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+        // More than one part of 8 MiB.
+        let large: Vec<u8> = vec![7; 9 * 1024 * 1024];
+        import(&b, &scratch, "large.bin", &large)?;
+        let (on_a, on_b): (SyncNode, SyncNode) = (local(&a).await?, local(&b).await?);
+        let received: Received = if creator_connects {
+            on_a.sync_with(loopback(&on_b)).await?
+        } else {
+            on_b.sync_with(loopback(&on_a)).await?
+        };
+        let again: Received = on_a.sync_with(loopback(&on_b)).await?;
+        on_a.close().await;
+        on_b.close().await;
+        assert_eq!((received.files, received.files_left), (1, 0));
+        assert_eq!(again, Received::default());
+        assert_eq!(names(&a)?, ["large.bin", "notes.txt"]);
+        assert_eq!(a.nodes()?, b.nodes()?);
+        assert_eq!(content(&a, "large.bin")?, large);
+        assert_eq!(content(&b, "notes.txt")?, b"some notes");
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_is_not_approved_gets_nothing() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, _): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let stranger: Arc<Vault> = Arc::new(joined(&scratch, &a, "stranger")?);
+    stranger.create_folder(None, "From the stranger")?;
+    let (on_a, on_stranger): (SyncNode, SyncNode) = (local(&a).await?, local(&stranger).await?);
+    let asked: Result<Received> = on_stranger.sync_with(loopback(&on_a)).await;
+    let called: Result<Received> = on_a.sync_with(loopback(&on_stranger)).await;
+    assert!(asked.is_err());
+    assert!(called.is_err());
+    assert_eq!(names(&a)?, ["notes.txt"]);
+    assert_eq!(stranger.missing_blobs()?.len(), 1);
+    on_a.close().await;
+    on_stranger.close().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_device_is_refused() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, on_b): (SyncNode, SyncNode) = (local(&a).await?, local(&b).await?);
+    on_b.sync_with(loopback(&on_a)).await?;
+    a.remove_device(&b.device_id()?)?;
+    a.create_folder(None, "After the removal")?;
+    let refused: Result<Received> = on_b.sync_with(loopback(&on_a)).await;
+    assert!(refused.is_err());
+    assert_eq!(names(&b)?, ["notes.txt"]);
+    on_a.close().await;
+    on_b.close().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_the_other_device_lacks_is_left_and_the_others_arrive() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let lost: Node = import(&a, &scratch, "lost.txt", b"lost")?;
+    fs::remove_file(a.root().join("blobs").join(lost.id.as_str()))?;
+    let (on_a, on_b): (SyncNode, SyncNode) = (local(&a).await?, local(&b).await?);
+    let received: Received = on_b.sync_with(loopback(&on_a)).await?;
+    on_a.close().await;
+    on_b.close().await;
+    assert_eq!((received.files, received.files_left), (1, 1));
+    assert_eq!(content(&b, "notes.txt")?, b"some notes");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_vault_ends_the_sync_and_the_next_one_goes_on() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, on_b): (SyncNode, SyncNode) = (local(&a).await?, local(&b).await?);
+    a.lock()?;
+    let locked: Result<Received> = on_b.sync_with(loopback(&on_a)).await;
+    a.unlock(PASSWORD)?;
+    let received: Received = on_b.sync_with(loopback(&on_a)).await?;
+    on_a.close().await;
+    on_b.close().await;
+    assert!(locked.is_err());
+    assert_eq!(received.files, 1);
+    Ok(())
+}
+
+/// The device of `vault` on loopback, speaking the protocol by hand.
+async fn by_hand(vault: &Vault) -> Fallible<Endpoint> {
+    Ok(Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")?
+        .secret_key(SecretKey::from_bytes(&*vault.device_secret()?))
+        .alpns(vec![PROTOCOL.to_vec()])
+        .bind()
+        .await?)
+}
+
+fn at(endpoint: &Endpoint) -> EndpointAddr {
+    EndpointAddr::new(endpoint.id()).with_ip_addr(endpoint.bound_sockets()[0])
+}
+
+/// Accepts one connection and answers each request with what `answer` gives, raw; `false` loses
+/// the connection after them.
+async fn answer_raw(
+    endpoint: Endpoint,
+    answer: impl Fn(Request) -> (Vec<u8>, bool),
+) -> Result<Connection> {
+    let connection: Connection = endpoint.accept().await.context("closed")?.await?;
+    while let Ok((mut send, mut receive)) = connection.accept_bi().await {
+        let (bytes, stays): (Vec<u8>, bool) = answer(read_request(&mut receive).await?);
+        send.write_all(&bytes).await?;
+        if stays {
+            send.finish()?;
+        } else {
+            // Long enough for the bytes to arrive first.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            connection.close(FINISHED, b"");
+        }
+    }
+    Ok(connection)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_never_answers_ends_the_sync() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, silent): (SyncNode, Endpoint) = (local(&a).await?, by_hand(&b).await?);
+    let address: EndpointAddr = at(&silent);
+    let holding = tokio::spawn(async move {
+        let connection: Connection = silent.accept().await.context("closed")?.await?;
+        connection.closed().await;
+        anyhow::Ok(())
+    });
+    let ended: Result<Received> =
+        tokio::time::timeout(Duration::from_secs(20), on_a.sync_with(address)).await?;
+    assert!(ended.is_err());
+    // The connection was closed too.
+    tokio::time::timeout(Duration::from_secs(10), holding).await???;
+    on_a.close().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_or_cancelling_stops_a_sync_at_once() -> TestResult {
+    for cancelled in [false, true] {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+        let (on_a, silent): (Arc<SyncNode>, Endpoint) =
+            (Arc::new(local(&a).await?), by_hand(&b).await?);
+        let address: EndpointAddr = at(&silent);
+        let syncing = tokio::spawn({
+            let on_a: Arc<SyncNode> = Arc::clone(&on_a);
+            async move { on_a.sync_with(address).await }
+        });
+        let connection: Connection = silent.accept().await.ok_or("closed")?.await?;
+        let limit: Duration = Duration::from_secs(2);
+        if cancelled {
+            syncing.abort();
+        } else {
+            on_a.close().await;
+            assert!(tokio::time::timeout(limit, syncing).await??.is_err());
+        }
+        tokio::time::timeout(limit, connection.closed()).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_node_serves_no_one() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, by_b): (SyncNode, Endpoint) = (local(&a).await?, by_hand(&b).await?);
+    let connection: Connection = by_b.connect(loopback(&on_a), PROTOCOL).await?;
+    let before: bool = ask(&connection, &Request::LogEnds).await?.is_ok();
+    drop(on_a);
+    let after: Result<Answer> = ask(&connection, &Request::LogEnds).await;
+    assert!(before);
+    assert!(after.is_err());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_cut_by_a_lost_connection_keeps_what_arrived() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let large: Vec<u8> = vec![7; 1024 * 1024];
+    let photo: Node = import(&b, &scratch, "photo.bin", &large)?;
+    let (on_a, on_b): (SyncNode, SyncNode) = (local(&a).await?, local(&b).await?);
+    // The change arrives, and the file does not: it is moved away meanwhile.
+    let blob = b.root().join("blobs").join(photo.id.as_str());
+    let away = scratch.0.join("away");
+    fs::rename(&blob, &away)?;
+    on_a.sync_with(loopback(&on_b)).await?;
+    fs::rename(&away, &blob)?;
+    on_b.close().await;
+    let cut: usize = 300 * 1024;
+    let part: Vec<u8> = b.blob_part(&photo.id, 0, cut as u64)?;
+    let breaking: Endpoint = by_hand(&b).await?;
+    let address: EndpointAddr = at(&breaking);
+    let answering = tokio::spawn(answer_raw(breaking, move |request| match request {
+        Request::LogEnds => (b"\0[]".to_vec(), true),
+        Request::BlobPart { .. } => ([&[0], &part[..]].concat(), false),
+        _ => (vec![0], true),
+    }));
+    let lost: Result<Received> = on_a.sync_with(address).await;
+    let received: u64 = a.missing_blobs()?[0].received;
+    let on_b: SyncNode = local(&b).await?;
+    let resumed: Received = on_a.sync_with(loopback(&on_b)).await?;
+    answering.abort();
+    on_a.close().await;
+    on_b.close().await;
+    assert!(lost.is_err());
+    assert_eq!(received, cut as u64);
+    assert_eq!(resumed.files, 1);
+    assert_eq!(content(&a, "photo.bin")?, large);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_refusal_is_cut_and_cleaned() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, rude): (SyncNode, Endpoint) = (local(&a).await?, by_hand(&b).await?);
+    let address: EndpointAddr = at(&rude);
+    let long: Vec<u8> = [&[1], "no\n".repeat(300).as_bytes()].concat();
+    let answering = tokio::spawn(answer_raw(rude, move |_| (long.clone(), true)));
+    let refused: String = match on_a.sync_with(address).await {
+        Err(error) => error.to_string(),
+        Ok(received) => format!("{received:?}"),
+    };
+    answering.abort();
+    on_a.close().await;
+    assert_eq!(refused, "no ".repeat(100));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_has_few_connections_and_malformed_requests_get_nothing() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, by_b): (SyncNode, Endpoint) = (local(&a).await?, by_hand(&b).await?);
+    let mut open: Vec<Connection> = Vec::new();
+    for _ in 0..MOST_PER_DEVICE {
+        let connection: Connection = by_b.connect(loopback(&on_a), PROTOCOL).await?;
+        assert!(ask(&connection, &Request::LogEnds).await?.is_ok());
+        open.push(connection);
+    }
+    let extra: Connection = by_b.connect(loopback(&on_a), PROTOCOL).await?;
+    let refused: Result<Answer> = ask(&extra, &Request::LogEnds).await;
+    for bytes in [b"not json".to_vec(), vec![b' '; 5000]] {
+        let (mut send, mut receive) = open[0].open_bi().await?;
+        send.write_all(&bytes).await?;
+        send.finish()?;
+        let answer = receive.read_to_end(100).await;
+        assert!(answer.is_err() || answer.is_ok_and(|bytes| bytes.is_empty()));
+    }
+    // The connection still serves sound requests.
+    assert!(ask(&open[0], &Request::LogEnds).await?.is_ok());
+    assert!(refused.is_err());
+    on_a.close().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_devices_that_connect_to_each_other_at_once_end_level() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    import(&b, &scratch, "photo.txt", b"from b")?;
+    let (on_a, on_b): (SyncNode, SyncNode) = (local(&a).await?, local(&b).await?);
+    let (first, second) = tokio::join!(
+        on_a.sync_with(loopback(&on_b)),
+        on_b.sync_with(loopback(&on_a))
+    );
+    first?;
+    second?;
+    on_a.close().await;
+    on_b.close().await;
+    assert_eq!(names(&a)?, ["notes.txt", "photo.txt"]);
+    assert_eq!(a.nodes()?, b.nodes()?);
+    assert_eq!((a.missing_blobs()?, b.missing_blobs()?), (vec![], vec![]));
+    Ok(())
+}
+
+#[test]
+fn a_relay_of_ones_own_must_be_an_https_address() {
+    let mode = |address: &str| Relays::Own(address.to_owned()).mode();
+    assert!(matches!(
+        mode("https://relay.example.org"),
+        Ok(RelayMode::Custom(_))
+    ));
+    assert!(mode("http://relay.example.org").is_err());
+    assert!(mode("relay").is_err());
+    assert!(matches!(Relays::Public.mode(), Ok(RelayMode::Default)));
+}

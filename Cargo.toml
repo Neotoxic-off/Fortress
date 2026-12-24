@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "win"]
+members = ["core", "sync", "win"]
 
 [workspace.package]
 version = "1.0.0"
@@ -16,6 +16,8 @@ chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 ed25519-dalek = "3.0.0"
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+# Without `portmapper`, which probes the router, nor `metrics`.
+iroh = { version = "1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
 mime_guess = "2.0.5"
 proptest = "1.12.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
@@ -24,7 +26,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 tao = "0.38.0"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "sync", "net"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "sync", "net", "time"] }
 winapi-util = "0.1.11"
 # The versions wry and tao already bring in, so no second copy is built.
 windows = "=0.62.2"
