@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Neotoxic-off/Fortress/releases/latest"><img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-2EA043" /></a>
+  <a href="https://github.com/Neotoxic-off/Fortress/releases/latest"><img alt="Release v1.1.0" src="https://img.shields.io/badge/release-v1.1.0-2EA043" /></a>
   <img alt="Rust 1.99+" src="https://img.shields.io/badge/Rust-1.99%2B-B7410E?logo=rust&logoColor=white" />
   <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" />
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white" />
@@ -97,6 +97,7 @@ video.</sub>
 - **Share as Package:** one encrypted file opened with a passphrase.
 - **Trash**, then delete for good: the only way to destroy an item.
 - **Back Up, Check and Repair** the vault; **Re-key** so old passwords and copies stop working.
+- **Sync between your PCs**, encrypted and with no account: add a PC with a code you confirm on both.
 - **Auto-lock**, also when Windows locks or sleeps, hidden from screen capture, and **Show Only
   These** to hand the PC to someone.
 - **Confirm it's you** (Windows Hello or password) before files leave the vault or protection drops.
@@ -115,7 +116,7 @@ flowchart LR
   PS -->|unwraps| K[("Vault key<br/>256 bits, random")]
   RS -->|unwraps| K
   K -->|"XChaCha20-Poly1305<br/>1 MiB chunks"| B["File contents<br/>blobs/"]
-  K --> I["Names and folders<br/>index.bin"]
+  K --> I["Names and folders<br/>log/"]
   K --> T["Thumbnails<br/>thumbs/"]
 ```
 
@@ -142,6 +143,7 @@ flowchart LR
   end
   C <--> D[("Vault folder")]
   S -.->|"update check"| G["GitHub releases<br/>signed manifest"]
+  S <-.->|"sync, encrypted,<br/>direct or by a relay"| P["Your other PCs"]
 ```
 
 Only paths you drop, pick in a native dialog or confirm from Explorer can be imported. Exports go

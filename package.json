@@ -1,6 +1,6 @@
 {
   "name": "fortress-ui",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "User interface of the Fortress vault, compiled into web/dist and embedded in the binary.",
   "license": "MIT",

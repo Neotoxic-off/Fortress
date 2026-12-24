@@ -3,6 +3,42 @@
 What changed in each version of Fortress, newest first. Versions are `Major.Minor.Build`.
 Fortress shows the section of a new version in its What’s New tab before you install it.
 
+## [1.1.0] - 2026-12-24
+
+Your PCs can now share a vault: add one with a code, and changes made on either reach the other.
+
+### Added
+
+- **Sync between your PCs:** files and changes go encrypted from one PC to the other while the vault
+  is unlocked on both. There is no account, and no server keeps your files. An interrupted sync goes
+  on from where it stopped.
+- **Add Device:** Settings › Devices gives a code for the new PC, valid 10 minutes. Both PCs then
+  show a number, and nothing is sent before you confirm that it is the same. The password is typed
+  on the new PC.
+- **Devices:** name your PCs, see when each last synced, and remove one. Only the PC that upgraded,
+  created or last re-keyed the vault can add or remove others.
+- **Relay:** PCs find each other through a relay, which also carries the encrypted data when they
+  cannot connect directly. You can [run your own](https://github.com/Neotoxic-off/Fortress/blob/master/docs/RELAY.md).
+- **Upgrade Vault:** new vaults can be shared from the start. An older one is converted only when you
+  ask, in Settings › Vault, and Fortress offers a backup first.
+- **Use Another Vault…**, on the lock screen, joins, opens or creates another vault and leaves the
+  current one where it is.
+
+### Changed
+
+- Fortress 1.0 and older cannot open a new or upgraded vault: update Fortress on every PC that
+  opens it.
+- Re-key Vault cuts the other PCs off from a shared vault: add them again afterwards.
+
+### Security
+
+- Every change is signed by the PC that made it, and a PC accepts changes and files only from the
+  PCs the vault approved.
+- Fortress warns you if the list of approved PCs is older than what this PC last saw, which could
+  hide a removal.
+- A relay sees the IP addresses of your PCs, when they are on and how much they exchange, never what
+  the vault holds. See SECURITY.md.
+
 ## [1.0.0] - 2026-12-23
 
 Fortress now guards an unlocked vault against someone at your PC, checks every file it hands back,
