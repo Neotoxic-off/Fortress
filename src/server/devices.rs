@@ -13,13 +13,19 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
+use super::folders::{Newcomer, Scoped};
 use super::syncing::Alone;
 use super::{ApiError, AppState, COMPUTER_NAME, blocking, internal};
 use fortress_core::config::vault_root;
 use fortress_core::journal;
-use fortress_core::oplog::{DeviceId, Standing};
-use fortress_core::vault::{Joined, KnownDevice, Vault, VaultError};
-use fortress_sync::{Announced, Arrived, Joining, LastSync, Pairing, Progress, Relays, SyncNode};
+use fortress_core::oplog::{DeviceId, Role, Standing, VaultId};
+use fortress_core::secret::Secret;
+use fortress_core::vault::{
+    Joined, KnownDevice, Share, Vault, VaultError, new_share_secret, share_location,
+};
+use fortress_sync::{
+    Announced, Arrived, Joining, Kind, LastSync, Pairing, Progress, Relays, SyncNode, kind_of,
+};
 
 const NOT_ADDING: &str = "No device is being added.";
 const NOT_READY: &str = "This vault cannot add devices now.";
@@ -28,6 +34,11 @@ const FOLDER_IN_USE: &str =
 const UNNAMED: &str = "Unnamed PC";
 const JOIN_CANCELLED: &str = "Joining the vault was cancelled.";
 const NOTHING_ARRIVED: &str = "No vault waits for your answer.";
+const FOR_A_FOLDER: &str = "That is an invitation to a shared folder. Open your vault first, then choose Join a Shared Folder.";
+const FOR_A_VAULT: &str = "That code adds a PC to someone\u{2019}s own vault. Ask for an invitation to the folder instead.";
+const ALREADY_IN: &str = "This PC has that folder already. To join it again, leave it here first.";
+/// Shown for a folder joined here that does not open, as only its content tells its name.
+const JOINED_FOLDER: &str = "Shared folder";
 const VAULT_OPEN: &str = "A vault is open on this PC now. Lock it, then start again.";
 
 /// Joining the vault of another device, on the device that joins.
@@ -54,7 +65,7 @@ fn rejected(reason: &str) -> ApiError {
 
 /// What the user is told of a failure of the network, which is worded for them; the cause goes
 /// to the journal.
-fn told(error: anyhow::Error) -> ApiError {
+pub(super) fn told(error: anyhow::Error) -> ApiError {
     match error.downcast::<VaultError>() {
         Ok(error) => ApiError(error),
         Err(error) => {
@@ -174,9 +185,7 @@ pub(super) struct SyncStatus {
 }
 
 /// Cheap: the page asks every few seconds.
-pub(super) async fn sync_status(
-    State(state): State<AppState>,
-) -> Result<Json<SyncStatus>, ApiError> {
+pub(super) async fn sync_status(Scoped(state): Scoped) -> Result<Json<SyncStatus>, ApiError> {
     let node: Option<Arc<SyncNode>> = state.sync_node()?;
     let progress: Progress = node.as_ref().map_or_default(|node| node.progress());
     Ok(Json(SyncStatus {
@@ -197,7 +206,7 @@ pub(super) async fn sync_status(
     }))
 }
 
-pub(super) async fn sync_now(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+pub(super) async fn sync_now(Scoped(state): Scoped) -> Result<StatusCode, ApiError> {
     state.start_sync(Alone::StaysOff).await?;
     state.sync_now()?;
     Ok(StatusCode::NO_CONTENT)
@@ -211,13 +220,13 @@ pub(super) struct Invitation {
 /// Makes the code another device joins with; one given before stops working.
 pub(super) async fn invite(State(state): State<AppState>) -> Result<Json<Invitation>, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
-    // Before the vault goes on the network for nothing.
+    // Before the vault goes on the network for nothing. The role is for shared folders only.
     if !blocking(move || vault.is_creator()).await? {
         return Err(rejected(
             "Only the PC that created the vault can add others.",
         ));
     }
-    match state.invite().await? {
+    match state.invite(Role::Viewer).await? {
         Some(Ok(code)) => Ok(Json(Invitation { code })),
         Some(Err(error)) => {
             state.leave_if_alone().await?;
@@ -234,7 +243,7 @@ pub(super) struct PairingAnswer {
 }
 
 pub(super) async fn answer_pairing(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(answer): Json<PairingAnswer>,
 ) -> Result<StatusCode, ApiError> {
     let node: Arc<SyncNode> = state.sync_node()?.ok_or_else(|| rejected(NOT_ADDING))?;
@@ -247,7 +256,7 @@ pub(super) async fn answer_pairing(
 }
 
 /// Takes the code back, and the vault off the network when no other device needs it there.
-pub(super) async fn cancel_pairing(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+pub(super) async fn cancel_pairing(Scoped(state): Scoped) -> Result<StatusCode, ApiError> {
     if let Some(node) = state.sync_node()? {
         node.cancel_pairing();
         state.leave_if_alone().await?;
@@ -353,22 +362,61 @@ pub(super) async fn start_join(
     let attempt: u64 = state.0.join_attempts.load(Ordering::Relaxed);
     let location: PathBuf = PathBuf::from(request.location);
     super::session::require_granted(&state, &location)?;
+    require_kind(&request.code, Kind::Folder, FOR_A_FOLDER)?;
     let root: PathBuf = vault_root(&location);
     let checked: PathBuf = root.clone();
     if blocking(move || Ok(checked.try_exists()?)).await? {
         return Err(rejected(FOLDER_IN_USE));
     }
+    begin(&state, attempt, request.code, Target::Vault { root }).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct FolderJoinRequest {
+    code: String,
+    /// What the others will see the user as.
+    me: String,
+}
+
+/// Uses an invitation to a shared folder, which goes into the open vault, as `start_join` does.
+pub(super) async fn start_folder_join(
+    State(state): State<AppState>,
+    Json(request): Json<FolderJoinRequest>,
+) -> Result<Json<JoinStarted>, ApiError> {
+    stop_join(&state).await?;
+    let attempt: u64 = state.0.join_attempts.load(Ordering::Relaxed);
+    require_kind(&request.code, Kind::Vault, FOR_A_VAULT)?;
+    let checked: AppState = state.clone();
+    blocking(move || Ok(checked.require_room_for_a_folder()?)).await?;
+    let me: String = request.me.trim().to_owned();
+    begin(&state, attempt, request.code, Target::Folder { me }).await
+}
+
+/// Refuses a code of the kind `wrong`; one that is no code at all is refused where it is read.
+fn require_kind(code: &str, wrong: Kind, reason: &str) -> Result<(), ApiError> {
+    if kind_of(code) == Some(wrong) {
+        return Err(rejected(reason));
+    }
+    Ok(())
+}
+
+async fn begin(
+    state: &AppState,
+    attempt: u64,
+    code: String,
+    target: Target,
+) -> Result<Json<JoinStarted>, ApiError> {
     let relays: Relays = match &state.0.sync.fixed_relays {
         Some(fixed) => fixed.clone(),
-        None => state.relays()?.for_code(&request.code).map_err(told)?,
+        None => state.relays()?.for_code(&code).map_err(told)?,
     };
     let (tell, number): (NumberSender, oneshot::Receiver<_>) = oneshot::channel();
     let plan: JoinPlan = JoinPlan {
-        code: request.code,
-        root,
+        code,
+        target,
         relays,
     };
-    begin_join(&state, attempt, plan, tell)?;
+    begin_join(state, attempt, plan, tell)?;
     let number: String = number.await.map_err(|_| rejected(JOIN_CANCELLED))??;
     Ok(Json(JoinStarted { number }))
 }
@@ -377,8 +425,16 @@ type NumberSender = oneshot::Sender<Result<String, ApiError>>;
 
 pub(super) struct JoinPlan {
     code: String,
-    root: PathBuf,
+    target: Target,
     relays: Relays,
+}
+
+/// Where what arrives goes.
+enum Target {
+    /// The user's vault, made at `root`, which becomes the one shown.
+    Vault { root: PathBuf },
+    /// A shared folder of the open vault, in which the others see the user as `me`.
+    Folder { me: String },
 }
 
 /// `attempt` was read before the checks: a cancel or another join since then raised the count.
@@ -401,7 +457,10 @@ fn begin_join(
 /// Joins a vault from the code to what it starts from, which then waits for `confirm_join`. A
 /// cancel stops it anywhere.
 async fn join(state: AppState, attempt: u64, plan: JoinPlan, tell: NumberSender) {
-    let name: String = computer_name();
+    let name: String = match &plan.target {
+        Target::Vault { .. } => computer_name(),
+        Target::Folder { me } => me.clone(),
+    };
     let started: Joining = match Joining::start(&plan.code, &plan.relays, &name).await {
         Ok(started) => started,
         Err(error) => {
@@ -454,7 +513,11 @@ fn settle(state: &AppState) -> Result<JoinStatus, ApiError> {
             return Err(rejected(NOTHING_ARRIVED));
         }
     };
-    *slot = match write_and_show(state, &arrived, &plan) {
+    let made: Result<(), ApiError> = match &plan.target {
+        Target::Vault { root } => write_and_show(state, &arrived, root, &plan.relays),
+        Target::Folder { me } => add_folder(state, &arrived, me, &plan.relays),
+    };
+    *slot = match made {
         Ok(()) => {
             arrived.keep();
             Join::Joined
@@ -464,22 +527,82 @@ fn settle(state: &AppState) -> Result<JoinStatus, ApiError> {
     Ok(slot.status())
 }
 
-fn write_and_show(state: &AppState, arrived: &Arrived, plan: &JoinPlan) -> Result<(), ApiError> {
+fn write_and_show(
+    state: &AppState,
+    arrived: &Arrived,
+    root: &Path,
+    relays: &Relays,
+) -> Result<(), ApiError> {
     // The user went on with another vault: it must not lock under their hands.
     if let Ok(vault) = state.vault()
         && vault.is_unlocked()?
     {
         return Err(rejected(VAULT_OPEN));
     }
-    let joined: Joined = arrived.write(&plan.root, &state.devices()).map_err(told)?;
-    let shown: Result<(), ApiError> = keep_relays(state, &plan.root, &plan.relays)
-        .and_then(|()| Ok(state.show_joined(plan.root.clone())?))
-        .and_then(|()| state.remember_host(arrived.host().clone()));
+    let joined: Joined = arrived.write(root, &state.devices()).map_err(told)?;
+    let shown: Result<(), ApiError> = keep_relays(state, root, relays)
+        .and_then(|()| Ok(state.show_joined(root.to_path_buf())?))
+        .and_then(|()| state.sync().start_from(arrived.host().clone()));
     if shown.is_err() {
         joined.undo(&state.devices());
-        note_join_end(keep_relays(state, &plan.root, &Relays::Public));
+        note_join_end(keep_relays(state, root, &Relays::Public));
     }
     shown
+}
+
+fn remove_place(place: &Path) -> Result<(), ApiError> {
+    Ok(std::fs::remove_dir_all(place).map_err(VaultError::from)?)
+}
+
+/// Makes the shared folder that arrived inside the open vault, and opens it.
+fn add_folder(
+    state: &AppState,
+    arrived: &Arrived,
+    me: &str,
+    relays: &Relays,
+) -> Result<(), ApiError> {
+    let home: Arc<Vault> = state.vault()?;
+    if !home.is_unlocked()? {
+        return Err(ApiError(VaultError::Locked));
+    }
+    let id: VaultId = *arrived.folder().ok_or_else(|| rejected(NOTHING_ARRIVED))?;
+    let (place, root): (PathBuf, PathBuf) =
+        (share_location(home.root(), &id), home.share_root(&id));
+    if place.try_exists().map_err(VaultError::from)? {
+        return Err(rejected(ALREADY_IN));
+    }
+    // The id is the other's word: the keys of both would take each other's place.
+    if home.vault_id()? == Some(id) {
+        return Err(rejected(NOTHING_ARRIVED));
+    }
+    std::fs::create_dir_all(&place).map_err(VaultError::from)?;
+    let secret: Secret = new_share_secret()?;
+    let written: Result<Joined, ApiError> = arrived
+        .write_folder(&root, &state.devices(), secret.as_str())
+        .map_err(told);
+    let joined: Joined = match written {
+        Ok(joined) => joined,
+        Err(error) => {
+            note_join_end(remove_place(&place));
+            return Err(error);
+        }
+    };
+    let made: Result<(), ApiError> = keep_relays(state, &root, relays).and_then(|()| {
+        let share: Share = Share::new(id, arrived.device_id(), secret, JOINED_FOLDER.to_owned());
+        let newcomer: Newcomer = Newcomer {
+            me: me.to_owned(),
+            host: arrived.host().clone(),
+        };
+        state.keep_folder(&share, Some(newcomer))
+    });
+    if made.is_err() {
+        note_join_end(state.close_folder(&id));
+        // The key this PC had for a folder of that id, in another vault, comes back.
+        joined.undo(&state.devices());
+        note_join_end(remove_place(&place));
+        note_join_end(keep_relays(state, &root, &Relays::Public));
+    }
+    made
 }
 
 impl Join {

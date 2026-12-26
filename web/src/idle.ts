@@ -30,6 +30,8 @@ export interface IdleCheck {
   readonly mediaPlaying: boolean;
   /** A job auto-lock must not cut short runs: a check, repair, re-key or share package. */
   readonly jobRunning: boolean;
+  /** The user is at the PC being added. Unlike a job, it does not hide that the computer slept. */
+  readonly addingPc: boolean;
   /** A hidden page's timers are throttled: only a page visible at both checks tells sleep apart. */
   readonly visible: boolean;
 }
@@ -43,7 +45,7 @@ export function clockJumped(check: IdleCheck): boolean {
 export function shouldLock(check: IdleCheck): boolean {
   if (check.jobRunning) return false;
   if (clockJumped(check)) return true;
-  if (check.mediaPlaying) return false;
+  if (check.mediaPlaying || check.addingPc) return false;
   return check.now - check.lastActivity >= check.limit;
 }
 
@@ -55,6 +57,7 @@ export interface IdleSources {
   readonly onError: (error: unknown) => void;
   readonly jobRunning: () => boolean;
   readonly mediaPlaying: () => boolean;
+  readonly addingPc: () => boolean;
   readonly visible: () => boolean;
   /** The auto-lock delay, in milliseconds. */
   readonly limit: () => number;
@@ -141,6 +144,7 @@ export class IdleLock {
       limit: this.sources.limit(),
       mediaPlaying: this.sources.mediaPlaying(),
       jobRunning: this.sources.jobRunning(),
+      addingPc: this.sources.addingPc(),
       visible: this.sources.visible(),
     };
     this.lastCheck = check.now;

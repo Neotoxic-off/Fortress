@@ -30,7 +30,6 @@ import {
   outermost,
   paletteIndex,
   retainSelection,
-  searchNodes,
   selectAll,
   selectOnly,
   shortcutName,
@@ -122,9 +121,20 @@ describe("fileKind", () => {
     ["application/zip", "other"],
     ["", "other"],
   ])("classifies %j as %s", (mime: string, expected: FileKind): void => {
-    const kind: string = fileKind(mime);
+    expect(fileKind({ name: "file", mime })).toBe(expected);
+  });
 
-    expect(kind).toBe(expected);
+  it.each<[string, FileKind]>([
+    ["report.DOCX", "document"],
+    ["drawing.svg", "document"],
+    ["photos.2024.zip", "archive"],
+    ["title.woff2", "font"],
+    ["main.rs", "text"],
+    [".env", "text"],
+    ["setup.exe", "other"],
+    ["zip", "other"],
+  ])("classifies the name %j as %s", (name: string, expected: FileKind): void => {
+    expect(fileKind({ name, mime: "application/octet-stream" })).toBe(expected);
   });
 });
 
@@ -271,32 +281,6 @@ describe("childCounts", () => {
     const counts: Map<NodeId, number> = childCounts([]);
 
     expect(counts).toEqual(new Map<NodeId, number>());
-  });
-});
-
-describe("searchNodes", () => {
-  const nodes: (FileNode | FolderNode)[] = [
-    file("report", null, "report.pdf"),
-    folder("q1", "x", "Q1 Report"),
-    file("photo", null, "photo.png"),
-  ];
-
-  it.each<[string]>([[""], ["   "]])("returns nothing for the blank query %j", (query: string) => {
-    const found: VaultNode[] = searchNodes(nodes, query);
-
-    expect(found).toEqual([]);
-  });
-
-  it("matches names case-insensitively, folders first", () => {
-    const found: VaultNode[] = searchNodes(nodes, "REPORT");
-
-    expect(idsOf(found)).toEqual(["q1", "report"]);
-  });
-
-  it("trims the query", () => {
-    const found: VaultNode[] = searchNodes(nodes, "  photo  ");
-
-    expect(idsOf(found)).toEqual(["photo"]);
   });
 });
 
@@ -792,8 +776,8 @@ describe("describeImport", () => {
     );
 
     expect(summary).toEqual({
-      title: "Encrypting into your vault",
-      detail: "1,284 of 2,000 items · 500 bytes of 2.0 KB",
+      title: "Importing 1,284 of 2,000…",
+      detail: "500 bytes of 2.0 KB",
       ratio: 0.25,
     });
   });
@@ -804,8 +788,8 @@ describe("describeImport", () => {
     );
 
     expect(summary).toEqual({
-      title: "Encrypting into your vault",
-      detail: "1 of 4 items · 0 bytes of 0 bytes",
+      title: "Importing 1 of 4…",
+      detail: "0 bytes of 0 bytes",
       ratio: 0.25,
     });
   });
@@ -815,7 +799,7 @@ describe("describeImport", () => {
 
     expect(summary).toEqual({
       title: "Import finished",
-      detail: "0 of 0 items · 0 bytes of 0 bytes",
+      detail: "0 bytes of 0 bytes",
       ratio: 0,
     });
   });

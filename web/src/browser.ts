@@ -1,7 +1,9 @@
 import {
   createFolder,
   downloadUrl,
+  fetchMarkedNodes,
   fetchNodes,
+  markItems,
   moveNodes,
   pickPaths,
   purgeNodes,
@@ -10,7 +12,7 @@ import {
   showOnly,
   trashNodes,
 } from "./api.js";
-import type { BrowserControl, BrowserServices } from "./contracts.js";
+import type { BrowserControl, BrowserServices, FolderSource } from "./contracts.js";
 import {
   chooseDestination,
   confirmDelete,
@@ -19,7 +21,7 @@ import {
   type Destination,
   exportCleansPhotos,
 } from "./dialogs.js";
-import { cloneTemplate, element, isTyping, nameNodes, required } from "./dom.js";
+import { button, cloneTemplate, element, isTyping, nameNodes, required } from "./dom.js";
 import { canDrop, PointerDrag, type DragItems, type DropSpot } from "./drag.js";
 import {
   createTile,
@@ -32,6 +34,18 @@ import {
   type ViewMode,
 } from "./grid.js";
 import { closeMenu, itemButton, openMenu, type MenuItem } from "./menu.js";
+import {
+  FOLDER_COLORS,
+  type FolderColor,
+  isMarkPage,
+  locationTag,
+  type MarkChange,
+  markedNodes,
+  marksOf,
+  STARRED,
+  STARRED_NAME,
+  tagsInUse,
+} from "./marks.js";
 import {
   ancestry,
   childCounts,
@@ -54,7 +68,6 @@ import {
   outermost,
   PHOTOS,
   retainSelection,
-  searchNodes,
   selectAll,
   type Selection,
   selectOnly,
@@ -87,7 +100,24 @@ import {
 } from "./photos.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import { confirmIdentity } from "./reauth.js";
-import { renderSidebar, ROOT_NAME, rowLocation, type SidebarView, TRASH_NAME } from "./sidebar.js";
+import type { SharedFolder } from "./schema.js";
+import {
+  hasFilter,
+  SEARCH_FILTERS,
+  type SearchFilter,
+  searchNodes,
+  toggleFilter,
+} from "./search.js";
+import {
+  folderNote,
+  isOpenFolder,
+  openFolder,
+  type OpenFolder,
+  type Permissions,
+  permissionsIn,
+  writableFolders,
+} from "./shared.js";
+import { renderShared, renderSidebar, ROOT_NAME, rowLocation, TRASH_NAME } from "./sidebar.js";
 import {
   ariaSort,
   DEFAULT_SORT,
@@ -102,6 +132,8 @@ import {
   type SortKey,
   type SortOrder,
 } from "./sort.js";
+import { currentSpace, enterSpace, type Space } from "./space.js";
+import { editTags } from "./tagsdialog.js";
 import { forgetThumbnails, retryMissingThumbnails } from "./thumbs.js";
 import { reportError, showToast, TOAST_MILLISECONDS } from "./toast.js";
 import { UndoSlot } from "./undo.js";
@@ -128,6 +160,14 @@ export interface HeadingView {
   readonly query: string;
   readonly items: readonly VaultNode[];
   readonly byId: ReadonlyMap<NodeId, VaultNode>;
+  /** The name of the top, above every folder. */
+  readonly root: string;
+}
+
+/** A page of the vault or of a shared folder. */
+interface Place {
+  readonly space: Space;
+  readonly location: Location;
 }
 
 interface BrowserElements {
@@ -144,6 +184,8 @@ interface BrowserElements {
   readonly viewList: HTMLButtonElement;
   readonly newFolder: HTMLButtonElement;
   readonly importButton: HTMLButtonElement;
+  readonly people: HTMLButtonElement;
+  readonly sharedAdd: HTMLButtonElement;
   readonly emptyTrash: HTMLButtonElement;
   readonly lock: HTMLButtonElement;
   readonly actionBar: HTMLElement;
@@ -153,6 +195,7 @@ interface BrowserElements {
   readonly listHeader: HTMLElement;
   readonly sortButton: HTMLButtonElement;
   readonly photoGrouping: HTMLElement;
+  readonly searchFilters: HTMLElement;
 }
 
 type ImportMode = "files" | "folders";
@@ -179,6 +222,16 @@ const FOLDER_EMPTY: EmptyCopy = {
   detail: "Drop files and folders here, or use Import. Originals are moved into the vault.",
 };
 
+export const SHARED_EMPTY: EmptyCopy = {
+  title: "This folder is empty",
+  detail: "Drop files and folders here, or use Import. Originals stay on this PC.",
+};
+
+export const VIEWED_EMPTY: EmptyCopy = {
+  title: "This folder is empty",
+  detail: "What the others add to it shows up here.",
+};
+
 const TRASH_EMPTY: EmptyCopy = {
   title: "The Trash is empty",
   detail: "Deleted items wait here until you delete them permanently.",
@@ -187,6 +240,11 @@ const TRASH_EMPTY: EmptyCopy = {
 const PHOTOS_EMPTY: EmptyCopy = {
   title: "No photos or videos",
   detail: "Photos and videos you import show up here, newest first.",
+};
+
+const MARKS_EMPTY: EmptyCopy = {
+  title: "Nothing here yet",
+  detail: "Right-click an item to star it or give it a tag.",
 };
 
 /** Vertical arrows in Photos: rows there are cut short by the section headers. */
@@ -202,6 +260,7 @@ export function visibleItems(view: ItemsView): VaultNode[] {
   if (view.location === PHOTOS) return photoTimeline(view.nodes, view.query);
   if (view.query.trim() !== "") return searchNodes(liveNodes(view.nodes), view.query);
   if (view.location === TRASH) return trashItems(view.nodes);
+  if (isMarkPage(view.location)) return markedNodes(liveNodes(view.nodes), view.location);
   return childrenOf(liveNodes(view.nodes), view.location);
 }
 
@@ -218,24 +277,33 @@ export function locationHeading(view: HeadingView): Heading {
   if (query !== "") return { name: "Search", detail: results };
   const summary: string = describeItems(view.items);
   if (view.location === TRASH) return { name: TRASH_NAME, detail: summary };
+  if (view.location === STARRED) return { name: STARRED_NAME, detail: summary };
+  const tag: string | null = locationTag(view.location);
+  if (tag !== null) return { name: tag, detail: summary };
   const chain: FolderNode[] = ancestry(view.byId, view.location);
   const folder: FolderNode | undefined = chain.pop();
-  if (folder === undefined) return { name: ROOT_NAME, detail: summary };
+  if (folder === undefined) return { name: view.root, detail: summary };
   const names: string[] = chain.map((parent: FolderNode) => visibleText(parent.name));
-  const path: string = [ROOT_NAME, ...names].join(" › ");
+  const path: string = [view.root, ...names].join(" › ");
   return { name: folder.name, detail: `${path} · ${summary}` };
 }
 
-export function emptyCopy(query: string, location: Location): EmptyCopy {
+/** `folder` is what an empty folder says where it is. */
+export function emptyCopy(
+  query: string,
+  location: Location,
+  folder: EmptyCopy = FOLDER_EMPTY,
+): EmptyCopy {
   const needle: string = query.trim();
   if (location === PHOTOS && needle !== "") {
     return { title: "No results", detail: `No photo or video name matches “${needle}”.` };
   }
   if (needle !== "") {
-    return { title: "No results", detail: `Nothing in your vault matches “${needle}”.` };
+    return { title: "No results", detail: `Nothing here matches “${needle}”.` };
   }
   if (location === PHOTOS) return PHOTOS_EMPTY;
-  return location === TRASH ? TRASH_EMPTY : FOLDER_EMPTY;
+  if (isMarkPage(location)) return MARKS_EMPTY;
+  return location === TRASH ? TRASH_EMPTY : folder;
 }
 
 /** A section of the Photos timeline: its header, sticky while it scrolls; its tiles follow. */
@@ -371,6 +439,8 @@ function findElements(): BrowserElements {
     viewList: required("view-list", HTMLButtonElement),
     newFolder: required("new-folder", HTMLButtonElement),
     importButton: required("import-button", HTMLButtonElement),
+    people: required("people-button", HTMLButtonElement),
+    sharedAdd: required("shared-add", HTMLButtonElement),
     emptyTrash: required("empty-trash", HTMLButtonElement),
     lock: required("lock-button", HTMLButtonElement),
     actionBar: required("action-bar", HTMLElement),
@@ -380,6 +450,7 @@ function findElements(): BrowserElements {
     listHeader: required("list-header", HTMLElement),
     sortButton: required("sort-button", HTMLButtonElement),
     photoGrouping: required("photo-grouping", HTMLElement),
+    searchFilters: required("search-filters", HTMLElement),
   };
 }
 
@@ -388,9 +459,14 @@ export class Browser implements BrowserControl, PaletteHost {
   private readonly elements: BrowserElements;
   private readonly tiles: Map<NodeId, HTMLElement> = new Map<NodeId, HTMLElement>();
   private readonly undoSlot: UndoSlot<Undo> = new UndoSlot<Undo>(() => Date.now());
-  private readonly backStack: Location[] = [];
-  private readonly forwardStack: Location[] = [];
-  /** Everything in the vault, the Trash included. */
+  private readonly backStack: Place[] = [];
+  private readonly forwardStack: Place[] = [];
+  private folders: readonly SharedFolder[] = [];
+  /** Everything in the vault as last listed: the sidebar shows it beside a shared folder too. */
+  private vaultNodes: readonly VaultNode[] = [];
+  /** Counts the pages of another space asked for, so only the last one is shown. */
+  private visits: number = 0;
+  /** Everything in the space on screen, the Trash included. */
   private nodes: readonly VaultNode[] = [];
   /** What is outside the Trash. */
   private live: readonly VaultNode[] = [];
@@ -429,6 +505,9 @@ export class Browser implements BrowserControl, PaletteHost {
     },
     "mod+z": (): void => {
       this.undo();
+    },
+    s: (): void => {
+      this.toggleStar();
     },
     f2: (): void => {
       this.renameSelection();
@@ -472,6 +551,12 @@ export class Browser implements BrowserControl, PaletteHost {
     photos: (): void => {
       this.goTo(PHOTOS);
     },
+    "new-shared": (): void => {
+      this.services.folders.create(null);
+    },
+    "join-shared": (): void => {
+      this.services.folders.join();
+    },
   };
 
   public constructor(services: BrowserServices) {
@@ -494,12 +579,43 @@ export class Browser implements BrowserControl, PaletteHost {
   public async reload(): Promise<void> {
     this.showViewMode(preferences().viewMode);
     this.sort = preferences().sort;
-    this.setNodes(await fetchNodes());
+    const space: Space = currentSpace();
+    const nodes: VaultNode[] = await this.listed(space);
+    // Another space came on screen meanwhile, with its own items.
+    if (space !== currentSpace()) return;
+    this.setNodes(nodes);
     this.render();
   }
 
-  /** Like `reload`, after files arrived: those without a preview get another chance at one. */
-  public async reloadArrivals(): Promise<void> {
+  /** Only the vault has marks. */
+  private listed(space: Space): Promise<VaultNode[]> {
+    return space === null ? fetchMarkedNodes() : fetchNodes(space);
+  }
+
+  /** The shared folders changed: rows, names, or what the user may do in one. */
+  public showFolders(folders: readonly SharedFolder[]): void {
+    this.folders = folders;
+    const isKnown = ({ space }: Place): boolean =>
+      space === null || openFolder(folders, space) !== undefined;
+    for (const stack of [this.backStack, this.forwardStack]) {
+      stack.splice(0, stack.length, ...stack.filter(isKnown));
+    }
+    if (isKnown({ space: currentSpace(), location: null })) this.render();
+    else attempt(this.visit({ space: null, location: null }, () => undefined));
+  }
+
+  /** Goes to the top of a shared folder. */
+  public enterFolder(folder: string): void {
+    this.goToPlace({ space: folder, location: null });
+  }
+
+  /** After files arrived in `space`: those without a preview get another chance at one. */
+  public async reloadArrivals(space: Space): Promise<void> {
+    if (space !== currentSpace()) {
+      if (space === null) this.vaultNodes = await fetchMarkedNodes();
+      this.renderSidebar();
+      return;
+    }
     retryMissingThumbnails();
     for (const tile of this.tiles.values()) {
       if (tile.querySelector(".no-thumb") !== null) delete tile.dataset["signature"];
@@ -513,6 +629,9 @@ export class Browser implements BrowserControl, PaletteHost {
       dialog.close();
     }
     forgetThumbnails();
+    this.visits += 1;
+    enterSpace(null);
+    this.folders = [];
     this.setNodes([]);
     this.location = null;
     this.backStack.length = 0;
@@ -539,15 +658,25 @@ export class Browser implements BrowserControl, PaletteHost {
     return this.folderName(this.targetFolder());
   }
 
+  public get canImport(): boolean {
+    return this.permissions().edit;
+  }
+
   public importPaths(paths: readonly string[]): void {
-    attempt(this.services.imports.start(this.targetFolder(), paths));
+    if (!this.canImport) {
+      showToast("You can only view this folder.", "error");
+      return;
+    }
+    attempt(this.services.imports.start(currentSpace(), this.targetFolder(), paths));
   }
 
   public paletteView(): PaletteView {
     return {
       nodes: this.live,
       canExport: !this.inTrash() && this.selection.ids.size > 0,
-      hasPhotos: this.live.some(isPhoto),
+      hasPhotos: this.inVault() && this.live.some(isPhoto),
+      canEdit: this.permissions().edit,
+      root: this.rootName(),
       viewMode: this.elements.grid.classList.contains("is-list") ? "list" : "grid",
     };
   }
@@ -570,6 +699,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private wireToolbar(): void {
     const { back, forward, search, newFolder, importButton, lock }: BrowserElements = this.elements;
+    this.wireShared();
     back.addEventListener("click", () => {
       this.travel(this.backStack, this.forwardStack);
     });
@@ -597,6 +727,18 @@ export class Browser implements BrowserControl, PaletteHost {
     });
     this.elements.emptyTrash.addEventListener("click", () => {
       attempt(this.emptyTrash());
+    });
+  }
+
+  private wireShared(): void {
+    const { people, sharedAdd }: BrowserElements = this.elements;
+    people.addEventListener("click", () => {
+      const space: Space = currentSpace();
+      if (space !== null) attempt(this.services.folders.showPeople(space));
+    });
+    sharedAdd.addEventListener("click", () => {
+      const box: DOMRect = sharedAdd.getBoundingClientRect();
+      openMenu([this.newSharedItem(), this.joinItem()], box.left, box.bottom + MENU_GAP);
     });
   }
 
@@ -725,6 +867,22 @@ export class Browser implements BrowserControl, PaletteHost {
     }
   }
 
+  /** Quick filters, while something is searched in the vault. */
+  private renderFilters(): void {
+    const { searchFilters }: BrowserElements = this.elements;
+    searchFilters.hidden = !this.searching();
+    searchFilters.replaceChildren(
+      ...SEARCH_FILTERS.map(({ label, word }: SearchFilter) => {
+        const chip: HTMLButtonElement = button("chip", label, () => {
+          this.setQuery(toggleFilter(this.query, word));
+          this.search(this.query);
+        });
+        chip.setAttribute("aria-pressed", String(hasFilter(this.query, word)));
+        return chip;
+      }),
+    );
+  }
+
   private wireDrag(): void {
     new PointerDrag(this.elements.grid, {
       start: (id: NodeId): DragItems | null => this.dragStart(id),
@@ -738,7 +896,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** A drag carries the selection, or only the item it starts on when that is not selected. */
   private dragStart(id: NodeId): DragItems | null {
-    if (this.inTrash()) return null;
+    if (this.inTrash() || !this.permissions().edit) return null;
     if (!this.selection.ids.has(id)) this.select(selectOnly(id));
     const nodes: VaultNode[] = this.selectedNodes();
     return { ids: new Set(nodes.map((node: VaultNode) => node.id)), label: dragLabel(nodes) };
@@ -777,6 +935,20 @@ export class Browser implements BrowserControl, PaletteHost {
     this.live = liveNodes(nodes);
     this.byId = indexById(this.live);
     this.childCount = childCounts(nodes);
+    if (this.inVault()) this.vaultNodes = nodes;
+  }
+
+  /** Marks, packages and Show Only These are for the vault itself. */
+  private inVault(): boolean {
+    return currentSpace() === null;
+  }
+
+  private permissions(): Permissions {
+    return permissionsIn(currentSpace(), this.folders);
+  }
+
+  private rootName(): string {
+    return openFolder(this.folders, currentSpace())?.name ?? ROOT_NAME;
   }
 
   /** A query searches the whole vault, except in Photos, where it filters the timeline. */
@@ -792,16 +964,21 @@ export class Browser implements BrowserControl, PaletteHost {
   /** The folder new items go into: the one on screen, or the root elsewhere. */
   private targetFolder(): NodeId | null {
     const elsewhere: boolean =
-      this.searching() || this.location === TRASH || this.location === PHOTOS;
+      this.searching() ||
+      this.location === TRASH ||
+      this.location === PHOTOS ||
+      isMarkPage(this.location);
     return elsewhere ? null : this.location;
   }
 
   private folderName(id: NodeId | null): string {
-    return id === null ? ROOT_NAME : (this.byId.get(id)?.name ?? ROOT_NAME);
+    return (id === null ? undefined : this.byId.get(id)?.name) ?? this.rootName();
   }
 
   private exists(location: Location): boolean {
     if (location === null || location === TRASH || location === PHOTOS) return true;
+    // The page of the last star or tag taken off closes.
+    if (isMarkPage(location)) return markedNodes(this.live, location).length > 0;
     return this.byId.get(location)?.kind === "folder";
   }
 
@@ -831,42 +1008,92 @@ export class Browser implements BrowserControl, PaletteHost {
     this.renderSidebar();
     this.renderSortHeader();
     this.renderGrouping();
+    this.renderFilters();
     this.renderToolbar();
     this.renderGrid();
     this.renderActionBar();
   }
 
   private renderSidebar(): void {
-    const view: SidebarView = {
-      nodes: this.nodes,
-      byId: this.byId,
+    const inVault: boolean = this.inVault();
+    const place: { location: Location; searching: boolean } = {
       location: this.location,
       searching: this.searching(),
     };
-    renderSidebar(view, (location: Location) => {
-      this.goTo(location);
-    });
+    renderSidebar(
+      {
+        nodes: this.vaultNodes,
+        byId: inVault ? this.byId : new Map<NodeId, VaultNode>(),
+        ...place,
+      },
+      inVault,
+      (location: Location) => {
+        this.goToPlace({ space: null, location });
+      },
+    );
+    renderShared(
+      {
+        nodes: this.nodes,
+        byId: this.byId,
+        ...place,
+        folders: this.folders,
+        space: currentSpace(),
+      },
+      {
+        go: (folder: SharedFolder, location: Location): void => {
+          if (isOpenFolder(folder)) this.goToPlace({ space: folder.id, location });
+          else attempt(this.services.folders.resolve(folder));
+        },
+        menu: (folder: SharedFolder, x: number, y: number): void => {
+          openMenu(this.sharedMenu(folder), x, y);
+        },
+      },
+    );
+  }
+
+  private sharedMenu(folder: SharedFolder): MenuItem[] {
+    const people: MenuItem = {
+      label: "People…",
+      icon: "people",
+      run: (): void => {
+        attempt(this.services.folders.showPeople(folder.id));
+      },
+    };
+    const leave: MenuItem = {
+      label: "Leave Folder…",
+      icon: "close",
+      danger: true,
+      run: (): void => {
+        attempt(this.services.folders.leave(folder));
+      },
+    };
+    return isOpenFolder(folder) ? [people, leave] : [leave];
   }
 
   private renderToolbar(): void {
     const { back, forward, locationName, locationDetail, emptyTrash }: BrowserElements =
       this.elements;
-    const { newFolder, importButton }: BrowserElements = this.elements;
+    const { newFolder, importButton, people }: BrowserElements = this.elements;
+    const shared: OpenFolder | undefined = openFolder(this.folders, currentSpace());
+    const { edit, purge }: Permissions = this.permissions();
     const heading: Heading = locationHeading({
       location: this.location,
       query: this.query,
       items: this.items,
       byId: this.byId,
+      root: this.rootName(),
     });
+    const note: string = shared === undefined ? "" : folderNote(shared);
     back.disabled = this.backStack.length === 0;
     forward.disabled = this.forwardStack.length === 0;
     locationName.replaceChildren(...nameNodes(heading.name));
-    locationDetail.textContent = heading.detail;
+    locationDetail.textContent = note === "" ? heading.detail : `${heading.detail} · ${note}`;
+    people.hidden = shared === undefined;
     const trash: boolean = this.inTrash();
-    emptyTrash.hidden = !trash;
+    emptyTrash.hidden = !trash || !purge;
     emptyTrash.disabled = this.items.length === 0;
-    newFolder.hidden = trash;
-    importButton.hidden = trash;
+    newFolder.hidden = trash || !edit;
+    importButton.hidden = trash || !edit;
   }
 
   private renderGrid(): void {
@@ -896,10 +1123,16 @@ export class Browser implements BrowserControl, PaletteHost {
     if (this.active !== null && !this.tiles.has(this.active)) this.active = null;
     this.markActive(this.active);
     const { emptyState, emptyTitle, emptyDetail }: BrowserElements = this.elements;
-    const copy: EmptyCopy = emptyCopy(this.query, this.location);
+    const copy: EmptyCopy = emptyCopy(this.query, this.location, this.folderCopy());
     emptyState.hidden = this.items.length > 0;
     emptyTitle.textContent = copy.title;
     emptyDetail.textContent = copy.detail;
+  }
+
+  /** What an empty folder says, which depends on what the user may do there. */
+  private folderCopy(): EmptyCopy {
+    if (this.inVault()) return FOLDER_EMPTY;
+    return this.permissions().edit ? SHARED_EMPTY : VIEWED_EMPTY;
   }
 
   /** Keeps the tile already shown for `node` when it would look the same, else makes one. */
@@ -1014,7 +1247,7 @@ export class Browser implements BrowserControl, PaletteHost {
     const id: NodeId | undefined = this.active ?? this.selectedIds()[0];
     const node: VaultNode | undefined = id === undefined ? undefined : this.byId.get(id);
     if (node === undefined || this.inTrash() || !isFile(node)) return;
-    if (isPreviewable(fileKind(node.mime))) this.open(node);
+    if (isPreviewable(fileKind(node))) this.open(node);
   }
 
   /** Updates location and search without rendering; true when anything changed. */
@@ -1022,7 +1255,7 @@ export class Browser implements BrowserControl, PaletteHost {
     const moved: boolean = location !== this.location;
     const searched: boolean = this.query !== "";
     if (moved) {
-      this.backStack.push(this.location);
+      this.backStack.push({ space: currentSpace(), location: this.location });
       this.forwardStack.length = 0;
       this.location = location;
     }
@@ -1044,18 +1277,61 @@ export class Browser implements BrowserControl, PaletteHost {
     });
   }
 
-  private travel(from: Location[], to: Location[]): void {
-    if (from.length === 0) return;
+  private goToPlace(place: Place): void {
+    if (place.space === currentSpace()) {
+      this.goTo(place.location);
+      return;
+    }
+    attempt(
+      this.visit(place, (left: Place) => {
+        this.backStack.push(left);
+        this.forwardStack.length = 0;
+      }),
+    );
+  }
+
+  /** Lists another space, then shows it; `remember` gets the page left. */
+  private async visit(place: Place, remember: (left: Place) => void): Promise<void> {
+    this.visits += 1;
+    const { visits }: this = this;
+    const nodes: VaultNode[] = await this.listed(place.space);
     crossFade(() => {
-      const next: Location | undefined = from.pop();
-      if (next === undefined) return;
-      to.push(this.location);
-      this.location = next;
-      this.setQuery("");
-      this.selection = EMPTY_SELECTION;
-      this.elements.grid.scrollTop = 0;
-      this.render();
+      // Another page was asked for meanwhile, or the vault was locked.
+      if (visits !== this.visits) return;
+      remember({ space: currentSpace(), location: this.location });
+      // What it undoes is in the space left.
+      this.dropUndo();
+      enterSpace(place.space);
+      this.setNodes(nodes);
+      this.show(place.location);
     });
+  }
+
+  private travel(from: Place[], to: Place[]): void {
+    const next: Place | undefined = from.at(-1);
+    if (next === undefined) return;
+    const turn = (left: Place): void => {
+      from.pop();
+      to.push(left);
+    };
+    if (next.space !== currentSpace()) {
+      attempt(this.visit(next, turn));
+      return;
+    }
+    crossFade(() => {
+      // A second press before this frame took it already.
+      if (from.at(-1) !== next) return;
+      turn({ space: next.space, location: this.location });
+      this.show(next.location);
+    });
+  }
+
+  private show(location: Location): void {
+    this.location = location;
+    this.setQuery("");
+    this.selection = EMPTY_SELECTION;
+    this.elements.grid.scrollTop = 0;
+    this.render();
   }
 
   private setQuery(query: string): void {
@@ -1134,7 +1410,10 @@ export class Browser implements BrowserControl, PaletteHost {
   private itemMenu(): MenuItem[] {
     if (this.inTrash()) return this.trashMenu();
     const selected: VaultNode[] = this.selectedNodes();
-    const [only]: VaultNode[] = selected;
+    const [first]: VaultNode[] = selected;
+    const only: VaultNode | undefined = selected.length === 1 ? first : undefined;
+    const inVault: boolean = this.inVault();
+    const { edit }: Permissions = this.permissions();
     return [
       {
         label: "Open",
@@ -1143,22 +1422,11 @@ export class Browser implements BrowserControl, PaletteHost {
           this.openSelection();
         },
       },
-      {
-        label: "Show Only These…",
-        icon: "eye",
-        hint: "Let someone look at the selection and nothing else, until the vault locks",
-        run: (): void => {
-          attempt(this.showOnlySelection());
-        },
-      },
-      ...this.singleItemActions(selected.length === 1 ? only : undefined),
-      {
-        label: "Move to…",
-        icon: "move",
-        run: (): void => {
-          attempt(this.moveSelection());
-        },
-      },
+      ...(inVault ? [this.showOnlyItem()] : []),
+      ...this.singleItemActions(only),
+      ...(inVault ? this.markActions(selected) : []),
+      ...(edit ? [this.moveItem()] : []),
+      ...this.copyItems(),
       {
         label: "Export…",
         icon: "export",
@@ -1167,55 +1435,213 @@ export class Browser implements BrowserControl, PaletteHost {
           attempt(this.exportSelection());
         },
       },
+      ...(inVault ? this.sendItems(selected, only) : []),
+      ...(edit ? [this.trashItem()] : []),
+    ];
+  }
+
+  private showOnlyItem(): MenuItem {
+    return {
+      label: "Show Only These…",
+      icon: "eye",
+      hint: "Let someone look at the selection and nothing else, until the vault locks",
+      run: (): void => {
+        attempt(this.showOnlySelection());
+      },
+    };
+  }
+
+  private moveItem(): MenuItem {
+    return {
+      label: "Move to…",
+      icon: "move",
+      run: (): void => {
+        attempt(this.moveSelection());
+      },
+    };
+  }
+
+  private trashItem(): MenuItem {
+    return {
+      label: TRASH_LABEL,
+      icon: "trash",
+      danger: true,
+      run: (): void => {
+        attempt(this.deleteSelection());
+      },
+    };
+  }
+
+  /** Giving items to someone: a folder kept in step with them, or a copy in one file. */
+  private sendItems(selected: readonly VaultNode[], only: VaultNode | undefined): MenuItem[] {
+    const send: MenuItem = {
+      label: "Send a Copy…",
+      icon: "package",
+      hint: "Seal a copy in one file that opens with a passphrase",
+      run: (): void => {
+        attempt(this.services.shares.seal(selected.map((node: VaultNode) => node.id)));
+      },
+    };
+    if (only?.kind !== "folder") return [send];
+    const share: MenuItem = {
+      label: "Share with People…",
+      icon: "people",
+      hint: "Make a shared folder with a copy of what is in this one",
+      run: (): void => {
+        this.services.folders.create(this.sourceOf(only));
+      },
+    };
+    return [share, send];
+  }
+
+  private sourceOf(folder: FolderNode): FolderSource {
+    const inside: VaultNode[] = childrenOf(this.live, folder.id);
+    return { name: folder.name, ids: inside.map((node: VaultNode) => node.id) };
+  }
+
+  /** "Copy to…", once there is another place to copy to. */
+  private copyItems(): MenuItem[] {
+    const space: Space = currentSpace();
+    const ids: NodeId[] = this.selectedIds();
+    const item = (to: Space, label: string): MenuItem => ({
+      label,
+      icon: to === null ? "all" : "people",
+      run: (): void => {
+        attempt(this.services.folders.copy(ids, space, to));
+      },
+    });
+    const targets: MenuItem[] = [
+      ...(space === null ? [] : [item(null, ROOT_NAME)]),
+      ...writableFolders(this.folders)
+        .filter((folder: OpenFolder) => folder.id !== space)
+        .map((folder: OpenFolder) => item(folder.id, visibleText(folder.name))),
+    ];
+    if (targets.length === 0) return [];
+    const run = (): void => {
+      this.openBesideSelection(targets);
+    };
+    return [
+      { label: "Copy to…", icon: "copy", hint: "Between your vault and shared folders", run },
+    ];
+  }
+
+  private openBesideSelection(items: readonly MenuItem[]): void {
+    const [first]: VaultNode[] = this.selectedNodes();
+    const tile: HTMLElement | undefined =
+      first === undefined ? undefined : this.tiles.get(first.id);
+    if (tile === undefined) return;
+    const box: DOMRect = tile.getBoundingClientRect();
+    openMenu(items, box.left, box.top + box.height / 2);
+  }
+
+  private markActions(selected: readonly VaultNode[]): MenuItem[] {
+    const starred: boolean = selected.every((node: VaultNode) => marksOf(node).starred);
+    const actions: MenuItem[] = [
       {
-        label: "Share as Package…",
-        icon: "package",
-        hint: "Seal a copy in one file that opens with a passphrase",
+        label: starred ? "Remove Star" : "Star",
+        icon: "star",
         run: (): void => {
-          attempt(this.services.shares.seal(selected.map((node: VaultNode) => node.id)));
+          attempt(this.markSelection({ kind: "star", on: !starred }));
         },
       },
       {
-        label: TRASH_LABEL,
-        icon: "trash",
-        danger: true,
+        label: "Tags…",
+        icon: "tag",
         run: (): void => {
-          attempt(this.deleteSelection());
+          attempt(this.tagSelection());
+        },
+      },
+    ];
+    if (!selected.every((node: VaultNode) => node.kind === "folder")) return actions;
+    return [
+      ...actions,
+      {
+        label: "Folder Color…",
+        icon: "folder",
+        run: (): void => {
+          this.openColorMenu();
         },
       },
     ];
   }
 
+  private toggleStar(): void {
+    const selected: VaultNode[] = this.selectedNodes();
+    if (selected.length === 0 || this.inTrash() || !this.inVault()) return;
+    const on: boolean = !selected.every((node: VaultNode) => marksOf(node).starred);
+    attempt(this.markSelection({ kind: "star", on }));
+  }
+
+  private async markSelection(change: MarkChange): Promise<void> {
+    await markItems(this.selectedIds(), change);
+    await this.reload();
+  }
+
+  private async tagSelection(): Promise<void> {
+    const ids: ReadonlySet<NodeId> = this.selection.ids;
+    const title: string = `Tags for ${itemsName(this.selectedNodes())}`;
+    const items = (): VaultNode[] => this.live.filter((node: VaultNode) => ids.has(node.id));
+    await editTags({
+      title,
+      tags: (): readonly string[] => tagsInUse(this.live),
+      chosen: (): ReadonlySet<string> =>
+        new Set(
+          tagsInUse(this.live).filter((tag: string) =>
+            items().every((node: VaultNode) => marksOf(node).tags.includes(tag)),
+          ),
+        ),
+      change: async (name: string, on: boolean): Promise<void> => {
+        await markItems([...ids], { kind: "tag", name, on });
+        await this.reload();
+      },
+    });
+  }
+
+  /** The colors, next to the selected folder. */
+  private openColorMenu(): void {
+    const [first]: VaultNode[] = this.selectedNodes();
+    if (first === undefined) return;
+    const current: FolderColor | null = marksOf(first).color;
+    const item = (color: FolderColor | null, label: string): MenuItem => ({
+      label,
+      icon: "check",
+      checked: color === current,
+      ...(color === null ? {} : { color }),
+      run: (): void => {
+        attempt(this.markSelection({ kind: "color", color }));
+      },
+    });
+    const colors: MenuItem[] = FOLDER_COLORS.map((color: FolderColor) =>
+      item(color, `${color.charAt(0).toUpperCase()}${color.slice(1)}`),
+    );
+    this.openBesideSelection([item(null, "From the Theme"), ...colors]);
+  }
+
   private trashMenu(): MenuItem[] {
-    return [
-      {
-        label: "Put Back",
-        icon: "back",
-        run: (): void => {
-          attempt(this.restoreSelection());
-        },
+    const { edit, purge }: Permissions = this.permissions();
+    const restore: MenuItem = {
+      label: "Put Back",
+      icon: "back",
+      run: (): void => {
+        attempt(this.restoreSelection());
       },
-      {
-        label: "Delete Permanently",
-        icon: "trash",
-        danger: true,
-        run: (): void => {
-          attempt(this.deleteSelection());
-        },
+    };
+    const remove: MenuItem = {
+      label: "Delete Permanently",
+      icon: "trash",
+      danger: true,
+      run: (): void => {
+        attempt(this.deleteSelection());
       },
-    ];
+    };
+    return [...(edit ? [restore] : []), ...(purge ? [remove] : [])];
   }
 
   private singleItemActions(node: VaultNode | undefined): MenuItem[] {
     if (node === undefined) return [];
-    const rename: MenuItem = {
-      label: "Rename",
-      icon: "rename",
-      run: (): void => {
-        this.rename(node.id);
-      },
-    };
-    if (node.kind === "folder") return [rename];
+    const { edit }: Permissions = this.permissions();
+    const rename: MenuItem[] = edit ? [this.renameItem(node)] : [];
+    if (node.kind === "folder") return rename;
     return [
       {
         label: "Download…",
@@ -1225,11 +1651,39 @@ export class Browser implements BrowserControl, PaletteHost {
           download(node);
         },
       },
-      rename,
+      ...rename,
+      ...(edit ? [this.versionItem(node)] : []),
     ];
   }
 
+  private versionItem(node: FileNode): MenuItem {
+    const space: Space = currentSpace();
+    return {
+      label: "Replace with New Version…",
+      icon: "documents",
+      hint: "The file you pick takes its place, and this one goes to the Trash",
+      run: (): void => {
+        attempt(
+          pickPaths("version").then(async ([path]: readonly string[]) => {
+            if (path !== undefined) await this.services.imports.replace(space, node.id, path);
+          }),
+        );
+      },
+    };
+  }
+
+  private renameItem(node: VaultNode): MenuItem {
+    return {
+      label: "Rename",
+      icon: "rename",
+      run: (): void => {
+        this.rename(node.id);
+      },
+    };
+  }
+
   private backgroundMenu(): MenuItem[] {
+    const { edit, purge }: Permissions = this.permissions();
     if (this.inTrash()) {
       const emptyTrash: MenuItem = {
         label: "Empty Trash",
@@ -1239,8 +1693,9 @@ export class Browser implements BrowserControl, PaletteHost {
           attempt(this.emptyTrash());
         },
       };
-      return this.items.length === 0 ? [] : [emptyTrash];
+      return this.items.length === 0 || !purge ? [] : [emptyTrash];
     }
+    if (!edit) return [];
     const newFolder: MenuItem = {
       label: "New Folder",
       icon: "folder-plus",
@@ -1252,7 +1707,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private importItems(): MenuItem[] {
-    return [
+    const local: MenuItem[] = [
       {
         label: "Import Files…",
         icon: "plus",
@@ -1267,21 +1722,44 @@ export class Browser implements BrowserControl, PaletteHost {
           this.pickAndImport("folders");
         },
       },
-      {
-        label: "Open Share Package…",
-        icon: "package",
-        run: (): void => {
-          attempt(this.services.shares.open());
-        },
-      },
     ];
+    if (!this.inVault()) return local;
+    const received: MenuItem = {
+      label: "Open Share Package…",
+      icon: "package",
+      run: (): void => {
+        attempt(this.services.shares.open());
+      },
+    };
+    return [...local, received, this.joinItem()];
+  }
+
+  private newSharedItem(): MenuItem {
+    return {
+      label: "New Shared Folder…",
+      icon: "folder-plus",
+      run: (): void => {
+        this.services.folders.create(null);
+      },
+    };
+  }
+
+  private joinItem(): MenuItem {
+    return {
+      label: "Join a Shared Folder…",
+      icon: "people",
+      run: (): void => {
+        this.services.folders.join();
+      },
+    };
   }
 
   private pickAndImport(mode: ImportMode): void {
+    const space: Space = currentSpace();
     const target: NodeId | null = this.targetFolder();
     attempt(
       pickPaths(mode).then(async (paths: readonly string[]) => {
-        if (paths.length > 0) await this.services.imports.start(target, paths);
+        if (paths.length > 0) await this.services.imports.start(space, target, paths);
       }),
     );
   }
@@ -1297,14 +1775,14 @@ export class Browser implements BrowserControl, PaletteHost {
       this.goTo(node.id);
       return;
     }
-    const kind: FileKind = fileKind(node.mime);
+    const kind: FileKind = fileKind(node);
     if (!isPreviewable(kind)) {
       download(node);
       return;
     }
     const siblings: FileNode[] = this.items
       .filter(isFile)
-      .filter((file: FileNode) => fileKind(file.mime) === kind);
+      .filter((file: FileNode) => fileKind(file) === kind);
     this.services.viewer.open(siblings, node.id);
   }
 
@@ -1329,6 +1807,7 @@ export class Browser implements BrowserControl, PaletteHost {
   private renameSelection(): void {
     const selected: VaultNode[] = this.selectedNodes();
     const [only]: VaultNode[] = selected;
+    if (!this.permissions().edit) return;
     if (selected.length === 1 && only !== undefined) this.rename(only.id);
   }
 
@@ -1351,6 +1830,7 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private async newFolder(): Promise<void> {
+    if (!this.permissions().edit) return;
     const parent: NodeId | null = this.targetFolder();
     const folder: VaultNode = await createFolder(parent, NEW_FOLDER_NAME);
     this.moveTo(parent);
@@ -1372,6 +1852,7 @@ export class Browser implements BrowserControl, PaletteHost {
     const destination: Destination | null = await chooseDestination({
       title: moveTitle(selected),
       nodes: (): readonly VaultNode[] => this.live,
+      root: this.rootName(),
       moving,
       createFolder: (parent: NodeId | null, name: string): Promise<NodeId> =>
         this.createFolderIn(parent, name),
@@ -1453,6 +1934,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** Moves `ids` to the Trash; the toast after it can put them back. */
   private async trash(selected: readonly NodeId[]): Promise<void> {
+    if (!this.permissions().edit) return;
     // Put Back takes only what was moved to the Trash itself, not what was inside it.
     const ids: NodeId[] = outermost(this.live, selected);
     if (ids.length === 0) return;
@@ -1478,7 +1960,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   private async purgeSelection(): Promise<void> {
     const selected: VaultNode[] = this.selectedNodes();
-    if (selected.length === 0) return;
+    if (selected.length === 0 || !this.permissions().purge) return;
     if (!(await confirmDelete(deleteQuestion(selected)))) return;
     await purgeNodes(selected.map((node: VaultNode) => node.id));
     this.dropUndo();
@@ -1496,6 +1978,7 @@ export class Browser implements BrowserControl, PaletteHost {
 
   /** Warns, lets the user pick a folder in a native dialog, then exports into it. */
   private async exportSelection(): Promise<void> {
+    const space: Space = currentSpace();
     const selected: VaultNode[] = this.selectedNodes();
     if (selected.length === 0) return;
     if (!(await confirmExport(exportQuestion(selected)))) return;
@@ -1503,6 +1986,7 @@ export class Browser implements BrowserControl, PaletteHost {
     const [destination]: string[] = await pickPaths("export");
     if (destination === undefined) return;
     await this.services.exports.start(
+      space,
       selected.map((node: VaultNode) => node.id),
       destination,
       cleanPhotos,

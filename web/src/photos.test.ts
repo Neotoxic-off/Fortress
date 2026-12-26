@@ -149,6 +149,11 @@ describe("photoSections", () => {
 });
 
 describe("monthLabel", () => {
+  it("names a month for a date no clock shows", () => {
+    const absurd: FileNode = { ...undated, modified: Number.MAX_SAFE_INTEGER };
+    expect(monthLabel(photoTime(absurd))).not.toBe("");
+  });
+
   it("names the month and the year in English", () => {
     expect(monthLabel(new Date(2026, 11, 1).getTime())).toBe("December 2026");
   });

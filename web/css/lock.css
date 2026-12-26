@@ -19,7 +19,7 @@
   width: min(560px, 100%);
   margin: auto;
   padding: 40px;
-  border: 1px solid var(--stage-sheet-border);
+  border: var(--line) solid var(--stage-sheet-border);
   border-radius: var(--radius-sheet);
   background: var(--stage-sheet);
   animation: rise var(--motion) var(--ease);
@@ -43,14 +43,14 @@
 .display {
   font-size: 30px;
   line-height: 36px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
   letter-spacing: -0.03em;
 }
 
 .title {
   font-size: 24px;
   line-height: 30px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
   letter-spacing: -0.02em;
 }
 
@@ -89,13 +89,13 @@
 }
 
 .step-label {
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   color: var(--color-secondary);
 }
 
 .lede {
-  font-size: 15px;
+  font-size: var(--text-title);
   line-height: 21px;
   color: var(--color-secondary);
 }
@@ -108,8 +108,8 @@
 /* Rows to pick from, each with what it is for, as in the settings of a phone. */
 .choice-list {
   align-self: stretch;
-  border: 1px solid var(--stage-sheet-border);
-  border-radius: 14px;
+  border: var(--line) solid var(--stage-sheet-border);
+  border-radius: var(--radius-panel);
   background: var(--stage-tile);
   overflow: hidden;
 }
@@ -128,7 +128,7 @@
 }
 
 .choice + .choice {
-  border-top: 1px solid var(--stage-sheet-border);
+  border-top: var(--line) solid var(--stage-sheet-border);
 }
 
 .choice:hover:not(:disabled) {
@@ -165,14 +165,14 @@
 
 .choice-title {
   display: block;
-  font-size: 15px;
+  font-size: var(--text-title);
   line-height: 20px;
   font-weight: 600;
 }
 
 .choice-detail {
   display: block;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   color: var(--color-secondary);
 }
@@ -183,7 +183,7 @@
   gap: 16px;
   min-height: 64px;
   padding: 10px 18px;
-  font-size: 15px;
+  font-size: var(--text-title);
   color: var(--color-secondary);
 }
 
@@ -236,8 +236,8 @@
   align-items: center;
   gap: 14px;
   padding: 14px 16px;
-  border: 1px solid var(--stage-sheet-border);
-  border-radius: 12px;
+  border: var(--line) solid var(--stage-sheet-border);
+  border-radius: var(--radius-art);
   background: var(--stage-well);
 }
 
@@ -256,13 +256,13 @@
 }
 
 .path-label {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--color-tertiary);
 }
 
 .path-value {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .lock-panel {
@@ -285,9 +285,9 @@
   height: 48px;
   margin-top: 12px;
   padding: 0 6px 0 20px;
-  border: 1px solid var(--hairline-capsule);
+  border: var(--line) solid var(--hairline-capsule);
   border-radius: var(--radius-pill);
-  background: var(--glass-capsule);
+  background: var(--surface-capsule);
   box-shadow: var(--highlight-capsule), var(--shadow-capsule);
   transition: border-color var(--motion-fast) var(--ease);
 }
@@ -306,7 +306,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  font-size: 15px;
+  font-size: var(--text-title);
   font-weight: 500;
   outline: none;
 }

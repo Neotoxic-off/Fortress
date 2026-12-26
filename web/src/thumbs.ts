@@ -1,9 +1,18 @@
 import { fetchThumbnail, fileUrl, isHere, storeThumbnail } from "./api.js";
 import { fileKind, type FileNode, type NodeId } from "./model.js";
+import { currentSpace, type Space } from "./space.js";
 
 export interface Size {
   readonly width: number;
   readonly height: number;
+}
+
+/** A thumbnail being loaded. */
+interface Loading {
+  readonly file: FileNode;
+  /** Where the file is, even if another space is on screen by then. */
+  readonly space: Space;
+  readonly startedIn: number;
 }
 
 const FRAME_SECONDS: number = 1;
@@ -37,12 +46,14 @@ export function fitWithin(size: Size, maxEdge: number): Size {
 export function thumbnailUrl(file: FileNode): Promise<string | null> {
   const cached: Promise<string | null> | undefined = cache.get(file.id);
   if (cached !== undefined) return cached;
-  const pending: Promise<string | null> = loadThumbnail(file, generation).catch(
-    (error: unknown) => {
-      if (cache.get(file.id) === pending) cache.delete(file.id);
-      throw error;
-    },
-  );
+  const pending: Promise<string | null> = loadThumbnail({
+    file,
+    space: currentSpace(),
+    startedIn: generation,
+  }).catch((error: unknown) => {
+    if (cache.get(file.id) === pending) cache.delete(file.id);
+    throw error;
+  });
   cache.set(file.id, pending);
   return pending;
 }
@@ -62,12 +73,13 @@ export function forgetThumbnails(): void {
   cache.clear();
 }
 
-async function loadThumbnail(file: FileNode, startedIn: number): Promise<string | null> {
+async function loadThumbnail(loading: Loading): Promise<string | null> {
+  const { file, space, startedIn }: Loading = loading;
   const image: Blob | null =
-    (await fetchThumbnail(file.id)) ?? (await captureIfVideo(file, startedIn));
+    (await fetchThumbnail(file.id, space)) ?? (await captureIfVideo(loading));
   if (startedIn !== generation) return null;
   if (image === null) {
-    if (!(await isHere(file.id))) missing.add(file.id);
+    if (!(await isHere(file.id, space))) missing.add(file.id);
     return null;
   }
   const url: string = URL.createObjectURL(image);
@@ -75,9 +87,9 @@ async function loadThumbnail(file: FileNode, startedIn: number): Promise<string 
   return url;
 }
 
-function captureIfVideo(file: FileNode, startedIn: number): Promise<Blob | null> {
-  if (fileKind(file.mime) !== "video") return Promise.resolve(null);
-  const capture: Promise<Blob | null> = captures.then(() => captureAndStore(file, startedIn));
+function captureIfVideo(loading: Loading): Promise<Blob | null> {
+  if (fileKind(loading.file) !== "video") return Promise.resolve(null);
+  const capture: Promise<Blob | null> = captures.then(() => captureAndStore(loading));
   // The queue only runs captures one at a time; each caller still receives its own failure.
   captures = capture.then(
     () => undefined,
@@ -86,10 +98,10 @@ function captureIfVideo(file: FileNode, startedIn: number): Promise<Blob | null>
   return capture;
 }
 
-async function captureAndStore(file: FileNode, startedIn: number): Promise<Blob | null> {
+async function captureAndStore({ file, space, startedIn }: Loading): Promise<Blob | null> {
   if (startedIn !== generation) return null;
-  const frame: Blob | null = await captureFrame(fileUrl(file.id));
-  if (frame !== null) await storeThumbnail(file.id, frame);
+  const frame: Blob | null = await captureFrame(fileUrl(file.id, space));
+  if (frame !== null) await storeThumbnail(file.id, space, frame);
   return frame;
 }
 

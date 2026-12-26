@@ -1,10 +1,10 @@
 use std::fs;
-use std::path::Path;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
 
 use fortress_core::index::Node;
-use fortress_core::oplog::{Devices, Standing};
+use fortress_core::oplog::{Devices, Role, Standing};
 use fortress_core::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
+use fortress_core::vault::SHARED_KDF;
 
 use super::*;
 
@@ -15,6 +15,15 @@ fn on_pc(scratch: &ScratchDir, name: &str) -> Vault {
     Vault::new(scratch.0.join(name).join("vault"), FAST_KDF)
         .with_devices(scratch.0.join(name).join("devices"))
         .with_device_name(name.to_owned())
+}
+
+fn copy_folder(from: &Path, to: &Path) -> TestResult {
+    fs::create_dir_all(to)?;
+    for item in fs::read_dir(from)? {
+        let path: PathBuf = item?.path();
+        fs::copy(&path, to.join(path.file_name().ok_or("no name")?))?;
+    }
+    Ok(())
 }
 
 fn copy_into(from: &Path, to: &Path, name: &str) -> TestResult {
@@ -223,6 +232,84 @@ async fn a_device_that_never_answers_ends_the_sync() -> TestResult {
     Ok(())
 }
 
+/// A removed device could hold back the news of its removal that way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_says_wait_for_ever_does_not_hold_the_others_back() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, stalling): (SyncNode, Endpoint) = (local(&a).await?, by_hand(&b).await?);
+    let address: EndpointAddr = at(&stalling);
+    let holding = tokio::spawn(async move {
+        let connection: Connection = stalling.accept().await.context("closed")?.await?;
+        let (mut send, _receive): (SendStream, RecvStream) = connection.accept_bi().await?;
+        while send.write_all(&[wire::WAIT]).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        anyhow::Ok(())
+    });
+    let ended: Result<Received> =
+        tokio::time::timeout(LOGS_LIMIT * 2, on_a.sync_with(address)).await?;
+    assert_eq!(said(ended), TOO_SLOW);
+    holding.abort();
+    on_a.close().await;
+    Ok(())
+}
+
+/// PC "b" writes its log twice: "a" and "c" each hold another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_log_written_twice_does_not_stop_the_changes_of_the_others() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let c: Arc<Vault> = Arc::new(joined(&scratch, &a, "c")?);
+    a.approve_device(&c.device_id()?)?;
+    let log: String = format!("{}.log", b.device_id()?.as_str());
+    let before: Vec<u8> = fs::read(b.root().join("log").join(&log))?;
+    let keys: PathBuf = scratch.0.join("b").join("devices");
+    let saved: PathBuf = scratch.0.join("saved");
+    copy_folder(&keys, &saved)?;
+    b.create_folder(None, "One")?;
+    fs::copy(
+        b.root().join("log").join(&log),
+        a.root().join("log").join(&log),
+    )?;
+    b.lock()?;
+    fs::write(b.root().join("log").join(&log), before)?;
+    copy_folder(&saved, &keys)?;
+    b.unlock(PASSWORD)?;
+    b.create_folder(None, "Other")?;
+    fs::copy(
+        b.root().join("log").join(&log),
+        c.root().join("log").join(&log),
+    )?;
+    a.create_folder(None, "From a")?;
+    for vault in [&a, &c] {
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+    }
+    let (on_a, on_c): (SyncNode, SyncNode) = (local(&a).await?, local(&c).await?);
+    let synced: Received = on_c.sync_with(loopback(&on_a)).await?;
+    on_a.close().await;
+    on_c.close().await;
+    assert_eq!(synced.files, 1);
+    assert_eq!(names(&c)?, ["From a", "Other", "notes.txt"]);
+    Ok(())
+}
+
+#[test]
+fn a_name_tells_the_user_no_sentence_and_no_code() {
+    assert_eq!(pc_name("PC-DE-JÉRÔME"), "PC-DE-JÉRÔME");
+    assert_eq!(pc_name("Type the code, now"), "Typethecodenow");
+    for code in [
+        "482193",
+        "Code 482-193",
+        "４８２１９３",
+        "①②③④⑤⑥",
+        "48_21_93",
+    ] {
+        assert_eq!(pc_name(code), "PC");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_or_cancelling_stops_a_sync_at_once() -> TestResult {
     for cancelled in [false, true] {
@@ -368,7 +455,7 @@ async fn two_devices_that_connect_to_each_other_at_once_end_level() -> TestResul
 async fn inviting(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, SyncNode, String)> {
     let (a, _): (Arc<Vault>, Arc<Vault>) = paired(scratch)?;
     let on_a: SyncNode = local(&a).await?;
-    let code: String = on_a.invite().await?;
+    let code: String = on_a.invite(Role::Viewer).await?;
     Ok((a, on_a, code))
 }
 
@@ -418,7 +505,7 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
     assert_eq!(
         ended,
         Pairing::Added {
-            name: "New PC".to_owned()
+            name: "NewPC".to_owned()
         }
     );
     assert!(theirs.arrivals > 0);
@@ -428,7 +515,7 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
     assert_eq!(
         asked,
         Pairing::Asking {
-            name: "New PC".to_owned()
+            name: "NewPC".to_owned()
         }
     );
     assert_eq!(received.files, 1);
@@ -509,7 +596,7 @@ async fn a_device_is_found_where_it_was_said_to_be() -> TestResult {
 async fn a_code_works_once_and_a_wrong_or_replaced_one_never() -> TestResult {
     let scratch: ScratchDir = ScratchDir::new()?;
     let (_a, on_a, replaced): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
-    let code: String = on_a.invite().await?;
+    let code: String = on_a.invite(Role::Viewer).await?;
     let old: String = said(Joining::start(&replaced, &Relays::Loopback, "Old code").await);
     let still_waiting: bool = matches!(on_a.pairing(), Pairing::Waiting { .. });
     let _first: Joining = Joining::start(&code, &Relays::Loopback, "First").await?;
@@ -560,7 +647,11 @@ async fn silent_guests_are_sent_away_and_the_code_still_works() -> TestResult {
     let stranger: Endpoint = Relays::Loopback.builder()?.bind().await?;
     let mut silent: Vec<Connection> = Vec::new();
     for _ in 0..pairing::MOST_GUESTS {
-        silent.push(stranger.connect(on_a.address(), pairing::PROTOCOL).await?);
+        silent.push(
+            stranger
+                .connect(on_a.address(), Kind::Vault.protocol())
+                .await?,
+        );
     }
     for connection in &silent {
         tokio::time::timeout(Duration::from_secs(10), connection.closed()).await?;
@@ -576,7 +667,7 @@ async fn only_the_creator_gives_codes() -> TestResult {
     let scratch: ScratchDir = ScratchDir::new()?;
     let (_, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
     let on_b: SyncNode = local(&b).await?;
-    let refused: Result<String> = on_b.invite().await;
+    let refused: Result<String> = on_b.invite(Role::Viewer).await;
     on_b.close().await;
     assert!(refused.is_err());
     assert_eq!(on_b.pairing(), Pairing::Idle);
@@ -665,15 +756,18 @@ async fn a_code_past_its_life_lets_no_one_in() -> TestResult {
     let scratch: ScratchDir = ScratchDir::new()?;
     let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
     let before: usize = a.known_devices()?.len();
+    let adding_in_time: bool = on_a.is_adding();
     on_a.expire_code();
+    let adding_late: bool = on_a.is_adding();
     let unused: (bool, Pairing) = (on_a.holds_code(), on_a.pairing());
     let late: Result<Joining> = Joining::start(&code, &Relays::Loopback, "Late").await;
-    let code: String = on_a.invite().await?;
+    let code: String = on_a.invite(Role::Viewer).await?;
     let joining: Joining = Joining::start(&code, &Relays::Loopback, "Slow user").await?;
     on_a.expire_code();
     let answered: Result<()> = on_a.enter_number(&joining.number);
     drop(joining);
     on_a.close().await;
+    assert_eq!((adding_in_time, adding_late), (true, false));
     assert_eq!(unused, (false, Pairing::Idle));
     assert!(late.is_err());
     assert!(answered.is_err());
@@ -742,5 +836,135 @@ async fn three_wrong_numbers_turn_the_device_away() -> TestResult {
     assert!(late.is_err() && refused.is_err());
     assert!(matches!(ended, Pairing::Failed { .. }), "{ended:?}");
     assert_eq!(a.known_devices()?.len(), before);
+    Ok(())
+}
+
+const FOLDER_SECRET: &str = "a secret of this copy alone";
+
+/// The copy of a shared folder of the person `name`.
+fn folder_of(scratch: &ScratchDir, name: &str) -> Vault {
+    Vault::new(scratch.0.join(name).join("folder"), SHARED_KDF)
+        .with_devices(scratch.0.join(name).join("devices"))
+        .with_device_name(name.to_owned())
+}
+
+/// The folder "Trip" of "ana", who holds `plan.txt` there, on the network.
+async fn anas_folder(scratch: &ScratchDir) -> Fallible<(Arc<Vault>, SyncNode)> {
+    let ana: Vault = folder_of(scratch, "ana");
+    ana.create_shared(
+        fortress_core::oplog::VaultId::generate()?,
+        FOLDER_SECRET,
+        "Trip",
+    )?;
+    ana.unlock(FOLDER_SECRET)?;
+    import(&ana, scratch, "plan.txt", b"the plan")?;
+    let ana: Arc<Vault> = Arc::new(ana);
+    let node: SyncNode = local(&ana).await?;
+    Ok((ana, node))
+}
+
+/// `name` joins with a code of `host` that gives `role`, and syncs once.
+async fn joins_folder(
+    scratch: &ScratchDir,
+    host: &SyncNode,
+    name: &str,
+    role: Role,
+) -> Fallible<(Arc<Vault>, SyncNode)> {
+    let code: String = host.invite(role).await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, name).await?;
+    host.enter_number(&joining.number)?;
+    let arrived: Arrived = joining.receive().await?;
+    let vault: Vault = folder_of(scratch, name);
+    fs::create_dir_all(scratch.0.join(name))?;
+    let devices: Devices = Devices::new(scratch.0.join(name).join("devices"));
+    arrived.write_folder(vault.root(), &devices, FOLDER_SECRET)?;
+    let address: EndpointAddr = arrived.host().clone();
+    arrived.keep();
+    vault.unlock(FOLDER_SECRET)?;
+    vault.rename_this_device(name)?;
+    let vault: Arc<Vault> = Arc::new(vault);
+    let node: SyncNode = local(&vault).await?;
+    node.sync_with(address).await?;
+    Ok((vault, node))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_shared_by_a_code_and_its_digits() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (ana, on_ana): (Arc<Vault>, SyncNode) = anas_folder(&scratch).await?;
+    let (bo, on_bo): (Arc<Vault>, SyncNode) =
+        joins_folder(&scratch, &on_ana, "bo", Role::Editor).await?;
+    assert_eq!(content(&bo, "plan.txt")?, b"the plan");
+    import(&bo, &scratch, "photo.txt", b"a photo")?;
+    on_bo.sync_with(loopback(&on_ana)).await?;
+    assert_eq!(content(&ana, "photo.txt")?, b"a photo");
+    assert_eq!(bo.shared_folder()?.role, Some(Role::Editor));
+    // An editor lets no one in.
+    assert_eq!(
+        said(on_bo.invite(Role::Viewer).await),
+        "Only an owner of the folder can invite people."
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_removed_from_a_folder_is_refused_and_the_others_get_its_new_key() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (ana, on_ana): (Arc<Vault>, SyncNode) = anas_folder(&scratch).await?;
+    let (bo, on_bo): (Arc<Vault>, SyncNode) =
+        joins_folder(&scratch, &on_ana, "bo", Role::Viewer).await?;
+    let (cy, on_cy): (Arc<Vault>, SyncNode) =
+        joins_folder(&scratch, &on_ana, "cy", Role::Editor).await?;
+    ana.remove_member(&cy.device_id()?)?;
+    import(&ana, &scratch, "secret.txt", b"for bo")?;
+    assert!(on_cy.sync_with(loopback(&on_ana)).await.is_err());
+    on_bo.sync_with(loopback(&on_ana)).await?;
+    assert_eq!(content(&bo, "secret.txt")?, b"for bo");
+    assert_eq!(names(&cy)?, ["plan.txt"]);
+    Ok(())
+}
+
+/// A code of a folder never leads into a vault, nor the other way round.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_and_a_vault_never_take_the_code_of_the_other() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (_ana, on_ana): (Arc<Vault>, SyncNode) = anas_folder(&scratch).await?;
+    let code: String = on_ana.invite(Role::Viewer).await?;
+    assert_eq!(kind_of(&code), Some(Kind::Folder));
+    let digits: &str = code.split_once('-').ok_or("no prefix")?.1;
+    let disguised: String = format!("fortress1-{digits}");
+    assert!(
+        Joining::start(&disguised, &Relays::Loopback, "bo")
+            .await
+            .is_err()
+    );
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "bo").await?;
+    on_ana.enter_number(&joining.number)?;
+    let arrived: Arrived = joining.receive().await?;
+    let devices: Devices = Devices::new(scratch.0.join("devices"));
+    assert!(arrived.folder().is_some());
+    assert!(arrived.write(&scratch.0.join("vault"), &devices).is_err());
+    Ok(())
+}
+
+/// Someone removed while their turn to give changes had not come gets no turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_removed_during_the_wait_for_their_changes_is_refused() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (ana, on_ana): (Arc<Vault>, SyncNode) = anas_folder(&scratch).await?;
+    let (bo, on_bo): (Arc<Vault>, SyncNode) =
+        joins_folder(&scratch, &on_ana, "bo", Role::Editor).await?;
+    let busy: tokio::sync::MutexGuard<'_, ()> = on_ana.shared.fetching_logs.lock().await;
+    let syncing = on_ana.sync_with(loopback(&on_bo));
+    let removing = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let removed: Result<(), VaultError> = ana.remove_member(&bo.device_id()?);
+        drop(busy);
+        removed
+    };
+    let (synced, removed): (Result<Received>, Result<(), VaultError>) =
+        tokio::join!(syncing, removing);
+    removed?;
+    assert!(synced.is_err());
     Ok(())
 }

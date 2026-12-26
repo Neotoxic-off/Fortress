@@ -145,6 +145,20 @@ impl Devices {
         self.folder.join(format!("{}.json", String::from(*vault)))
     }
 
+    /// True when this OS account has a key for `vault`.
+    #[must_use]
+    pub fn knows(&self, vault: &VaultId) -> bool {
+        self.path(vault).exists()
+    }
+
+    /// Deletes the key in use for `vault`, if any.
+    pub fn forget(&self, vault: &VaultId) -> io::Result<()> {
+        match fs::remove_file(self.path(vault)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    }
+
     fn path_apart(&self, vault: &VaultId, device: &DeviceId) -> PathBuf {
         let name: String = format!("{}.{}.json", String::from(*vault), device.as_str());
         self.folder.join(name)

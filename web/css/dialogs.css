@@ -6,8 +6,8 @@
 .panel-dialog,
 .palette {
   max-width: calc(100vw - 32px);
-  border: 1px solid var(--hairline-strong);
-  background: var(--glass-raised);
+  border: var(--line) solid var(--hairline-strong);
+  background: var(--surface-raised);
   box-shadow: var(--highlight-raised), var(--shadow-dialog);
   color: var(--color-text);
 }
@@ -64,7 +64,7 @@
   place-items: center;
   width: 64px;
   height: 64px;
-  border: 1px solid var(--danger-border);
+  border: var(--line) solid var(--danger-border);
   border-radius: 50%;
   background: var(--danger-tint);
   color: var(--color-danger);
@@ -91,12 +91,12 @@
 .dialog-title {
   font-size: 19px;
   line-height: 24px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
   letter-spacing: -0.02em;
 }
 
 .alert-detail {
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 19px;
   color: var(--color-secondary);
 }
@@ -119,7 +119,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-panel);
   background: var(--fill-well);
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 16px;
   text-align: left;
   overflow-wrap: anywhere;
@@ -151,7 +151,7 @@
 
 .dialog-detail {
   margin-top: -6px;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 17px;
   color: var(--color-secondary);
 }
@@ -175,9 +175,9 @@
   min-height: 38px;
   padding: 0 12px 0 calc(10px + var(--depth, 0) * 22px);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-field);
   background: transparent;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 16px;
   text-align: left;
   transition: background var(--motion-fast) var(--ease);
@@ -243,7 +243,7 @@
   gap: 12px;
   height: 56px;
   padding: 0 20px;
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: var(--line) solid var(--hairline);
   color: var(--color-tertiary);
 }
 
@@ -276,7 +276,7 @@
 
 .palette-heading {
   padding: 10px 12px 4px;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
   color: var(--color-tertiary);
 }
@@ -287,8 +287,8 @@
   gap: 12px;
   min-height: 36px;
   padding: 5px 12px;
-  border-radius: 10px;
-  font-size: 13px;
+  border-radius: var(--radius-field);
+  font-size: var(--text-body);
   line-height: 16px;
   cursor: default;
 }
@@ -327,7 +327,7 @@
 }
 
 .palette-path {
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 14px;
   color: var(--color-tertiary);
 }
@@ -338,7 +338,7 @@
 
 .palette-empty {
   padding: 18px 20px;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--color-secondary);
 }
 

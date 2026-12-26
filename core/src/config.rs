@@ -32,9 +32,28 @@ const DEFAULT_AUTO_LOCK_MINUTES: u8 = 5;
 pub enum Theme {
     #[default]
     Graphite,
-    Rose,
+    Ink,
+    Slate,
     Midnight,
+    Rose,
     Sage,
+    Forest,
+    Bordeaux,
+    Terminal,
+    Paper,
+    Sepia,
+    Porcelain,
+    Contrast,
+    Christmas,
+    #[serde(rename = "newyear")]
+    NewYear,
+    Valentine,
+    Blossom,
+    Easter,
+    Summer,
+    Autumn,
+    Halloween,
+    Birthday,
 }
 
 impl Theme {
@@ -42,11 +61,100 @@ impl Theme {
     pub fn name(self) -> &'static str {
         match self {
             Self::Graphite => "graphite",
-            Self::Rose => "rose",
+            Self::Ink => "ink",
+            Self::Slate => "slate",
             Self::Midnight => "midnight",
+            Self::Rose => "rose",
             Self::Sage => "sage",
+            Self::Forest => "forest",
+            Self::Bordeaux => "bordeaux",
+            Self::Terminal => "terminal",
+            Self::Paper => "paper",
+            Self::Sepia => "sepia",
+            Self::Porcelain => "porcelain",
+            Self::Contrast => "contrast",
+            Self::Christmas => "christmas",
+            Self::NewYear => "newyear",
+            Self::Valentine => "valentine",
+            Self::Blossom => "blossom",
+            Self::Easter => "easter",
+            Self::Summer => "summer",
+            Self::Autumn => "autumn",
+            Self::Halloween => "halloween",
+            Self::Birthday => "birthday",
         }
     }
+
+    /// The color behind the page (`--color-base` in web/css/themes.css): the window shows it until
+    /// the page is drawn.
+    #[must_use]
+    pub const fn background(self) -> [u8; 3] {
+        match self {
+            Self::Graphite => [0x0a, 0x0a, 0x0b],
+            Self::Ink => [0x00, 0x00, 0x00],
+            Self::Slate => [0x22, 0x26, 0x2e],
+            Self::Midnight => [0x0a, 0x0d, 0x16],
+            Self::Rose => [0x11, 0x0b, 0x10],
+            Self::Sage => [0x0b, 0x0f, 0x0d],
+            Self::Forest => [0x0e, 0x15, 0x12],
+            Self::Bordeaux => [0x17, 0x0b, 0x0e],
+            Self::Terminal => [0x05, 0x08, 0x05],
+            Self::Paper => [0xf5, 0xf5, 0xf7],
+            Self::Sepia => [0xf3, 0xea, 0xdb],
+            Self::Porcelain => [0xe9, 0xee, 0xf2],
+            Self::Contrast => [0xff, 0xff, 0xff],
+            Self::Christmas => [0x0b, 0x17, 0x12],
+            Self::NewYear => [0x0a, 0x0b, 0x18],
+            Self::Valentine => [0xfd, 0xee, 0xf1],
+            Self::Blossom => [0xfb, 0xf3, 0xf1],
+            Self::Easter => [0xf4, 0xf1, 0xfb],
+            Self::Summer => [0xe8, 0xf6, 0xf8],
+            Self::Autumn => [0x1a, 0x11, 0x0b],
+            Self::Halloween => [0x12, 0x0c, 0x1a],
+            Self::Birthday => [0xff, 0xf6, 0xe9],
+        }
+    }
+}
+
+/// A choice of `Look`: its values as web/src/look.ts names them, the theme's own first.
+macro_rules! look_choice {
+    ($(#[$doc:meta])* $name:ident { $($value:ident),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        pub enum $name {
+            #[default]
+            Theme,
+            $($value),+
+        }
+    };
+}
+
+look_choice! {
+    /// The animated background.
+    Scene {
+        None, Snow, Christmas, Fireworks, Hearts, Petals, Easter, Waves, Leaves, Halloween, Party,
+        Stars, Aurora, Fireflies, Rain,
+    }
+}
+look_choice! { Accent { Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal } }
+look_choice! { Shape { Square, Soft, Round } }
+look_choice! { IconStyle { Thin, Regular, Bold, Duotone } }
+look_choice! { FolderStyle { Flat, Outline, Glass } }
+look_choice! { Typeface { System, Rounded, Serif, Mono } }
+look_choice! { Density { Compact, Regular, Roomy } }
+
+/// What the user changed over the theme.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Look {
+    pub scene: Scene,
+    pub accent: Accent,
+    pub shape: Shape,
+    pub icons: IconStyle,
+    pub folders: FolderStyle,
+    pub typeface: Typeface,
+    pub density: Density,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,7 +227,7 @@ impl From<AutoLockMinutes> for u8 {
     }
 }
 
-/// Every field but `import_explained` is required and nothing else is accepted, so a bad update is
+/// Every field but `import_explained` and `look` is required and nothing else is accepted, so a bad update is
 /// refused whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -131,8 +239,11 @@ pub struct Preferences {
     pub auto_lock_minutes: AutoLockMinutes,
     /// Ask GitHub for a newer Fortress at each start.
     pub check_updates: bool,
-    /// Let the wallpaper glows drift slowly.
+    /// Let the backgrounds move.
     pub animated_background: bool,
+    /// Optional in an update: one that leaves it out goes back to the theme as it is.
+    #[serde(default)]
+    pub look: Look,
     /// The user read what an import does to the originals, shown once before the first import.
     /// Optional in an update: one that leaves it out sets it back to unread.
     #[serde(default)]
@@ -171,6 +282,7 @@ impl Default for Preferences {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
+            look: Look::default(),
             import_explained: ImportNotice::Unread,
         }
     }
@@ -553,6 +665,10 @@ mod tests {
                 auto_lock_minutes: AutoLockMinutes(15),
                 check_updates: true,
                 animated_background: false,
+                look: Look {
+                    scene: Scene::Aurora,
+                    ..Look::default()
+                },
                 import_explained: ImportNotice::Read,
             },
             last_backups: BTreeMap::from([(
@@ -615,6 +731,7 @@ mod tests {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
+            look: Look::default(),
             import_explained: ImportNotice::Unread,
         }
     }
@@ -666,6 +783,10 @@ mod tests {
     preference_tests! {
         preferences_with_every_field_are_valid:
             r#"{"theme":"rose","viewMode":"list","contentProtection":false,"sort":{"key":"modified","direction":"descending"},"autoLockMinutes":30,"checkUpdates":true,"animatedBackground":true}"# => true,
+        preferences_with_a_chosen_look_are_valid:
+            r#"{"theme":"newyear","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true,"look":{"scene":"snow","accent":"teal","shape":"round","icons":"duotone","folders":"outline","typeface":"serif","density":"compact"}}"# => true,
+        preferences_with_an_unknown_look_are_invalid:
+            r#"{"theme":"rose","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true,"look":{"scene":"\" onload=x","accent":"theme","shape":"theme","icons":"theme","folders":"theme","typeface":"theme","density":"theme"}}"# => false,
         preferences_with_an_unknown_theme_are_invalid:
             r#"{"theme":"neon","viewMode":"grid","contentProtection":true,"sort":{"key":"name","direction":"ascending"},"autoLockMinutes":5,"checkUpdates":true,"animatedBackground":true}"# => false,
         preferences_with_a_capitalized_theme_are_invalid:
@@ -737,6 +858,7 @@ mod tests {
             auto_lock_minutes: AutoLockMinutes::default(),
             check_updates: true,
             animated_background: true,
+            look: Look::default(),
             import_explained: ImportNotice::Unread,
         };
         assert_eq!(config.preferences, expected);
@@ -757,6 +879,27 @@ mod tests {
         let path: PathBuf = scratch.0.join("config.json");
         fs::write(&path, b"{ not json")?;
         assert!(ConfigStore::new(path).load().is_err());
+        Ok(())
+    }
+
+    /// The page and the program each hold the list of themes and their first color.
+    #[test]
+    fn every_theme_of_the_page_is_known_with_the_color_behind_it() -> TestResult {
+        let styles: &str = include_str!("../../web/css/themes.css");
+        let mut names: Vec<&str> = Vec::new();
+        for block in styles.split("\n[data-theme=\"").skip(1) {
+            let (name, rest): (&str, &str) = block.split_once("\"] {").ok_or("no block")?;
+            let (_, color): (&str, &str) = rest.split_once("--color-base: #").ok_or("no base")?;
+            let theme: Theme = serde_json::from_value(serde_json::json!(name))?;
+            let [red, green, blue]: [u8; 3] = theme.background();
+            assert_eq!(theme.name(), name);
+            assert_eq!(
+                color.get(..6),
+                Some(&*format!("{red:02x}{green:02x}{blue:02x}"))
+            );
+            names.push(name);
+        }
+        assert_eq!(names.len(), 22);
         Ok(())
     }
 }

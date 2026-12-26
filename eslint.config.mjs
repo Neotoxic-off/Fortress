@@ -41,5 +41,27 @@ export default defineConfig(
       ],
     },
   },
+  {
+    // Plain JavaScript, which has no place to write a type or an accessibility modifier.
+    files: ["scripts/*.mjs"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      globals: {
+        Buffer: "readonly",
+        URL: "readonly",
+        WebSocket: "readonly",
+        console: "readonly",
+        fetch: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+      },
+    },
+    rules: {
+      "@typescript-eslint/explicit-member-accessibility": "off",
+      "@typescript-eslint/explicit-function-return-type": "off",
+      "@typescript-eslint/explicit-module-boundary-types": "off",
+      "@typescript-eslint/typedef": "off",
+    },
+  },
   { files: ["web/src/**/*.test.ts"], ...vitest.configs.recommended },
 );

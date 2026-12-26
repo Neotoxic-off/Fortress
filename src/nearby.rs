@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use fortress_core::crypto::{random_bytes, to_hex};
 use fortress_core::journal;
-use fortress_sync::is_code;
+use fortress_sync::{Kind, kind_of, pc_name};
 use fortress_win::nearby::{self, Announcement, Properties};
 
 use crate::server::{Announced, LocalNetwork, NearbyPc};
@@ -22,8 +22,6 @@ const PART_CHARS: usize = 200;
 const MOST_PARTS: usize = 10;
 /// How long a search waits for a first answer.
 const PATIENCE: Duration = Duration::from_secs(3);
-/// What Windows allows in the name of a PC.
-const MOST_NAME_CHARS: usize = 15;
 
 /// The local network, through Windows.
 pub struct WindowsNetwork;
@@ -61,15 +59,6 @@ impl Drop for Ending {
     }
 }
 
-/// Letters, digits, `-` and `_` only: the name comes from the network, and must not hold a
-/// sentence that tells the user what to do.
-fn pc_name(text: &str) -> String {
-    text.chars()
-        .filter(|character| character.is_alphanumeric() || "-_".contains(*character))
-        .take(MOST_NAME_CHARS)
-        .collect()
-}
-
 /// `code` is ASCII, so its parts are whole characters.
 fn properties_of(name: &str, code: &str) -> Properties {
     let parts = code
@@ -93,7 +82,7 @@ fn pc_of(properties: &Properties) -> Option<NearbyPc> {
         .map_while(|index| properties.get(&format!("{CODE}{index}")))
         .map(String::as_str)
         .collect();
-    (!name.is_empty() && is_code(&code)).then_some(NearbyPc { name, code })
+    (!name.is_empty() && kind_of(&code) == Some(Kind::Vault)).then_some(NearbyPc { name, code })
 }
 
 #[cfg(test)]
@@ -130,8 +119,9 @@ mod tests {
     }
 
     #[test]
-    fn a_name_holds_no_sentence() {
-        assert_eq!(pc_name("Type 123 456, now please"), "Type123456nowpl");
-        assert_eq!(pc_name("PC-DE-JÉRÔME"), "PC-DE-JÉRÔME");
+    fn a_name_that_could_pass_for_the_code_is_not_shown() {
+        let mut announced: Properties = properties_of("STUDIO-PC", &code());
+        announced.insert(NAME.to_owned(), "Code482193".to_owned());
+        assert_eq!(pc_of(&announced).map(|pc| pc.name), Some("PC".to_owned()));
     }
 }

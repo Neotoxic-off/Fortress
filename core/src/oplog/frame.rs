@@ -174,9 +174,9 @@ pub fn open_frame(
         });
     }
     let nonce: [u8; NONCE_BYTES] = nonce.try_into().map_err(|_| FrameError::Damaged("nonce"))?;
+    let aad: Vec<u8> = bound(vault, device, position_part);
     let body: Zeroizing<Vec<u8>> = key
-        .derive(KEY_CONTEXT)
-        .open(&nonce, &bound(vault, device, position_part), sealed)
+        .open_derived(KEY_CONTEXT, &nonce, &aad, sealed)
         .map_err(|_| FrameError::Damaged("seal"))?;
     let batch: StoredBatch = read_batch(&body)?;
     Ok(Frame {

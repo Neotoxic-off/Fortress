@@ -1,0 +1,86 @@
+/* ==========================================================================
+   Shared folders
+   ========================================================================== */
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.section-head .section-title {
+  margin-bottom: 0;
+}
+
+.section-add {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--color-secondary);
+}
+
+.section-add:hover {
+  background: var(--fill-hover);
+  color: var(--color-text);
+}
+
+.section-add .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.people-dialog {
+  width: 540px;
+}
+
+.people-list {
+  max-height: 300px;
+  border: var(--line) solid var(--hairline);
+  border-radius: var(--radius-panel);
+  overflow-y: auto;
+}
+
+.people-list .settings-row {
+  gap: 14px;
+}
+
+.people-list .settings-row-title {
+  overflow-wrap: anywhere;
+}
+
+.people-list .settings-control {
+  align-items: center;
+}
+
+.activity-list {
+  max-height: 420px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people-invite {
+  display: flex;
+  gap: 10px;
+}
+
+.people-invite .button {
+  flex: 1;
+}
+
+.people-dialog select {
+  min-height: var(--control-height-small);
+  padding: 0 8px;
+  border: var(--line) solid var(--hairline);
+  border-radius: var(--radius-field);
+  background: var(--surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-body);
+}

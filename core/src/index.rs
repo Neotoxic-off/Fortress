@@ -19,9 +19,34 @@ const UNVERSIONED: u32 = 1;
 #[serde(try_from = "String", into = "String")]
 pub struct NodeId(String);
 
+/// Digits of an id made for someone that are drawn at random; the others tell who made it.
+const DRAWN_DIGITS: usize = 16;
+const MAKER_CONTEXT: &str = "fortress shared item maker v1";
+
+fn maker_mark(maker: &str, drawn: &str) -> String {
+    let hash: [u8; 32] = blake3::derive_key(MAKER_CONTEXT, [maker, drawn].concat().as_bytes());
+    to_hex(&hash[..(NODE_ID_LENGTH - DRAWN_DIGITS) / 2])
+}
+
 impl NodeId {
     pub fn generate() -> anyhow::Result<Self> {
         Ok(Self(to_hex(&random_bytes::<16>()?)))
+    }
+
+    /// An id only the one named `maker` can give to an item (`is_made_by`).
+    pub fn generate_for(maker: &str) -> anyhow::Result<Self> {
+        let drawn: String = to_hex(&random_bytes::<8>()?);
+        let mark: String = maker_mark(maker, &drawn);
+        Ok(Self(drawn + &mark))
+    }
+
+    /// True for an id `generate_for` gave to `maker`. In a shared folder it keeps anyone from
+    /// listing content of their own under the id of someone else's file.
+    #[must_use]
+    pub fn is_made_by(&self, maker: &str) -> bool {
+        self.0
+            .split_at_checked(DRAWN_DIGITS)
+            .is_some_and(|(drawn, mark)| maker_mark(maker, drawn) == mark)
     }
 
     #[must_use]
@@ -95,6 +120,71 @@ pub enum NodeKind {
     },
 }
 
+/// The documents Fortress keeps for itself among the files, told apart by their type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordKind {
+    Login,
+    Marks,
+    /// A shared folder and the secret that opens it.
+    Share,
+}
+
+impl RecordKind {
+    #[must_use]
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Login => "application/vnd.fortress.login",
+            Self::Marks => "application/vnd.fortress.marks",
+            Self::Share => "application/vnd.fortress.share",
+        }
+    }
+}
+
+/// Every type starting like this is Fortress's own, a kind only a newer version knows included.
+const RECORD_MIME: &str = "application/vnd.fortress.";
+
+impl NodeKind {
+    /// Marks a file as one that came from someone else.
+    pub(crate) fn came_from_elsewhere(&mut self) {
+        if let Self::File { zone, .. } = self {
+            *zone = Some(
+                zone.take()
+                    .map_or_else(Zone::internet, Zone::from_elsewhere),
+            );
+        }
+    }
+
+    pub(crate) fn is_record(&self) -> bool {
+        matches!(self, Self::File { mime, .. } if mime.starts_with(RECORD_MIME))
+    }
+}
+
+impl Node {
+    /// True for a document of Fortress itself, which never shows as an item.
+    #[must_use]
+    pub fn is_record(&self) -> bool {
+        self.kind.is_record()
+    }
+
+    /// Bytes of a file; 0 for a folder.
+    pub(crate) fn size(&self) -> u64 {
+        match self.kind {
+            NodeKind::File { size, .. } => size,
+            NodeKind::Folder => 0,
+        }
+    }
+
+    #[must_use]
+    pub fn record_kind(&self) -> Option<RecordKind> {
+        let NodeKind::File { mime, .. } = &self.kind else {
+            return None;
+        };
+        [RecordKind::Login, RecordKind::Marks, RecordKind::Share]
+            .into_iter()
+            .find(|kind| kind.mime() == mime)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum IndexError {
     InvalidId,
@@ -104,6 +194,7 @@ pub enum IndexError {
     NotAFolder,
     NameTaken(String),
     IntoItself,
+    TooNested,
     NewerFormat,
 }
 
@@ -122,6 +213,9 @@ impl fmt::Display for IndexError {
                 "An item named \u{201c}{name}\u{201d} already exists there."
             ),
             Self::IntoItself => formatter.write_str("A folder cannot be moved into itself."),
+            Self::TooNested => {
+                formatter.write_str("These folders hold too much at once: choose fewer of them.")
+            }
             Self::NewerFormat => {
                 formatter.write_str("This vault was saved by a newer Fortress: update the app.")
             }
@@ -185,6 +279,20 @@ pub(crate) fn numbered_name(name: &str, counter: u64) -> String {
         end -= 1;
     }
     format!("{}{suffix}{extension}", &stem[..end])
+}
+
+/// Most bytes the paths of the items listed below one may take together: over a million items.
+const MOST_PATH_BYTES: usize = 256 * 1024 * 1024;
+
+/// "report.pdf" for a new version "draft 7.pdf" of "report.docx".
+fn named_as(kept: &str, new: &str) -> String {
+    let ((stem, old), (_, extension)): ((&str, &str), (&str, &str)) =
+        (split_extension(kept), split_extension(new));
+    if old.eq_ignore_ascii_case(extension) {
+        kept.to_owned()
+    } else {
+        format!("{stem}{extension}")
+    }
 }
 
 /// Child ids per parent, grouped by name key; derived from the nodes so name lookups avoid full scans.
@@ -417,7 +525,7 @@ impl Index {
             .filter_map(|node| match &node.kind {
                 NodeKind::File {
                     hash: Some(hash), ..
-                } if !self.in_trash(&node.id) => Some(hash.clone()),
+                } if !node.is_record() && !self.in_trash(&node.id) => Some(hash.clone()),
                 _ => None,
             })
             .collect()
@@ -425,6 +533,22 @@ impl Index {
 
     pub fn get(&self, id: &NodeId) -> Result<&Node, IndexError> {
         self.nodes.get(id).ok_or(IndexError::NotFound)
+    }
+
+    /// An item of the user: a record is not found.
+    pub fn item(&self, id: &NodeId) -> Result<&Node, IndexError> {
+        self.get(id).and_then(|node| {
+            if node.is_record() {
+                Err(IndexError::NotFound)
+            } else {
+                Ok(node)
+            }
+        })
+    }
+
+    /// Refuses `ids` when one of them is not an item of the user.
+    pub fn require_items(&self, ids: &[NodeId]) -> Result<(), IndexError> {
+        ids.iter().try_for_each(|id| self.item(id).map(drop))
     }
 
     fn child_named(
@@ -531,6 +655,31 @@ impl Index {
         now: u64,
     ) -> Result<Node, IndexError> {
         self.insert(id, parent, name, file, now)
+    }
+
+    /// Lists `id` as the new version of the file `old`, which goes to the Trash at `now`. It keeps
+    /// that one's folder and name, but the extension, which is that of `name`.
+    pub fn replace_file(
+        &mut self,
+        old: &NodeId,
+        id: NodeId,
+        name: &str,
+        file: NodeKind,
+        modified: u64,
+        now: u64,
+    ) -> Result<Node, IndexError> {
+        let (parent, name): (Option<NodeId>, String) = match self.item(old)? {
+            Node {
+                kind: NodeKind::File { .. },
+                parent,
+                name: kept,
+                ..
+            } => (parent.clone(), named_as(kept, name)),
+            _ => return Err(IndexError::NotFound),
+        };
+        validate_name(&name)?;
+        self.trash(std::slice::from_ref(old), now)?;
+        self.insert(id, parent.as_ref(), &name, file, modified)
     }
 
     /// Walks `segments` below `parent`, creating missing folders with `fresh_ids`.
@@ -688,6 +837,13 @@ impl Index {
         Ok(removed)
     }
 
+    /// Deletes records for good, wherever another device moved them to.
+    pub(crate) fn purge_records(&mut self, ids: &[NodeId]) -> Result<Vec<NodeId>, IndexError> {
+        let removed: Vec<NodeId> = self.remove(ids)?;
+        self.purged.extend(removed.iter().cloned());
+        Ok(removed)
+    }
+
     /// Removes files whose blob was never saved under its final name, with no tombstone: their
     /// staged blob is wiped like any unlisted one.
     pub fn unlist(&mut self, ids: &[NodeId]) -> Result<(), IndexError> {
@@ -729,12 +885,18 @@ impl Index {
     fn push_tree(&self, items: &mut Vec<ExportItem>, top: &NodeId) -> Result<(), IndexError> {
         let mut pending: Vec<(NodeId, Option<usize>, String)> =
             vec![(top.clone(), None, self.get(top)?.name.clone())];
+        let mut path_bytes: usize = 0;
         while let Some((id, parent, path)) = pending.pop() {
+            path_bytes += path.len();
+            if path_bytes > MOST_PATH_BYTES {
+                return Err(IndexError::TooNested);
+            }
             let position: usize = items.len();
             for child in self
                 .children
                 .of(Some(&id))
                 .filter_map(|id| self.nodes.get(id))
+                .filter(|child| !child.is_record())
             {
                 pending.push((
                     child.id.clone(),
@@ -751,19 +913,34 @@ impl Index {
         Ok(())
     }
 
-    /// Removes the items and everything inside them; returns the removed file ids.
+    fn move_to_root(&mut self, id: &NodeId) {
+        if let Some(node) = self.nodes.get_mut(id) {
+            self.children.unlink(node);
+            node.parent = None;
+            self.children.link(node);
+        }
+    }
+
+    /// Removes the items and everything inside them; returns the removed file ids. A record that
+    /// ended up in one of the folders goes to the root: the user never saw it there.
     fn remove(&mut self, ids: &[NodeId]) -> Result<Vec<NodeId>, IndexError> {
         for id in ids {
             self.get(id)?;
         }
         let mut doomed: BTreeSet<NodeId> = ids.iter().cloned().collect();
+        let mut records: Vec<NodeId> = Vec::new();
         let mut frontier: Vec<NodeId> = ids.to_vec();
         while let Some(current) = frontier.pop() {
             for child in self.children.of(Some(&current)) {
-                if doomed.insert(child.clone()) {
+                if self.nodes.get(child).is_some_and(Node::is_record) {
+                    records.push(child.clone());
+                } else if doomed.insert(child.clone()) {
                     frontier.push(child.clone());
                 }
             }
+        }
+        for id in records.iter().filter(|id| !doomed.contains(id)) {
+            self.move_to_root(id);
         }
         let removed: Vec<Node> = doomed
             .iter()
@@ -1531,6 +1708,26 @@ mod tests {
         index.add_file(id()?, Some(&folder.id), "gone.jpg", hashed("bb"), 1)?;
         index.trash(std::slice::from_ref(&folder.id), 2)?;
         assert_eq!(index.content_hashes(), HashSet::from(["aa".to_owned()]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_in_a_folder_deleted_for_good_goes_to_the_root() -> TestResult {
+        let mut index: Index = Index::default();
+        let folder: NodeId = index.create_folder(id()?, None, "Recovered", 1)?.id;
+        let kind: NodeKind = NodeKind::File {
+            size: 1,
+            taken: None,
+            mime: RecordKind::Login.mime().to_owned(),
+            hash: None,
+            zone: None,
+        };
+        let record: Node = index.add_file(id()?, Some(&folder), "login", kind, 1)?;
+        index.trash(std::slice::from_ref(&folder), 2)?;
+        assert_eq!(index.purge(std::slice::from_ref(&folder))?, []);
+        assert_eq!(index.get(&record.id)?.parent, None);
+        let removed: Vec<NodeId> = index.purge_records(std::slice::from_ref(&record.id))?;
+        assert_eq!(removed, [record.id]);
         Ok(())
     }
 }

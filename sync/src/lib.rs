@@ -22,15 +22,16 @@ use iroh::endpoint::{
     Builder, Connection, Incoming, QuicTransportConfig, RecvStream, RelayMode, SendStream, VarInt,
     presets,
 };
-use iroh::{Endpoint, EndpointId, RelayMap, RelayUrl, SecretKey};
+use iroh::{Endpoint, EndpointId, RelayMap, RelayProtocolVersion, RelayUrl, SecretKey};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout_at};
 use zeroize::Zeroizing;
 
 pub use iroh::EndpointAddr;
 #[cfg(any(test, feature = "test-support"))]
 pub use pairing::sample_code;
-pub use pairing::{Announced, Arrived, Joining, Number, Pairing, is_code};
+pub use pairing::{Announced, Arrived, Joining, Kind, Number, Pairing, kind_of, pc_name};
 pub use progress::{LastSync, Progress};
 
 use pairing::{Invitation, MOST_GUESTS};
@@ -49,6 +50,15 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// its last connection was noticed.
 const MOST_CONNECTIONS: usize = 16;
 const MOST_PER_DEVICE: usize = 2;
+/// For one fetch of changes, however the other device answers: until it ends, no change can come
+/// from another device, such as the removal of the one that stalls. What arrived stays.
+const LOGS_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 15 * 60 });
+/// For one answer with a part of a file, 8 MiB at most.
+const FILE_PART_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 15 * 60 });
+/// Both of them in a shared folder, whose people do not all trust each other.
+const FOLDER_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 3 * 60 });
+/// How long the files of one person may keep those of the others waiting.
+const FOLDER_FILES_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 30 * 60 });
 /// Bytes of a file kept at once as they arrive: what a lost connection makes this device fetch
 /// again.
 const KEPT_BYTES: usize = 256 * 1024;
@@ -60,7 +70,9 @@ const NOT_ALLOWED: VarInt = VarInt::from_u32(1);
 const TOO_MANY: VarInt = VarInt::from_u32(2);
 const ONLY_THE_LEADER: &str = "Only the device that connected may ask that.";
 const NOT_A_RELAY: &str = "A relay address looks like https://relay.example.org.";
+const NO_PART: &str = "that device does not take part in the vault";
 const UNREACHABLE: &str = "The other PC cannot be reached.";
+const TOO_SLOW: &str = "The other device took too long to answer.";
 const UNAVAILABLE: &str = "The other device could not answer.";
 
 /// The servers that help two devices find a way to each other, and carry their encrypted bytes
@@ -100,7 +112,11 @@ impl Relays {
     }
 
     fn builder(&self) -> Result<Builder> {
-        let builder: Builder = Endpoint::builder(presets::Minimal).relay_mode(self.mode()?);
+        // Over older versions, someone else on the relay can cut the traffic of a device
+        // (GHSA-6c8f-xpqm-ff3v).
+        let builder: Builder = Endpoint::builder(presets::Minimal)
+            .relay_mode(self.mode()?)
+            .min_relay_protocol_version(RelayProtocolVersion::V3);
         #[cfg(any(test, feature = "test-support"))]
         if *self == Self::Loopback {
             return Ok(builder.clear_ip_transports().bind_addr("127.0.0.1:0")?);
@@ -127,9 +143,13 @@ pub struct Received {
 
 struct Shared {
     vault: Arc<Vault>,
+    kind: Kind,
     /// One fetch of each kind at a time, so two connections never fetch the same thing.
     fetching_logs: Mutex<()>,
     fetching_files: Mutex<()>,
+    /// The fetches of changes from each device wait for one another here first, so one device never
+    /// takes more than one place in the wait for `fetching_logs`.
+    waiting: StdMutex<HashMap<DeviceId, Arc<Mutex<()>>>>,
     /// The code given to add a device, until it is replaced or taken back.
     invitation: StdMutex<Option<Invitation>>,
     /// Places for devices that say they have the code.
@@ -146,6 +166,11 @@ struct Shared {
 }
 
 impl Shared {
+    fn waiting_place(&self, device: &DeviceId) -> Arc<Mutex<()>> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(waiting.entry(device.clone()).or_default())
+    }
+
     /// Runs `work` until it ends or the node leaves the network.
     fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
         let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
@@ -265,6 +290,15 @@ async fn is_allowed(shared: &Arc<Shared>, device: &DeviceId) -> Result<bool> {
     Ok(on_vault(shared, move |vault| vault.may_sync_with(&device)).await??)
 }
 
+/// Fails for a device that no longer takes part: it may have been removed during the wait.
+async fn require_allowed(shared: &Arc<Shared>, device: &DeviceId) -> Result<()> {
+    if is_allowed(shared, device).await? {
+        Ok(())
+    } else {
+        bail!(NO_PART)
+    }
+}
+
 /// The refusal the other device is told: only what the vault words for a person, never a path or
 /// an internal error.
 fn refusal(error: &VaultError) -> Refused {
@@ -281,8 +315,12 @@ impl SyncNode {
     /// Puts the open vault on the network under this device's key.
     pub async fn open(vault: Arc<Vault>, relays: &Relays) -> Result<Self> {
         let reading: Arc<Vault> = Arc::clone(&vault);
-        let secret: Zeroizing<[u8; 32]> =
-            tokio::task::spawn_blocking(move || reading.device_secret()).await??;
+        let (secret, is_shared): (Zeroizing<[u8; 32]>, bool) =
+            tokio::task::spawn_blocking(move || {
+                Ok::<_, VaultError>((reading.device_secret()?, reading.is_shared()?))
+            })
+            .await??;
+        let kind: Kind = if is_shared { Kind::Folder } else { Kind::Vault };
         let key: SecretKey = SecretKey::from_bytes(&secret);
         let limits: QuicTransportConfig = QuicTransportConfig::builder()
             .max_concurrent_bidi_streams(VarInt::from_u32(MOST_STREAMS))
@@ -292,14 +330,16 @@ impl SyncNode {
             .builder()?
             .dns_resolver(resolver())
             .secret_key(key)
-            .alpns(vec![PROTOCOL.to_vec(), pairing::PROTOCOL.to_vec()])
+            .alpns(vec![PROTOCOL.to_vec(), kind.protocol().to_vec()])
             .transport_config(limits)
             .bind()
             .await?;
         let shared: Arc<Shared> = Arc::new(Shared {
             vault,
+            kind,
             fetching_logs: Mutex::new(()),
             fetching_files: Mutex::new(()),
+            waiting: StdMutex::default(),
             invitation: StdMutex::default(),
             guests: Semaphore::new(MOST_GUESTS),
             addresses: StdMutex::default(),
@@ -308,6 +348,10 @@ impl SyncNode {
             served: StdMutex::default(),
             tasks: StdMutex::new(Some(JoinSet::new())),
         });
+        if kind == Kind::Folder {
+            // A removal may have stopped before the key changed.
+            renew_key(&shared).await?;
+        }
         shared.spawn(accept_all(endpoint.clone(), Arc::clone(&shared)));
         Ok(Self {
             endpoint,
@@ -378,9 +422,7 @@ impl SyncNode {
     /// stays when it stops halfway, and the next sync goes on from there.
     async fn sync_with(&self, address: EndpointAddr) -> Result<Received> {
         let device: DeviceId = device_of(&address.id)?;
-        if !is_allowed(&self.shared, &device).await? {
-            bail!("that device does not take part in the vault");
-        }
+        require_allowed(&self.shared, &device).await?;
         let connecting = self.endpoint.connect(address, PROTOCOL);
         let connection: Connection = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
             .await
@@ -472,8 +514,26 @@ fn done(answer: Answer) -> Result<Vec<u8>> {
 
 /// Brings every log that goes further on the other device up to there; returns how many did.
 async fn fetch_logs(connection: &Connection, shared: &Arc<Shared>) -> Result<usize> {
+    let device: DeviceId = device_of(&connection.remote_id())?;
+    let place: Arc<Mutex<()>> = shared.waiting_place(&device);
+    let _first: tokio::sync::MutexGuard<'_, ()> = place.lock().await;
     let _one: tokio::sync::MutexGuard<'_, ()> = shared.fetching_logs.lock().await;
+    require_allowed(shared, &device).await?;
+    let limit: Duration = match shared.kind {
+        Kind::Vault => LOGS_LIMIT,
+        Kind::Folder => FOLDER_LIMIT,
+    };
+    tokio::time::timeout(limit, fetch_each_log(connection, shared))
+        .await
+        .context(TOO_SLOW)?
+}
+
+async fn fetch_each_log(connection: &Connection, shared: &Arc<Shared>) -> Result<usize> {
     let _fetching: Fetching = Fetching::begin(&shared.tracker);
+    // First: the changes of a shared folder may be sealed with a key it got since.
+    if shared.kind == Kind::Folder {
+        fetch_keys(connection, shared).await?;
+    }
     let answer: Vec<u8> = done(ask(connection, &Request::LogEnds).await?)?;
     let theirs: Vec<WireEnd> = serde_json::from_slice(&answer)?;
     let own: DeviceId = on_vault(shared, Vault::device_id).await??;
@@ -485,10 +545,29 @@ async fn fetch_logs(connection: &Connection, shared: &Arc<Shared>) -> Result<usi
             grown += 1;
         }
     }
+    if grown > 0 && shared.kind == Kind::Folder {
+        renew_key(shared).await?;
+    }
     Ok(grown)
 }
 
-/// True when the log of `theirs.device`, which ended here as `ours` tells, got longer.
+async fn fetch_keys(connection: &Connection, shared: &Arc<Shared>) -> Result<()> {
+    let keys: Zeroizing<Vec<u8>> =
+        Zeroizing::new(done(ask(connection, &Request::FolderKeys).await?)?);
+    Ok(on_vault(shared, move |vault| vault.offer_folder_keys(&keys)).await??)
+}
+
+/// What arrived may tell of a removal the key in use does not account for: an owner then changes
+/// the key, which goes out at the next exchange.
+async fn renew_key(shared: &Arc<Shared>) -> Result<()> {
+    if on_vault(shared, Vault::renew_folder_key).await?? {
+        shared.exchange.send_replace(());
+    }
+    Ok(())
+}
+
+/// True when the log of `theirs.device`, which ended here as `ours` tells, got longer. A log the
+/// vault refuses, such as one its device wrote twice, does not stop the others.
 async fn fetch_log(
     connection: &Connection,
     shared: &Arc<Shared>,
@@ -506,7 +585,13 @@ async fn fetch_log(
     let start: u64 = at.head.seq;
     while at.head.seq < theirs.head.seq {
         let after: WireEnd = WireEnd::from(&at);
-        let part: Vec<u8> = done(ask(connection, &Request::LogPart { after }).await?)?;
+        let part: Vec<u8> = match ask(connection, &Request::LogPart { after }).await? {
+            Ok(part) => part,
+            Err(refused) => {
+                note("the changes of a device were not given", &refused.into());
+                break;
+            }
+        };
         let device: DeviceId = at.device.clone();
         let tracker: Arc<Tracker> = Arc::clone(&shared.tracker);
         // Told with the change: it stays even when this sync stops meanwhile.
@@ -515,7 +600,14 @@ async fn fetch_log(
             tracker.arrived();
             Ok(end)
         });
-        let next: LogEnd = received.await??;
+        let next: LogEnd = match received.await? {
+            Ok(next) => next,
+            Err(VaultError::Locked) => return Err(VaultError::Locked.into()),
+            Err(error) => {
+                note("the changes of a device were refused", &error.into());
+                break;
+            }
+        };
         if next.head.seq <= at.head.seq {
             bail!("the other device gave less than it said it holds");
         }
@@ -537,7 +629,12 @@ async fn fetch_files(connection: &Connection, shared: &Arc<Shared>) -> Result<Re
     let mut received: Received = Received::default();
     let count: usize = missing.len();
     shared.tracker.files_left(count);
+    let started: Instant = Instant::now();
     for blob in missing {
+        if shared.kind == Kind::Folder && started.elapsed() > FOLDER_FILES_LIMIT {
+            received.files_left += 1;
+            continue;
+        }
         if fetch_file(connection, shared, &blob).await? {
             received.files += 1;
             shared.tracker.files_left(count - received.files);
@@ -589,6 +686,11 @@ async fn fetch_file(
     shared: &Arc<Shared>,
     blob: &MissingBlob,
 ) -> Result<bool> {
+    let device: DeviceId = device_of(&connection.remote_id())?;
+    let limit: Duration = match shared.kind {
+        Kind::Vault => FILE_PART_LIMIT,
+        Kind::Folder => FOLDER_LIMIT,
+    };
     let mut offset: u64 = blob.received;
     if offset == blob.total {
         // All of it arrived, and the vault locked before it was checked.
@@ -598,15 +700,23 @@ async fn fetch_file(
         ));
     }
     loop {
-        let id: NodeId = blob.id.clone();
-        let Ok(mut reply): Result<Reply, Refused> =
-            ask_for(connection, &Request::BlobPart { id, offset }).await?
-        else {
+        require_allowed(shared, &device).await?;
+        let request: Request = Request::BlobPart {
+            id: blob.id.clone(),
+            offset,
+        };
+        let ends_at: Instant = Instant::now() + limit;
+        let asked = ask_for(connection, &request);
+        let answered: Result<Reply, Refused> =
+            timeout_at(ends_at, asked).await.context(TOO_SLOW)??;
+        let Ok(mut reply): Result<Reply, Refused> = answered else {
             return Ok(false);
         };
         let start: u64 = offset;
         loop {
-            let (piece, read): (Vec<u8>, Result<()>) = next_piece(&mut reply).await;
+            let (piece, read): (Vec<u8>, Result<()>) = timeout_at(ends_at, next_piece(&mut reply))
+                .await
+                .context(TOO_SLOW)?;
             if piece.is_empty() {
                 read?;
                 break;
@@ -670,7 +780,7 @@ async fn welcome(incoming: Incoming, shared: Arc<Shared>) -> Result<()> {
         .await
         .context("no handshake in time")??;
     let device: DeviceId = device_of(&connection.remote_id())?;
-    if connection.alpn() == pairing::PROTOCOL {
+    if connection.alpn() == shared.kind.protocol() {
         return pairing::receive_guest(connection, shared, device).await;
     }
     if !is_allowed(&shared, &device).await.unwrap_or(false) {
@@ -741,6 +851,12 @@ async fn answer_to(
                 }
                 Err(error) => Err(error),
             }
+        }
+        Request::FolderKeys => {
+            on_vault(shared, |vault| {
+                vault.folder_keys().map(|keys| keys.to_vec())
+            })
+            .await?
         }
         Request::LogPart { after } => {
             let after: LogEnd = after.try_into()?;

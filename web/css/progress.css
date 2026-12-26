@@ -13,7 +13,7 @@
   padding: 24px;
   border: 2px dashed var(--color-accent);
   border-radius: var(--radius-window);
-  background: var(--glass-drop);
+  background: var(--surface-drop);
   pointer-events: none;
   animation: fade var(--motion-fast) var(--ease);
 }
@@ -32,7 +32,7 @@
   height: 84px;
   margin-bottom: 6px;
   padding: 22px;
-  border: 1px solid var(--tint-border);
+  border: var(--line) solid var(--tint-border);
   border-radius: var(--radius-window);
   background: var(--tint-max);
   color: var(--color-accent);
@@ -42,12 +42,12 @@
 .drop-title {
   font-size: 20px;
   line-height: 26px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
   letter-spacing: -0.02em;
 }
 
 .drop-detail {
-  font-size: 14px;
+  font-size: var(--text-large);
   line-height: 20px;
   color: var(--color-secondary);
 }
@@ -78,9 +78,9 @@ body:has(#action-bar:not([hidden])) .job-panels {
   max-width: 100%;
   pointer-events: auto;
   padding: 18px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 22px;
-  background: var(--glass-raised);
+  border: var(--line) solid var(--hairline-strong);
+  border-radius: var(--radius-window);
+  background: var(--surface-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
   transition:
     opacity var(--motion) var(--ease),
@@ -110,13 +110,13 @@ body:has(#action-bar:not([hidden])) .job-panels {
 }
 
 .import-title {
-  font-size: 15px;
+  font-size: var(--text-title);
   line-height: 20px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
 }
 
 .import-current {
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 16px;
   color: var(--color-secondary);
 }
@@ -126,7 +126,7 @@ body:has(#action-bar:not([hidden])) .job-panels {
 }
 
 .import-detail {
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 16px;
   color: var(--color-tertiary);
   font-variant-numeric: tabular-nums;
@@ -147,7 +147,7 @@ body:has(#action-bar:not([hidden])) .job-panels {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 16px;
 }
 
@@ -182,11 +182,11 @@ body:has(#action-bar:not([hidden])) .job-panels {
   gap: 10px;
   max-width: min(480px, calc(100vw - 48px));
   padding: 10px 18px 10px 14px;
-  border: 1px solid var(--hairline-strong);
+  border: var(--line) solid var(--hairline-strong);
   border-radius: var(--radius-pill);
-  background: var(--glass-raised);
+  background: var(--surface-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 500;
   pointer-events: auto;
   animation: drop-in var(--motion) var(--ease);

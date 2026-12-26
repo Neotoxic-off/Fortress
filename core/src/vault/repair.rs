@@ -194,11 +194,10 @@ impl Vault {
             let (name, kind, modified): (String, NodeKind, u64) =
                 self.recovered_entry(key, blob, time);
             let id: NodeId = blob.id.clone();
+            let parent: Option<&NodeId> = folder.as_ref().filter(|_| !kind.is_record());
             index
-                .add_file(id.clone(), folder.as_ref(), &name, kind.clone(), modified)
-                .or_else(|_| {
-                    index.add_file(id.clone(), folder.as_ref(), id.as_str(), kind, time)
-                })?;
+                .add_file(id.clone(), parent, &name, kind.clone(), modified)
+                .or_else(|_| index.add_file(id.clone(), parent, id.as_str(), kind, time))?;
         }
         Ok(readable.len())
     }

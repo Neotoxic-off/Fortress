@@ -175,7 +175,10 @@ mod tests {
                 | Op::DeviceJoin
                 | Op::DeviceAdd { .. }
                 | Op::DeviceName { .. }
-                | Op::DeviceRemove { .. } => "roster",
+                | Op::DeviceRemove { .. }
+                | Op::Grant { .. }
+                | Op::KeyChange { .. }
+                | Op::FolderName { .. } => "roster",
             })
             .collect();
         assert_eq!(kinds, ["create", "rename", "place"]);
@@ -313,6 +316,7 @@ mod tests {
             let origin: Origin = Origin {
                 vault: VAULT,
                 genesis: DeviceId::try_from("a".repeat(64)).map_err(|error| TestCaseError::fail(error.to_string()))?,
+                is_shared: false,
             };
             let merged: Index = merge(&origin, &log.entries, u64::MAX);
             let nodes: Vec<&Node> = index.nodes().collect();

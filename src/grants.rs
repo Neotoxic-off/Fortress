@@ -24,6 +24,10 @@ pub enum GrantKind {
     Repair,
     /// Picked as a share package to read into the vault; the package itself is never changed.
     Package,
+    /// Picked as the export of another password manager, to read.
+    Logins,
+    /// Such an export whose logins are in the vault, so it may be erased.
+    ImportedLogins,
 }
 
 #[derive(Clone, Default)]

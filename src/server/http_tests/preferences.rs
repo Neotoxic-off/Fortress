@@ -1,5 +1,7 @@
 //! Saved preferences and the theme they put on the page.
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use super::{Call, Fallible, Reply, Server, VaultState};
@@ -21,6 +23,15 @@ async fn preferences_before_any_vault_are_the_defaults() -> TestResult {
             "autoLockMinutes": 5,
             "checkUpdates": true,
             "animatedBackground": true,
+            "look": {
+                "scene": "theme",
+                "accent": "theme",
+                "shape": "theme",
+                "icons": "theme",
+                "folders": "theme",
+                "typeface": "theme",
+                "density": "theme"
+            },
             "importExplained": false
         })
     );
@@ -38,6 +49,15 @@ async fn preferences_put_are_saved_served_and_applied_to_the_window() -> TestRes
         "autoLockMinutes": 15,
         "checkUpdates": true,
         "animatedBackground": true,
+        "look": {
+            "scene": "rain",
+            "accent": "teal",
+            "shape": "round",
+            "icons": "thin",
+            "folders": "outline",
+            "typeface": "serif",
+            "density": "compact"
+        },
         "importExplained": true
     });
     let reply: Reply = server.put("/api/preferences", wanted.clone()).await?;
@@ -290,6 +310,19 @@ async fn protection_changed_while_unlocked_lives_in_the_vault_only() -> TestResu
         Preferences::default().protection()
     );
     assert_eq!(config.preferences.theme, Theme::Rose);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_weaker_protection_asks_who_you_are_even_with_the_header_moved_away() -> TestResult {
+    let server: Server = Server::start(VaultState::Unlocked).await?;
+    let header: PathBuf = server.scratch.0.join("vault").join("vault.json");
+    std::fs::rename(&header, header.with_extension("away"))?;
+    server.put("/api/preferences", weak()).await?;
+    assert_eq!(
+        server.served_protection().await?,
+        Preferences::default().protection()
+    );
     Ok(())
 }
 

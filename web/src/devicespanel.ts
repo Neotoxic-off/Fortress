@@ -1,6 +1,4 @@
 import {
-  answerPairing,
-  cancelPairing,
   chooseRelay,
   fetchDevices,
   fetchStatus,
@@ -14,44 +12,27 @@ import {
   deviceDetail,
   deviceName,
   isRemovable,
-  type PairingStep,
-  type PairingView,
   pairingView,
   syncLine,
 } from "./devices.js";
-import { CodeEntry } from "./codeentry.js";
 import { confirmRemoveDevice } from "./dialogs.js";
 import {
   button,
   element,
   icon,
   nameElement,
-  nameNodes,
   onSubmit,
   required,
+  setBusy,
   showMessage,
 } from "./dom.js";
-import { repeatInWindow } from "./idle.js";
-import type { Device, DeviceList, SyncStatus } from "./schema.js";
+import type { PairingDialog, PairingTarget } from "./pairing.js";
+import type { Device, DeviceList, PairingState, SyncStatus } from "./schema.js";
 import { errorMessage, reportError, showToast } from "./toast.js";
 import { nowInSeconds } from "./vaultcare.js";
 
-const PAIRING_POLL_MILLISECONDS: number = 1000;
-const CLOSE_LABELS: Readonly<Record<PairingStep, string>> = {
-  waiting: "Cancel",
-  asking: "Cancel",
-  sending: "Cancel",
-  added: "Done",
-  failed: "Close",
-};
 const NOT_THE_CREATOR: string =
   "Only the PC that created the vault can add or remove PCs. If it is lost, run Re-key Vault here: this PC then takes over.";
-
-function setBusy(target: HTMLButtonElement, busy: boolean): void {
-  target.disabled = busy;
-  target.classList.toggle("is-busy", busy);
-  target.setAttribute("aria-busy", String(busy));
-}
 
 /** The Devices section of Settings: the PCs that share this vault, and adding one. */
 export class DevicesPanel {
@@ -62,19 +43,28 @@ export class DevicesPanel {
   private readonly note: HTMLElement = required("devices-note", HTMLElement);
   private readonly relay: HTMLInputElement = required("relay-address", HTMLInputElement);
   private readonly relayError: HTMLElement = required("relay-error", HTMLElement);
-  private readonly pairing: PairingDialog = new PairingDialog(() => {
-    this.reload();
-  });
+  private readonly pairing: PairingDialog;
+  private readonly target: PairingTarget = {
+    kind: "pc",
+    space: null,
+    invite: inviteDevice,
+    view: (pairing: PairingState) => pairingView(pairing),
+    copied: "Invitation copied. Paste it on the other PC.",
+    onEnd: (): void => {
+      this.reload();
+    },
+  };
   private list: DeviceList | null = null;
   private status: SyncStatus | null = null;
   /** What the rows say now. */
   private shown: string = "";
 
-  public constructor() {
+  public constructor(pairing: PairingDialog) {
+    this.pairing = pairing;
     this.add.addEventListener("click", () => {
       setBusy(this.add, true);
       void this.pairing
-        .open()
+        .open(this.target)
         .catch(reportError)
         .finally(() => {
           setBusy(this.add, false);
@@ -173,149 +163,5 @@ export class DevicesPanel {
     const address: string = this.relay.value.trim();
     await chooseRelay(address === "" ? null : address);
     showToast(address === "" ? "Using the public relays." : "Using your relay.");
-  }
-}
-
-/** The Add a PC dialog: what to do on the other PC, then the code it shows, then how it ended. */
-class PairingDialog {
-  private readonly dialog: HTMLDialogElement = required("pair-dialog", HTMLDialogElement);
-  private readonly title: HTMLElement = required("pair-title", HTMLElement);
-  private readonly message: HTMLElement = required("pair-message", HTMLElement);
-  private readonly name: HTMLElement = required("pair-name", HTMLElement);
-  private readonly error: HTMLElement = required("pair-error", HTMLElement);
-  private readonly decline: HTMLButtonElement = required("pair-decline", HTMLButtonElement);
-  private readonly retry: HTMLButtonElement = required("pair-retry", HTMLButtonElement);
-  private readonly closeButton: HTMLButtonElement = required("pair-close", HTMLButtonElement);
-  private readonly parts: readonly HTMLElement[] = Array.from(
-    this.dialog.querySelectorAll<HTMLElement>("[data-step]"),
-  );
-  private readonly digits: CodeEntry = new CodeEntry(
-    required("pair-digits", HTMLInputElement),
-    (digits: string) => {
-      void this.enter(digits);
-    },
-  );
-  private readonly onEnd: () => void;
-  private code: string = "";
-  private step: PairingStep | null = null;
-  private stopPolling: (() => void) | null = null;
-  /** Counts the times the dialog closed, so a code that comes after that is taken back. */
-  private closings: number = 0;
-
-  public constructor(onEnd: () => void) {
-    this.onEnd = onEnd;
-    this.decline.addEventListener("click", () => {
-      void answerPairing(null)
-        .then(() => this.poll())
-        .catch(reportError);
-    });
-    this.retry.addEventListener("click", () => {
-      void this.tryAgain().catch(reportError);
-    });
-    this.closeButton.addEventListener("click", () => {
-      this.dialog.close();
-    });
-    required("pair-copy", HTMLButtonElement).addEventListener("click", () => {
-      void navigator.clipboard
-        .writeText(this.code)
-        .then(() => {
-          showToast("Invitation copied. Paste it on the other PC.");
-        })
-        .catch(reportError);
-    });
-    this.dialog.addEventListener("close", () => {
-      this.end();
-    });
-  }
-
-  public async open(): Promise<void> {
-    if (await this.invite()) this.dialog.showModal();
-  }
-
-  /** False when the dialog closed meanwhile. */
-  private async invite(): Promise<boolean> {
-    const closings: number = this.closings;
-    const code: string = await inviteDevice();
-    let sync: SyncStatus;
-    try {
-      sync = await fetchSync();
-    } catch (error: unknown) {
-      await cancelPairing();
-      throw error;
-    }
-    if (closings !== this.closings) {
-      await cancelPairing();
-      return false;
-    }
-    this.code = code;
-    this.step = null;
-    this.show(sync.pairing);
-    this.stop();
-    this.stopPolling = repeatInWindow(() => {
-      void this.poll().catch(reportError);
-    }, PAIRING_POLL_MILLISECONDS);
-    return true;
-  }
-
-  /** Only when the user asks: a code made again by itself would let a stranger guess on. */
-  private async tryAgain(): Promise<void> {
-    setBusy(this.retry, true);
-    try {
-      if (await this.invite()) this.closeButton.focus();
-    } finally {
-      setBusy(this.retry, false);
-    }
-  }
-
-  private async poll(): Promise<void> {
-    const { pairing }: SyncStatus = await fetchSync();
-    if (this.dialog.open) this.show(pairing);
-  }
-
-  private show(pairing: SyncStatus["pairing"]): void {
-    const view: PairingView = pairingView(pairing);
-    if (view.step === this.step) return;
-    this.step = view.step;
-    this.dialog.dataset["shown"] = view.step;
-    this.title.textContent = view.title;
-    this.message.textContent = view.message;
-    this.name.replaceChildren(...nameNodes(view.name ?? ""));
-    this.name.hidden = view.name === null;
-    showMessage(this.error, "");
-    for (const part of this.parts) part.hidden = part.dataset["step"] !== view.step;
-    this.closeButton.hidden = view.step === "asking";
-    this.closeButton.textContent = CLOSE_LABELS[view.step];
-    this.closeButton.classList.toggle("primary", view.step === "added");
-    this.closeButton.classList.toggle("secondary", view.step !== "added");
-    // The digits are gone, and the focus with them.
-    if (view.step === "asking") this.digits.reset();
-    else if (view.step !== "waiting" && this.dialog.open) this.closeButton.focus();
-    if (view.step === "added" || view.step === "failed") this.stop();
-  }
-
-  private async enter(digits: string): Promise<void> {
-    this.digits.hold();
-    showMessage(this.error, "");
-    try {
-      await answerPairing(digits);
-    } catch (error: unknown) {
-      this.digits.reset();
-      showMessage(this.error, errorMessage(error));
-    }
-    await this.poll().catch(reportError);
-  }
-
-  private stop(): void {
-    this.stopPolling?.();
-    this.stopPolling = null;
-  }
-
-  /** Takes the code back, whether it was used or not: a vault without another PC then leaves the
-   * network at once. */
-  private end(): void {
-    this.stop();
-    this.closings += 1;
-    this.code = "";
-    void cancelPairing().then(this.onEnd).catch(reportError);
   }
 }

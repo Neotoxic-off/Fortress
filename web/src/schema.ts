@@ -1,6 +1,16 @@
 import type { ViewMode } from "./grid.js";
 import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
-import type { FileNode, FolderNode, VaultNode } from "./model.js";
+import { type Look, lookChoices } from "./look.js";
+import {
+  type Login,
+  LOGIN_FIELDS,
+  type LoginField,
+  type LoginImport,
+  type OneTimeCode,
+  type PastPassword,
+} from "./logins.js";
+import { FOLDER_COLORS, type FolderColor } from "./marks.js";
+import type { FileNode, FolderNode, Marks, NodeId, VaultNode } from "./model.js";
 import { SORT_DIRECTIONS, SORT_KEYS, type SortOrder } from "./sort.js";
 import { THEMES, type ThemeName } from "./theme.js";
 
@@ -98,6 +108,7 @@ export interface Preferences {
   readonly sort: SortOrder;
   readonly checkUpdates: boolean;
   readonly animatedBackground: boolean;
+  readonly look: Look;
   /** The sheet on what an import does was read and agreed to, before the first import. */
   readonly importExplained: boolean;
 }
@@ -182,6 +193,90 @@ export function parseNode(value: unknown): VaultNode {
 
 export function parseNodes(value: unknown): VaultNode[] {
   return parseList(value, "The vault contents", parseNode);
+}
+
+/** The marks of the items that have some, by item. */
+export function parseMarks(value: unknown): Map<NodeId, Marks> {
+  if (!isObject(value)) throw new SchemaError("The marks are not an object.");
+  return new Map(
+    Object.entries(value).map(([id, item]: [string, unknown]): [NodeId, Marks] => {
+      const read: FieldReader = fields(item, "The marks of an item");
+      const color: string | null = read("color", isNullableString);
+      return [
+        id,
+        {
+          starred: read("starred", isBoolean),
+          tags: parseList(read("tags", isUnknown), "The tag list", parseTag),
+          // One a newer version added shows as no color.
+          color: FOLDER_COLORS.find((known: FolderColor) => known === color) ?? null,
+        },
+      ];
+    }),
+  );
+}
+
+/** The logins of the vault, without their secrets. */
+export function parseLogins(value: unknown): Login[] {
+  return parseList(value, "The login list", (item: unknown): Login => {
+    const read: FieldReader = fields(item, "A login");
+    return {
+      id: read("id", isString),
+      title: read("title", isString),
+      username: read("username", isString),
+      website: read("website", isString),
+      holds: parseList(read("holds", isUnknown), "The fields of a login", parseLoginField),
+      passwordAt: read("passwordAt", isNullableNumber),
+      weak: read("weak", isBoolean),
+      reused: read("reused", isBoolean),
+    };
+  });
+}
+
+function parseLoginField(value: unknown): LoginField {
+  if (!oneOf(LOGIN_FIELDS)(value)) throw new SchemaError("A login has an unknown field.");
+  return value;
+}
+
+export function parseSavedLogin(value: unknown): NodeId {
+  return fields(value, "The saved login")("id", isString);
+}
+
+export function parseRevealed(value: unknown): string {
+  return fields(value, "The secret")("value", isString);
+}
+
+export function parsePastPasswords(value: unknown): PastPassword[] {
+  return parseList(value, "The earlier passwords", (item: unknown): PastPassword => {
+    const read: FieldReader = fields(item, "An earlier password");
+    return { at: read("at", isNumber), password: read("password", isString) };
+  });
+}
+
+export function parseLoginCode(value: unknown): OneTimeCode {
+  const read: FieldReader = fields(value, "The one-time code");
+  return {
+    code: read("code", isString),
+    remaining: read("remaining", isNumber),
+    period: read("period", isNumber),
+  };
+}
+
+export function parseLoginImport(value: unknown): LoginImport {
+  const read: FieldReader = fields(value, "The import of logins");
+  return {
+    found: read("found", isNumber),
+    added: read("added", isNumber),
+    skipped: read("skipped", isNumber),
+  };
+}
+
+function isUnknown(value: unknown): value is unknown {
+  return value !== undefined;
+}
+
+function parseTag(value: unknown): string {
+  if (!isString(value)) throw new SchemaError("The tag list holds something that is not text.");
+  return value;
 }
 
 export function parseStringList(value: unknown): string[] {
@@ -313,7 +408,21 @@ export function parsePreferences(value: unknown): Preferences {
     sort: parseSort(isObject(value) ? value["sort"] : undefined),
     checkUpdates: read("checkUpdates", isBoolean),
     animatedBackground: read("animatedBackground", isBoolean),
+    look: parseLook(isObject(value) ? value["look"] : undefined),
     importExplained: read("importExplained", isBoolean),
+  };
+}
+
+function parseLook(value: unknown): Look {
+  const read: FieldReader = fields(value, "The look");
+  return {
+    scene: read("scene", oneOf(lookChoices("scene"))),
+    accent: read("accent", oneOf(lookChoices("accent"))),
+    shape: read("shape", oneOf(lookChoices("shape"))),
+    icons: read("icons", oneOf(lookChoices("icons"))),
+    folders: read("folders", oneOf(lookChoices("folders"))),
+    typeface: read("typeface", oneOf(lookChoices("typeface"))),
+    density: read("density", oneOf(lookChoices("density"))),
   };
 }
 
@@ -329,9 +438,17 @@ function parseSort(value: unknown): SortOrder {
 export type UpdateStatus =
   | { readonly state: "idle" | "checking" | "upToDate" }
   | {
-      readonly state: "available" | "installing" | "installed";
+      readonly state: "available" | "installed";
       readonly version: string;
       readonly notes: string;
+    }
+  | {
+      readonly state: "installing";
+      readonly version: string;
+      readonly notes: string;
+      readonly doneBytes: number;
+      /** 0 until the size is known. */
+      readonly totalBytes: number;
     }
   | { readonly state: "failed"; readonly message: string };
 
@@ -350,9 +467,16 @@ export function parseUpdateStatus(value: unknown): UpdateStatus {
   const state: UpdateStatus["state"] = read("state", oneOf(UPDATE_STATES));
   switch (state) {
     case "available":
-    case "installing":
     case "installed":
       return { state, version: read("version", isString), notes: read("notes", isString) };
+    case "installing":
+      return {
+        state,
+        version: read("version", isString),
+        notes: read("notes", isString),
+        doneBytes: read("doneBytes", isNumber),
+        totalBytes: read("totalBytes", isNumber),
+      };
     case "failed":
       return { state, message: read("message", isString) };
     default:
@@ -529,4 +653,134 @@ export interface ReauthStatus {
 export function parseReauthStatus(value: unknown): ReauthStatus {
   const read: FieldReader = fields(value, "The confirmation status");
   return { hello: read("hello", isBoolean), fresh: read("fresh", isBoolean) };
+}
+
+const ROLES: readonly ["viewer", "editor", "owner"] = ["viewer", "editor", "owner"];
+
+/** What a person may do in a shared folder. */
+export type Role = (typeof ROLES)[number];
+
+const isNullableRole: Guard<Role | null> = (value: unknown): value is Role | null =>
+  value === null || oneOf(ROLES)(value);
+
+/** A shared folder of the vault, as src/server/folders.rs lists it. */
+export type SharedFolder = { readonly id: string; readonly name: string } & (
+  | {
+      readonly state: "open";
+      /** What the user may do; null once removed from the folder. */
+      readonly role: Role | null;
+      /** Grows each time something arrives from someone else. */
+      readonly arrivals: number;
+      readonly filesLeft: number;
+    }
+  /** Older than this PC last saw, or it could not be opened. */
+  | { readonly state: "older" | "failed"; readonly reason: string }
+  /** Its files are gone from this PC. */
+  | { readonly state: "missing" }
+);
+
+export interface Person {
+  readonly id: string;
+  /** Null before their first sync. */
+  readonly name: string | null;
+  /** Null for someone who was removed. */
+  readonly role: Role | null;
+  readonly isMe: boolean;
+  readonly isFounder: boolean;
+}
+
+function parseSharedFolder(value: unknown): SharedFolder {
+  const read: FieldReader = fields(value, "A shared folder");
+  const named: { id: string; name: string } = {
+    id: read("id", isString),
+    name: read("name", isString),
+  };
+  const state: SharedFolder["state"] = read("state", oneOf(["open", "older", "failed", "missing"]));
+  switch (state) {
+    case "open":
+      return {
+        ...named,
+        state,
+        role: read("role", isNullableRole),
+        arrivals: read("arrivals", isNumber),
+        filesLeft: read("filesLeft", isNumber),
+      };
+    case "missing":
+      return { ...named, state };
+    default:
+      return { ...named, state, reason: read("reason", isString) };
+  }
+}
+
+export function parseSharedFolders(value: unknown): SharedFolder[] {
+  return parseList(value, "The shared folders", parseSharedFolder);
+}
+
+export function parseMadeFolder(value: unknown): string {
+  return fields(value, "The new shared folder")("id", isString);
+}
+
+/** Something a person did in a shared folder. */
+export interface Deed {
+  /** Null before the person said what to call them. */
+  readonly who: string | null;
+  readonly isMe: boolean;
+  readonly action: DeedAction;
+  /** The first item it was done to, or the person; null when it has no name here. */
+  readonly subject: string | null;
+  readonly count: number;
+  /** Milliseconds since the epoch. */
+  readonly at: number;
+}
+
+const DEED_ACTIONS: readonly [
+  "added",
+  "renamed",
+  "moved",
+  "trashed",
+  "putBack",
+  "deleted",
+  "letIn",
+  "changedRole",
+  "removed",
+  "namedFolder",
+] = [
+  "added",
+  "renamed",
+  "moved",
+  "trashed",
+  "putBack",
+  "deleted",
+  "letIn",
+  "changedRole",
+  "removed",
+  "namedFolder",
+];
+export type DeedAction = (typeof DEED_ACTIONS)[number];
+
+export function parseActivity(value: unknown): Deed[] {
+  return parseList(value, "The activity", (item: unknown): Deed => {
+    const read: FieldReader = fields(item, "A change");
+    return {
+      who: read("who", isNullableString),
+      isMe: read("isMe", isBoolean),
+      action: read("action", oneOf(DEED_ACTIONS)),
+      subject: read("subject", isNullableString),
+      count: read("count", isNumber),
+      at: read("at", isNumber),
+    };
+  });
+}
+
+export function parsePeople(value: unknown): Person[] {
+  return parseList(value, "The people", (item: unknown): Person => {
+    const read: FieldReader = fields(item, "A person");
+    return {
+      id: read("id", isString),
+      name: read("name", isNullableString),
+      role: read("role", isNullableRole),
+      isMe: read("isMe", isBoolean),
+      isFounder: read("isFounder", isBoolean),
+    };
+  });
 }

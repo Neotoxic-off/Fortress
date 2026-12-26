@@ -22,13 +22,20 @@ use crate::vault::{NewFile, StagedFile, Vault, VaultError};
 
 // Originals are deleted only once their batch is saved in the index.
 const BATCH_FILES: usize = 1000;
+/// Files up to this size are encrypted several at once: most of their time goes to waiting for
+/// the disk and the antivirus.
+const SMALL_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Small files encrypted between two looks at whether the user cancelled.
+const GROUP_FILES: usize = 64;
 const BATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const WIPE_BUFFER_BYTES: usize = 1024 * 1024;
 const CHANGED_DURING_IMPORT: &str = "It changed while it was being imported, so the original was kept. The vault holds the earlier version.";
 const REPLACED_BEFORE_DELETION: &str = "It is safe in the vault, and its original was overwritten with zeros, but another file took the original's name before it was deleted. That file was left as it is.";
 const NOT_WIPED: &str = "It is safe in the vault, and its original was deleted, but not overwritten with zeros first: Windows keeps that file compressed, sparse or through another program, so zeros would not reach its old bytes. Encrypt the drive with BitLocker to protect what is left there.";
+const NAMED_ELSEWHERE: &str = "It is safe in the vault, and the original was deleted, but the same file has another name on this drive (a hard link): its content is still readable there, outside the vault. Find that other copy and delete it.";
 #[cfg(windows)]
 const FILE_SHARE_READ: u32 = 0x1;
+const NOT_ONE_FILE: &str = "Choose one file as the new version.";
 const STILL_CANCELLING: &str = "Wait for the cancelled import to stop first.";
 const CANCELLED: &str = "The run was cancelled.";
 // The page asks only while the run waits, so a late answer means the question timed out.
@@ -92,6 +99,8 @@ pub struct ImportFailure {
 
 struct Job {
     vault: Arc<Vault>,
+    /// The file the source is a new version of.
+    replaces: Option<NodeId>,
     parent: Option<NodeId>,
     source: PathBuf,
 }
@@ -330,6 +339,7 @@ impl Importer {
     pub fn hold_for_answer(&self, vault: &Arc<Vault>, source: PathBuf) -> Result<()> {
         self.process(&Job {
             vault: Arc::clone(vault),
+            replaces: None,
             parent: None,
             source,
         })?;
@@ -340,13 +350,40 @@ impl Importer {
         self.spawn_worker()
     }
 
-    /// Refused while a cancelled run is still stopping, which would drop the new sources too.
     pub fn enqueue(
         &self,
         vault: &Arc<Vault>,
         parent: Option<&NodeId>,
         sources: Vec<PathBuf>,
     ) -> Result<(), VaultError> {
+        self.enqueue_jobs(sources.into_iter().map(|source| Job {
+            vault: Arc::clone(vault),
+            replaces: None,
+            parent: parent.cloned(),
+            source,
+        }))
+    }
+
+    /// Imports the file `source` as the new version of `old`, which then goes to the Trash.
+    pub fn enqueue_version(
+        &self,
+        vault: &Arc<Vault>,
+        old: NodeId,
+        source: PathBuf,
+    ) -> Result<(), VaultError> {
+        if !source.is_file() {
+            return Err(VaultError::Rejected(NOT_ONE_FILE.to_owned()));
+        }
+        self.enqueue_jobs([Job {
+            vault: Arc::clone(vault),
+            replaces: Some(old),
+            parent: None,
+            source,
+        }])
+    }
+
+    /// Refused while a cancelled run is still stopping, which would drop the new sources too.
+    fn enqueue_jobs(&self, jobs: impl IntoIterator<Item = Job>) -> Result<(), VaultError> {
         let mut queue: MutexGuard<'_, Queue> = self.queue()?;
         if queue.progress.cancelled && queue.progress.running {
             return Err(VaultError::Rejected(STILL_CANCELLING.to_owned()));
@@ -358,11 +395,7 @@ impl Importer {
                 ..ImportProgress::default()
             };
         }
-        queue.jobs.extend(sources.into_iter().map(|source| Job {
-            vault: Arc::clone(vault),
-            parent: parent.cloned(),
-            source,
-        }));
+        queue.jobs.extend(jobs);
         drop(queue);
         if idle && let Err(error) = self.spawn_worker() {
             self.stop(&error);
@@ -493,7 +526,7 @@ impl Importer {
             let (planned, new_files): (Vec<PlannedFile>, Vec<NewFile>) =
                 group.files.into_iter().unzip();
             self.commit(&group.vault, planned.iter().zip(new_files).collect())?;
-            self.remove_emptied(&group.directories)?;
+            self.remove_emptied(&group.vault, &group.directories)?;
         }
         Ok(())
     }
@@ -546,7 +579,7 @@ impl Importer {
         }
         let parents: HashMap<Vec<String>, Option<NodeId>> = self.create_folders(job, &plan)?;
         let duplicates: Vec<Staged<'_>> = self.import_files(job, &plan, &parents)?;
-        self.remove_emptied(&plan.directories)?;
+        self.remove_emptied(&job.vault, &plan.directories)?;
         if !duplicates.is_empty() {
             let files: Vec<(PlannedFile, NewFile)> = duplicates
                 .into_iter()
@@ -574,17 +607,21 @@ impl Importer {
         let (mut batch, mut duplicates): (Vec<Staged<'a>>, Vec<Staged<'a>>) =
             (Vec::new(), Vec::new());
         let mut batch_bytes: u64 = 0_u64;
-        for file in &plan.files {
+        for group in side_by_side(&plan.files) {
             if self.is_cancelled()? {
                 break;
             }
-            match self.stage(job, file, parents)? {
-                Some(staged) if known.contains(staged.1.staged.hash()) => duplicates.push(staged),
-                Some(staged) => {
-                    batch_bytes += file.size;
-                    batch.push(staged);
+            for staged in parallel::map(group, |file| self.stage(job, file, parents)) {
+                match staged? {
+                    Some(staged) if known.contains(staged.1.staged.hash()) => {
+                        duplicates.push(staged);
+                    }
+                    Some(staged) => {
+                        batch_bytes += staged.0.size;
+                        batch.push(staged);
+                    }
+                    None => {}
                 }
-                None => {}
             }
             if batch.len() >= BATCH_FILES || batch_bytes >= BATCH_BYTES {
                 self.commit(&job.vault, std::mem::take(&mut batch))?;
@@ -663,6 +700,7 @@ impl Importer {
                 self.count_chunk(bytes)
             })?;
             Ok(NewFile {
+                replaces: job.replaces.clone(),
                 parent: parent.clone(),
                 name: name.to_owned(),
                 staged,
@@ -684,6 +722,8 @@ impl Importer {
     }
 
     /// Lists a batch in the index, then deletes the originals that made it in unchanged.
+    /// In a shared folder they stay: a change made there no longer counts once its author turns
+    /// out to have been removed, and the original would be the only copy left.
     fn commit(&self, vault: &Vault, batch: Vec<Staged<'_>>) -> Result<()> {
         if batch.is_empty() {
             return Ok(());
@@ -702,23 +742,32 @@ impl Importer {
                     .try_for_each(|(file, _)| self.fail(&file.source, &reason));
             }
         };
+        let keeps_originals: bool = keeps_originals(vault);
         let outcomes: Vec<Result<Removal, String>> =
             parallel::map(encrypted.iter().zip(results), |((file, size), result)| {
-                result
-                    .map_err(|error| error.to_string())
-                    .and_then(|_| remove_original(file, *size))
+                result.map_err(|error| error.to_string()).and_then(|_| {
+                    if keeps_originals {
+                        Ok(Removal::Kept)
+                    } else {
+                        remove_original(file, *size)
+                    }
+                })
             });
         for ((file, _), outcome) in encrypted.into_iter().zip(outcomes) {
             match outcome {
-                Ok(Removal::Deleted | Removal::DeletedFromCloud) => {}
+                Ok(Removal::Deleted | Removal::DeletedFromCloud | Removal::Kept) => {}
                 Ok(Removal::DeletedNotWiped) => self.fail(&file.source, &NOT_WIPED)?,
+                Ok(Removal::NamedElsewhere) => self.fail(&file.source, &NAMED_ELSEWHERE)?,
                 Err(reason) => self.fail(&file.source, &reason)?,
             }
         }
         Ok(())
     }
 
-    fn remove_emptied(&self, directories: &[PathBuf]) -> Result<()> {
+    fn remove_emptied(&self, vault: &Vault, directories: &[PathBuf]) -> Result<()> {
+        if keeps_originals(vault) {
+            return Ok(());
+        }
         for directory in directories {
             match fs::remove_dir(directory) {
                 // Gone already: a folder emptied by the first pass is removed then.
@@ -740,6 +789,19 @@ impl Importer {
     }
 }
 
+/// True for a shared folder, and for a vault that was locked meanwhile: nothing tells which it is.
+fn keeps_originals(vault: &Vault) -> bool {
+    vault.is_shared().unwrap_or(true)
+}
+
+/// The files in groups to encrypt at once: small ones together, a large one alone since it uses
+/// every core by itself.
+fn side_by_side(files: &[PlannedFile]) -> impl Iterator<Item = &[PlannedFile]> {
+    files
+        .chunk_by(|left, right| left.size.max(right.size) <= SMALL_FILE_BYTES)
+        .flat_map(|run| run.chunks(GROUP_FILES))
+}
+
 fn not_deleted(error: &io::Error) -> String {
     format!("Encrypted, but the original could not be deleted: {error}")
 }
@@ -747,8 +809,12 @@ fn not_deleted(error: &io::Error) -> String {
 /// How an original left once its file was in the vault.
 #[derive(Debug, PartialEq, Eq)]
 enum Removal {
-    /// Overwritten with zeros first, unless other names share its bytes.
+    /// It went into a shared folder.
+    Kept,
+    /// Overwritten with zeros first.
     Deleted,
+    /// Other names share its bytes, which stay readable through them.
+    NamedElsewhere,
     /// Windows keeps its bytes where zeros written over it would not reach them.
     DeletedNotWiped,
     /// A cloud file: its provider keeps its own copies, which the notice shown after an import
@@ -787,7 +853,7 @@ fn wipe_original(
 fn wipe(original: &File, size: u64) -> Result<Removal, String> {
     // Other hard links share these bytes outside the vault: removing this name leaves them intact.
     if link_count(original).map_err(|error| not_deleted(&error))? > 1 {
-        return Ok(Removal::Deleted);
+        return Ok(Removal::NamedElsewhere);
     }
     match storage_of(original).map_err(|error| not_deleted(&error))? {
         Storage::InPlace => {}
@@ -986,7 +1052,8 @@ mod tests {
     use super::*;
     use crate::crypto::CHUNK_SIZE;
     use crate::index::NodeKind;
-    use crate::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult};
+    use crate::testing::{self, FAST_KDF, PASSWORD, ScratchDir, TestResult};
+    use crate::vault::marks::MarkChange;
     use std::time::{Duration, UNIX_EPOCH};
 
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -1016,6 +1083,7 @@ mod tests {
         let importer: Importer = Importer::default();
         importer.process(&Job {
             vault: Arc::clone(vault),
+            replaces: None,
             parent: None,
             source,
         })?;
@@ -1346,7 +1414,7 @@ mod tests {
             vec!["index.js".to_owned()],
             &fs::metadata(&source)?,
         );
-        assert_eq!(remove_original(&planned, 12), Ok(Removal::Deleted));
+        assert_eq!(remove_original(&planned, 12), Ok(Removal::NamedElsewhere));
         assert!(!source.exists());
         assert_eq!(fs::read(&other_link)?, b"shared bytes");
         Ok(())
@@ -1407,6 +1475,68 @@ mod tests {
         Ok(())
     }
 
+    fn version_job(vault: &Arc<Vault>, old: &NodeId, source: &Path) -> Job {
+        Job {
+            vault: Arc::clone(vault),
+            replaces: Some(old.clone()),
+            parent: None,
+            source: source.to_path_buf(),
+        }
+    }
+
+    fn file_named(vault: &Vault, name: &str) -> Fallible<Node> {
+        let mut nodes = vault.nodes()?.into_iter();
+        Ok(nodes.find(|node| node.name == name).ok_or("no such file")?)
+    }
+
+    #[test]
+    fn a_new_version_takes_the_place_name_and_star_of_the_file_which_goes_to_the_trash()
+    -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let folder: NodeId = vault.create_folder(None, "Work")?.id;
+        let old: NodeId = testing::import(&vault, &scratch, "report.txt", b"one")?.id;
+        vault.move_nodes(std::slice::from_ref(&old), Some(&folder))?;
+        vault.mark(std::slice::from_ref(&old), MarkChange::Star { on: true })?;
+        let second: PathBuf = scratch.0.join("draft 7.MD");
+        fs::write(&second, b"two")?;
+        let importer: Importer = Importer::default();
+        importer.process(&version_job(&vault, &old, &second))?;
+        let new: Node = file_named(&vault, "report.MD")?;
+        assert_eq!((new.parent, new.trashed), (Some(folder), None));
+        assert!(
+            vault
+                .marks()?
+                .get(&new.id)
+                .is_some_and(|marks| marks.starred)
+        );
+        let earlier: Node = file_named(&vault, "report.txt")?;
+        assert!(earlier.id == old && earlier.trashed.is_some());
+        assert!(!second.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_version_of_a_file_in_the_trash_is_refused_and_its_original_kept() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Arc<Vault> = unlocked_vault(scratch.0.join("vault"))?;
+        let old: NodeId = testing::import(&vault, &scratch, "a.txt", b"one")?.id;
+        vault.trash(std::slice::from_ref(&old))?;
+        let second: PathBuf = scratch.0.join("b.txt");
+        fs::write(&second, b"two")?;
+        let importer: Importer = Importer::default();
+        importer.process(&version_job(&vault, &old, &second))?;
+        assert_eq!(importer.progress()?.failures.len(), 1);
+        assert!(second.exists());
+        assert_eq!(names(&vault)?, ["a.txt"]);
+        assert!(
+            importer
+                .enqueue_version(&vault, old, scratch.0.clone())
+                .is_err()
+        );
+        Ok(())
+    }
+
     #[test]
     fn stop_clears_queued_jobs_and_allows_a_new_run() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
@@ -1415,6 +1545,7 @@ mod tests {
         importer.queue()?.progress.running = true;
         importer.queue()?.jobs.push_back(Job {
             vault,
+            replaces: None,
             parent: None,
             source: scratch.0.join("queued"),
         });
@@ -1472,6 +1603,7 @@ mod tests {
         importer.cancel()?;
         importer.process(&Job {
             vault: Arc::clone(&vault),
+            replaces: None,
             parent: None,
             source: root.clone(),
         })?;
@@ -1484,6 +1616,7 @@ mod tests {
     fn process_source(importer: &Importer, vault: &Arc<Vault>, source: PathBuf) -> TestResult {
         importer.process(&Job {
             vault: Arc::clone(vault),
+            replaces: None,
             parent: None,
             source,
         })?;
@@ -1548,6 +1681,7 @@ mod tests {
         let mut queue: MutexGuard<'_, Queue> = importer.queue()?;
         queue.jobs.push_back(Job {
             vault: Arc::clone(vault),
+            replaces: None,
             parent: None,
             source,
         });

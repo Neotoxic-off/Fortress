@@ -13,8 +13,8 @@ use zeroize::Zeroizing;
 use super::rollback::Tracked;
 use super::{
     FORMAT_VERSION, HEADER_FILE, LOG_FORMAT_VERSION, MIN_PASSWORD_CHARS,
-    PREVIEW_LOG_FORMAT_VERSION, Session, Vault, VaultError, acquire_writer_lock, backup_of,
-    remove_leftover, write_atomic,
+    PREVIEW_LOG_FORMAT_VERSION, SHARED_FORMAT_VERSION, Session, Vault, VaultError,
+    acquire_writer_lock, backup_of, remove_leftover, write_atomic,
 };
 use crate::crypto::{
     KdfParams, MasterKey, WrappedKey, derive_key, from_hex, from_hex_bytes, random_bytes, to_hex,
@@ -30,6 +30,8 @@ const MAX_HEADER_BYTES: u64 = 1024 * 1024;
 const KDF_TOO_COSTLY: &str = "vault.json asks for a far costlier key derivation than Fortress ever writes, so it was not run: the file may have been altered.";
 const CHANGED_MEANWHILE: &str =
     "The vault was changed by another Fortress window while it was being unlocked. Try again.";
+const NO_REKEY_WHEN_SHARED: &str =
+    "A shared folder gets a new key by itself when someone is removed from it.";
 /// Derives from the vault key the key that seals the header's generation.
 const GENERATION_CONTEXT: &str = "fortress header generation v1";
 const GENERATION_DOMAIN: &[u8] = b"fortress/header-generation/v1";
@@ -57,6 +59,10 @@ struct Header {
     /// showed it (a reload, a crash) still leads them to make one they saw.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recovery_key_unconfirmed: bool,
+    /// Every key of a shared folder, in the order they came, each wrapped by the key the password
+    /// slot holds, which is this copy's own (`MasterKey::home`). Present in a shared folder only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder_keys: Option<Vec<WrappedKey>>,
     /// Raised by every header write and sealed with the vault key, bound to the rest of the
     /// header, so a copy put back from earlier shows as older. Absent before generations existed,
     /// and dropped when an older Fortress writes the header.
@@ -124,7 +130,10 @@ impl Header {
         let aad: Vec<u8> = generation_aad(self, sealed.value)?;
         let opened: Option<Zeroizing<Vec<u8>>> = from_hex::<24>(&sealed.nonce)
             .zip(from_hex_bytes(&sealed.tag))
-            .and_then(|(nonce, tag)| key.derive(GENERATION_CONTEXT).open(&nonce, &aad, &tag).ok());
+            .and_then(|(nonce, tag)| {
+                let sealing: MasterKey = key.home().derive(GENERATION_CONTEXT);
+                sealing.open(&nonce, &aad, &tag).ok()
+            });
         Ok(opened.map_or(0, |_| sealed.value))
     }
 
@@ -132,9 +141,11 @@ impl Header {
     fn seal_generation(&mut self, key: &MasterKey, value: u64) -> Result<(), VaultError> {
         self.generation = None;
         let nonce: [u8; 24] = random_bytes()?;
-        let tag: Vec<u8> =
-            key.derive(GENERATION_CONTEXT)
-                .seal(&nonce, &generation_aad(self, value)?, &[])?;
+        let tag: Vec<u8> = key.home().derive(GENERATION_CONTEXT).seal(
+            &nonce,
+            &generation_aad(self, value)?,
+            &[],
+        )?;
         self.generation = Some(SealedGeneration {
             value,
             nonce: to_hex(&nonce),
@@ -149,12 +160,22 @@ impl Header {
         Some(Origin {
             vault: self.vault_id?,
             genesis: self.genesis_device.clone()?,
+            is_shared: self.folder_keys.is_some(),
         })
     }
 
     /// The key that opens the vault's files, from the old key a slot opened: during a re-key
-    /// the new key, which falls back to the old one for files not re-encrypted yet.
+    /// the new key, which falls back to the old one for files not re-encrypted yet. In a shared
+    /// folder the slot holds this copy's own key, and that opens the folder's.
     fn files_key(&self, old: &MasterKey) -> Result<MasterKey, VaultError> {
+        if let Some(wrapped) = &self.folder_keys {
+            let keys: Vec<MasterKey> = wrapped
+                .iter()
+                .map(|key| unwrap_key_with(key, old))
+                .collect::<anyhow::Result<Vec<MasterKey>>>()?;
+            return MasterKey::of_folder(old, &keys)
+                .ok_or_else(|| VaultError::Internal(anyhow!("vault.json holds no folder key")));
+        }
         match &self.rekey {
             None => Ok(old.clone()),
             Some(rekey) => Ok(unwrap_key_with(&rekey.next_key, old)?.with_previous(old)),
@@ -253,23 +274,40 @@ fn update_header_copy(copy: &Path, bytes: &[u8]) {
     }
 }
 
+fn wrap_folder_keys(key: &MasterKey) -> Result<Vec<WrappedKey>, VaultError> {
+    let home: MasterKey = key.home();
+    Ok(key
+        .folder_keys()
+        .iter()
+        .map(|key| wrap_key_with(key, &home))
+        .collect::<anyhow::Result<Vec<WrappedKey>>>()?)
+}
+
 /// The header `bytes` hold, refused unless it is whole and of a format this build reads.
 fn parse_header(bytes: &[u8]) -> Result<Header, VaultError> {
     let header: Header = serde_json::from_slice(bytes)?;
-    if header.version > LOG_FORMAT_VERSION {
+    if header.version > SHARED_FORMAT_VERSION {
         return Err(VaultError::NewerFormat);
+    }
+    if header.folder_keys.is_some() != (header.version == SHARED_FORMAT_VERSION) {
+        return Err(VaultError::Internal(anyhow!(
+            "vault.json is of version {} with the wrong keys",
+            header.version
+        )));
     }
     let origin: Option<Origin> = header.origin();
     let any_log_field: bool = header.vault_id.is_some() || header.genesis_device.is_some();
     match (header.version, origin.is_some(), any_log_field) {
-        (FORMAT_VERSION, _, false) | (PREVIEW_LOG_FORMAT_VERSION | LOG_FORMAT_VERSION, true, _) => {
+        (FORMAT_VERSION, _, false)
+        | (PREVIEW_LOG_FORMAT_VERSION | LOG_FORMAT_VERSION | SHARED_FORMAT_VERSION, true, _) => {
             Ok(header)
         }
-        (version @ (PREVIEW_LOG_FORMAT_VERSION | LOG_FORMAT_VERSION), ..) => {
-            Err(VaultError::Internal(anyhow!(
-                "vault.json is of version {version} but lacks vaultId or genesisDevice"
-            )))
-        }
+        (
+            version @ (PREVIEW_LOG_FORMAT_VERSION | LOG_FORMAT_VERSION | SHARED_FORMAT_VERSION),
+            ..,
+        ) => Err(VaultError::Internal(anyhow!(
+            "vault.json is of version {version} but lacks vaultId or genesisDevice"
+        ))),
         (FORMAT_VERSION, ..) => Err(VaultError::Internal(anyhow!(
             "vault.json is of format {FORMAT_VERSION} but has vaultId or genesisDevice"
         ))),
@@ -433,11 +471,41 @@ impl Vault {
                 recovery: Some(recovery),
                 rekey: None,
                 recovery_key_unconfirmed: false,
+                folder_keys: None,
                 generation: None,
             },
             key,
         )?;
         Ok(recovery_key)
+    }
+
+    /// Writes the header of a new shared folder of keys `key`, which `secret` opens. It has no
+    /// recovery key: the vault that lists the folder holds the secret.
+    pub(super) fn write_folder_header(
+        &self,
+        secret: &str,
+        key: &MasterKey,
+        origin: &Origin,
+    ) -> Result<(), VaultError> {
+        let mut header: Header = Header {
+            version: SHARED_FORMAT_VERSION,
+            vault_id: Some(origin.vault),
+            genesis_device: Some(origin.genesis.clone()),
+            password: KeySlot::seal(secret, &key.home(), self.kdf)?,
+            recovery: None,
+            rekey: None,
+            recovery_key_unconfirmed: false,
+            folder_keys: Some(wrap_folder_keys(key)?),
+            generation: None,
+        };
+        self.write_header(&mut header, key).map(drop)
+    }
+
+    /// Puts the keys `key` holds in the header of a shared folder. The caller holds the header lock.
+    pub(super) fn write_folder_keys(&self, key: &MasterKey) -> Result<(), VaultError> {
+        let mut header: Header = self.read_header()?;
+        header.folder_keys = Some(wrap_folder_keys(key)?);
+        self.write_header(&mut header, key).map(drop)
     }
 
     /// Writes the header again as it is, so that it counts as newer than any copy seen before.
@@ -595,6 +663,9 @@ impl Vault {
     pub(super) fn start_rekey_header(&self, password: &str) -> Result<(), VaultError> {
         let _changing: MutexGuard<'_, ()> = self.header_change()?;
         let mut header: Header = self.read_header()?;
+        if header.folder_keys.is_some() {
+            return Err(VaultError::Rejected(NO_REKEY_WHEN_SHARED.to_owned()));
+        }
         let old: MasterKey = header.password.open(password)?;
         let starting: bool = header.rekey.is_none();
         let next: MasterKey = match &header.rekey {
@@ -734,7 +805,7 @@ mod tests {
         let dir: ScratchDir = ScratchDir::new()?;
         let vault: Vault = new_vault(&dir)?;
         vault.lock()?;
-        set_header_version(&vault, LOG_FORMAT_VERSION + 1)?;
+        set_header_version(&vault, SHARED_FORMAT_VERSION + 1)?;
         let before: Vec<u8> = fs::read(vault.root().join(INDEX_FILE))?;
         assert!(matches!(
             vault.unlock(PASSWORD),
@@ -785,6 +856,7 @@ mod tests {
         let origin: Origin = Origin {
             vault: VaultId::generate()?,
             genesis: DeviceId::try_from("c".repeat(64))?,
+            is_shared: false,
         };
         set_header_version(&vault, LOG_FORMAT_VERSION)?;
         set_header_field(&vault, "vaultId", serde_json::to_value(origin.vault)?)?;

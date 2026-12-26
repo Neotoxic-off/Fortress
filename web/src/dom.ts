@@ -10,6 +10,7 @@ export type IconName =
   | "back"
   | "check"
   | "close"
+  | "copy"
   | "documents"
   | "download"
   | "export"
@@ -18,17 +19,21 @@ export type IconName =
   | "folder"
   | "folder-plus"
   | "forward"
+  | "key"
   | "laptop"
   | "lock"
   | "move"
   | "open"
   | "package"
+  | "people"
   | "photos"
   | "play"
   | "plus"
   | "rename"
   | "search"
   | "settings"
+  | "star"
+  | "tag"
   | "trash"
   | "videos"
   | "warning";
@@ -98,6 +103,13 @@ export function showMessage(target: HTMLElement, message: string): void {
   target.hidden = message === "";
 }
 
+/** Shows that what the button started is under way. */
+export function setBusy(target: HTMLButtonElement, busy: boolean): void {
+  target.disabled = busy;
+  target.classList.toggle("is-busy", busy);
+  target.setAttribute("aria-busy", String(busy));
+}
+
 /** Runs `action` instead of submitting the form. */
 export function onSubmit(form: HTMLFormElement, action: () => void): void {
   form.addEventListener("submit", (event: SubmitEvent) => {
@@ -113,4 +125,19 @@ export function isTyping(target: EventTarget | null): boolean {
     target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable)
   );
+}
+
+/** Fills a progress bar up to `ratio`, from 0 to 1. */
+export function showProgress(fill: HTMLElement, ratio: number): void {
+  fill.style.setProperty("--ratio", String(ratio));
+  fill.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+}
+
+/** The family of the font a preview shows. */
+export const PREVIEW_FONT: string = "fortress-preview";
+
+export function forgetPreviewFont(): void {
+  for (const known of Array.from(document.fonts)) {
+    if (known.family === PREVIEW_FONT) document.fonts.delete(known);
+  }
 }

@@ -3,16 +3,23 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use serde::Deserialize;
 
+use super::folders::Scoped;
 use super::showing::shown_nodes;
 use super::{ApiError, AppState, blocking};
 use fortress_core::index::{Node, NodeId};
 use fortress_core::vault::{Vault, VaultError};
 
-pub(super) async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<Node>>, ApiError> {
+/// The item a path names. The path may name its shared folder too (`Scoped`).
+#[derive(Deserialize)]
+pub(super) struct ItemPath {
+    pub id: NodeId,
+}
+
+pub(super) async fn list_nodes(Scoped(state): Scoped) -> Result<Json<Vec<Node>>, ApiError> {
     let (vault, shown): (Arc<Vault>, Vec<NodeId>) = (state.vault()?, state.shown()?);
     Ok(Json(if shown.is_empty() {
         vault.nodes()?
@@ -28,7 +35,7 @@ pub(super) struct CreateFolderRequest {
 }
 
 pub(super) async fn create_folder(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(request): Json<CreateFolderRequest>,
 ) -> Result<Json<Node>, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
@@ -43,8 +50,8 @@ pub(super) struct RenameRequest {
 }
 
 pub(super) async fn rename(
-    State(state): State<AppState>,
-    Path(id): Path<NodeId>,
+    Scoped(state): Scoped,
+    Path(ItemPath { id }): Path<ItemPath>,
     Json(request): Json<RenameRequest>,
 ) -> Result<Json<Node>, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
@@ -60,7 +67,7 @@ pub(super) struct MoveRequest {
 }
 
 pub(super) async fn move_nodes(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(request): Json<MoveRequest>,
 ) -> Result<StatusCode, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
@@ -86,21 +93,21 @@ async fn change_items(
 }
 
 pub(super) async fn trash_nodes(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(request): Json<ItemsRequest>,
 ) -> Result<StatusCode, ApiError> {
     change_items(&state, request, Vault::trash).await
 }
 
 pub(super) async fn restore_nodes(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(request): Json<ItemsRequest>,
 ) -> Result<StatusCode, ApiError> {
     change_items(&state, request, Vault::restore).await
 }
 
 pub(super) async fn purge_nodes(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(request): Json<ItemsRequest>,
 ) -> Result<StatusCode, ApiError> {
     let vault: Arc<Vault> = state.vault()?;

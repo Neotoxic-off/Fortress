@@ -192,8 +192,14 @@ pub fn check_executable(executable: &[u8], manifest: &Manifest) -> Result<()> {
 
 /// Where update files come from: GitHub, or a fake in tests.
 pub trait Source: Send + Sync {
-    /// The body at `url`, refused past `limit` bytes.
-    fn get<'a>(&'a self, url: &'a str, limit: u64) -> BoxFuture<'a, Result<Vec<u8>>>;
+    /// The body at `url`, refused past `limit` bytes. `received` is told how many bytes arrived
+    /// so far.
+    fn get<'a>(
+        &'a self,
+        url: &'a str,
+        limit: u64,
+        received: &'a (dyn Fn(u64) + Send + Sync),
+    ) -> BoxFuture<'a, Result<Vec<u8>>>;
 }
 
 /// Fetches over HTTPS. The client is made at each request, so a failure to set it up only fails
@@ -213,7 +219,12 @@ impl GitHub {
 }
 
 impl Source for GitHub {
-    fn get<'a>(&'a self, url: &'a str, limit: u64) -> BoxFuture<'a, Result<Vec<u8>>> {
+    fn get<'a>(
+        &'a self,
+        url: &'a str,
+        limit: u64,
+        received: &'a (dyn Fn(u64) + Send + Sync),
+    ) -> BoxFuture<'a, Result<Vec<u8>>> {
         Box::pin(async move {
             let mut response: reqwest::Response =
                 Self::client()?.get(url).send().await?.error_for_status()?;
@@ -221,6 +232,7 @@ impl Source for GitHub {
             let mut body: Vec<u8> = Vec::new();
             while let Some(chunk) = response.chunk().await? {
                 append_within(&mut body, &chunk, limit)?;
+                received(u64::try_from(body.len())?);
             }
             Ok(body)
         })
@@ -245,23 +257,34 @@ fn append_within(body: &mut Vec<u8>, chunk: &[u8], limit: u64) -> Result<()> {
 }
 
 pub async fn latest_release(source: &dyn Source) -> Result<Release> {
-    parse_release(&source.get(LATEST_RELEASE_URL, MAX_METADATA_BYTES).await?)
+    parse_release(
+        &source
+            .get(LATEST_RELEASE_URL, MAX_METADATA_BYTES, &|_| {})
+            .await?,
+    )
 }
 
-/// The executable `release` offers, checked against its signed manifest.
+/// The executable `release` offers, checked against its signed manifest. `progress` is told how
+/// many of its bytes arrived, and of how many.
 pub async fn download(
     source: &dyn Source,
     release: &Release,
     keys: &[[u8; 32]],
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<Vec<u8>> {
     let manifest: Vec<u8> = source
-        .get(&release.manifest_url, MAX_METADATA_BYTES)
+        .get(&release.manifest_url, MAX_METADATA_BYTES, &|_| {})
         .await?;
     let signature: Vec<u8> = source
-        .get(&release.signature_url, MAX_METADATA_BYTES)
+        .get(&release.signature_url, MAX_METADATA_BYTES, &|_| {})
         .await?;
     let manifest: Manifest = verify_manifest(&manifest, &signature, keys, release.version)?;
-    let executable: Vec<u8> = source.get(&release.executable_url, manifest.size).await?;
+    progress(0, manifest.size);
+    let executable: Vec<u8> = source
+        .get(&release.executable_url, manifest.size, &|received| {
+            progress(received, manifest.size);
+        })
+        .await?;
     check_executable(&executable, &manifest)?;
     Ok(executable)
 }
@@ -285,10 +308,21 @@ pub fn install(exe: &Path, executable: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Removes what an earlier update left next to `exe`.
-pub fn remove_leftovers(exe: &Path) -> io::Result<()> {
-    remove_if_present(&sibling(exe, OLD_SUFFIX))?;
+/// Removes a download that an earlier update left next to `exe` without installing it.
+pub fn remove_unfinished(exe: &Path) -> io::Result<()> {
     remove_if_present(&sibling(exe, NEW_SUFFIX))
+}
+
+/// Removes the previous version an update kept next to `exe`. After Restart Now it may still be
+/// closing, and Windows does not remove a running program: `pause` waits before another try, and
+/// says whether to make one.
+pub fn remove_previous(exe: &Path, mut pause: impl FnMut() -> bool) -> io::Result<()> {
+    loop {
+        match remove_if_present(&sibling(exe, OLD_SUFFIX)) {
+            Err(_) if pause() => {}
+            outcome => return outcome,
+        }
+    }
 }
 
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {
@@ -314,6 +348,7 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 pub mod tests {
     use std::collections::HashMap;
+    use std::sync::Mutex;
 
     use ed25519_dalek::{Signer, SigningKey};
 
@@ -376,13 +411,19 @@ pub mod tests {
     }
 
     impl Source for FakeSource {
-        fn get<'a>(&'a self, url: &'a str, limit: u64) -> BoxFuture<'a, Result<Vec<u8>>> {
+        fn get<'a>(
+            &'a self,
+            url: &'a str,
+            limit: u64,
+            received: &'a (dyn Fn(u64) + Send + Sync),
+        ) -> BoxFuture<'a, Result<Vec<u8>>> {
             Box::pin(async move {
                 let body: &Vec<u8> = self.0.get(url).ok_or_else(|| anyhow!("no {url}"))?;
                 ensure!(
                     u64::try_from(body.len())? <= limit,
                     "the download is larger than expected"
                 );
+                received(u64::try_from(body.len())?);
                 Ok(body.clone())
             })
         }
@@ -551,9 +592,18 @@ pub mod tests {
     async fn download_returns_the_signed_executable() -> TestResult {
         let source: FakeSource = FakeSource::offering("v0.2.0", EXECUTABLE);
         let release: Release = latest_release(&source).await?;
+        let told: Mutex<Vec<(u64, u64)>> = Mutex::default();
+        let downloaded: Vec<u8> = download(&source, &release, &public_keys(), &|done, total| {
+            if let Ok(mut told) = told.lock() {
+                told.push((done, total));
+            }
+        })
+        .await?;
+        let size: u64 = u64::try_from(EXECUTABLE.len())?;
+        assert_eq!(downloaded, EXECUTABLE);
         assert_eq!(
-            download(&source, &release, &public_keys()).await?,
-            EXECUTABLE
+            told.into_inner().map_err(|_| "poisoned")?,
+            [(0, size), (size, size)]
         );
         Ok(())
     }
@@ -565,7 +615,11 @@ pub mod tests {
             .0
             .insert(EXECUTABLE_URL.to_owned(), b"a swapped fortress.ex".to_vec());
         let release: Release = latest_release(&source).await?;
-        assert!(download(&source, &release, &public_keys()).await.is_err());
+        assert!(
+            download(&source, &release, &public_keys(), &|_, _| {})
+                .await
+                .is_err()
+        );
         Ok(())
     }
 
@@ -611,15 +665,34 @@ pub mod tests {
     }
 
     #[test]
-    fn remove_leftovers_removes_old_and_new_and_accepts_none() -> TestResult {
+    fn what_an_update_left_is_removed_and_may_be_missing() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let exe: PathBuf = scratch.0.join("fortress.exe");
-        remove_leftovers(&exe)?;
-        fs::write(sibling(&exe, OLD_SUFFIX), b"old")?;
-        fs::write(sibling(&exe, NEW_SUFFIX), b"half")?;
-        remove_leftovers(&exe)?;
-        assert!(!sibling(&exe, OLD_SUFFIX).exists());
-        assert!(!sibling(&exe, NEW_SUFFIX).exists());
+        for _ in 0..2 {
+            remove_unfinished(&exe)?;
+            remove_previous(&exe, || false)?;
+            fs::write(sibling(&exe, NEW_SUFFIX), b"new")?;
+            fs::write(sibling(&exe, OLD_SUFFIX), b"old")?;
+        }
+        remove_unfinished(&exe)?;
+        remove_previous(&exe, || false)?;
+        assert!(!sibling(&exe, NEW_SUFFIX).exists() && !sibling(&exe, OLD_SUFFIX).exists());
+        Ok(())
+    }
+
+    /// A folder in its place stands for a program Windows does not remove yet.
+    #[test]
+    fn remove_previous_tries_again_until_told_to_stop() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let exe: PathBuf = scratch.0.join("fortress.exe");
+        fs::create_dir(sibling(&exe, OLD_SUFFIX))?;
+        let mut pauses: u8 = 0;
+        let outcome: io::Result<()> = remove_previous(&exe, || {
+            pauses += 1;
+            pauses < 3
+        });
+        assert!(outcome.is_err());
+        assert_eq!(pauses, 3);
         Ok(())
     }
 }

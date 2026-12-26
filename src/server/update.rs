@@ -14,7 +14,11 @@ use fortress_core::journal;
 use fortress_core::vault::VaultError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase")]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum UpdateStatus {
     Idle,
     Checking,
@@ -23,9 +27,12 @@ pub enum UpdateStatus {
         version: String,
         notes: String,
     },
+    /// `total_bytes` is 0 until the signed manifest told the size.
     Installing {
         version: String,
         notes: String,
+        done_bytes: u64,
+        total_bytes: u64,
     },
     /// In place of this program: it runs from the next start.
     Installed {
@@ -123,8 +130,30 @@ impl Updater {
         else {
             return Ok(None);
         };
-        progress.status = UpdateStatus::Installing { version, notes };
+        progress.status = UpdateStatus::Installing {
+            version,
+            notes,
+            done_bytes: 0,
+            total_bytes: 0,
+        };
         Ok(Some(release))
+    }
+
+    /// Notes how much of the update arrived.
+    fn note_download(&self, done: u64, total: u64) {
+        match self.progress.lock() {
+            Ok(mut progress) => {
+                if let UpdateStatus::Installing {
+                    done_bytes,
+                    total_bytes,
+                    ..
+                } = &mut progress.status
+                {
+                    (*done_bytes, *total_bytes) = (done, total);
+                }
+            }
+            Err(_) => journal::error("update lock poisoned"),
+        }
     }
 
     async fn install(&self, release: Release) {
@@ -143,7 +172,10 @@ impl Updater {
 
     async fn download_and_replace(&self, release: &Release) -> anyhow::Result<()> {
         let executable: Vec<u8> =
-            update::download(self.source.as_ref(), release, &self.keys).await?;
+            update::download(self.source.as_ref(), release, &self.keys, &|done, total| {
+                self.note_download(done, total);
+            })
+            .await?;
         let path: PathBuf = self.executable.clone();
         tokio::task::spawn_blocking(move || update::install(&path, &executable)).await??;
         Ok(())
@@ -252,6 +284,26 @@ mod tests {
         assert_eq!(
             updater.status().map_err(VaultError::from)?,
             UpdateStatus::UpToDate
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn install_tells_how_much_arrived() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let updater: Updater = updater(FakeSource::offering("v99.0.0", EXECUTABLE), &scratch)?;
+        updater.note_download(1, 2);
+        let before: UpdateStatus = updater.status().map_err(VaultError::from)?;
+        updater.begin_check().map_err(VaultError::from)?;
+        updater.check().await;
+        updater.begin_install().map_err(VaultError::from)?;
+        updater.note_download(10, 20);
+        let during: serde_json::Value =
+            serde_json::to_value(updater.status().map_err(VaultError::from)?)?;
+        assert_eq!(before, UpdateStatus::Idle);
+        assert_eq!(
+            (&during["doneBytes"], &during["totalBytes"]),
+            (&serde_json::json!(10), &serde_json::json!(20))
         );
         Ok(())
     }

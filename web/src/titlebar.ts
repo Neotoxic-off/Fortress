@@ -16,7 +16,8 @@ const CAPTION_COMMANDS: readonly (readonly [string, WindowCommand])[] = [
 ];
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
-export type WindowCommand = "minimize" | "maximize" | "close" | "drag" | `resize-${ResizeEdge}`;
+export type WindowCommand =
+  "minimize" | "maximize" | "close" | "restart" | "drag" | `resize-${ResizeEdge}`;
 
 /** The IPC message the native window reads for `command`. */
 export function windowMessage(command: WindowCommand): string {
@@ -50,26 +51,26 @@ export function showMaximized(maximized: boolean): void {
   );
 }
 
-function send(command: WindowCommand): void {
+export function sendToWindow(command: WindowCommand): void {
   window.ipc?.postMessage(windowMessage(command));
 }
 
 function onBarPress(event: MouseEvent): void {
   if (event.target instanceof Element && event.target.closest("button") !== null) return;
   const command: WindowCommand | null = barCommand(event.button, event.detail);
-  if (command !== null) send(command);
+  if (command !== null) sendToWindow(command);
 }
 
 function onEdgePress(event: MouseEvent, zone: HTMLElement): void {
   const edge: ResizeEdge | null = resizeEdge(zone.dataset["resize"]);
-  if (event.button === PRIMARY_BUTTON && edge !== null) send(`resize-${edge}`);
+  if (event.button === PRIMARY_BUTTON && edge !== null) sendToWindow(`resize-${edge}`);
 }
 
 export function installTitleBar(): void {
   required("titlebar", HTMLElement).addEventListener("mousedown", onBarPress);
   for (const [id, command] of CAPTION_COMMANDS) {
     required(id, HTMLButtonElement).addEventListener("click", (): void => {
-      send(command);
+      sendToWindow(command);
     });
   }
   for (const zone of document.querySelectorAll<HTMLElement>("[data-resize]")) {

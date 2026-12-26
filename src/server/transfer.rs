@@ -7,10 +7,11 @@ use axum::Json;
 use axum::extract::State;
 use serde::Deserialize;
 
+use super::folders::Scoped;
 use super::{ApiError, AppState, blocking};
 use crate::grants::GrantKind;
-use fortress_core::exporter::{ExportTarget, Exporter};
-use fortress_core::importer::ImportProgress;
+use fortress_core::exporter::{ExportTarget, Exporter, check_destination};
+use fortress_core::importer::{ImportProgress, Importer};
 use fortress_core::index::NodeId;
 use fortress_core::task::Task;
 use fortress_core::vault::{BackupTarget, Vault, VaultError};
@@ -20,11 +21,22 @@ const PICK_BACKUP: &str = "Choose the backup folder with the folder picker.";
 #[derive(Deserialize)]
 pub(super) struct ImportRequest {
     pub(super) parent: Option<NodeId>,
+    /// The file the one path is a new version of; `parent` is then not used.
+    #[serde(default)]
+    pub(super) replaces: Option<NodeId>,
     pub(super) paths: Vec<String>,
 }
 
+/// The one path of a request about one file.
+fn only_one(paths: Vec<PathBuf>) -> Result<PathBuf, VaultError> {
+    let [path]: [PathBuf; 1] = paths
+        .try_into()
+        .map_err(|_| VaultError::Rejected("Choose one file as the new version.".to_owned()))?;
+    Ok(path)
+}
+
 pub(super) async fn start_import(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
@@ -38,12 +50,14 @@ pub(super) async fn start_import(
             "Fortress only imports items you dropped on its window or picked.".to_owned(),
         )));
     }
-    state.imported_sources()?.extend(paths.iter().cloned());
-    state.start_job(|| {
-        state
-            .0
-            .importer
-            .enqueue(&vault, request.parent.as_ref(), paths)
+    // An import into a shared folder leaves the originals where they are.
+    if !state.is_about_a_folder() {
+        state.imported_sources()?.extend(paths.iter().cloned());
+    }
+    let importer: &Importer = &state.0.importer;
+    state.start_job(|| match request.replaces {
+        Some(old) => importer.enqueue_version(&vault, old, only_one(paths)?),
+        None => importer.enqueue(&vault, request.parent.as_ref(), paths),
     })?;
     Ok(Json(state.0.importer.progress()?))
 }
@@ -84,7 +98,7 @@ pub(super) struct ExportRequest {
 
 /// Writes unencrypted copies, so only into a folder the user picked for that in a native dialog.
 pub(super) async fn start_export(
-    State(state): State<AppState>,
+    Scoped(state): Scoped,
     Json(request): Json<ExportRequest>,
 ) -> Result<Json<ImportProgress>, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
@@ -102,6 +116,8 @@ pub(super) async fn start_export(
             "Choose the export folder with the folder picker.".to_owned(),
         )));
     }
+    // A shared folder is inside the vault, whose folder takes no readable copies either.
+    check_destination(&destination, state.home().vault()?.root())?;
     let exporter: Exporter = state.0.exporter.clone();
     let target: ExportTarget = ExportTarget {
         folder: destination,
@@ -197,7 +213,7 @@ pub(super) async fn start_backup(
         state.0.backup.start(move |task| {
             vault.back_up(&target, task)?;
             config.record_backup(vault.root(), target.root());
-            Ok(())
+            config.back_up_folders(&target, task)
         })
     })?;
     Ok(Json(state.0.backup.progress()?))

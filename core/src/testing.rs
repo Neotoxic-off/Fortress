@@ -65,6 +65,7 @@ pub fn import(
     fs::write(&source, content)?;
     let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
     let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
+        replaces: None,
         parent: None,
         name: name.to_owned(),
         staged,

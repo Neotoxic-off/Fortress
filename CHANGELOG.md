@@ -5,20 +5,46 @@ Fortress shows the section of a new version in its What’s New tab before you i
 
 ## [1.2.0] - 2026-12-26
 
-Adding a PC no longer needs a long code, and the whole window is simpler.
+Fortress now keeps your passwords too, adding a PC no longer needs a long code, and the window can
+look the way you like.
+
+**Update every PC that shares the vault.** Passwords, stars and tags are kept as hidden files that
+only this version knows: on a PC with an older one they show as files with a code for a name.
+Deleting them there deletes your passwords.
 
 ### Added
 
+- **Passwords:** keep your logins in the vault, with a generator, one-time codes, earlier passwords
+  and a list of the weak and reused ones. Import them from Chrome, Edge, Firefox, Bitwarden, 1Password,
+  KeePassXC and others. A copied password stays out of the Windows clipboard history and is cleared
+  after 30 seconds.
+- **Shared folders:** keep a folder in sync with other people, who never see the rest of your vault. Each can
+  view, edit or own it. Invite someone from **People**, then type the 6 digits they read to you.
+  Removing someone gives the folder a new key. **Activity** tells who did what. Both PCs must be unlocked at the same time to sync.
+- **Copy to…** copies items between your vault and shared folders.
+- **Replace with New Version…** puts a file in the place of an earlier one, which goes to the Trash.
+- **Stars, tags and folder colors,** each star and tag with its page in the sidebar.
+- **Better search:** `type:photos`, `is:starred`, `tag:taxes`, `before:2026`, `after:2025-06`, an exact
+  `"phrase"` or `-word`. The usual ones are buttons under the search field.
+- **More previews:** Word, Excel, PowerPoint and OpenDocument files, e-mails, CSV tables and the list
+  of files in a ZIP.
+- **22 themes,** nine of them for seasons and holidays, and **Your Look:** the accent color, shapes, icons,
+  folders, typeface, spacing and animated background are yours to mix.
 - **Add a PC in a few clicks:** on the new PC, pick your other PC in the list, then type the 6
   digits it shows on the first one. An invitation to copy remains for PCs on different networks.
 - **Devices** has its own button at the bottom left, next to Settings.
+- **Update Now**, in the sidebar, shows how far the update is and how long it still takes. **Restart
+  Now** then opens the new version.
+- Imports, exports, backups and other long jobs tell about how much time is left.
 - An older vault can be upgraded for several PCs right from Devices.
 
 ### Changed
 
 - The setup screen asks one question: create a vault, use one from another PC, or open one here.
+- **Share as Package** is now **Send a Copy**; the files it makes are the same.
 - Settings has a single menu, lighter rows and clearer switches, and the relay moved under Advanced.
 - The window lost its inner frame and black title bar, and every theme its blur and colored glows.
+- Auto-lock waits while you add a PC, for ten minutes at most. Win+L and sleep still lock at once.
 - The sidebar says how many files are still to arrive from your other PCs.
 - PCs find each other in the list only when both have this version; a copied invitation works with 1.1 too.
 
@@ -27,6 +53,17 @@ Adding a PC no longer needs a long code, and the whole window is simpler.
 - The number is now typed instead of compared, so it cannot be confirmed without a look at the other
   PC. Three wrong tries end the attempt.
 - The new PC asks you to confirm before it writes the vault it received.
+- A full security review of the app was made for this version, and what it found is fixed:
+  - Libraries are loaded from Windows only, so a fake one left beside the program is never run.
+  - A file you imported can no longer pass for the vault's settings or list of files when someone who can
+    write in the vault folder copies it there. A vault opened on a PC for the first time starts from
+    the default protection settings.
+  - Changes of your PCs that go missing from the vault folder, or a damaged log, are told at unlock.
+  - A PC that stalls, sends too much or sends a log that does not check out no longer holds the others
+    back, and its removal always reaches your other PCs.
+  - A PC on the network can no longer show digits as its name to be taken for the code.
+  - An original that has another name on the drive is reported after an import, as its content stays
+    readable there.
 - While you add a PC, its name and a one-time code are visible on the local network. See SECURITY.md.
 
 ## [1.1.0] - 2026-12-24

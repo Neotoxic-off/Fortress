@@ -9,7 +9,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::members::{Members, Role};
 use super::{DeviceId, Entry, Op, Origin};
+use crate::index::name_key;
+
+/// Digits of an id that tell two people of the same name apart.
+const SHORT_ID: usize = 6;
+/// Keys an owner may name, but for the first one: every person holds at most a thousand, so one
+/// owner could otherwise leave no room for the key that follows their own removal.
+const MOST_KEYS_OF_ONE: usize = 100;
 
 /// What a device is to the vault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +32,25 @@ pub enum Standing {
     Removed,
 }
 
+/// The key a shared folder is written with, as a `KeyChange` chose it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FolderKey {
+    name: String,
+    without: BTreeSet<DeviceId>,
+}
+
+impl FolderKey {
+    fn of(op: &Op) -> Option<Self> {
+        match op {
+            Op::KeyChange { name, without, .. } => Some(Self {
+                name: name.clone(),
+                without: without.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// Who the devices of a vault are, from the entries of its logs.
 pub struct Roster {
     creator: DeviceId,
@@ -32,6 +59,17 @@ pub struct Roster {
     removed: BTreeMap<DeviceId, u64>,
     names: BTreeMap<DeviceId, String>,
     creator_log_whole: bool,
+    /// What each person of a shared folder may do; empty in a vault of one person.
+    roles: BTreeMap<DeviceId, Role>,
+    folder_key: Option<FolderKey>,
+    /// The public names of every key the shared folder had.
+    key_names: BTreeSet<String>,
+    /// The owners whose next key would not count.
+    spent: BTreeSet<DeviceId>,
+    /// Those who may ever have changed the items of the shared folder.
+    editors: BTreeSet<DeviceId>,
+    folder_name: Option<String>,
+    next_turn: u64,
 }
 
 impl Roster {
@@ -42,6 +80,9 @@ impl Roster {
     pub fn of(origin: &Origin, entries: &[Entry], creator_log_whole: bool) -> Self {
         let mut ordered: Vec<&Entry> = entries.iter().collect();
         ordered.sort_by_key(|entry| (&entry.device, entry.seq));
+        if origin.is_shared {
+            return Self::of_shared(origin, &ordered, creator_log_whole);
+        }
         let members: BTreeSet<&DeviceId> = members(origin, &ordered);
         let removed: BTreeMap<&DeviceId, u64> = cuts(origin, &ordered, &members);
         let mut approved: BTreeSet<DeviceId> = BTreeSet::new();
@@ -66,7 +107,157 @@ impl Roster {
                 .collect(),
             names,
             creator_log_whole,
+            roles: BTreeMap::new(),
+            folder_key: None,
+            key_names: BTreeSet::new(),
+            spent: BTreeSet::new(),
+            editors: BTreeSet::new(),
+            folder_name: None,
+            next_turn: 1,
         }
+    }
+
+    fn of_shared(origin: &Origin, ordered: &[&Entry], creator_log_whole: bool) -> Self {
+        let members: Members<'_> = Members::of(origin, ordered);
+        let mut roster: Self = Self {
+            creator: origin.genesis.clone(),
+            approved: BTreeSet::new(),
+            removed: members
+                .cuts()
+                .iter()
+                .map(|(device, last)| ((*device).clone(), *last))
+                .collect(),
+            names: BTreeMap::new(),
+            creator_log_whole,
+            roles: BTreeMap::from([(origin.genesis.clone(), Role::Owner)]),
+            folder_key: None,
+            key_names: BTreeSet::new(),
+            spent: BTreeSet::new(),
+            editors: BTreeSet::from([origin.genesis.clone()]),
+            folder_name: None,
+            next_turn: 1,
+        };
+        for (device, role) in members.roles() {
+            if let Some(role) = role {
+                roster.approved.insert(device.clone());
+                roster.roles.insert(device.clone(), role);
+            }
+            if members.has_edited(device) {
+                roster.editors.insert(device.clone());
+            }
+        }
+        let mut keys_of: BTreeMap<&DeviceId, usize> = BTreeMap::new();
+        let mut counted: Vec<&Entry> = ordered
+            .iter()
+            .copied()
+            .filter(|entry| members.counts(entry))
+            .filter(|entry| {
+                if entry.device == origin.genesis || !matches!(entry.op, Op::KeyChange { .. }) {
+                    return true;
+                }
+                let keys: &mut usize = keys_of.entry(&entry.device).or_default();
+                *keys += 1;
+                *keys <= MOST_KEYS_OF_ONE
+            })
+            .collect();
+        counted.sort_by_key(|entry| (entry.stamp(), entry.seq));
+        roster.spent = keys_of
+            .into_iter()
+            .filter(|(_, keys)| *keys >= MOST_KEYS_OF_ONE)
+            .map(|(device, _)| device.clone())
+            .collect();
+        for entry in &counted {
+            roster.note(entry, members.turn(entry));
+        }
+        // Not a key a removed person chose: they may hold it.
+        roster.folder_key = counted
+            .into_iter()
+            .filter(|entry| !members.cuts().contains_key(&entry.device))
+            .filter_map(|entry| Some((members.rank(entry), FolderKey::of(&entry.op)?)))
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, key)| key);
+        roster
+    }
+
+    /// Takes what `entry`, which counts and comes after those noted before, says of the folder.
+    fn note(&mut self, entry: &Entry, turn: u64) {
+        match &entry.op {
+            Op::DeviceName { name } => {
+                self.names.insert(entry.device.clone(), name.clone());
+            }
+            Op::FolderName { name } => self.folder_name = Some(name.clone()),
+            Op::Grant { .. } => self.pass_turn(turn),
+            Op::KeyChange { name, .. } => {
+                self.pass_turn(turn);
+                self.key_names.insert(name.clone());
+            }
+            _ => {}
+        }
+    }
+
+    fn pass_turn(&mut self, turn: u64) {
+        self.next_turn = self.next_turn.max(turn.saturating_add(1));
+    }
+
+    /// What `device` may do in a shared folder; `None` when it has no place in it, or when the
+    /// first owner's log cannot tell.
+    #[must_use]
+    pub fn role(&self, device: &DeviceId) -> Option<Role> {
+        self.roles
+            .get(device)
+            .copied()
+            .filter(|_| self.creator_log_whole)
+    }
+
+    /// The public name of the key a shared folder is written with.
+    #[must_use]
+    pub fn folder_key(&self) -> Option<&str> {
+        self.folder_key.as_ref().map(|key| key.name.as_str())
+    }
+
+    /// True when an owner named a key of the shared folder `name`.
+    #[must_use]
+    pub fn names_key(&self, name: &str) -> bool {
+        self.key_names.contains(name)
+    }
+
+    /// True when `device` named as many keys as it may.
+    #[must_use]
+    pub fn has_spent_its_keys(&self, device: &DeviceId) -> bool {
+        self.spent.contains(device)
+    }
+
+    /// True for one who may ever have changed the items of the shared folder.
+    #[must_use]
+    pub fn has_edited(&self, device: &DeviceId) -> bool {
+        self.editors.contains(device)
+    }
+
+    /// True when a removed person may hold the key a shared folder is written with: two owners
+    /// removed someone at the same time, or a removal stopped before the key changed.
+    #[must_use]
+    pub fn needs_new_key(&self) -> bool {
+        self.removed.keys().any(|device| {
+            self.folder_key
+                .as_ref()
+                .is_none_or(|key| !key.without.contains(device))
+        })
+    }
+
+    #[must_use]
+    pub const fn removed(&self) -> &BTreeMap<DeviceId, u64> {
+        &self.removed
+    }
+
+    #[must_use]
+    pub fn folder_name(&self) -> Option<&str> {
+        self.folder_name.as_deref()
+    }
+
+    /// The turn that wins over every one so far.
+    #[must_use]
+    pub const fn next_turn(&self) -> u64 {
+        self.next_turn
     }
 
     /// A removal is final: no approval, before or after it, brings the device back.
@@ -89,6 +280,22 @@ impl Roster {
         self.names.get(device).map(String::as_str)
     }
 
+    /// What to show for `device` among people who do not all trust each other: a name that
+    /// another one has, or that reads as the user, is told apart by the start of the id.
+    #[must_use]
+    pub fn told_name(&self, device: &DeviceId) -> Option<String> {
+        let name: &str = self.name(device)?;
+        let is_taken: bool = self
+            .names
+            .iter()
+            .any(|(other, theirs)| other != device && name_key(theirs) == name_key(name));
+        Some(if is_taken || name_key(name.trim()) == "you" {
+            format!("{name} ({})", &device.as_str()[..SHORT_ID])
+        } else {
+            name.to_owned()
+        })
+    }
+
     /// The creator and every device it approved or removed; one may come twice.
     pub fn devices(&self) -> impl Iterator<Item = &DeviceId> {
         std::iter::once(&self.creator)
@@ -100,6 +307,14 @@ impl Roster {
 /// The entries of `ordered`, sorted as `merge` sorts them, that count in the vault `origin`
 /// describes.
 pub(super) fn counted<'a>(origin: &Origin, ordered: &[&'a Entry]) -> Vec<&'a Entry> {
+    if origin.is_shared {
+        let members: Members<'_> = Members::of(origin, ordered);
+        return ordered
+            .iter()
+            .copied()
+            .filter(|entry| members.counts(entry))
+            .collect();
+    }
     let members: BTreeSet<&DeviceId> = members(origin, ordered);
     let cuts: BTreeMap<&DeviceId, u64> = cuts(origin, ordered, &members);
     ordered
@@ -115,7 +330,7 @@ fn within(cuts: &BTreeMap<&DeviceId, u64>, device: &DeviceId, seq: u64) -> bool 
 
 /// The creator, when its log opens with `Genesis` of the vault, and the devices whose log
 /// opens with `DeviceJoin`; never one whose log opens a second time.
-fn members<'a>(origin: &Origin, ordered: &[&'a Entry]) -> BTreeSet<&'a DeviceId> {
+pub(super) fn members<'a>(origin: &Origin, ordered: &[&'a Entry]) -> BTreeSet<&'a DeviceId> {
     let mut first: BTreeMap<&DeviceId, &Op> = BTreeMap::new();
     let mut damaged: BTreeSet<&DeviceId> = BTreeSet::new();
     for entry in ordered {
@@ -203,6 +418,7 @@ mod tests {
         let origin: Origin = Origin {
             vault,
             genesis: device("a")?,
+            is_shared: false,
         };
         let mut entries: Vec<Entry> = more;
         entries.push(entry("c", 1, Op::DeviceJoin)?);

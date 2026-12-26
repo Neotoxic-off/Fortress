@@ -15,13 +15,14 @@ use super::check::file_nodes;
 use super::log_backup::log_files;
 use super::log_session::{LogSession, device_of, log_key, merged, read_logs, roster_of};
 use super::rollback::Tracked;
+use super::shared::{LogLimit, announced, entry_count, log_limit};
 use super::{BLOBS_DIR, FileInfo, Session, Vault, VaultError, remove_leftover, write_atomic};
 use crate::blob_meta;
 use crate::crypto::{BlobReader, ContentCheck, MasterKey, encrypted_size};
 use crate::index::{Index, Node, NodeId};
 use crate::journal;
 use crate::oplog::{
-    DeviceId, Frame, Head, Log, LogError, MAX_LOG_BYTES, Roster, Standing, append_frame,
+    DeviceId, Frame, Head, Log, LogError, MAX_LOG_BYTES, Roster, Standing, VaultId, append_frame,
     empty_log_bytes, read_log, read_log_bytes,
 };
 use crate::repair;
@@ -48,6 +49,9 @@ const NOT_EXPECTED: &str = "The other device sent more than the file holds.";
 const BAD_BLOB: &str = "The file received does not check out: it will be fetched again.";
 const NOT_HERE: &str = "This device does not hold that file yet.";
 const STILL_TO_RECEIVE: &str = "Some files have not arrived from your other devices yet, and a re-key would lose them. Sync first, or delete those files for good.";
+
+/// A log with its bytes.
+type HeldLog = (Vec<u8>, Log);
 
 /// Where the log of a device ends here.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +92,9 @@ pub(super) fn whole_log(
         Ok((bytes, log))
     });
     match read {
-        Ok((bytes, log)) if log.damaged.is_none() => Ok((bytes, log)),
+        // What someone else damaged or forged in a shared folder must not stop the others: the
+        // sound start of the log counts, and the rest is fetched again.
+        Ok((bytes, log)) if log.damaged.is_none() || session.origin().is_shared => Ok((bytes, log)),
         Ok(_) => rejected(NOT_WHOLE),
         Err(error) => {
             journal::error(&format!("{} stops the sync: {error}", path.display()));
@@ -98,7 +104,7 @@ pub(super) fn whole_log(
 }
 
 /// Every log of `session`, as `whole_log` gives it: merging without one would hide what it holds.
-fn whole_logs(
+pub(super) fn whole_logs(
     session: &LogSession,
     key: &MasterKey,
 ) -> Result<BTreeMap<DeviceId, (Vec<u8>, Log)>, VaultError> {
@@ -106,12 +112,13 @@ fn whole_logs(
         .iter()
         .filter_map(|path| device_of(path))
         .map(|device| whole_log(session, key, &device).map(|log| (device, log)))
+        .filter(|read| read.is_ok() || !session.origin().is_shared)
         .collect()
 }
 
 /// Asks `question` of the devices of the vault. The logs are read for it only when the answer may
 /// have changed, so a stranger that keeps asking costs nothing.
-fn ask_roster<T>(
+pub(super) fn ask_roster<T>(
     session: &mut LogSession,
     key: &MasterKey,
     question: impl FnOnce(&Roster) -> T,
@@ -132,13 +139,13 @@ fn standing_in(
     ask_roster(session, key, |roster| roster.standing(device))
 }
 
-/// True when a log of `held` bytes still opens at the next unlock with `more` bytes added.
-const fn fits_in_a_log(held: usize, more: usize) -> bool {
-    held.saturating_add(more) as u64 <= MAX_LOG_BYTES
+/// True when a log of `held` bytes stays within `most` with `more` bytes added.
+const fn fits_in_a_log(held: usize, more: usize, most: u64) -> bool {
+    held.saturating_add(more) as u64 <= most
 }
 
 /// The logs alone, for `merged` and `roster_of`.
-fn parsed(logs: BTreeMap<DeviceId, (Vec<u8>, Log)>) -> BTreeMap<DeviceId, Log> {
+pub(super) fn parsed(logs: BTreeMap<DeviceId, (Vec<u8>, Log)>) -> BTreeMap<DeviceId, Log> {
     logs.into_iter()
         .map(|(device, (_, log))| (device, log))
         .collect()
@@ -182,6 +189,20 @@ fn grown_log(
     held: Option<(Vec<u8>, Log)>,
     part: &[u8],
 ) -> Result<Log, VaultError> {
+    // A longer one would not open at the next unlock.
+    let bytes: Vec<u8> = joined_bytes(held, part, MAX_LOG_BYTES)?;
+    match read_log(&session.origin().vault, device, key, &bytes) {
+        Ok(log) if log.damaged.is_none() && !log.torn => Ok(log),
+        _ => rejected(BAD_LOG_PART),
+    }
+}
+
+/// The bytes of a log `held` here so far, up to its damage if any, then `part`.
+fn joined_bytes(
+    held: Option<(Vec<u8>, Log)>,
+    part: &[u8],
+    most: u64,
+) -> Result<Vec<u8>, VaultError> {
     let mut bytes: Vec<u8> = match held {
         Some((mut bytes, log)) => {
             bytes.truncate(usize::try_from(log.end).map_err(anyhow::Error::from)?);
@@ -189,21 +210,57 @@ fn grown_log(
         }
         None => empty_log_bytes(),
     };
-    if !fits_in_a_log(bytes.len(), part.len()) {
+    if !fits_in_a_log(bytes.len(), part.len(), most) {
         return rejected(TOO_LONG);
     }
     bytes.extend_from_slice(part);
-    match read_log(&session.origin().vault, device, key, &bytes) {
-        Ok(log) if log.damaged.is_none() && !log.torn => Ok(log),
-        _ => rejected(BAD_LOG_PART),
-    }
+    Ok(bytes)
 }
 
 impl Vault {
+    /// Like `grown_log` for a shared folder: the part of the log that opens. A key that a change in
+    /// it names, and that another device offered, is kept in `key` and in the header. `others`
+    /// are the logs of the others.
+    fn grown_shared_log(
+        &self,
+        session: &mut LogSession,
+        key: &mut MasterKey,
+        device: &DeviceId,
+        (held, others): (Option<HeldLog>, &mut BTreeMap<DeviceId, Log>),
+        part: &[u8],
+    ) -> Result<Log, VaultError> {
+        let start: u64 = held.as_ref().map_or(0, |(_, log)| log.end);
+        let limit: LogLimit =
+            ask_roster(session, key, |roster| log_limit(roster.has_edited(device)))?;
+        let bytes: Vec<u8> = joined_bytes(held, part, limit.bytes)?;
+        loop {
+            let Ok(log): Result<Log, LogError> =
+                read_log(&session.origin().vault, device, key, &bytes)
+            else {
+                return rejected(BAD_LOG_PART);
+            };
+            if !part.is_empty() && (log.frames.is_empty() || log.end <= start) {
+                return rejected(BAD_LOG_PART);
+            }
+            if entry_count(&log) > limit.entries {
+                return rejected(TOO_LONG);
+            }
+            others.insert(device.clone(), log);
+            let named: Vec<MasterKey> = announced(key, session.offered(), || {
+                roster_of(session.origin(), others)
+            });
+            let log: Option<Log> = others.remove(device);
+            if let Some(log) = log.filter(|_| named.is_empty()) {
+                return Ok(log);
+            }
+            *key = self.keep_keys(key, &named)?;
+        }
+    }
+
     /// Runs `action` on the open vault, unless a re-key is under way: its files then change key.
     pub(super) fn while_syncable<T>(
         &self,
-        action: impl FnOnce(&mut LogSession, &MasterKey, &mut Index) -> Result<T, VaultError>,
+        action: impl FnOnce(&mut LogSession, &mut MasterKey, &mut Index) -> Result<T, VaultError>,
     ) -> Result<T, VaultError> {
         let mut guard: MutexGuard<'_, Option<Session>> = self.session()?;
         let session: &mut Session = guard.as_mut().ok_or(VaultError::Locked)?;
@@ -211,9 +268,16 @@ impl Vault {
             return rejected(REKEY_UNDER_WAY);
         }
         match session.log.as_mut() {
-            Some(log) => action(log, &session.key, &mut session.index),
+            Some(log) => action(log, &mut session.key, &mut session.index),
             None => rejected(NO_SYNC),
         }
+    }
+
+    /// The id the logs of the open vault carry; `None` for a vault of format 1, which has no log.
+    pub fn vault_id(&self) -> Result<Option<VaultId>, VaultError> {
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        Ok(session.log.as_ref().map(|log| log.origin().vault))
     }
 
     /// True when `device` may exchange changes with this one: another device that created the
@@ -281,48 +345,65 @@ impl Vault {
 
     /// Adds `part`, as `log_part` gave it on another device, to the log of `device` here, and
     /// returns where that log now ends. Every frame must be signed by that device and follow the
-    /// ones here; otherwise nothing is written. This device alone writes its own log.
+    /// ones here; otherwise nothing is written, but in a shared folder the sound start of `part`,
+    /// as the key of the rest may still have to come. This device alone writes its own log.
     pub fn receive_log_part(&self, device: &DeviceId, part: &[u8]) -> Result<LogEnd, VaultError> {
-        let (end, purged): (LogEnd, Vec<NodeId>) = self.while_syncable(|session, key, index| {
-            let key: MasterKey = log_key(key);
-            if *device == session.device_id()
-                || standing_in(session, &key, device)? == Standing::Waiting
-            {
-                return rejected(NOT_TAKING_PART);
-            }
-            let mut logs: BTreeMap<DeviceId, (Vec<u8>, Log)> = whole_logs(session, &key)?;
-            let path: PathBuf = session.file_of(device);
-            let held: Option<(Vec<u8>, Log)> = logs.remove(device);
-            let end_here: u64 = held.as_ref().map_or(0, |(_, log)| log.end);
-            let grown: Log = grown_log(session, &key, device, held, part)?;
-            let end: LogEnd = LogEnd {
-                device: device.clone(),
-                head: Head::of(&grown),
-            };
-            if part.is_empty() {
-                return Ok((end, Vec::new()));
-            }
-            let mut after: BTreeMap<DeviceId, Log> = parsed(logs);
-            after.insert(device.clone(), grown);
-            let roster: Roster = roster_of(session.origin(), &after);
-            if roster.standing(&session.device_id()) == Standing::Removed {
-                return rejected(REMOVED_HERE);
-            }
-            let next: Index = merged(session.origin(), &after)?;
-            session.observe(&after)?;
-            append_frame(&path, end_here, part)?;
-            if *device == session.origin().genesis {
-                self.record_generation(&key, Tracked::CreatorLog, end.head.seq);
-            }
-            session.keep_roster(roster);
-            let purged: Vec<NodeId> = file_nodes(index)
-                .into_iter()
-                .map(|file| file.node.id.clone())
-                .filter(|id| next.is_purged(id))
-                .collect();
-            *index = next;
-            Ok((end, purged))
-        })?;
+        // The keys of a shared folder, which `part` may name, go in the header.
+        let _changing: MutexGuard<'_, ()> = self.header_change()?;
+        let (end, purged): (LogEnd, Vec<NodeId>) =
+            self.while_syncable(|session, held_key, index| {
+                let is_shared: bool = session.origin().is_shared;
+                let key: MasterKey = log_key(held_key);
+                if *device == session.device_id()
+                    || standing_in(session, &key, device)? == Standing::Waiting
+                {
+                    return rejected(NOT_TAKING_PART);
+                }
+                let mut logs: BTreeMap<DeviceId, (Vec<u8>, Log)> = whole_logs(session, &key)?;
+                let path: PathBuf = session.file_of(device);
+                let held: Option<(Vec<u8>, Log)> = logs.remove(device);
+                let end_here: u64 = held.as_ref().map_or(0, |(_, log)| log.end);
+                let start: u64 = held
+                    .as_ref()
+                    .map_or(empty_log_bytes().len() as u64, |(_, log)| log.end);
+                let mut after: BTreeMap<DeviceId, Log> = parsed(logs);
+                let grown: Log = if is_shared {
+                    self.grown_shared_log(session, held_key, device, (held, &mut after), part)?
+                } else {
+                    grown_log(session, &key, device, held, part)?
+                };
+                let taken: usize =
+                    usize::try_from(grown.end - start).map_err(anyhow::Error::from)?;
+                let end: LogEnd = LogEnd {
+                    device: device.clone(),
+                    head: Head::of(&grown),
+                };
+                if part.is_empty() {
+                    return Ok((end, Vec::new()));
+                }
+                after.insert(device.clone(), grown);
+                let roster: Roster = roster_of(session.origin(), &after);
+                if !is_shared && roster.standing(&session.device_id()) == Standing::Removed {
+                    return rejected(REMOVED_HERE);
+                }
+                let next: Index = merged(session.origin(), &after)?;
+                session.observe(&after)?;
+                append_frame(&path, end_here, &part[..taken])?;
+                if *device == session.origin().genesis {
+                    self.record_generation(&key, Tracked::CreatorLog, end.head.seq);
+                } else {
+                    self.record_log(&key, device, end.head.seq);
+                }
+                session.keep_roster(roster);
+                *held_key = session.leading(held_key);
+                let purged: Vec<NodeId> = file_nodes(index)
+                    .into_iter()
+                    .map(|file| file.node.id.clone())
+                    .filter(|id| next.is_purged(id))
+                    .collect();
+                *index = next;
+                Ok((end, purged))
+            })?;
         for id in &purged {
             self.wipe_item_files(id);
         }
@@ -890,9 +971,9 @@ mod tests {
     #[test]
     fn a_log_never_grows_past_what_an_unlock_reads() -> TestResult {
         let most: usize = usize::try_from(MAX_LOG_BYTES)?;
-        assert!(fits_in_a_log(most - 10, 10));
-        assert!(!fits_in_a_log(most - 10, 11));
-        assert!(!fits_in_a_log(most, usize::MAX));
+        assert!(fits_in_a_log(most - 10, 10, MAX_LOG_BYTES));
+        assert!(!fits_in_a_log(most - 10, 11, MAX_LOG_BYTES));
+        assert!(!fits_in_a_log(most, usize::MAX, MAX_LOG_BYTES));
         Ok(())
     }
 

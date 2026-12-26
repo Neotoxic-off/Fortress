@@ -3,15 +3,17 @@
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::task::JoinError;
 
+use super::folders::Scoped;
+use super::nodes::ItemPath;
 use super::reauth::reauth_required;
-use super::{ApiError, AppState, blocking, internal};
+use super::{ApiError, blocking, internal};
 use crate::range::{self, RangeRequest};
 use fortress_core::crypto::BlobReader;
 use fortress_core::index::NodeId;
@@ -71,8 +73,8 @@ pub(super) struct FileQuery {
 }
 
 pub(super) async fn read_file(
-    State(state): State<AppState>,
-    Path(id): Path<NodeId>,
+    Scoped(state): Scoped,
+    Path(ItemPath { id }): Path<ItemPath>,
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -192,8 +194,8 @@ async fn gated<T: Send + 'static>(
 }
 
 pub(super) async fn read_thumbnail(
-    State(state): State<AppState>,
-    Path(id): Path<NodeId>,
+    Scoped(state): Scoped,
+    Path(ItemPath { id }): Path<ItemPath>,
 ) -> Result<Response, ApiError> {
     let vault: Arc<Vault> = state.vault()?;
     let (cached_vault, cached_id): (Arc<Vault>, NodeId) = (Arc::clone(&vault), id.clone());
@@ -211,8 +213,8 @@ pub(super) async fn read_thumbnail(
 }
 
 pub(super) async fn store_thumbnail(
-    State(state): State<AppState>,
-    Path(id): Path<NodeId>,
+    Scoped(state): Scoped,
+    Path(ItemPath { id }): Path<ItemPath>,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let vault: Arc<Vault> = state.vault()?;

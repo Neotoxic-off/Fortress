@@ -10,6 +10,7 @@ use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::iter::Peekable;
 use std::slice::Chunks;
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -18,12 +19,19 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::parallel;
+
 pub const CHUNK_SIZE: usize = 1 << 20;
 const CHUNK_SIZE_U64: u64 = CHUNK_SIZE as u64;
 const TAG_SIZE: u64 = 16;
 pub const NONCE_PREFIX_SIZE: usize = 16;
 const BLOB_MAGIC: &[u8; 4] = b"FTB1";
 const BLOB_HEADER_SIZE: u64 = (BLOB_MAGIC.len() + NONCE_PREFIX_SIZE) as u64;
+/// A file up to this many chunks is handled on one thread: imports work on several such files at
+/// once already.
+const SMALL_FILE_CHUNKS: u64 = 16;
+/// Chunks of a larger file sealed or opened at once, one for each thread.
+const CHUNKS_AT_ONCE: usize = 8;
 const KEY_WRAP_AAD: &[u8] = b"fortress/master-key/v1";
 
 pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
@@ -85,7 +93,24 @@ pub fn to_hex(bytes: &[u8]) -> String {
 pub struct MasterKey {
     bytes: Zeroizing<[u8; 32]>,
     previous: Option<Zeroizing<[u8; 32]>>,
+    /// Set for a shared folder only.
+    ring: Option<Arc<KeyRing>>,
 }
+
+/// The keys of a shared folder, which gets a new one each time a person is removed: what was
+/// written before stays under the key it was written with.
+struct KeyRing {
+    /// The key of this copy of the folder, known to no one else. It seals what this machine alone
+    /// keeps of it.
+    home: Zeroizing<[u8; 32]>,
+    /// Every key the folder had, in the order they came.
+    keys: Vec<Zeroizing<[u8; 32]>>,
+}
+
+/// Bytes of a key, as a shared folder's keys travel one after the other.
+const KEY_BYTES: usize = 32;
+/// Tells which key of a shared folder is meant without telling the key.
+const FOLDER_KEY_CONTEXT: &str = "fortress shared folder key name v1";
 
 impl MasterKey {
     pub fn generate() -> Result<Self> {
@@ -96,7 +121,118 @@ impl MasterKey {
         Self {
             bytes,
             previous: None,
+            ring: None,
         }
+    }
+
+    /// The keys `keys` of a shared folder, on the copy of it whose own key is `home`. It writes
+    /// with the last one until `led_by` says otherwise. `None` without any.
+    #[must_use]
+    pub fn of_folder(home: &Self, keys: &[Self]) -> Option<Self> {
+        Some(Self {
+            bytes: keys.last()?.bytes.clone(),
+            previous: None,
+            ring: Some(Arc::new(KeyRing {
+                home: home.bytes.clone(),
+                keys: keys.iter().map(|key| key.bytes.clone()).collect(),
+            })),
+        })
+    }
+
+    /// The keys of a shared folder, in the order they came; none for a vault of one person.
+    #[must_use]
+    pub fn folder_keys(&self) -> Vec<Self> {
+        self.ring
+            .iter()
+            .flat_map(|ring| &ring.keys)
+            .cloned()
+            .map(Self::from_bytes)
+            .collect()
+    }
+
+    /// The key that seals what this machine alone keeps: this one, but in a shared folder.
+    #[must_use]
+    pub fn home(&self) -> Self {
+        self.ring
+            .as_ref()
+            .map_or_else(|| self.clone(), |ring| Self::from_bytes(ring.home.clone()))
+    }
+
+    /// This key of a shared folder, able to read what `other` sealed too.
+    #[must_use]
+    pub fn joined_by(&self, other: &Self) -> Self {
+        let Some(ring): Option<&Arc<KeyRing>> = self.ring.as_ref() else {
+            return self.clone();
+        };
+        if ring.keys.contains(&other.bytes) {
+            return self.clone();
+        }
+        let mut keys: Vec<Zeroizing<[u8; 32]>> = ring.keys.clone();
+        keys.push(other.bytes.clone());
+        Self {
+            ring: Some(Arc::new(KeyRing {
+                home: ring.home.clone(),
+                keys,
+            })),
+            ..self.clone()
+        }
+    }
+
+    /// The same shared folder, written with its key named `name`; the first key without a name.
+    /// `None` when that key is not known here.
+    #[must_use]
+    pub fn led_by(&self, name: Option<&str>) -> Option<Self> {
+        let keys: Vec<Self> = self.folder_keys();
+        let leading: &Self = match name {
+            Some(name) => keys.iter().find(|key| key.folder_key_name() == name)?,
+            None => keys.first()?,
+        };
+        Some(Self {
+            bytes: leading.bytes.clone(),
+            ..self.clone()
+        })
+    }
+
+    #[must_use]
+    pub fn folder_key_name(&self) -> String {
+        self.public_name(FOLDER_KEY_CONTEXT)
+    }
+
+    /// `keys` one after the other, for a device that takes part in the shared folder.
+    #[must_use]
+    pub fn to_wire(keys: &[Self]) -> Zeroizing<Vec<u8>> {
+        // Sized first: growing would leave copies of the keys behind.
+        let mut bytes: Zeroizing<Vec<u8>> =
+            Zeroizing::new(Vec::with_capacity(keys.len() * KEY_BYTES));
+        for key in keys {
+            bytes.extend_from_slice(key.bytes.as_slice());
+        }
+        bytes
+    }
+
+    /// The keys `to_wire` gave; `None` when `bytes` holds anything else.
+    #[must_use]
+    pub fn from_wire(bytes: &[u8]) -> Option<Vec<Self>> {
+        let (keys, rest): (&[[u8; KEY_BYTES]], &[u8]) = bytes.as_chunks();
+        rest.is_empty().then(|| {
+            keys.iter()
+                .map(|key| Self::from_bytes(Zeroizing::new(*key)))
+                .collect()
+        })
+    }
+
+    /// This key and every older one it still reads with, each alone.
+    #[must_use]
+    pub fn with_older(&self) -> Vec<Self> {
+        self.readers().cloned().map(Self::from_bytes).collect()
+    }
+
+    /// Every key that may have sealed what this one reads, this one first.
+    fn readers(&self) -> impl Iterator<Item = &Zeroizing<[u8; 32]>> {
+        let others = self.ring.iter().flat_map(|ring| ring.keys.iter().rev());
+        std::iter::once(&self.bytes)
+            .chain(&self.previous)
+            .chain(others.filter(|key| **key != self.bytes))
     }
 
     /// This key, with `previous` to read what it does not open; writes use this key only.
@@ -105,6 +241,7 @@ impl MasterKey {
         Self {
             bytes: self.bytes.clone(),
             previous: Some(previous.bytes.clone()),
+            ring: None,
         }
     }
 
@@ -140,6 +277,14 @@ impl MasterKey {
         )))
     }
 
+    /// What only this key can compute from `message`, for `context` alone: 64 hex digits.
+    #[must_use]
+    pub fn proof(&self, context: &str, message: &[u8]) -> String {
+        blake3::keyed_hash(&self.derive(context).bytes, message)
+            .to_hex()
+            .to_string()
+    }
+
     /// Encrypts a small message whole, authenticating `aad` with it.
     pub fn seal(&self, nonce: &[u8; 24], aad: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
         self.cipher()
@@ -153,6 +298,22 @@ impl MasterKey {
             .decrypt(&XNonce::from(*nonce), Payload { msg: sealed, aad })
             .map(Zeroizing::new)
             .map_err(|_| anyhow!("message authentication failed"))
+    }
+
+    /// Like `open` with the key derived for `context`, whichever key of a shared folder sealed it.
+    pub fn open_derived(
+        &self,
+        context: &str,
+        nonce: &[u8; 24],
+        aad: &[u8],
+        sealed: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>> {
+        self.readers()
+            .map(|key| {
+                Self::from_bytes(Zeroizing::new(blake3::derive_key(context, key.as_slice())))
+            })
+            .find_map(|key| key.open(nonce, aad, sealed).ok())
+            .ok_or_else(|| anyhow!("message authentication failed"))
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
@@ -299,6 +460,17 @@ fn chunk_aad(index: u64, last: bool) -> [u8; 9] {
     aad
 }
 
+/// How many chunks to handle together from `index` on, so a large file uses every core while the
+/// memory it takes stays the same whatever its size.
+#[must_use]
+pub fn chunks_at_once(index: u64) -> usize {
+    if index < SMALL_FILE_CHUNKS {
+        1
+    } else {
+        CHUNKS_AT_ONCE
+    }
+}
+
 pub struct BlobWriter<W: Write> {
     output: W,
     cipher: XChaCha20Poly1305,
@@ -325,25 +497,32 @@ impl<W: Write> BlobWriter<W> {
 
     /// Every chunk but the last must hold exactly `CHUNK_SIZE` bytes.
     pub fn write_chunk(&mut self, plain: &[u8], last: bool) -> Result<()> {
+        self.write_chunks(&[plain], last)
+    }
+
+    /// Like `write_chunk` for each of `plains` in turn, sealed at the same time; `last` says
+    /// whether the final one ends the blob.
+    pub fn write_chunks<P: AsRef<[u8]> + Sync>(&mut self, plains: &[P], last: bool) -> Result<()> {
         if self.finished {
             bail!("cannot write past the last chunk");
         }
-        if plain.len() > CHUNK_SIZE || (!last && plain.len() != CHUNK_SIZE) {
-            bail!("a {} byte chunk is not valid here", plain.len());
+        let numbered: Vec<(u64, &[u8], bool)> = (self.next_index..)
+            .zip(plains)
+            .enumerate()
+            .map(|(position, (index, plain))| {
+                (index, plain.as_ref(), last && position + 1 == plains.len())
+            })
+            .collect();
+        let (cipher, prefix): (&XChaCha20Poly1305, &[u8; NONCE_PREFIX_SIZE]) =
+            (&self.cipher, &self.prefix);
+        let sealed: Vec<Result<Vec<u8>>> = parallel::map(numbered, |(index, plain, last)| {
+            seal_chunk(cipher, prefix, index, plain, last)
+        });
+        for (ciphertext, plain) in sealed.into_iter().zip(plains) {
+            self.output.write_all(&ciphertext?)?;
+            self.next_index += 1;
+            self.written += plain.as_ref().len() as u64;
         }
-        let ciphertext: Vec<u8> = self
-            .cipher
-            .encrypt(
-                &chunk_nonce(&self.prefix, self.next_index),
-                Payload {
-                    msg: plain,
-                    aad: &chunk_aad(self.next_index, last),
-                },
-            )
-            .map_err(|_| anyhow!("chunk encryption failed"))?;
-        self.output.write_all(&ciphertext)?;
-        self.next_index += 1;
-        self.written += plain.len() as u64;
         self.finished = last;
         Ok(())
     }
@@ -356,6 +535,25 @@ impl<W: Write> BlobWriter<W> {
         self.output.flush()?;
         Ok((self.output, self.written))
     }
+}
+
+fn seal_chunk(
+    cipher: &XChaCha20Poly1305,
+    prefix: &[u8; NONCE_PREFIX_SIZE],
+    index: u64,
+    plain: &[u8],
+    last: bool,
+) -> Result<Vec<u8>> {
+    if plain.len() > CHUNK_SIZE || (!last && plain.len() != CHUNK_SIZE) {
+        bail!("a {} byte chunk is not valid here", plain.len());
+    }
+    let payload: Payload<'_, '_> = Payload {
+        msg: plain,
+        aad: &chunk_aad(index, last),
+    };
+    cipher
+        .encrypt(&chunk_nonce(prefix, index), payload)
+        .map_err(|_| anyhow!("chunk encryption failed"))
 }
 
 /// The blob authenticates, but its content is not what the index lists under its id.
@@ -402,15 +600,16 @@ impl<R: Read + Seek> BlobReader<R> {
             plain_size,
             chunk_count: chunk_count(plain_size),
         };
-        // During a re-key, a blob whose first chunk the new key does not open is not re-encrypted yet.
-        if let Some(previous) = &key.previous
-            && let Err(error) = reader.read_chunk(0)
-        {
-            // A failed read tells nothing about the key.
-            if error.is::<io::Error>() {
-                return Err(error);
+        let mut readers = key.readers().skip(1).peekable();
+        // During a re-key, or in a shared folder, an older key may have sealed the blob.
+        while let Some(older) = readers.peek() {
+            match reader.read_chunk(0) {
+                Ok(_) => break,
+                // A failed read tells nothing about the key.
+                Err(error) if error.is::<io::Error>() => return Err(error),
+                Err(_) => reader.cipher = cipher_for(older),
             }
-            reader.cipher = cipher_for(previous);
+            readers.next();
         }
         Ok(reader)
     }
@@ -426,6 +625,11 @@ impl<R: Read + Seek> BlobReader<R> {
     }
 
     pub fn read_chunk(&mut self, index: u64) -> Result<Vec<u8>> {
+        let sealed: Vec<u8> = self.read_sealed(index)?;
+        open_sealed(&self.cipher, &self.prefix, index, self.chunk_count, &sealed)
+    }
+
+    fn read_sealed(&mut self, index: u64) -> Result<Vec<u8>> {
         if index >= self.chunk_count {
             bail!("chunk {index} is past the end of the blob");
         }
@@ -440,15 +644,29 @@ impl<R: Read + Seek> BlobReader<R> {
         ))?;
         let mut sealed: Vec<u8> = vec![0_u8; usize::try_from(plain_len + TAG_SIZE)?];
         self.input.read_exact(&mut sealed)?;
-        self.cipher
-            .decrypt(
-                &chunk_nonce(&self.prefix, index),
-                Payload {
-                    msg: &sealed,
-                    aad: &chunk_aad(index, last),
-                },
-            )
-            .map_err(|_| anyhow!("chunk {index} failed authentication"))
+        Ok(sealed)
+    }
+
+    /// Gives every chunk to `visit`, in order; those of a large file are opened several at once.
+    fn each_chunk(&mut self, mut visit: impl FnMut(&[u8])) -> Result<()> {
+        let mut index: u64 = 0;
+        while index < self.chunk_count {
+            let end: u64 = self.chunk_count.min(index + chunks_at_once(index) as u64);
+            let sealed: Vec<(u64, Vec<u8>)> = (index..end)
+                .map(|index| Ok((index, self.read_sealed(index)?)))
+                .collect::<Result<Vec<(u64, Vec<u8>)>>>()?;
+            let (cipher, prefix, count): (&XChaCha20Poly1305, &[u8; NONCE_PREFIX_SIZE], u64) =
+                (&self.cipher, &self.prefix, self.chunk_count);
+            let opened: Vec<Result<Zeroizing<Vec<u8>>>> =
+                parallel::map(sealed, |(index, sealed)| {
+                    open_sealed(cipher, prefix, index, count, &sealed).map(Zeroizing::new)
+                });
+            for plain in opened {
+                visit(&plain?);
+            }
+            index = end;
+        }
+        Ok(())
     }
 
     /// Reads plaintext bytes `start..=end`, which must lie inside the blob.
@@ -472,10 +690,7 @@ impl<R: Read + Seek> BlobReader<R> {
 
     /// Authenticates every chunk; used before an original file is deleted.
     pub fn verify_all(&mut self) -> Result<()> {
-        for index in 0..self.chunk_count {
-            self.read_chunk(index)?;
-        }
-        Ok(())
+        self.each_chunk(|_| {})
     }
 
     /// Like `verify_all`, and compares the plain content with `hash` (BLAKE3, as hex): two blobs
@@ -485,11 +700,25 @@ impl<R: Read + Seek> BlobReader<R> {
             return self.verify_all();
         }
         let mut check: ContentCheck = ContentCheck::new(hash);
-        for index in 0..self.chunk_count {
-            check.update(&Zeroizing::new(self.read_chunk(index)?));
-        }
+        self.each_chunk(|plain| check.update(plain))?;
         check.finish()
     }
+}
+
+fn open_sealed(
+    cipher: &XChaCha20Poly1305,
+    prefix: &[u8; NONCE_PREFIX_SIZE],
+    index: u64,
+    chunk_count: u64,
+    sealed: &[u8],
+) -> Result<Vec<u8>> {
+    let payload: Payload<'_, '_> = Payload {
+        msg: sealed,
+        aad: &chunk_aad(index, index + 1 == chunk_count),
+    };
+    cipher
+        .decrypt(&chunk_nonce(prefix, index), payload)
+        .map_err(|_| anyhow!("chunk {index} failed authentication"))
 }
 
 /// Reads a blob chunk after chunk, from the first, comparing its content with the hash the
@@ -699,6 +928,47 @@ mod tests {
         Ok(())
     }
 
+    /// Longer than what is handled chunk by chunk, so the threads take part.
+    fn long_content() -> Vec<u8> {
+        let length: usize = CHUNK_SIZE * 27 + 5;
+        (0_u8..251).cycle().take(length).collect()
+    }
+
+    #[test]
+    fn chunks_sealed_together_are_those_sealed_one_by_one() -> TestResult {
+        let (key, plain): (MasterKey, Vec<u8>) = (MasterKey::generate()?, long_content());
+        let chunks: Vec<&[u8]> = plain.chunks(CHUNK_SIZE).collect();
+        let mut together: BlobWriter<Vec<u8>> = BlobWriter::new(Vec::new(), &key)?;
+        together.write_chunks(&chunks[..20], false)?;
+        together.write_chunks(&chunks[20..], true)?;
+        let (blob, size): (Vec<u8>, u64) = together.finish()?;
+        assert_eq!(size, plain.len() as u64);
+        assert!(decrypt_bytes(&key, &blob)? == plain);
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_blob_is_checked_whole_and_in_order() -> TestResult {
+        let (key, plain): (MasterKey, Vec<u8>) = (MasterKey::generate()?, long_content());
+        let mut blob: Vec<u8> = encrypt_bytes(&key, &plain)?;
+        let hash: String = blake3::hash(&plain).to_hex().to_string();
+        let size: u64 = plain.len() as u64;
+        BlobReader::open(Cursor::new(&blob), &key, size)?.verify_content(Some(&hash))?;
+        let sealed_chunk: usize = CHUNK_SIZE + usize::try_from(TAG_SIZE)?;
+        blob[sealed_chunk * 22 + 100] ^= 1;
+        let damaged: Result<()> =
+            BlobReader::open(Cursor::new(&blob), &key, size)?.verify_content(Some(&hash));
+        assert!(damaged.is_err_and(|error| error.to_string().contains("chunk 22 failed")));
+        Ok(())
+    }
+
+    #[test]
+    fn writer_refuses_a_short_chunk_among_several() -> TestResult {
+        let mut writer: BlobWriter<Vec<u8>> = BlobWriter::new(Vec::new(), &MasterKey::generate()?)?;
+        assert!(writer.write_chunks(&[&[1_u8][..], &[2]], true).is_err());
+        Ok(())
+    }
+
     #[test]
     fn read_range_across_a_chunk_boundary_returns_those_bytes() -> TestResult {
         let key: MasterKey = MasterKey::generate()?;
@@ -794,6 +1064,40 @@ mod tests {
         ];
         assert_eq!(decrypt_bytes(&both, &blobs[0])?, b"before");
         assert_eq!(decrypt_bytes(&both, &blobs[1])?, b"after");
+        Ok(())
+    }
+
+    #[test]
+    fn a_shared_folder_reads_what_each_of_its_keys_sealed_and_writes_with_one() -> TestResult {
+        let (home, first, second): (MasterKey, MasterKey, MasterKey) = (
+            MasterKey::generate()?,
+            MasterKey::generate()?,
+            MasterKey::generate()?,
+        );
+        let before: MasterKey =
+            MasterKey::of_folder(&home, std::slice::from_ref(&first)).ok_or("no key")?;
+        let after: MasterKey = before
+            .joined_by(&second)
+            .led_by(Some(&second.folder_key_name()))
+            .ok_or("unknown key")?;
+        let old: Vec<u8> = encrypt_bytes(&before, b"old")?;
+        assert_eq!(decrypt_bytes(&after, &old)?, b"old");
+        assert!(decrypt_bytes(&before, &encrypt_bytes(&after, b"new")?).is_err());
+        assert!(after.is_same(&second) && after.home().is_same(&home));
+        assert!(after.led_by(None).is_some_and(|key| key.is_same(&first)));
+        assert!(after.led_by(Some("other")).is_none());
+        assert_eq!(after.joined_by(&first).folder_keys().len(), 2);
+        assert!(decrypt_bytes(&home, &old).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_keys_of_a_shared_folder_come_back_from_the_wire() -> TestResult {
+        let keys: [MasterKey; 2] = [MasterKey::generate()?, MasterKey::generate()?];
+        let wire: Zeroizing<Vec<u8>> = MasterKey::to_wire(&keys);
+        let back: Vec<MasterKey> = MasterKey::from_wire(&wire).ok_or("refused")?;
+        assert!(back.len() == 2 && back[0].is_same(&keys[0]) && back[1].is_same(&keys[1]));
+        assert!(MasterKey::from_wire(&wire[1..]).is_none());
         Ok(())
     }
 

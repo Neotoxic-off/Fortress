@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
 use super::log_session::write_genesis_log;
-use super::rollback::Tracked;
 use super::{
     INDEX_FILE, LogSession, Session, Vault, VaultError, backup_of, copy_synced, remove_leftover,
 };
@@ -51,7 +50,7 @@ impl Vault {
             return Err(error);
         }
         // The record may follow a longer log, from an upgrade that was undone by hand.
-        self.record_generation(&session.key, Tracked::CreatorLog, log.head_seq());
+        self.record_new_logs(&session.key, log.head_seq());
         self.remove_format_1_index();
         session.log = Some(log);
         Ok(())

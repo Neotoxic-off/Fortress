@@ -1,0 +1,93 @@
+{
+  "rounds": 5,
+  "results": [
+    {
+      "version": "v0.1.0",
+      "largeSeconds": 5.7283,
+      "smallSeconds": 18.7059,
+      "readSeconds": 2.1602,
+      "renameSeconds": 0.0742,
+      "unlockSeconds": 0.3875
+    },
+    {
+      "version": "v0.1.1",
+      "largeSeconds": 5.8162,
+      "smallSeconds": 19.3953,
+      "readSeconds": 2.1089,
+      "renameSeconds": 0.0659,
+      "unlockSeconds": 0.3411
+    },
+    {
+      "version": "v0.1.2",
+      "largeSeconds": 5.9359,
+      "smallSeconds": 21.275,
+      "readSeconds": 2.1193,
+      "renameSeconds": 0.0722,
+      "unlockSeconds": 0.3872
+    },
+    {
+      "version": "v0.1.3",
+      "largeSeconds": 5.7966,
+      "smallSeconds": 22.1201,
+      "readSeconds": 2.1901,
+      "renameSeconds": 0.0757,
+      "unlockSeconds": 0.3881
+    },
+    {
+      "version": "v0.1.4",
+      "largeSeconds": 5.6632,
+      "smallSeconds": 19.5974,
+      "readSeconds": 2.1747,
+      "renameSeconds": 0.0779,
+      "unlockSeconds": 0.3545
+    },
+    {
+      "version": "v0.1.5",
+      "largeSeconds": 5.8305,
+      "smallSeconds": 19.4179,
+      "readSeconds": 2.1796,
+      "renameSeconds": 0.0729,
+      "unlockSeconds": 0.3711
+    },
+    {
+      "version": "v0.2.0",
+      "largeSeconds": 5.6943,
+      "smallSeconds": 20.2772,
+      "readSeconds": 2.1815,
+      "renameSeconds": 0.0802,
+      "unlockSeconds": 0.3906
+    },
+    {
+      "version": "v0.2.1",
+      "largeSeconds": 5.7915,
+      "smallSeconds": 23.1128,
+      "readSeconds": 2.245,
+      "renameSeconds": 0.0839,
+      "unlockSeconds": 0.3542
+    },
+    {
+      "version": "v1.0.0",
+      "largeSeconds": 5.9607,
+      "smallSeconds": 13.5598,
+      "readSeconds": 4.4326,
+      "renameSeconds": 0.0551,
+      "unlockSeconds": 1.3553
+    },
+    {
+      "version": "v1.1.0",
+      "largeSeconds": 6.6386,
+      "smallSeconds": 12.8285,
+      "readSeconds": 4.3901,
+      "renameSeconds": 0.0469,
+      "unlockSeconds": 1.4021
+    },
+    {
+      "version": "v1.2.0",
+      "largeSeconds": 4.4253,
+      "smallSeconds": 6.7708,
+      "readSeconds": 3.4699,
+      "renameSeconds": 0.0488,
+      "unlockSeconds": 1.4437
+    }
+  ]
+}

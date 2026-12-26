@@ -14,7 +14,7 @@ use super::log_session::{LogSession, log_key, read_logs, roster_of};
 use super::rollback::Tracked;
 use super::{Session, Vault, VaultError};
 use crate::crypto::MasterKey;
-use crate::oplog::{DeviceId, Log, Op, Roster, Standing, read_log_file};
+use crate::oplog::{DeviceId, Log, Op, Role, Roster, Standing, read_log_file};
 
 const NO_DEVICES: &str = "Upgrade the vault before adding devices to it.";
 const NOT_THE_CREATOR: &str = "Only the device that created the vault can approve or remove devices. If that device is lost, run Re-key Vault on this one: it takes over that role.";
@@ -32,18 +32,20 @@ pub struct KnownDevice {
     /// What the device calls itself; `None` before it said so.
     pub name: Option<String>,
     pub standing: Standing,
+    /// What its user may do in a shared folder; `None` in a vault of one person.
+    pub role: Option<Role>,
     /// This is the device the vault is open on.
     pub is_this_one: bool,
 }
 
 /// The logs of an open vault, and who counts in them.
-struct Members {
-    roster: Roster,
-    logs: BTreeMap<DeviceId, Log>,
+pub(super) struct Members {
+    pub roster: Roster,
+    pub logs: BTreeMap<DeviceId, Log>,
 }
 
 impl Members {
-    fn read(log: &LogSession, key: &MasterKey) -> Result<Self, VaultError> {
+    pub fn read(log: &LogSession, key: &MasterKey) -> Result<Self, VaultError> {
         let root: &Path = log
             .folder()
             .parent()
@@ -137,8 +139,13 @@ impl Vault {
             Ok(ids
                 .into_iter()
                 .map(|id| KnownDevice {
-                    name: members.roster.name(&id).map(str::to_owned),
+                    name: if log.origin().is_shared && id != own {
+                        members.roster.told_name(&id)
+                    } else {
+                        members.roster.name(&id).map(str::to_owned)
+                    },
                     standing: members.roster.standing(&id),
+                    role: members.roster.role(&id),
                     is_this_one: id == own,
                     id,
                 })
@@ -150,7 +157,7 @@ impl Vault {
     /// Approving it again changes nothing.
     pub fn approve_device(&self, device: &DeviceId) -> Result<(), VaultError> {
         self.with_members(|log, key, members| {
-            if log.device_id() != log.origin().genesis {
+            if log.device_id() != log.origin().genesis || log.origin().is_shared {
                 return rejected(NOT_THE_CREATOR);
             }
             if device.verifying_key().is_none() {
@@ -171,7 +178,7 @@ impl Vault {
     /// It keeps the files and the vault key it has: only a re-key makes that key useless.
     pub fn remove_device(&self, device: &DeviceId) -> Result<(), VaultError> {
         self.with_members(|log, key, members| {
-            if log.device_id() != log.origin().genesis {
+            if log.device_id() != log.origin().genesis || log.origin().is_shared {
                 return rejected(NOT_THE_CREATOR);
             }
             match members.roster.standing(device) {

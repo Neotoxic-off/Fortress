@@ -1,13 +1,14 @@
 import { ApiError, OLDER_COPY_CODE, unlockVault } from "./api.js";
 import { button, icon, nameElement, required } from "./dom.js";
 import { folderRows, withDescendants, type NodeId, type TreeRow, type VaultNode } from "./model.js";
-import { ROOT_NAME } from "./sidebar.js";
 import { errorMessage } from "./toast.js";
 
 export interface MoveRequest {
   readonly title: string;
   /** The vault contents, read again after a folder is created. */
   readonly nodes: () => readonly VaultNode[];
+  /** The name of the top, above every folder. */
+  readonly root: string;
   readonly moving: ReadonlySet<NodeId>;
   /** Creates a folder, refreshes the vault contents and returns the new id. */
   readonly createFolder: (parent: NodeId | null, name: string) => Promise<NodeId>;
@@ -44,6 +45,9 @@ const ALERTS: readonly [
   "first-import",
   "older-copy",
   "remove-device",
+  "erase-export",
+  "remove-person",
+  "leave-folder",
 ] = [
   "delete",
   "export-warning",
@@ -53,6 +57,9 @@ const ALERTS: readonly [
   "first-import",
   "older-copy",
   "remove-device",
+  "erase-export",
+  "remove-person",
+  "leave-folder",
 ];
 
 type AlertName = (typeof ALERTS)[number];
@@ -95,6 +102,16 @@ export function confirmRemoveDevice(title: string): Promise<boolean> {
   return ask("remove-device", title);
 }
 
+/** Says what removing someone from a shared folder does and does not; true to go on. */
+export function confirmRemovePerson(title: string): Promise<boolean> {
+  return ask("remove-person", title);
+}
+
+/** Says what leaving a shared folder does; resolves true to go on. */
+export function confirmLeaveFolder(title: string): Promise<boolean> {
+  return ask("leave-folder", title);
+}
+
 /** Says what Show Only These guards and what it does not; resolves true to go on. */
 export function confirmShowOnly(title: string): Promise<boolean> {
   return ask("show-only", title);
@@ -109,9 +126,12 @@ export function confirmFirstImport(): Promise<boolean> {
  * Says the vault is older than this PC last saw, with the server's `detail` naming the files;
  * resolves true when the user opens it anyway.
  */
-export function confirmOlderCopy(detail: string): Promise<boolean> {
+export function confirmOlderCopy(
+  detail: string,
+  title: string = "This vault is older than expected",
+): Promise<boolean> {
   required("older-copy-detail", HTMLElement).textContent = detail;
-  return ask("older-copy", "This vault is older than expected");
+  return ask("older-copy", title);
 }
 
 /**
@@ -145,6 +165,14 @@ export function confirmImportDuplicates(title: string): Promise<boolean | null> 
 /** Closes the duplicates question, if open, without answering it. */
 export function dismissImportDuplicates(): void {
   dismiss("duplicates");
+}
+
+/** Closes everything asked over the vault, unanswered: it is locking. */
+export function dismissQuestions(): void {
+  for (const name of [...ALERTS, "move", "tags", "login"]) {
+    const dialog: HTMLDialogElement = required(`${name}-dialog`, HTMLDialogElement);
+    if (dialog.open) dialog.close(DISMISSED);
+  }
 }
 
 /** Closes the question about items from Explorer, if open, without answering it. */
@@ -298,7 +326,7 @@ class MoveSession {
     const rows: TreeRow[] = folderRows(nodes, "all", withDescendants(nodes, this.request.moving));
     this.rows.clear();
     this.elements.tree.replaceChildren(
-      this.treeRow(null, ROOT_NAME, 0),
+      this.treeRow(null, this.request.root, 0),
       ...rows.map((row: TreeRow) => this.treeRow(row.folder.id, row.folder.name, row.depth + 1)),
     );
     this.elements.confirm.disabled = alreadyInside(nodes, this.request.moving, this.target);

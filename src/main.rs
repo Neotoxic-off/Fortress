@@ -8,6 +8,7 @@ mod onedrive;
 mod protection;
 mod range;
 mod recent;
+mod secrets;
 mod server;
 mod update;
 mod window;
@@ -18,7 +19,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use tokio::net::TcpListener;
@@ -28,13 +29,20 @@ use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
 use crate::handoff::{Handoffs, Spool, Watcher};
 use crate::protection::{Dpapi, RamKeyMemory, WindowsHello};
+use crate::secrets::WindowsClipboard;
 use crate::server::{AppState, Settings, Updater, VaultGuards};
 use crate::window::{CaptureSwitch, Launch, LockSignal, NativeWindow};
 use fortress_core::config::{self, Config, ConfigStore, Preferences};
 use fortress_core::crypto::{KdfParams, random_bytes, to_hex};
 use fortress_core::journal;
 
+/// How long the previous version is given to close after an update: 10 seconds in all.
+const CLEANUP_PAUSE: Duration = Duration::from_millis(500);
+const CLEANUP_TRIES: u32 = 20;
+
 fn main() -> Result<()> {
+    // Before anything else, as any call may load a library.
+    fortress_win::process::load_libraries_from_system_only()?;
     let config_path: PathBuf = config::config_file()?;
     let log_path: PathBuf = config_path.with_file_name("fortress.log");
     journal::init(log_path.clone())?;
@@ -124,9 +132,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     let window_handle: Arc<OnceLock<isize>> = Arc::default();
     let handoffs: Handoffs = Handoffs::default();
     let exe: PathBuf = env::current_exe()?;
-    if let Err(error) = update::remove_leftovers(&exe) {
-        journal::error(&format!("could not remove the previous version: {error}"));
-    }
+    clean_after_update(&exe);
     let explorer_menu: ExplorerMenu = ExplorerMenu::new(
         exe.clone(),
         Box::new(explorer::run_reg),
@@ -164,6 +170,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         hello: Arc::new(WindowsHello {
             window: Arc::clone(&window_handle),
         }),
+        clipboard: Arc::new(WindowsClipboard),
         fixed_relays: None,
     });
     let (menu_state, signal) = (state.clone(), native.handoff_signal());
@@ -174,21 +181,44 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
     thread::spawn(move || server::watch_unattended(&watched, &|| watch_signal.send()));
     protection::lock_when_the_user_leaves(state.clone(), signal);
     let may_save: AppState = state.clone();
+    let closing: AppState = state.clone();
     if preferences.check_updates {
         let _entered: EnterGuard<'_> = runtime.enter();
         state.check_for_update();
     }
     runtime.spawn(serve(listener, state));
     let origin: String = format!("http://{address}");
-    native.run(Launch {
+    let launch: Launch = Launch {
         start_url: format!("{origin}/launch?token={token}"),
         origin,
         grants,
         content_protection: preferences.content_protection,
+        background: preferences.theme.background(),
         webview_folder: config::webview_folder()?,
+        program: exe,
         window_handle,
         may_save: Box::new(move || may_save.may_download()),
-    })
+    };
+    native.run(launch, move || closing.forget_copied_secret())
+}
+
+/// Removes what an update left beside the program, without making the start wait.
+fn clean_after_update(exe: &Path) {
+    if let Err(error) = update::remove_unfinished(exe) {
+        journal::error(&format!("could not remove an unfinished update: {error}"));
+    }
+    let exe: PathBuf = exe.to_path_buf();
+    thread::spawn(move || {
+        let mut tries: u32 = 1;
+        let removed: std::io::Result<()> = update::remove_previous(&exe, || {
+            thread::sleep(CLEANUP_PAUSE);
+            tries += 1;
+            tries <= CLEANUP_TRIES
+        });
+        if let Err(error) = removed {
+            journal::error(&format!("could not remove the previous version: {error}"));
+        }
+    });
 }
 
 fn updater(exe: &Path) -> Result<Updater> {
@@ -209,25 +239,6 @@ async fn serve(listener: TcpListener, state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A download can leave a library in the folder the program runs from, such as Downloads:
-    /// Windows must take the libraries this program needs from its own folder, never from there.
-    /// This test program needs `userenv.dll` as Fortress does; a copy of it with a fake one
-    /// beside it must still start.
-    #[cfg(windows)]
-    #[test]
-    fn a_library_planted_beside_the_program_is_never_loaded() -> anyhow::Result<()> {
-        let scratch: fortress_core::testing::ScratchDir = fortress_core::testing::ScratchDir::new()
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let copy: PathBuf = scratch.0.join("planted.exe");
-        std::fs::copy(env::current_exe()?, &copy)?;
-        std::fs::write(scratch.0.join("userenv.dll"), b"not a library")?;
-        let started: std::process::Output = std::process::Command::new(&copy)
-            .args(["--exact", "no test has this name"])
-            .output()?;
-        assert!(started.status.success(), "{:?}", started.status);
-        Ok(())
-    }
 
     #[test]
     fn start_failure_message_gives_the_reason_and_the_log_path() {

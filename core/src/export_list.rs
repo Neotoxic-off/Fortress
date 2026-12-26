@@ -9,9 +9,10 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::crypto::{MasterKey, decrypt_bytes, encrypt_bytes};
+use crate::crypto::MasterKey;
 use crate::index::NodeId;
 use crate::journal;
+use crate::trusted_file::TrustedFile;
 
 const KIND: &str = "fortress-exports";
 const VERSION: u32 = 1;
@@ -69,12 +70,12 @@ pub fn encode(key: &MasterKey, entries: &[PendingExport]) -> Result<Vec<u8>> {
         entries: entries.to_vec(),
     };
     let plain: Zeroizing<Vec<u8>> = Zeroizing::new(serde_json::to_vec(&list)?);
-    encrypt_bytes(key, &plain)
+    TrustedFile::ExportList.seal(key, &plain)
 }
 
 /// The valid entries of a saved list; fails when the bytes are not an export list.
 pub fn decode(key: &MasterKey, bytes: &[u8]) -> Result<Vec<PendingExport>> {
-    let plain: Zeroizing<Vec<u8>> = Zeroizing::new(decrypt_bytes(key, bytes)?);
+    let plain: Zeroizing<Vec<u8>> = TrustedFile::ExportList.open(key, bytes)?;
     let list: ExportList = serde_json::from_slice(&plain)?;
     if list.kind != KIND || list.version != VERSION {
         bail!("not a Fortress export list");
@@ -119,7 +120,7 @@ mod tests {
     fn decode_of_bytes_with_another_tag_fails() -> TestResult {
         let key: MasterKey = MasterKey::generate()?;
         let plain: &[u8; 41] = br#"{"kind":"photo","version":1,"entries":[]}"#;
-        assert!(decode(&key, &encrypt_bytes(&key, plain)?).is_err());
+        assert!(decode(&key, &TrustedFile::ExportList.seal(&key, plain)?).is_err());
         Ok(())
     }
 
@@ -127,7 +128,7 @@ mod tests {
     fn decode_of_an_untagged_list_fails() -> TestResult {
         let key: MasterKey = MasterKey::generate()?;
         let plain: &[u8; 52] = br#"[{"part":"C:/Out/.a.part","placeholder":"C:/Out/a"}]"#;
-        assert!(decode(&key, &encrypt_bytes(&key, plain)?).is_err());
+        assert!(decode(&key, &TrustedFile::ExportList.seal(&key, plain)?).is_err());
         Ok(())
     }
 

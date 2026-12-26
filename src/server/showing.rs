@@ -88,6 +88,7 @@ pub(super) fn allows(shown: &[NodeId], request: &Request) -> bool {
                 "/" | "/favicon.svg" | "/api/status" | "/api/preferences" | "/api/nodes"
             ) || path.starts_with("/css/")
                 || path.starts_with("/js/")
+                || path.starts_with("/art/")
                 || of_shown("/api/thumbs/")
                 // No query: `?download=true` is the one that hands out a copy.
                 || (of_shown("/api/files/") && request.uri().query().is_none())

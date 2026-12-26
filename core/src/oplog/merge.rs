@@ -9,6 +9,10 @@ use super::{Entry, MAX_DRIFT_MILLIS, Op, Origin, Place, Stamp, roster};
 use crate::index::{Index, Node, NodeId, NodeKind, Trashed, name_key, numbered_name};
 
 const MILLIS_PER_SECOND: u64 = 1000;
+/// The last second of the year 9999: what someone in a shared folder writes past it is no date.
+const LATEST_SECOND: u64 = 253_402_300_799;
+/// Deepest folder of a shared folder, so that what one person nests never fills memory with paths.
+const MOST_DEPTH: usize = 64;
 
 struct Draft<'a> {
     name: String,
@@ -46,6 +50,10 @@ pub fn merge(origin: &Origin, entries: &[Entry], now: u64) -> Index {
     drafts.retain(|id, _| !purged.contains(id));
     rehome_orphans(&mut drafts);
     cut_loops(&mut drafts);
+    if origin.is_shared {
+        cut_depths(&mut drafts);
+        cut_dates(&mut drafts);
+    }
     let names: BTreeMap<NodeId, String> = settled_names(&drafts);
     Index::from_parts(into_nodes(drafts, &names), purged)
 }
@@ -96,7 +104,10 @@ fn replay<'a>(ordered: &[&'a Entry]) -> (Drafts<'a>, BTreeSet<NodeId>) {
             | Op::DeviceJoin
             | Op::DeviceAdd { .. }
             | Op::DeviceName { .. }
-            | Op::DeviceRemove { .. } => {}
+            | Op::DeviceRemove { .. }
+            | Op::Grant { .. }
+            | Op::KeyChange { .. }
+            | Op::FolderName { .. } => {}
         }
     }
     (drafts, purged)
@@ -135,31 +146,70 @@ fn rehome_orphans(drafts: &mut Drafts<'_>) {
 /// Two moves made apart can put folders inside each other; the latest move in a loop goes to
 /// the root instead.
 fn cut_loops(drafts: &mut Drafts<'_>) {
-    while let Some(id) = latest_move_in_a_loop(drafts) {
+    for id in latest_move_of_each_loop(drafts) {
         if let Some(draft) = drafts.get_mut(&id) {
             draft.place = Place::Folder { parent: None };
         }
     }
 }
 
-fn latest_move_in_a_loop(drafts: &Drafts<'_>) -> Option<NodeId> {
-    let mut rooted: BTreeSet<&NodeId> = BTreeSet::new();
+/// What is nested deeper than `MOST_DEPTH` goes to the root, with all it holds.
+fn cut_depths(drafts: &mut Drafts<'_>) {
+    let mut inside: BTreeMap<&NodeId, Vec<&NodeId>> = BTreeMap::new();
+    let mut pending: Vec<(&NodeId, usize)> = Vec::new();
+    for (id, draft) in &*drafts {
+        match parent_of(draft) {
+            Some(parent) => inside.entry(parent).or_default().push(id),
+            None => pending.push((id, 1)),
+        }
+    }
+    let mut too_deep: Vec<NodeId> = Vec::new();
+    while let Some((id, depth)) = pending.pop() {
+        let depth: usize = if depth > MOST_DEPTH {
+            too_deep.push(id.clone());
+            1
+        } else {
+            depth
+        };
+        let held: &[&NodeId] = inside.get(id).map_or(&[], Vec::as_slice);
+        pending.extend(held.iter().map(|child| (*child, depth + 1)));
+    }
+    for id in too_deep {
+        if let Some(draft) = drafts.get_mut(&id) {
+            draft.place = Place::Folder { parent: None };
+        }
+    }
+}
+
+fn cut_dates(drafts: &mut Drafts<'_>) {
+    for draft in drafts.values_mut() {
+        draft.modified = draft.modified.min(LATEST_SECOND);
+        if let Place::Trash { at, .. } = &mut draft.place {
+            *at = (*at).min(LATEST_SECOND);
+        }
+    }
+}
+
+/// Each item has one folder at most, so no two loops share an item. Every item is walked once: a
+/// hostile device may send very many.
+fn latest_move_of_each_loop(drafts: &Drafts<'_>) -> Vec<NodeId> {
+    let mut latest: Vec<NodeId> = Vec::new();
+    let mut walked: BTreeSet<&NodeId> = BTreeSet::new();
     for start in drafts.keys() {
         let mut path: Vec<&NodeId> = Vec::new();
         let mut current: Option<&NodeId> = Some(start);
-        while let Some(id) = current.filter(|id| !rooted.contains(id)) {
-            if let Some(position) = path.iter().position(|seen| *seen == id) {
-                return path[position..]
-                    .iter()
-                    .max_by_key(|member| drafts.get(**member).map(|draft| draft.place_stamp))
-                    .map(|member| (*member).clone());
-            }
+        while let Some(id) = current.filter(|id| walked.insert(id)) {
             path.push(id);
             current = drafts.get(id).and_then(parent_of);
         }
-        rooted.extend(path);
+        // The walk ended on an item of this same path: from there on, the path is a loop.
+        let latest_move: Option<&&NodeId> = path
+            .iter()
+            .skip_while(|id| Some(**id) != current)
+            .max_by_key(|id| drafts.get(**id).map(|draft| draft.place_stamp));
+        latest.extend(latest_move.map(|id| (*id).clone()));
     }
-    None
+    latest
 }
 
 /// The name each item ends with. Outside the Trash, names in one folder differ by more than
@@ -182,11 +232,12 @@ fn settled_names(drafts: &Drafts<'_>) -> BTreeMap<NodeId, String> {
             .map(|(_, draft)| name_key(&draft.name))
             .collect();
         let mut kept: BTreeSet<String> = BTreeSet::new();
+        let mut numbers: BTreeMap<String, u64> = BTreeMap::new();
         for (id, draft) in items {
             let name: String = if kept.insert(name_key(&draft.name)) {
                 draft.name.clone()
             } else {
-                free_name(&draft.name, &mut taken)
+                free_name(&draft.name, &mut taken, &mut numbers)
             };
             kept.insert(name_key(&name));
             names.insert(id.clone(), name);
@@ -195,14 +246,20 @@ fn settled_names(drafts: &Drafts<'_>) -> BTreeMap<NodeId, String> {
     names
 }
 
-fn free_name(name: &str, taken: &mut BTreeSet<String>) -> String {
-    let mut counter: u64 = 2_u64;
+/// `name` with the first number, from 2, that makes it differ from every name `taken`. `numbers`
+/// keeps the last one given for each name, so that very many items of one name take no longer each.
+fn free_name(
+    name: &str,
+    taken: &mut BTreeSet<String>,
+    numbers: &mut BTreeMap<String, u64>,
+) -> String {
+    let number: &mut u64 = numbers.entry(name_key(name)).or_insert(1);
     loop {
-        let candidate: String = numbered_name(name, counter);
+        *number += 1;
+        let candidate: String = numbered_name(name, *number);
         if taken.insert(name_key(&candidate)) {
             return candidate;
         }
-        counter += 1;
     }
 }
 
@@ -251,6 +308,7 @@ mod tests {
         Origin {
             vault: VAULT,
             genesis: device(1),
+            is_shared: false,
         }
     }
 
@@ -416,6 +474,67 @@ mod tests {
         assert_eq!(node(&index, 1)?.name, "a.txt");
         assert_eq!(node(&index, 2)?.name, "A (3).TXT");
         assert_eq!(node(&index, 3)?.name, "a (2).txt");
+        Ok(())
+    }
+
+    /// Any 32 hex digits, for more items than `id` can name.
+    fn wide_id(number: u64) -> NodeId {
+        NodeId::try_from(format!("{number:032x}")).unwrap_or_else(|_| unreachable!())
+    }
+
+    /// Far more items than a merge that compares each with all the others ends in time: the vault
+    /// cannot lock while it merges.
+    const VERY_MANY: u64 = 100_000;
+
+    #[test]
+    fn very_many_items_of_one_name_are_numbered_in_turn() -> TestResult {
+        let entries: Vec<Entry> = (1..=VERY_MANY)
+            .map(|number| {
+                let op: Op = Op::Create {
+                    id: wide_id(number),
+                    name: "a.txt".to_owned(),
+                    place: in_folder(None),
+                    modified: 1,
+                    kind: text_file(),
+                };
+                entry(1, number, number, op)
+            })
+            .collect();
+        let index: Index = merged(&entries);
+        assert_eq!(index.get(&wide_id(1))?.name, "a.txt");
+        assert_eq!(
+            index.get(&wide_id(VERY_MANY))?.name,
+            format!("a ({VERY_MANY}).txt")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn very_many_loops_are_each_cut_at_their_latest_move() -> TestResult {
+        let inside = |parent: u64| Place::Folder {
+            parent: Some(wide_id(parent)),
+        };
+        let entries: Vec<Entry> = (1..=VERY_MANY)
+            .map(|number| {
+                // 1 and 2 hold each other, as do 3 and 4...
+                let other: u64 = ((number - 1) ^ 1) + 1;
+                let op: Op = Op::Create {
+                    id: wide_id(number),
+                    name: number.to_string(),
+                    place: inside(other),
+                    modified: 1,
+                    kind: NodeKind::Folder,
+                };
+                entry(1, number, number, op)
+            })
+            .collect();
+        let index: Index = merged(&entries);
+        assert_eq!(index.get(&wide_id(VERY_MANY))?.parent, None);
+        assert_eq!(
+            index.get(&wide_id(VERY_MANY - 1))?.parent,
+            Some(wide_id(VERY_MANY))
+        );
+        assert_eq!(index.get(&wide_id(2))?.parent, None);
         Ok(())
     }
 

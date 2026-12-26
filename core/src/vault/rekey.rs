@@ -26,6 +26,7 @@ use crate::index::{Index, Node, NodeId, NodeKind};
 use crate::parallel;
 use crate::repair;
 use crate::task::Task;
+use crate::trusted_file::TrustedFile;
 
 /// A re-encrypted copy waits under this extension until it decrypts whole.
 pub const REKEY_EXTENSION: &str = "rekey";
@@ -185,6 +186,19 @@ fn label(index: &Index, file: &EncryptedFile) -> String {
         })
 }
 
+/// Seals the file at `path` again when `role` proves it is one Fortress wrote there: its proof is
+/// made with the key too.
+fn reseal(key: &MasterKey, role: TrustedFile, path: &Path) -> Result<()> {
+    let bytes: Vec<u8> = match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    match role.resealed(key, &bytes)? {
+        Some(sealed) => Ok(write_atomic(path, &sealed)?),
+        None => Ok(()),
+    }
+}
+
 /// Re-encrypts `file`. When no key opens it, what can be made again is, and the reason to
 /// report anything else is returned: its bytes stay, as only the user may delete them.
 fn rekey_or_settle(
@@ -192,6 +206,11 @@ fn rekey_or_settle(
     index: &Index,
     file: &EncryptedFile,
 ) -> Result<Option<&'static str>> {
+    match file.role {
+        Role::ExportList => reseal(key, TrustedFile::ExportList, &file.path)?,
+        Role::Settings => reseal(key, TrustedFile::Settings, &file.path)?,
+        Role::Blob | Role::Sidecar | Role::Thumbnail => {}
+    }
     if rekey_file(key, &file.path)? {
         return Ok(None);
     }

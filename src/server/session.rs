@@ -153,12 +153,14 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
 #[serde(rename_all = "camelCase")]
 enum PickMode {
     Files,
+    Version,
     Folders,
     Location,
     Export,
     Backup,
     Repair,
     Package,
+    Logins,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +172,10 @@ fn show_picker(mode: PickMode) -> Vec<PathBuf> {
     let dialog: rfd::FileDialog = rfd::FileDialog::new();
     match mode {
         PickMode::Files => dialog.set_title("Import Files").pick_files(),
+        PickMode::Version => dialog
+            .set_title("Choose the New Version")
+            .pick_file()
+            .map(|file| vec![file]),
         PickMode::Folders => dialog.set_title("Import Folders").pick_folders(),
         PickMode::Location => dialog
             .set_title("Choose a Folder")
@@ -192,6 +198,11 @@ fn show_picker(mode: PickMode) -> Vec<PathBuf> {
             .add_filter("Fortress share package", &[share::EXTENSION])
             .pick_file()
             .map(|file| vec![file]),
+        PickMode::Logins => dialog
+            .set_title("Import Passwords")
+            .add_filter("Exported passwords", &["csv", "json"])
+            .pick_file()
+            .map(|file| vec![file]),
     }
     .unwrap_or_default()
 }
@@ -209,7 +220,8 @@ pub(super) async fn pick(
         PickMode::Backup => GrantKind::Backup,
         PickMode::Repair => GrantKind::Repair,
         PickMode::Package => GrantKind::Package,
-        PickMode::Files | PickMode::Folders => GrantKind::Import,
+        PickMode::Logins => GrantKind::Logins,
+        PickMode::Files | PickMode::Version | PickMode::Folders => GrantKind::Import,
     };
     let picked: Vec<PathBuf> = blocking(move || Ok(show_picker(mode))).await?;
     let usable: Vec<PathBuf> = picked
@@ -359,6 +371,7 @@ pub(super) async fn unlock(
     })
     .await?;
     state.start_sync_soon();
+    state.open_folders_soon();
     Ok(StatusCode::NO_CONTENT)
 }
 

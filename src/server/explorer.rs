@@ -9,6 +9,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
+use super::folders::Scoped;
 use super::transfer::{ImportRequest, start_import};
 use super::{ApiError, AppState, blocking};
 use crate::explorer::ExplorerMenu;
@@ -231,8 +232,15 @@ async fn import_items(
     let granted: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let grants: &Grants = &state.0.grants;
     grants.allow(GrantKind::Import, granted.iter().cloned())?;
-    let started: Result<Json<ImportProgress>, ApiError> =
-        start_import(State(state.clone()), Json(ImportRequest { parent, paths })).await;
+    let started: Result<Json<ImportProgress>, ApiError> = start_import(
+        Scoped(state.clone()),
+        Json(ImportRequest {
+            parent,
+            replaces: None,
+            paths,
+        }),
+    )
+    .await;
     if started.is_err() {
         grants.take_all(GrantKind::Import, &granted)?;
         return started;

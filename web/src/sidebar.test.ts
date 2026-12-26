@@ -8,14 +8,18 @@ import {
   type NodeId,
   type VaultNode,
 } from "./model.js";
+import type { SharedFolder } from "./schema.js";
 import {
   libraryEntries,
   navEntries,
   type NavEntry,
   rowLocation,
+  type SharedEntry,
+  sharedEntries,
   type SidebarView,
   storageSummary,
 } from "./sidebar.js";
+import type { Space } from "./space.js";
 
 function folder(id: NodeId, parent: NodeId | null, name: string): FolderNode {
   return { kind: "folder", id, parent, name, modified: 0 };
@@ -49,6 +53,45 @@ describe("navEntries", () => {
   ])("lists %s", (_case: string, location: Location, expected: NavEntry[]) => {
     const view: SidebarView = { nodes, byId: indexById(nodes), location, searching: false };
     expect(navEntries(view)).toEqual(expected);
+  });
+});
+
+describe("sharedEntries", () => {
+  const family: SharedFolder = {
+    id: "fam",
+    name: "Family",
+    state: "open",
+    role: "editor",
+    arrivals: 0,
+    filesLeft: 0,
+  };
+  const lost: SharedFolder = { id: "lost", name: "Lost", state: "missing" };
+
+  function rows(space: Space): unknown[] {
+    return sharedEntries({
+      nodes,
+      byId: indexById(nodes),
+      location: null,
+      searching: false,
+      folders: [family, lost],
+      space,
+    }).map((entry: SharedEntry) => [entry.label, entry.icon, entry.depth]);
+  }
+
+  it("lists the folders alone while the vault is on screen", () => {
+    expect(rows(null)).toEqual([
+      ["Family", "people", 0],
+      ["Lost", "warning", 0],
+    ]);
+  });
+
+  it("lists what is in the one on screen below it", () => {
+    expect(rows("fam")).toEqual([
+      ["Family", "people", 0],
+      ["Trips", "folder", 1],
+      ["Trash", "trash", 1],
+      ["Lost", "warning", 0],
+    ]);
   });
 });
 

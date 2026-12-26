@@ -41,7 +41,11 @@ pub(super) async fn store_preferences(
         .preferences
         .write()
         .map_err(|_| internal("preferences lock poisoned"))?;
-    let vault: Option<Arc<Vault>> = state.vault().ok().filter(|vault| vault.is_initialized());
+    // An open vault counts even when its header was moved away meanwhile.
+    let vault: Option<Arc<Vault>> = state
+        .vault()
+        .ok()
+        .filter(|vault| vault.is_initialized() || vault.is_unlocked().unwrap_or(true));
     if let Some(vault) = &vault
         && preferences.protection() != current.protection()
     {

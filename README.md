@@ -54,37 +54,23 @@ See the [user guide](docs/GUIDE.md#updates).
 <details>
 <summary><b>Screenshots</b></summary>
 
-|                                                                                                    |                                                                                           |
-| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| ![Setup wizard](docs/screenshots/welcome.png)                                                      | ![Lock screen](docs/screenshots/lock.png)                                                 |
-| **Setup.** Choose where the encrypted vault lives.                                                 | **Locked.** One master password opens everything.                                         |
-| ![List view](docs/screenshots/list.png)                                                            | ![Context menu](docs/screenshots/context-menu.png)                                        |
-| **List view.** Kind, size and date, next to the grid view.                                         | **Organize.** Select, open, move, export, trash.                                          |
-| ![Photo preview](docs/screenshots/viewer.png)                                                      | ![Video playback](docs/screenshots/video.png)                                             |
-| **Preview.** A photo fills the window, with a filmstrip below.                                     | **Videos and audio** play inside the vault.                                               |
-| ![Markdown preview](docs/screenshots/markdown.png)                                                 | ![PDF preview](docs/screenshots/pdf.png)                                                  |
-| **Text and Markdown** render in the vault, never as live HTML.                                     | **PDFs** open in the built-in viewer.                                                     |
-| ![Export](docs/screenshots/export.png)                                                             | ![Trash](docs/screenshots/trash.png)                                                      |
-| **Export** unencrypted copies, photos without location and camera details.                         | **Trash.** Put Back, or delete for good.                                                  |
-| ![Recovery key](docs/screenshots/recovery-key.png)                                                 | ![Reset password](docs/screenshots/forgot.png)                                            |
-| **Recovery key.** Shown once at setup, to write down (a demo value here).                          | **Forgot your password?** The recovery key sets a new one.                                |
-| ![Photo zoom](docs/screenshots/zoom.png)                                                           | ![Sort menu](docs/screenshots/sort-menu.png)                                              |
-| **Zoom.** Double-click or scroll to zoom into a photo.                                             | **Sort** by name, kind, date or size; the choice is kept.                                 |
-| ![Import in progress](docs/screenshots/import.png)                                                 | ![Check Vault](docs/screenshots/check.png)                                                |
-| **Import.** Cancel stops at once; originals not yet in the vault stay where they are.              | **Check Vault** decrypts every file to find damage.                                       |
-| ![Back Up Vault](docs/screenshots/backup.png)                                                      | ![OneDrive warning](docs/screenshots/onedrive.png)                                        |
-| **Back Up Vault** keeps a verified encrypted mirror in a folder you pick.                          | **OneDrive.** A warning when the vault sits in a synced folder.                           |
-| ![Photos by month](docs/screenshots/photos.png)                                                    | ![Photos by year](docs/screenshots/photos-years.png)                                      |
-| **Photos.** Every photo and video of the vault, by the month it was taken.                         | **Years.** The same timeline by year, or as one long grid.                                |
-| ![Command palette](docs/screenshots/palette.png)                                                   | ![Duplicates question](docs/screenshots/duplicates.png)                                   |
-| **Ctrl+Space** finds actions, folders and files.                                                   | **Duplicates.** Fortress asks before importing files it already holds.                    |
-| ![Share passphrase](docs/screenshots/share.png)                                                    | ![Re-key Vault](docs/screenshots/rekey.png)                                               |
-| **Share as Package.** One encrypted file, opened with a passphrase shown once (a demo value here). | **Re-key Vault** encrypts every file again, so old passwords and old copies stop working. |
-| ![Items sent from Explorer](docs/screenshots/explorer.png)                                         | ![Settings](docs/screenshots/settings.png)                                                |
-| **Add to Fortress** in the Explorer menu sends files to Unsorted, after a question.                | **Settings.** Themes, privacy, Explorer menu, password, recovery key and vault care.      |
+|                                                                            |                                                                |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| ![Lock screen](docs/screenshots/lock.png)                                  | ![List view](docs/screenshots/list.png)                        |
+| **Locked.** One master password opens everything.                          | **List view.** Kind, size and date, next to the grid view.     |
+| ![Photos by month](docs/screenshots/photos.png)                            | ![Photo preview](docs/screenshots/viewer.png)                  |
+| **Photos.** Every photo and video of the vault, by the month it was taken. | **Preview.** A photo fills the window, with a filmstrip below. |
+| ![Passwords](docs/screenshots/passwords.png)                               | ![Context menu](docs/screenshots/context-menu.png)             |
+| **Passwords**, with one-time codes and a list of the weak and reused ones. | **Organize.** Star, tag, move, export, send a copy, trash.     |
+| ![A shared folder](docs/screenshots/shared.png)                            | ![People of a shared folder](docs/screenshots/people.png)      |
+| **Shared folders** stay in sync with the people you choose.                | **People.** Each can view, edit or own the folder.             |
+| ![Typing the code of a new person](docs/screenshots/invite-code.png)       | ![Activity of a shared folder](docs/screenshots/activity.png)  |
+| **Invite.** Nobody comes in before you type the 6 digits they read to you. | **Activity.** Who added, renamed or removed what.              |
+| ![Themes in Settings](docs/screenshots/settings.png)                       | ![The Paper theme](docs/screenshots/paper.png)                 |
+| **Settings.** 22 themes, privacy, passwords and vault care.                | **Paper**, one of the light themes.                            |
 
-<sub>The screenshots show the real UI with demo content: rendered landscapes, generated audio and
-video.</sub>
+<sub>The screenshots show the real UI with demo content. `node scripts/screenshots.mjs docs/screenshots`
+makes them again.</sub>
 
 </details>
 
@@ -92,9 +78,15 @@ video.</sub>
 
 - **One master password**, plus a recovery key shown once at setup.
 - **Import moves, not copies:** each file is encrypted, verified, then its original is wiped.
-- **Previews** of photos, videos, audio, PDF, text and Markdown; a **Photos** timeline by date.
+- **Previews** of photos, videos, audio, PDF, Office documents, e-mails, tables, ZIP lists, text and
+  Markdown; a **Photos** timeline by date.
+- **Passwords**, with a generator, one-time codes and imports from browsers and other managers.
+- **Stars, tags, folder colors** and a search that filters by type, tag or date.
+- **22 themes**, animated backgrounds, and colors, shapes and icons to mix as you like.
 - **Export** unencrypted copies, photos without location and camera details.
-- **Share as Package:** one encrypted file opened with a passphrase.
+- **Shared folders** for several people, with roles, encrypted from one PC to the other. They never see
+  the rest of your vault.
+- **Send a Copy:** one encrypted file opened with a passphrase.
 - **Trash**, then delete for good: the only way to destroy an item.
 - **Back Up, Check and Repair** the vault; **Re-key** so old passwords and copies stop working.
 - **Sync between your PCs**, encrypted and with no account: pick your other PC in a
@@ -159,6 +151,19 @@ only to a folder picked in a native dialog.
 What Fortress protects against, and what it does not, is in [SECURITY.md](SECURITY.md), with how
 to report a vulnerability privately. When something goes wrong (a forgotten password, a dead PC,
 a damaged vault), see [If something goes wrong](docs/GUIDE.md#if-something-goes-wrong).
+
+## Performance
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance-dark.svg" />
+  <img src="docs/performance-light.svg" alt="Time taken by each version for five tasks: importing a 512 MB file, importing 500 small files, reading the large file, renaming among 10,000 items and unlocking" width="860" />
+</picture>
+
+Median of 5 runs of the vault engine of each version on the same Windows 11 PC, in turn. Unlocking and
+reading got slower on purpose in 1.0.0: the password costs four times more memory to guess, and a
+file is checked whole before it is handed back. The numbers are in
+[docs/performance.json](docs/performance.json); [scripts/bench-versions.mjs](scripts/bench-versions.mjs)
+measures them again.
 
 ## Build
 

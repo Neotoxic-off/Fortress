@@ -109,11 +109,11 @@ pub(super) fn file_nodes(index: &Index) -> Vec<ListedFile<'_>> {
         .collect()
 }
 
-/// Sets the totals of a run over `files`.
+/// Adds `files` to what the run handles: a backup covers the shared folders too.
 pub(super) fn announce(task: &Task, files: &[ListedFile<'_>]) -> Result<()> {
     task.update(|progress| {
-        progress.total_files = files.len() as u64;
-        progress.total_bytes = files.iter().map(|file| file.size).sum();
+        progress.total_files += files.len() as u64;
+        progress.total_bytes += files.iter().map(|file| file.size).sum::<u64>();
     })
 }
 

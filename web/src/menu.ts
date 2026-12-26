@@ -1,4 +1,5 @@
 import { button, element, icon, required, type IconName } from "./dom.js";
+import type { FolderColor } from "./marks.js";
 
 export interface MenuItem {
   readonly label: string;
@@ -8,6 +9,8 @@ export interface MenuItem {
   readonly danger?: true;
   /** Set on a choice among several (a sort order): the menu marks the chosen one. */
   readonly checked?: boolean;
+  /** A dot of this color follows the label. */
+  readonly color?: FolderColor;
 }
 
 const VIEWPORT_MARGIN: number = 8;
@@ -46,6 +49,11 @@ export function itemButton(
   );
   if (item.hint !== undefined) created.title = item.hint;
   created.append(icon(item.icon), element("span", "", item.label));
+  if (item.color !== undefined) {
+    const dot: HTMLSpanElement = element("span", "color-dot");
+    dot.dataset["color"] = item.color;
+    created.append(dot);
+  }
   return created;
 }
 

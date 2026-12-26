@@ -94,7 +94,7 @@ describe("kindLabel", () => {
     ["an MP3 song", fileNamed("song.mp3", "audio/mpeg"), "MP3 audio"],
     ["a PDF", fileNamed("report.pdf", "application/pdf"), "PDF document"],
     ["a text file", fileNamed("notes.txt", "text/plain"), "TXT document"],
-    ["an archive", fileNamed("backup.zip", "application/zip"), "ZIP file"],
+    ["an archive", fileNamed("backup.zip", "application/zip"), "ZIP archive"],
     ["an image without extension", fileNamed("scan", "image/png"), "Image"],
     ["a file without extension", fileNamed("LICENSE", "application/octet-stream"), "File"],
   ])("names the kind of %s", (_case: string, node: VaultNode, expected: string) => {
@@ -113,5 +113,9 @@ describe("formatModified", () => {
     ["last year", new Date(2025, 0, 2, 9, 5), "2 Jan 2025, 09:05"],
   ])("dates an item modified %s", (_case: string, modified: Date, expected: string) => {
     expect(formatModified(seconds(modified), now, formats)).toBe(expected);
+  });
+
+  it("is empty for a date no clock shows", () => {
+    expect(formatModified(Number.MAX_SAFE_INTEGER, now, formats)).toBe("");
   });
 });

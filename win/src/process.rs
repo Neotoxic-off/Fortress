@@ -13,6 +13,9 @@ use windows::Win32::Security::{
     PSECURITY_DESCRIPTOR,
 };
 use windows::Win32::System::ErrorReporting::WerAddExcludedApplication;
+use windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -22,6 +25,13 @@ use windows::core::{BOOL, HSTRING, PCWSTR, w};
 /// Reading or writing memory, injecting a thread, duplicating a handle or taking a dump are
 /// refused; an administrator using the debug privilege is not stopped.
 const OWNER_MAY_ONLY_QUERY_AND_END: PCWSTR = w!("D:P(A;;0x00101001;;;OW)");
+
+/// From now on, Windows looks for every library loaded by name in System32 only, never in the
+/// folder the program runs from, where a download may have dropped a fake one.
+pub fn load_libraries_from_system_only() -> io::Result<()> {
+    // SAFETY: the call takes a flag and only changes where this process looks for libraries.
+    Ok(unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }?)
+}
 
 /// Refuses other programs of this user the rights to read this process's memory or dump it.
 pub fn deny_memory_access() -> io::Result<()> {

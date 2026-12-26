@@ -1,5 +1,6 @@
 import { fetchPreferences, savePreferences } from "./api.js";
 import { DEFAULT_AUTO_LOCK_MINUTES } from "./idle.js";
+import { DEFAULT_LOOK } from "./look.js";
 import type { Preferences } from "./schema.js";
 import { DEFAULT_SORT } from "./sort.js";
 import { DEFAULT_THEME } from "./theme.js";
@@ -12,6 +13,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sort: DEFAULT_SORT,
   checkUpdates: true,
   animatedBackground: true,
+  look: DEFAULT_LOOK,
   importExplained: false,
 };
 

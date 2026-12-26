@@ -117,7 +117,7 @@ fn read_error(error: io::Error) -> VaultError {
     }
 }
 
-fn counter(task: &Task) -> impl FnMut(u64) -> io::Result<()> + '_ {
+pub(crate) fn counter(task: &Task) -> impl FnMut(u64) -> io::Result<()> + '_ {
     move |bytes| {
         task.update(|progress| progress.done_bytes += bytes)
             .map_err(io::Error::other)
@@ -317,11 +317,22 @@ impl Seek for Section<'_> {
 }
 
 /// The plain content of a blob, each chunk authenticated before any of it is handed out.
-struct Plain<R: Read + Seek> {
+pub(crate) struct Plain<R: Read + Seek> {
     reader: BlobReader<R>,
     next: u64,
     chunk: Zeroizing<Vec<u8>>,
     offset: usize,
+}
+
+impl<R: Read + Seek> Plain<R> {
+    pub fn new(reader: BlobReader<R>) -> Self {
+        Self {
+            reader,
+            next: 0,
+            chunk: Zeroizing::default(),
+            offset: 0,
+        }
+    }
 }
 
 impl<R: Read + Seek> Read for Plain<R> {
@@ -487,6 +498,7 @@ fn discard_all(vault: &Vault, staged: Vec<Option<StagedFile>>) {
 
 fn new_file(entry: &Entry, staged: StagedFile, parent: Option<NodeId>) -> NewFile {
     NewFile {
+        replaces: None,
         parent,
         name: entry.path.last().cloned().unwrap_or_default(),
         staged,
@@ -586,14 +598,8 @@ impl Package {
         };
         let reader: BlobReader<Section<'_>> =
             BlobReader::open(section, &key, placed.file.size).map_err(|_| rejected(DAMAGED))?;
-        let mut plain: Plain<Section<'_>> = Plain {
-            reader,
-            next: 0,
-            chunk: Zeroizing::default(),
-            offset: 0,
-        };
         let staged: StagedFile = vault
-            .stage_stream(&mut plain, &mut counter(task))?
+            .stage_stream(&mut Plain::new(reader), &mut counter(task))?
             .with_zone(self.zone.clone());
         task.update(|progress| progress.done_files += 1)?;
         Ok(staged)

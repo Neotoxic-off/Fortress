@@ -10,11 +10,24 @@ use fortress_core::index::IndexError;
 use fortress_core::journal;
 use fortress_core::vault::VaultError;
 
+const INTERNAL: &str = "Something went wrong inside Fortress.";
+
 pub(super) fn internal(message: &str) -> ApiError {
     ApiError(VaultError::Internal(anyhow!(message.to_owned())))
 }
 
 pub(super) struct ApiError(pub(super) VaultError);
+
+impl ApiError {
+    /// What the user is told; the cause of an internal failure goes to the journal.
+    pub(super) fn reason(&self) -> String {
+        if let VaultError::Internal(error) = &self.0 {
+            journal::error(&format!("request failed: {}", journal::reason(error)));
+            return INTERNAL.to_owned();
+        }
+        self.0.to_string()
+    }
+}
 
 impl From<VaultError> for ApiError {
     fn from(error: VaultError) -> Self {
@@ -58,22 +71,12 @@ impl IntoResponse for ApiError {
             VaultError::WeakPassword | VaultError::Rejected(_) | VaultError::Index(_) => {
                 StatusCode::BAD_REQUEST
             }
-            VaultError::Internal(error) => {
-                journal::error(&format!("request failed: {}", journal::reason(error)));
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(ErrorBody {
-                        error: "Something went wrong inside Fortress.".to_owned(),
-                        code: None,
-                    }),
-                )
-                    .into_response();
-            }
+            VaultError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
             status,
             Json(ErrorBody {
-                error: self.0.to_string(),
+                error: self.reason(),
                 code: matches!(self.0, VaultError::OlderCopy(_)).then_some(OLDER_COPY_CODE),
             }),
         )

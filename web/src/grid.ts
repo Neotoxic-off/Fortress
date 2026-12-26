@@ -16,10 +16,12 @@ import {
   paletteIndex,
   type FileKind,
   type FileNode,
+  type Marks,
   type NodeId,
   type VaultNode,
   visibleText,
 } from "./model.js";
+import { marksOf } from "./marks.js";
 import { thumbnailUrl } from "./thumbs.js";
 
 /** Draws a file's art at once, and optionally loads more when the tile nears the viewport. */
@@ -37,7 +39,10 @@ const ART_KINDS: Readonly<Record<FileKind, ArtKind>> = {
   audio: { draw: drawAudio },
   pdf: { draw: drawPdf },
   text: { load: showSnippet },
-  other: { draw: drawOther },
+  document: { draw: drawGlyph },
+  archive: { draw: drawGlyph },
+  font: { draw: drawGlyph },
+  other: { draw: drawGlyph },
 };
 
 export const FALLBACK_GLYPHS: Readonly<Record<FileKind, IconName>> = {
@@ -46,6 +51,9 @@ export const FALLBACK_GLYPHS: Readonly<Record<FileKind, IconName>> = {
   audio: "audio",
   pdf: "documents",
   text: "documents",
+  document: "documents",
+  archive: "package",
+  font: "file",
   other: "file",
 };
 
@@ -56,6 +64,9 @@ const KIND_NOUNS: Readonly<Record<FileKind, string>> = {
   audio: "audio",
   pdf: "document",
   text: "document",
+  document: "document",
+  archive: "archive",
+  font: "font",
   other: "file",
 };
 
@@ -86,19 +97,20 @@ const LOCAL_DATES: DateFormats = dateFormats(undefined);
 /** "Folder", "JPEG image", or "Image" when the name has no extension. */
 export function kindLabel(node: VaultNode): string {
   if (node.kind === "folder") return "Folder";
-  const noun: string = KIND_NOUNS[fileKind(node.mime)];
+  const noun: string = KIND_NOUNS[fileKind(node)];
   const extension: string = extensionLabel(node.name);
   if (extension !== "") return `${extension} ${noun}`;
   return `${noun.charAt(0).toUpperCase()}${noun.slice(1)}`;
 }
 
-/** "Today, 14:03" for today, otherwise the locale's medium date and short time. */
+/** "Today, 14:03" for today, otherwise the locale's medium date and short time; "" for no date. */
 export function formatModified(
   seconds: number,
   now: Date,
   formats: DateFormats = LOCAL_DATES,
 ): string {
   const modified: Date = new Date(seconds * MILLISECONDS_PER_SECOND);
+  if (Number.isNaN(modified.getTime())) return "";
   if (modified.toDateString() === now.toDateString()) {
     return `Today, ${formats.time.format(modified)}`;
   }
@@ -120,7 +132,7 @@ export function tileMeta(node: VaultNode, childCount: number): string {
 export function tileSignature(node: VaultNode, meta: string, now: Date): string {
   const file: (string | number)[] = node.kind === "file" ? [node.mime, node.size] : [];
   const date: string = formatModified(node.modified, now);
-  return JSON.stringify([node.kind, node.name, node.modified, date, meta, ...file]);
+  return JSON.stringify([node.kind, node.name, node.modified, date, meta, marksOf(node), ...file]);
 }
 
 /** Length of the part of a name to preselect when renaming: files keep their extension. */
@@ -136,14 +148,27 @@ export function createTile(node: VaultNode, meta: string, now: Date): HTMLElemen
   tile.id = tileElementId(node.id);
   tile.dataset["id"] = node.id;
   tile.title = visibleText(node.name);
+  const { color, starred, tags }: Marks = marksOf(node);
+  if (color !== null && node.kind === "folder") tile.dataset["color"] = color;
+  if (tags.length > 0) tile.title += `\n${tags.map(visibleText).join(", ")}`;
+  const art: HTMLElement = createArt(node);
+  if (starred) art.append(starBadge());
   tile.append(
-    createArt(node),
+    art,
     nameElement("span", "tile-name", node.name),
     element("span", "tile-kind", kindLabel(node)),
     element("span", "tile-meta", meta),
     element("span", "tile-date", formatModified(node.modified, now)),
   );
   return tile;
+}
+
+function starBadge(): HTMLElement {
+  const badge: HTMLSpanElement = element("span", "star-badge");
+  badge.setAttribute("role", "img");
+  badge.setAttribute("aria-label", "Starred");
+  badge.append(icon("star"));
+  return badge;
 }
 
 export function setSelected(tile: HTMLElement, selected: boolean): void {
@@ -223,7 +248,7 @@ function createArt(node: VaultNode): HTMLElement {
     art.append(cloneTemplate("tpl-folder-art"), checkMark());
     return art;
   }
-  const kind: FileKind = fileKind(node.mime);
+  const kind: FileKind = fileKind(node);
   const art: HTMLDivElement = element("div", `art art-${kind}`);
   const { draw, load }: ArtKind = ART_KINDS[kind];
   draw?.(art, node);
@@ -288,8 +313,8 @@ function drawPdf(art: HTMLElement): void {
   art.append(cloneTemplate("tpl-pdf-art"));
 }
 
-function drawOther(art: HTMLElement, file: FileNode): void {
-  art.append(glyph("other"));
+function drawGlyph(art: HTMLElement, file: FileNode): void {
+  art.append(glyph(fileKind(file)));
   const extension: string = extensionLabel(file.name);
   if (extension !== "") art.append(element("span", "badge", extension));
 }
@@ -303,7 +328,7 @@ async function showThumbnail(art: HTMLElement, file: FileNode): Promise<void> {
     const url: string | null = await thumbnailUrl(file);
     if (url === null) {
       art.classList.add("no-thumb");
-      art.prepend(glyph(fileKind(file.mime)));
+      art.prepend(glyph(fileKind(file)));
       return;
     }
     const image: HTMLImageElement = element("img", "thumb");
@@ -325,7 +350,7 @@ async function showSnippet(art: HTMLElement, file: FileNode): Promise<void> {
   // An empty file, or one that is not really text, still looks like a file.
   if (text.trim() === "") {
     art.classList.add("no-thumb");
-    art.prepend(glyph(fileKind(file.mime)));
+    art.prepend(glyph(fileKind(file)));
     return;
   }
   art.prepend(element("pre", "snippet", text));

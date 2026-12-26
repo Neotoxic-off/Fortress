@@ -14,7 +14,6 @@
   --stage-sweep-width: 28vw;
   --stage-fortress-opacity: 0.6;
   --motion-sweep: 14s;
-  --motion-pulse: 6s;
   --radius: 12px;
   --content-width: 72rem;
   --font-text:
@@ -299,12 +298,6 @@ p {
   opacity: var(--stage-fortress-opacity);
 }
 
-.stage-fortress-glow {
-  fill: var(--color-accent);
-  opacity: 0.4;
-  animation: pulse var(--motion-pulse) ease-in-out infinite;
-}
-
 /* The band of light moves right while its inner layer moves back, so lit dots stay on the grid. */
 .stage-lit {
   position: absolute;
@@ -325,10 +318,6 @@ p {
 @media (prefers-reduced-motion: reduce) {
   .stage-sweep {
     display: none;
-  }
-
-  .stage-fortress-glow {
-    animation: none;
   }
 }
 
@@ -351,17 +340,6 @@ p {
   66%,
   to {
     transform: translateX(-100vw);
-  }
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.15;
-  }
-
-  50% {
-    opacity: 0.7;
   }
 }
 

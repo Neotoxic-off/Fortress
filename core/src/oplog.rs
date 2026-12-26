@@ -2,19 +2,23 @@
 //! index is what `merge` rebuilds from every log, the same on each device whatever order the
 //! entries arrived in. An entry states the value a field took, not the action that set it.
 
+mod activity;
 mod device;
 mod diff;
 mod frame;
 mod hlc;
 mod log;
+mod members;
 mod merge;
 mod roster;
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
+pub use activity::{Action, Event, Subject, activity};
 pub use device::{Device, Devices, Head, SecretProtector};
 pub use diff::{ImmutableChange, diff};
 pub use frame::{Batch, Frame, FrameError, Position, open_frame, seal_frame};
@@ -24,6 +28,7 @@ pub use log::{
     Damage, Log, LogError, MAX_LOG_BYTES, append_frame, create_log_folder, empty_log_bytes,
     log_folder, log_path, read_log, read_log_bytes, read_log_file,
 };
+pub use members::{Members, Role, allows};
 pub use merge::merge;
 pub use roster::{Roster, Standing};
 
@@ -95,6 +100,8 @@ impl DeviceId {
 pub struct Origin {
     pub vault: VaultId,
     pub genesis: DeviceId,
+    /// The vault is a folder shared between people, where each may only do what `Members` says.
+    pub is_shared: bool,
 }
 
 /// Names one vault among all, so a log can never be read as part of another vault.
@@ -196,10 +203,33 @@ pub enum Op {
     Purge {
         ids: Vec<NodeId>,
     },
+    /// In a shared folder, `device` has `role` from its entry `after_seq` + 1 on. The grant with
+    /// the highest `turn` wins.
+    Grant {
+        device: DeviceId,
+        role: Role,
+        after_seq: u64,
+        turn: u64,
+    },
+    /// In a shared folder, what is written from now on is sealed with the key of this public name.
+    /// The one with the highest `turn` wins.
+    KeyChange {
+        name: String,
+        turn: u64,
+        /// The removed devices its author knew of: any other may have received the key.
+        without: BTreeSet<DeviceId>,
+    },
+    /// The name of a shared folder.
+    FolderName {
+        name: String,
+    },
 }
 
 /// Most items one purge may name; a larger purge is split, so no frame grows past its limit.
 pub const MAX_PURGE_IDS: usize = 10_000;
+
+/// Hex of the public name of a key (`MasterKey::public_name`).
+const KEY_NAME_LENGTH: usize = 64;
 
 /// Longest name a device may give itself, in characters.
 const MAX_DEVICE_NAME_CHARS: usize = 64;
@@ -228,14 +258,16 @@ impl Op {
     pub(crate) fn is_valid(&self) -> bool {
         match self {
             Self::Create { name, kind, .. } => validate_name(name).is_ok() && has_real_size(kind),
-            Self::Rename { name, .. } => validate_name(name).is_ok(),
+            Self::Rename { name, .. } | Self::FolderName { name } => validate_name(name).is_ok(),
+            Self::KeyChange { name, .. } => name.len() == KEY_NAME_LENGTH,
             Self::Purge { ids } => ids.len() <= MAX_PURGE_IDS,
             Self::DeviceName { name } => is_device_name(name),
             Self::Place { .. }
             | Self::Genesis { .. }
             | Self::DeviceJoin
             | Self::DeviceAdd { .. }
-            | Self::DeviceRemove { .. } => true,
+            | Self::DeviceRemove { .. }
+            | Self::Grant { .. } => true,
         }
     }
 
@@ -248,6 +280,9 @@ impl Op {
                 | Self::DeviceAdd { .. }
                 | Self::DeviceName { .. }
                 | Self::DeviceRemove { .. }
+                | Self::Grant { .. }
+                | Self::KeyChange { .. }
+                | Self::FolderName { .. }
         )
     }
 

@@ -3,10 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
     <title>Fortress</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/themes.css" />
+    <link rel="stylesheet" href="/css/look.css" />
     <link rel="stylesheet" href="/css/base.css" />
     <link rel="stylesheet" href="/css/lock.css" />
     <link rel="stylesheet" href="/css/layout.css" />
@@ -20,6 +21,8 @@
     <link rel="stylesheet" href="/css/settings.css" />
     <link rel="stylesheet" href="/css/browsing.css" />
     <link rel="stylesheet" href="/css/safety.css" />
+    <link rel="stylesheet" href="/css/passwords.css" />
+    <link rel="stylesheet" href="/css/shared.css" />
     <link rel="stylesheet" href="/css/titlebar.css" />
     <script type="module" src="/js/main.js"></script>
   </head>
@@ -86,6 +89,9 @@
           </div>
         </div>
       </div>
+      <!-- The background chosen in Settings: what stands still, and what moves over it. -->
+      <canvas id="scene-backdrop" class="scene"></canvas>
+      <canvas id="scene-particles" class="scene"></canvas>
     </div>
 
     <svg class="sprite" aria-hidden="true">
@@ -142,6 +148,10 @@
         <circle cx="10" cy="10" r="7" />
         <path d="M10 9 V14 M10 6.5 V6.6" />
       </symbol>
+      <symbol id="i-copy" viewBox="0 0 20 20">
+        <rect x="7" y="7" width="9.5" height="9.5" rx="2" />
+        <path d="M13 7 V5.5 A2 2 0 0 0 11 3.5 H5.5 A2 2 0 0 0 3.5 5.5 V11 A2 2 0 0 0 5.5 13 H7" />
+      </symbol>
       <symbol id="i-key" viewBox="0 0 20 20">
         <circle cx="7" cy="10" r="3.5" />
         <path d="M10.5 10 H17 M14.5 10 V13 M16.5 10 V12" />
@@ -163,6 +173,20 @@
           d="M2.5 10 C4.5 6.3 7 4.5 10 4.5 S15.5 6.3 17.5 10 C15.5 13.7 13 15.5 10 15.5 S4.5 13.7 2.5 10 Z"
         />
         <circle cx="10" cy="10" r="2.5" />
+      </symbol>
+      <symbol id="i-star" viewBox="0 0 20 20">
+        <path
+          d="M10 2.8 L12.2 7.5 L17.3 8.1 L13.5 11.6 L14.5 16.7 L10 14.2 L5.5 16.7 L6.5 11.6 L2.7 8.1 L7.8 7.5 Z"
+        />
+      </symbol>
+      <symbol id="i-people" viewBox="0 0 20 20">
+        <circle cx="7.5" cy="6.8" r="2.8" />
+        <path d="M2.5 16 V15 A4 4 0 0 1 6.5 11 H8.5 A4 4 0 0 1 12.5 15 V16" />
+        <path d="M12.8 4.3 A2.8 2.8 0 0 1 12.8 9.3 M14.5 11.4 A4 4 0 0 1 17.5 15 V16" />
+      </symbol>
+      <symbol id="i-tag" viewBox="0 0 20 20">
+        <path d="M3 3 H10 L17 10 L10 17 L3 10 Z" />
+        <circle cx="6.8" cy="6.8" r="1.2" />
       </symbol>
       <symbol id="i-open" viewBox="0 0 20 20"><path d="M8 4 H16 V12 M16 4 L5 15" /></symbol>
       <symbol id="i-package" viewBox="0 0 20 20">
@@ -551,16 +575,39 @@
             <p class="section-title">Library</p>
             <div id="library-nav" class="nav-list"></div>
           </div>
-          <div class="sidebar-section sidebar-folders">
+          <div class="sidebar-section">
             <p class="section-title">Folders</p>
             <div id="folder-tree" class="nav-list"></div>
           </div>
-          <div class="sidebar-footer">
-            <div id="update-notice" class="backup-reminder" hidden>
-              <p id="update-notice-text" class="fine-print" aria-live="polite"></p>
-              <button id="update-notice-button" type="button" class="button secondary small">
-                What’s New
+          <div class="sidebar-section sidebar-last">
+            <div class="section-head">
+              <p id="shared-title" class="section-title">Shared</p>
+              <button
+                id="shared-add"
+                type="button"
+                class="section-add"
+                aria-haspopup="menu"
+                aria-label="New or Join Shared Folder"
+                title="New or Join Shared Folder"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
               </button>
+            </div>
+            <div id="shared-nav" class="nav-list" role="group" aria-labelledby="shared-title"></div>
+          </div>
+          <div class="sidebar-footer">
+            <div id="update-notice" class="update-notice" hidden>
+              <p id="update-notice-text" class="fine-print" aria-live="polite"></p>
+              <div id="update-notice-bar" class="meter" hidden>
+                <div
+                  id="update-notice-meter"
+                  class="meter-fill"
+                  role="progressbar"
+                  aria-label="Update progress"
+                ></div>
+              </div>
+              <button id="update-notice-button" type="button" class="button primary small"></button>
+              <button id="update-notes-button" type="button" class="link-button">What’s New</button>
             </div>
             <div id="backup-reminder" class="backup-reminder" hidden>
               <p id="backup-reminder-text" class="fine-print"></p>
@@ -571,6 +618,10 @@
             <p id="storage-summary" class="fine-print"></p>
             <p id="sync-notice" class="fine-print" role="status" hidden></p>
             <div class="nav-list sidebar-actions">
+              <button id="passwords-button" type="button" class="nav-row">
+                <svg class="icon" aria-hidden="true"><use href="#i-key" /></svg>
+                Passwords
+              </button>
               <button id="devices-button" type="button" class="nav-row">
                 <svg class="icon" aria-hidden="true"><use href="#i-laptop" /></svg>
                 Devices
@@ -679,6 +730,17 @@
             >
               <svg class="icon" aria-hidden="true"><use href="#i-folder-plus" /></svg>
             </button>
+            <button
+              id="people-button"
+              type="button"
+              class="button secondary"
+              aria-label="People"
+              title="People"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-people" /></svg>
+              <span class="import-label">People</span>
+            </button>
             <button id="empty-trash" type="button" class="button secondary" hidden>
               <svg class="icon" aria-hidden="true"><use href="#i-trash" /></svg>
               Empty Trash
@@ -696,6 +758,13 @@
             </button>
           </header>
 
+          <div
+            id="search-filters"
+            class="search-filters"
+            role="group"
+            aria-label="Search filters"
+            hidden
+          ></div>
           <div id="list-header" class="list-header" role="table" aria-label="Sort items" hidden>
             <div class="list-row" role="row">
               <div class="list-column" role="columnheader" data-sort-key="name" aria-sort="none">
@@ -734,16 +803,49 @@
           </div>
         </main>
 
+        <section id="passwords-view" class="browser" aria-labelledby="passwords-title" hidden>
+          <header class="toolbar">
+            <div class="titles">
+              <h1 id="passwords-title" class="location-name">Passwords</h1>
+              <p id="logins-count" class="location-detail"></p>
+            </div>
+            <label class="search">
+              <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+              <span class="visually-hidden">Search logins</span>
+              <input id="logins-search" type="search" placeholder="Search" autocomplete="off" />
+            </label>
+            <button id="logins-import" type="button" class="button secondary">Import…</button>
+            <button id="login-new" type="button" class="button primary">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+              New Login
+            </button>
+          </header>
+          <div class="passwords-columns">
+            <div class="logins-side">
+              <div id="logins-filters" class="logins-filters" role="group" aria-label="Show"></div>
+              <div id="logins-list" class="logins-list" role="group" aria-label="Logins"></div>
+              <p id="logins-none" class="fine-print" hidden>No login matches.</p>
+            </div>
+            <div id="login-detail" class="login-detail"></div>
+          </div>
+        </section>
+
         <section id="update-view" class="update-view" aria-labelledby="update-title" hidden>
           <header class="update-header">
             <h2 id="update-title" class="dialog-title"></h2>
             <span class="spacer"></span>
-            <button id="update-install" type="button" class="button primary" hidden>
-              Install Update
-            </button>
+            <button id="update-page-button" type="button" class="button primary"></button>
             <button id="update-close" type="button" class="button secondary">Back to Files</button>
           </header>
-          <p id="update-state" class="toggle-detail" aria-live="polite"></p>
+          <p id="update-page-text" class="toggle-detail" aria-live="polite"></p>
+          <div id="update-page-bar" class="meter" hidden>
+            <div
+              id="update-page-meter"
+              class="meter-fill"
+              role="progressbar"
+              aria-label="Update progress"
+            ></div>
+          </div>
           <article id="update-notes" class="markdown update-notes"></article>
         </section>
 
@@ -884,23 +986,18 @@
                   <div class="settings-row-text">
                     <p id="theme-title" class="settings-row-title">Theme</p>
                     <p class="settings-row-detail">
-                      Colors for the whole window. Ctrl+Space also switches themes.
+                      Colors, shapes and type for the whole window. Ctrl+Space also switches themes.
                     </p>
                   </div>
-                  <div
-                    id="theme-options"
-                    class="theme-options"
-                    role="radiogroup"
-                    aria-labelledby="theme-title"
-                  ></div>
+                  <div id="theme-options" role="radiogroup" aria-labelledby="theme-title"></div>
                 </div>
                 <div class="settings-row">
                   <div class="settings-row-text">
                     <label for="animated-background" class="settings-row-title">
-                      Lock screen light
+                      Moving background
                     </label>
                     <p id="animated-background-detail" class="settings-row-detail">
-                      A light crosses the dots behind the lock screen. Off keeps them still.
+                      Rests while you use another window. Off keeps the background still.
                     </p>
                   </div>
                   <input
@@ -910,6 +1007,17 @@
                     role="switch"
                     aria-describedby="animated-background-detail"
                   />
+                </div>
+              </div>
+              <h3 class="settings-heading">Your Look</h3>
+              <div class="settings-card">
+                <div id="look-options"></div>
+                <div class="settings-row">
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Back to the theme</p>
+                    <p class="settings-row-detail">Undoes every choice above, not the theme.</p>
+                  </div>
+                  <button id="look-reset" type="button" class="button secondary">Reset Look</button>
                 </div>
               </div>
             </section>
@@ -1222,18 +1330,23 @@
                 </div>
                 <div class="settings-row">
                   <div class="settings-row-text">
-                    <p class="settings-row-title">Check now</p>
-                    <p
-                      id="update-settings-status"
-                      class="settings-row-status"
-                      aria-live="polite"
-                    ></p>
-                    <p class="settings-row-detail">Asks GitHub once, whatever the setting above.</p>
+                    <p class="settings-row-title">Software update</p>
+                    <p id="update-settings-text" class="settings-row-status" aria-live="polite"></p>
+                    <div id="update-settings-bar" class="meter" hidden>
+                      <div
+                        id="update-settings-meter"
+                        class="meter-fill"
+                        role="progressbar"
+                        aria-label="Update progress"
+                      ></div>
+                    </div>
                   </div>
                   <div class="settings-control">
-                    <button id="update-check-button" type="button" class="button secondary">
-                      Check Now
-                    </button>
+                    <button
+                      id="update-settings-button"
+                      type="button"
+                      class="button secondary"
+                    ></button>
                   </div>
                 </div>
               </div>
@@ -1314,7 +1427,14 @@
             </button>
           </div>
           <p id="import-current" class="import-current"></p>
-          <div class="meter"><div id="import-meter" class="meter-fill"></div></div>
+          <div class="meter">
+            <div
+              id="import-meter"
+              class="meter-fill"
+              role="progressbar"
+              aria-label="Progress"
+            ></div>
+          </div>
           <p id="import-detail" class="import-detail"></p>
           <ul id="import-failures" class="import-failures" hidden></ul>
           <button id="import-cancel" type="button" class="button secondary import-cancel" hidden>
@@ -1336,7 +1456,14 @@
             </button>
           </div>
           <p id="export-current" class="import-current"></p>
-          <div class="meter"><div id="export-meter" class="meter-fill"></div></div>
+          <div class="meter">
+            <div
+              id="export-meter"
+              class="meter-fill"
+              role="progressbar"
+              aria-label="Progress"
+            ></div>
+          </div>
           <p id="export-detail" class="import-detail"></p>
           <ul id="export-failures" class="import-failures" hidden></ul>
           <button id="export-cancel" type="button" class="button secondary import-cancel" hidden>
@@ -1358,7 +1485,9 @@
             </button>
           </div>
           <p id="check-current" class="import-current"></p>
-          <div class="meter"><div id="check-meter" class="meter-fill"></div></div>
+          <div class="meter">
+            <div id="check-meter" class="meter-fill" role="progressbar" aria-label="Progress"></div>
+          </div>
           <p id="check-detail" class="import-detail"></p>
           <ul id="check-failures" class="import-failures" hidden></ul>
         </aside>
@@ -1377,7 +1506,14 @@
             </button>
           </div>
           <p id="backup-current" class="import-current"></p>
-          <div class="meter"><div id="backup-meter" class="meter-fill"></div></div>
+          <div class="meter">
+            <div
+              id="backup-meter"
+              class="meter-fill"
+              role="progressbar"
+              aria-label="Progress"
+            ></div>
+          </div>
           <p id="backup-detail" class="import-detail"></p>
           <ul id="backup-failures" class="import-failures" hidden></ul>
         </aside>
@@ -1396,7 +1532,14 @@
             </button>
           </div>
           <p id="repair-current" class="import-current"></p>
-          <div class="meter"><div id="repair-meter" class="meter-fill"></div></div>
+          <div class="meter">
+            <div
+              id="repair-meter"
+              class="meter-fill"
+              role="progressbar"
+              aria-label="Progress"
+            ></div>
+          </div>
           <p id="repair-detail" class="import-detail"></p>
           <ul id="repair-failures" class="import-failures" hidden></ul>
         </aside>
@@ -1415,9 +1558,32 @@
             </button>
           </div>
           <p id="rekey-current" class="import-current"></p>
-          <div class="meter"><div id="rekey-meter" class="meter-fill"></div></div>
+          <div class="meter">
+            <div id="rekey-meter" class="meter-fill" role="progressbar" aria-label="Progress"></div>
+          </div>
           <p id="rekey-detail" class="import-detail"></p>
           <ul id="rekey-failures" class="import-failures" hidden></ul>
+        </aside>
+
+        <aside id="copy-panel" class="import-panel" aria-live="polite" hidden>
+          <div class="import-head">
+            <p id="copy-title" class="import-title"></p>
+            <button
+              id="copy-dismiss"
+              type="button"
+              class="round-button small"
+              aria-label="Dismiss"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <p id="copy-current" class="import-current"></p>
+          <div class="meter">
+            <div id="copy-meter" class="meter-fill" role="progressbar" aria-label="Progress"></div>
+          </div>
+          <p id="copy-detail" class="import-detail"></p>
+          <ul id="copy-failures" class="import-failures" hidden></ul>
         </aside>
 
         <aside id="share-panel" class="import-panel" aria-live="polite" hidden>
@@ -1434,7 +1600,9 @@
             </button>
           </div>
           <p id="share-current" class="import-current"></p>
-          <div class="meter"><div id="share-meter" class="meter-fill"></div></div>
+          <div class="meter">
+            <div id="share-meter" class="meter-fill" role="progressbar" aria-label="Progress"></div>
+          </div>
           <p id="share-detail" class="import-detail"></p>
           <ul id="share-failures" class="import-failures" hidden></ul>
         </aside>
@@ -1646,6 +1814,179 @@
       </div>
     </dialog>
 
+    <dialog
+      id="remove-person-dialog"
+      class="alert"
+      aria-labelledby="remove-person-title"
+      aria-describedby="remove-person-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="remove-person-title" class="alert-title"></h2>
+      <p id="remove-person-detail" class="alert-detail">
+        They get nothing new from now on, and this is final. They keep the files they already
+        received: Fortress cannot erase them.
+      </p>
+      <div class="alert-actions">
+        <button id="remove-person-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="remove-person-confirm" type="button" class="button danger">Remove</button>
+      </div>
+    </dialog>
+
+    <dialog
+      id="leave-folder-dialog"
+      class="alert"
+      aria-labelledby="leave-folder-title"
+      aria-describedby="leave-folder-detail"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="leave-folder-title" class="alert-title"></h2>
+      <p id="leave-folder-detail" class="alert-detail">
+        The folder and its files are deleted from this PC. The others keep theirs. If nobody else
+        has it, it is gone for good.
+      </p>
+      <div class="alert-actions">
+        <button id="leave-folder-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="leave-folder-confirm" type="button" class="button danger">Leave</button>
+      </div>
+    </dialog>
+
+    <dialog id="new-shared-dialog" class="panel-dialog" aria-labelledby="new-shared-title">
+      <form id="new-shared-form" class="fields" novalidate>
+        <h2 id="new-shared-title" class="dialog-title">New Shared Folder</h2>
+        <p class="dialog-detail">
+          The people you invite get everything in this folder, and nothing else from your vault.
+        </p>
+        <label class="field">
+          <span class="field-label">Folder name</span>
+          <input id="new-shared-name" type="text" maxlength="255" autocomplete="off" required />
+        </label>
+        <label class="field">
+          <span class="field-label">Your name, as the others see it</span>
+          <input id="new-shared-me" type="text" maxlength="60" autocomplete="off" required />
+        </label>
+        <p class="hint">
+          New in this version, and not yet reviewed by outside experts. Files are sent only while
+          Fortress is open and unlocked on both PCs.
+        </p>
+        <p id="new-shared-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="new-shared-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="new-shared-submit" type="submit" class="button primary">Create</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="join-shared-dialog" class="panel-dialog" aria-labelledby="join-shared-title">
+      <h2 id="join-shared-title" class="dialog-title">Join a Shared Folder</h2>
+      <form id="join-shared-form" class="fields" data-part="choose" novalidate>
+        <label class="field">
+          <span class="field-label">Invitation you received</span>
+          <textarea
+            id="join-shared-code"
+            rows="4"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          ></textarea>
+        </label>
+        <label class="field">
+          <span class="field-label">Your name, as the others see it</span>
+          <input id="join-shared-me" type="text" maxlength="60" autocomplete="off" required />
+        </label>
+        <p id="join-shared-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button type="button" class="button secondary" data-close>Cancel</button>
+          <button id="join-shared-submit" type="submit" class="button primary">Continue</button>
+        </div>
+      </form>
+      <div class="fields" data-part="number" hidden>
+        <p class="dialog-detail">
+          Read this code by voice, or in person, to the one who invited you. Never send it.
+        </p>
+        <p id="join-shared-number" class="pair-number" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="join-shared-stop" type="button" class="button secondary" data-close>
+            Cancel
+          </button>
+        </div>
+      </div>
+      <div class="fields" data-part="arrived" hidden>
+        <p class="dialog-detail">
+          Join only if you just read the code to the person who invited you. Their files show up in
+          your vault, beside your own.
+        </p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="join-shared-refuse" type="button" class="button secondary" data-close>
+            Cancel
+          </button>
+          <button id="join-shared-accept" type="button" class="button primary">Join</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="people-dialog" class="panel-dialog people-dialog" aria-labelledby="people-title">
+      <h2 id="people-title" class="dialog-title"></h2>
+      <p class="dialog-detail">
+        They get everything in this folder, and nothing else from your vault.
+      </p>
+      <div id="people-list" class="people-list"></div>
+      <form id="people-invite" class="people-invite">
+        <label class="visually-hidden" for="people-role">What they may do</label>
+        <select id="people-role">
+          <option value="editor">Can edit</option>
+          <option value="viewer">Can view</option>
+        </select>
+        <button id="people-invite-button" type="submit" class="button primary">
+          Invite Someone…
+        </button>
+      </form>
+      <form id="people-names" class="fields">
+        <label id="people-folder-field" class="field">
+          <span class="field-label">Folder name</span>
+          <input id="people-folder" type="text" maxlength="255" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span class="field-label">Your name, as the others see it</span>
+          <input id="people-me" type="text" maxlength="60" autocomplete="off" />
+        </label>
+      </form>
+      <p id="people-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="people-leave" type="button" class="button secondary">Leave Folder…</button>
+        <button id="people-activity" type="button" class="button secondary">Activity…</button>
+        <span class="spacer"></span>
+        <button id="people-done" type="submit" form="people-names" class="button primary">
+          Done
+        </button>
+      </div>
+    </dialog>
+
+    <dialog
+      id="activity-dialog"
+      class="panel-dialog people-dialog"
+      aria-labelledby="activity-title"
+    >
+      <h2 id="activity-title" class="dialog-title"></h2>
+      <ul
+        id="activity-list"
+        class="people-list activity-list"
+        tabindex="0"
+        aria-labelledby="activity-title"
+      ></ul>
+      <form method="dialog" class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="submit" class="button primary">Done</button>
+      </form>
+    </dialog>
+
     <dialog id="pair-dialog" class="panel-dialog pair-dialog" aria-labelledby="pair-title">
       <div class="pair-art" aria-hidden="true">
         <svg class="icon pair-laptop"><use href="#i-laptop" /></svg>
@@ -1656,7 +1997,7 @@
       <h2 id="pair-title" class="dialog-title"></h2>
       <p id="pair-name" class="pair-name" hidden></p>
       <p id="pair-message" class="dialog-detail" aria-live="polite"></p>
-      <div data-step="waiting" class="fields">
+      <div data-step="waiting" data-for="pc" class="fields">
         <ol class="pair-steps">
           <li>
             Open Fortress. If it asks for a password, choose <strong>Use Another Vault…</strong>
@@ -1664,11 +2005,30 @@
           <li>Choose <strong>Use a Vault from Another PC</strong>.</li>
           <li>Pick this PC in the list.</li>
         </ol>
-        <p class="hint">Keep this PC unlocked until the other one is added.</p>
+        <p class="hint">This PC stays unlocked meanwhile, for up to 10 minutes.</p>
         <p class="hint">
           Not on the same network?
           <button id="pair-copy" type="button" class="link-button">Copy an invitation</button>
         </p>
+        <p class="hint">
+          For your own PCs only: they get the whole vault. To work with someone else, share a
+          folder.
+        </p>
+      </div>
+      <div data-step="waiting" data-for="person" class="fields" hidden>
+        <button id="pair-copy-person" type="button" class="button primary">
+          <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+          Copy Invitation
+        </button>
+        <ol class="pair-steps">
+          <li>Send it to them, by mail or chat.</li>
+          <li>
+            In Fortress they choose <strong>Import</strong>, then
+            <strong>Join a Shared Folder…</strong>
+          </li>
+          <li>They read you a code by voice, and you type it here.</li>
+        </ol>
+        <p class="hint">It works once, for 10 minutes, while this window stays open.</p>
       </div>
       <div data-step="asking" class="fields" hidden>
         <div class="code-entry">
@@ -1910,6 +2270,94 @@
           <button id="share-open-submit" type="submit" class="button primary">Open</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="login-dialog" class="panel-dialog" aria-labelledby="login-title">
+      <form id="login-form" class="fields" novalidate>
+        <h2 id="login-title" class="dialog-title"></h2>
+        <label class="field">
+          <span class="field-label">Name</span>
+          <input id="login-name" type="text" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span class="field-label">User Name</span>
+          <input id="login-username" type="text" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="field">
+          <label class="field-label" for="login-password">Password</label>
+          <div class="field-with-button">
+            <input
+              id="login-password"
+              type="password"
+              autocomplete="new-password"
+              spellcheck="false"
+            />
+            <button id="login-generate" type="button" class="button secondary">Generate</button>
+          </div>
+        </div>
+        <div class="generate-row">
+          <label>
+            Length
+            <input id="generate-length" type="range" min="8" max="64" value="20" />
+            <span id="generate-length-value"></span>
+          </label>
+          <label><input id="generate-digits" type="checkbox" checked /> Digits</label>
+          <label><input id="generate-symbols" type="checkbox" checked /> Symbols</label>
+        </div>
+        <label class="field">
+          <span class="field-label">Website</span>
+          <input id="login-website" type="text" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span class="field-label">One-Time Code Secret</span>
+          <input id="login-otp" type="password" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span class="field-label">Notes</span>
+          <textarea id="login-notes" rows="3" spellcheck="false"></textarea>
+        </label>
+        <p id="login-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="login-cancel" type="button" class="button secondary">Cancel</button>
+          <button type="submit" class="button primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog
+      id="erase-export-dialog"
+      class="alert"
+      aria-labelledby="erase-export-title"
+      aria-describedby="erase-export-detail erase-export-skipped"
+    >
+      <div class="alert-icon">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning" /></svg>
+      </div>
+      <h2 id="erase-export-title" class="alert-title"></h2>
+      <p id="erase-export-detail" class="alert-detail">
+        It holds every password unencrypted. Your logins are in the vault now.
+      </p>
+      <p id="erase-export-skipped" class="alert-detail" hidden></p>
+      <div class="alert-actions">
+        <button id="erase-export-cancel" type="button" class="button secondary">Keep File</button>
+        <button id="erase-export-confirm" type="button" class="button danger">Erase File</button>
+      </div>
+    </dialog>
+
+    <dialog id="tags-dialog" class="panel-dialog" aria-labelledby="tags-title">
+      <h2 id="tags-title" class="dialog-title"></h2>
+      <div id="tags-list" class="tags-list" role="group" aria-label="Tags"></div>
+      <form id="tags-form" class="move-name-row">
+        <label class="visually-hidden" for="tags-name">New tag</label>
+        <input id="tags-name" type="text" placeholder="New tag" maxlength="40" autocomplete="off" />
+        <button type="submit" class="button secondary small">Add</button>
+      </form>
+      <p id="tags-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="tags-done" type="button" class="button primary">Done</button>
+      </div>
     </dialog>
 
     <dialog id="move-dialog" class="panel-dialog" aria-labelledby="move-title">

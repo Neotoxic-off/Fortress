@@ -21,6 +21,7 @@ use super::{
 use crate::explorer::tests::{EXE, FakeRegistry};
 use crate::grants::{GrantKind, Grants};
 use crate::handoff::Handoffs;
+use crate::secrets::SecretClipboard;
 use crate::update::current_version;
 use crate::update::tests::{EXECUTABLE, FakeSource, public_keys};
 use fortress_core::config::{ConfigStore, Preferences};
@@ -33,6 +34,9 @@ mod boundary;
 mod devices;
 mod explorer;
 mod files;
+mod folders;
+mod logins;
+mod marks;
 mod nodes;
 mod preferences;
 mod reauth;
@@ -131,6 +135,32 @@ impl Hello for FakeHello {
     }
 }
 
+/// Holds what was copied last; the number of a copy is how many there were.
+#[derive(Default)]
+struct FakeClipboard(Mutex<(u32, Option<String>)>);
+
+impl FakeClipboard {
+    fn text(&self) -> Fallible<Option<String>> {
+        Ok(self.0.lock().map_err(|_| "poisoned")?.1.clone())
+    }
+}
+
+impl SecretClipboard for FakeClipboard {
+    fn copy(&self, text: &str) -> anyhow::Result<u32> {
+        let mut held = self.0.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+        *held = (held.0 + 1, Some(text.to_owned()));
+        Ok(held.0)
+    }
+
+    fn clear(&self, copied: u32) -> anyhow::Result<()> {
+        let mut held = self.0.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+        if held.0 == copied {
+            held.1 = None;
+        }
+        Ok(())
+    }
+}
+
 /// A local network of one PC, which finds what it announces itself.
 #[derive(Default)]
 struct FakeNetwork(Arc<Mutex<Vec<NearbyPc>>>);
@@ -220,6 +250,7 @@ struct Server {
     scratch: ScratchDir,
     state: AppState,
     hello: Arc<FakeHello>,
+    clipboard: Arc<FakeClipboard>,
     time: FakeTime,
     key_memory: Arc<RecordedMemory>,
 }
@@ -250,6 +281,7 @@ impl Server {
             (Handoffs::default(), FakeRegistry::default());
         let protections: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
         let recorded: Arc<Mutex<Vec<bool>>> = Arc::clone(&protections);
+        let clipboard: Arc<FakeClipboard> = Arc::default();
         let (hello, time): (Arc<FakeHello>, FakeTime) = (Arc::default(), FakeTime::new());
         let key_memory: Arc<RecordedMemory> = Arc::default();
         let (clock, idle): (FakeTime, FakeTime) = (time.clone(), time.clone());
@@ -290,6 +322,7 @@ impl Server {
             input_idle: Box::new(move || idle.input_idle()),
             clock: Box::new(move || clock.now()),
             hello: Arc::clone(&hello) as Arc<dyn Hello>,
+            clipboard: Arc::clone(&clipboard) as Arc<dyn SecretClipboard>,
             network: Arc::new(FakeNetwork::default()),
             fixed_relays: Some(fortress_sync::Relays::Loopback),
         });
@@ -304,6 +337,7 @@ impl Server {
             scratch,
             state,
             hello,
+            clipboard,
             time,
             key_memory,
         };

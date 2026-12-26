@@ -9,7 +9,7 @@ import {
   reportMediaPlaying,
 } from "./api.js";
 import { Browser } from "./browser.js";
-import { dismissHandoff, dismissImportDuplicates, installDialogs } from "./dialogs.js";
+import { dismissHandoff, dismissQuestions, installDialogs } from "./dialogs.js";
 import { cloneTemplate, isTyping, required } from "./dom.js";
 import {
   afterFirstImportNote,
@@ -29,8 +29,10 @@ import { ExportMonitor, firstImportAgreed, ImportMonitor } from "./imports.js";
 import { installMenu } from "./menu.js";
 import { type FileNode, isFile, shortcutName, startScreen } from "./model.js";
 import { Onboarding } from "./onboarding.js";
+import { PairingDialog } from "./pairing.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
+import { PasswordsPage } from "./passwords.js";
 import { installPanes, leavePane } from "./panes.js";
 import { loadPreferences, preferences } from "./preferences.js";
 import { dismissReauth, installReauth } from "./reauth.js";
@@ -39,6 +41,7 @@ import {
   type HandoffOffer,
   type HandoffStarted,
   parseStringList,
+  type SharedFolder,
   type Status,
   type SyncStatus,
 } from "./schema.js";
@@ -48,11 +51,16 @@ import {
   takeUnconfirmedRecoveryKey,
   warnStaleBackup,
 } from "./security.js";
-import { SettingsPage } from "./settings.js";
+import { onLookChange, SettingsPage } from "./settings.js";
 import { lockThenHide, ShareMonitor } from "./share.js";
+import { SharedFolders } from "./sharedfolders.js";
 import { shellShortcut, type ShellShortcut } from "./shortcuts.js";
 import { SyncWatch } from "./syncwatch.js";
 import { applyBackgroundMotion } from "./theme.js";
+import { applyLook } from "./look.js";
+import { sceneOf } from "./scenes.js";
+import { SceneStage } from "./stage.js";
+import type { Preferences } from "./schema.js";
 import { clearNotice, reportError, showNotice, showNoticesOnApp, showToast } from "./toast.js";
 import { VaultCare } from "./vaultcare.js";
 import { UpdateMonitor } from "./updates.js";
@@ -111,18 +119,24 @@ class Shell {
   });
   private readonly exports: ExportMonitor = new ExportMonitor();
   private readonly care: VaultCare;
-  private readonly updates: UpdateMonitor = new UpdateMonitor();
+  private readonly updates: UpdateMonitor = new UpdateMonitor(
+    () => this.keepsVaultOpen() || this.imports.running || this.exports.running,
+  );
   private readonly shares: ShareMonitor;
+  private readonly pairing: PairingDialog;
+  private readonly folders: SharedFolders;
   private readonly browser: Browser;
   private readonly palette: CommandPalette;
   private readonly onboarding: Onboarding;
   private readonly idle: IdleLock;
   private readonly settings: SettingsPage;
   private readonly security: SecuritySettings;
+  private readonly passwords: PasswordsPage = new PasswordsPage();
   private readonly sync: SyncWatch;
 
-  public constructor(settings: SettingsPage) {
+  public constructor(settings: SettingsPage, pairing: PairingDialog) {
     this.settings = settings;
+    this.pairing = pairing;
     this.security = settings.security;
     this.care = new VaultCare(() => {
       settings.devices.reload();
@@ -132,11 +146,13 @@ class Shell {
       this.onApp() ? this.browser.reload() : Promise.resolve(),
     );
     this.shares = new ShareMonitor(() => this.browser.reload());
+    this.folders = this.followFolders(pairing);
     this.browser = new Browser({
       viewer: this.viewer,
       imports: this.imports,
       exports: this.exports,
       shares: this.shares,
+      folders: this.folders,
       onLock: (): void => {
         this.requestLock();
       },
@@ -147,8 +163,10 @@ class Shell {
       onStatus: (status: SyncStatus): void => {
         this.settings.devices.show(status);
       },
-      onArrival: (): Promise<void> => this.browser.reloadArrivals(),
-      mayReload: (): boolean => this.onApp() && !isTyping(document.activeElement),
+      onArrival: async (): Promise<void> => {
+        await Promise.all([this.browser.reloadArrivals(null), this.passwords.reload()]);
+      },
+      mayReload: (): boolean => this.mayReload(),
       onError: reportError,
       repeat: repeatInWindow,
     });
@@ -159,8 +177,9 @@ class Shell {
         await this.lock();
       },
       onError: reportError,
-      jobRunning: (): boolean => this.care.running || this.security.running || this.shares.running,
+      jobRunning: (): boolean => this.keepsVaultOpen(),
       mediaPlaying: (): boolean => this.mediaPlaying(),
+      addingPc: (): boolean => this.pairing.isAdding || this.folders.isJoining,
       visible: (): boolean => document.visibilityState === "visible",
       limit: (): number => preferences().autoLockMinutes * MINUTE_MILLISECONDS,
       now: (): number => Date.now(),
@@ -176,9 +195,30 @@ class Shell {
     );
   }
 
+  /** Calls the browser only later: it is made right after. */
+  private followFolders(pairing: PairingDialog): SharedFolders {
+    return new SharedFolders({
+      pairing,
+      onFolders: (folders: readonly SharedFolder[]): void => {
+        this.browser.showFolders(folders);
+      },
+      onArrival: (folder: string): Promise<void> => this.browser.reloadArrivals(folder),
+      reload: (): Promise<void> => (this.onApp() ? this.browser.reload() : Promise.resolve()),
+      enter: (folder: string): void => {
+        this.browser.enterFolder(folder);
+      },
+      mayReload: (): boolean => this.mayReload(),
+    });
+  }
+
+  private mayReload(): boolean {
+    return this.onApp() && !isTyping(document.activeElement);
+  }
+
   public install(): void {
     installPanes();
     this.updates.install();
+    this.passwords.install();
     document.addEventListener("keydown", (event: KeyboardEvent) => {
       this.handleKey(event);
     });
@@ -276,8 +316,13 @@ class Shell {
   private show(screen: Screen | typeof ONLY): void {
     for (const [name, element] of Object.entries(this.screens)) element.hidden = name !== screen;
     showNoticesOnApp(screen === "app");
-    if (screen === "app") this.sync.start();
-    else this.sync.stop();
+    if (screen === "app") {
+      this.sync.start();
+      this.folders.start();
+    } else {
+      this.sync.stop();
+      this.folders.stop();
+    }
     if (screen === "app" || screen === ONLY) {
       this.idle.start();
       return;
@@ -318,12 +363,13 @@ class Shell {
 
   /** An import waiting for "Skip them?" skips them: the server cancels the question first. */
   private async lock(): Promise<void> {
-    dismissImportDuplicates();
     this.closeHandoff();
+    dismissQuestions();
     dismissRecoveryKey();
     dismissReauth();
     this.viewer.close();
     leavePane("settings");
+    this.passwords.reset();
     this.browser.reset();
     try {
       // The share passphrase stays while the server refuses the lock: its package is still sealed.
@@ -355,6 +401,10 @@ class Shell {
       this.palette.open();
       return;
     }
+    if (this.passwords.isOpen) {
+      this.passwords.handleKey(event);
+      return;
+    }
     if (this.settings.isOpen) {
       this.settings.handleKey(event);
       return;
@@ -362,10 +412,18 @@ class Shell {
     this.browser.handleKey(event);
   }
 
+  /** A job runs that auto-lock must not cut short. */
+  private keepsVaultOpen(): boolean {
+    return (
+      this.care.running || this.security.running || this.shares.running || this.folders.running
+    );
+  }
+
   private nativeBridge(): NativeBridge {
     return {
       dragEnter: (): void => {
-        if (this.onApp()) this.imports.setDragging(true, this.browser.dropTargetName());
+        if (this.onApp() && this.browser.canImport)
+          this.imports.setDragging(true, this.browser.dropTargetName());
       },
       dragLeave: (): void => {
         this.imports.setDragging(false, "");
@@ -403,14 +461,25 @@ function fillSlots(selector: string, templateId: string): void {
 }
 
 /** Preferences first, so the browser opens in the saved view; the defaults if they fail. */
-async function start(shell: Shell): Promise<void> {
+async function start(shell: Shell, stage: SceneStage): Promise<void> {
   try {
     await loadPreferences();
   } catch (error: unknown) {
     reportError(error);
   }
-  applyBackgroundMotion(preferences().animatedBackground);
+  try {
+    showLook(stage);
+  } catch (error: unknown) {
+    reportError(error);
+  }
   await shell.refresh();
+}
+
+function showLook(stage: SceneStage): void {
+  const { theme, look, animatedBackground }: Preferences = preferences();
+  applyLook(look);
+  applyBackgroundMotion(animatedBackground);
+  stage.show(sceneOf(look.scene, theme), animatedBackground);
 }
 
 function boot(): void {
@@ -421,9 +490,15 @@ function boot(): void {
   installDialogs();
   showVersion();
   showMenuOff();
-  const shell: Shell = new Shell(new SettingsPage());
+  const viewer: HTMLElement = required("viewer", HTMLElement);
+  const stage: SceneStage = new SceneStage(() => !viewer.hidden);
+  onLookChange(() => {
+    showLook(stage);
+  });
+  const pairing: PairingDialog = new PairingDialog();
+  const shell: Shell = new Shell(new SettingsPage(pairing), pairing);
   shell.install();
-  void start(shell).catch(reportError);
+  void start(shell, stage).catch(reportError);
 }
 
 boot();

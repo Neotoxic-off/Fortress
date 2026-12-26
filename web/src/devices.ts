@@ -88,7 +88,7 @@ export function pairingView(pairing: PairingState): PairingView {
       return {
         step: "asking",
         title: "Type the code",
-        message: "This PC wants to join. Type the 6 digits on its screen.",
+        message: "This PC wants to join. Type the 6 digits it shows under “Type this code on”.",
         name: pairing.name,
       };
     case "sending":

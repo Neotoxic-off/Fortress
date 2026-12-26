@@ -24,7 +24,7 @@ body {
   overflow: hidden;
   background: var(--color-base);
   color: var(--color-text);
-  font: 13px/1.35 var(--font-text);
+  font: var(--text-body) / 1.35 var(--font-text);
   letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
 }
@@ -35,6 +35,11 @@ p,
 ul,
 figure {
   margin: 0;
+}
+
+h1,
+h2 {
+  font-family: var(--font-heading);
 }
 
 ul {
@@ -95,7 +100,7 @@ a {
   height: 17px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.6;
+  stroke-width: var(--icon-stroke);
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -139,7 +144,7 @@ a {
   padding: 0 18px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
@@ -178,7 +183,7 @@ a {
 .button.small {
   height: var(--control-height-small);
   padding: 0 12px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 .button.small .icon {
@@ -214,7 +219,7 @@ a {
   width: var(--control-height);
   height: var(--control-height);
   padding: 0;
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: 50%;
   background: var(--fill-control);
   color: var(--color-text);
@@ -269,7 +274,7 @@ a {
 }
 
 .field-label {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--color-secondary);
 }
@@ -278,21 +283,21 @@ a {
 .move-name-row input {
   height: var(--control-height);
   padding: 0 12px;
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-field);
   background: var(--fill-control);
-  font-size: 14px;
+  font-size: var(--text-large);
   outline: none;
   transition: border-color var(--motion-fast) var(--ease);
 }
 
 .field textarea {
   padding: 12px 16px;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
+  border: var(--line) solid var(--hairline);
+  border-radius: var(--radius-art);
   background: var(--fill-control);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   overflow-wrap: anywhere;
   resize: none;
@@ -309,26 +314,26 @@ a {
 
 .hint {
   min-height: 16px;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 16px;
   color: var(--color-tertiary);
 }
 
 .error {
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   color: var(--color-danger);
 }
 
 .fine-print {
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 16px;
   color: var(--color-tertiary);
 }
 
 .meter {
-  height: 4px;
-  border-radius: 2px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--track);
   overflow: hidden;
 }

@@ -5,7 +5,7 @@
   min-width: 140px;
   height: 36px;
   padding: 0 32px 0 14px;
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-pill);
   /* Two strokes that meet: the chevron of the app, in place of the browser's. */
   background:
@@ -34,10 +34,10 @@
 .onedrive-warning {
   margin: 12px 0 0;
   padding: 10px 12px;
-  border: 1px solid var(--danger-border);
-  border-radius: 10px;
+  border: var(--line) solid var(--danger-border);
+  border-radius: var(--radius-field);
   background: var(--danger-wash);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   color: var(--color-secondary);
 }

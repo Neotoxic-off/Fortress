@@ -1,7 +1,7 @@
 //! Adding a device to the vault, joining one, and the sync between the two, over loopback.
 
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -11,7 +11,7 @@ use crate::server::syncing::Alone;
 use fortress_core::index::Node;
 use fortress_core::testing::{PASSWORD, TestResult};
 
-const POLLS: u32 = 150;
+pub(super) const POLLS: u32 = 150;
 
 /// The PC that created the vault, upgraded, holding `notes.txt`.
 async fn creator() -> Fallible<(Server, Node)> {
@@ -22,7 +22,11 @@ async fn creator() -> Fallible<(Server, Node)> {
 }
 
 /// Polls `path` until `done` holds for its answer.
-async fn wait_for(server: &Server, path: &str, done: impl Fn(&Value) -> bool) -> Fallible<Value> {
+pub(super) async fn wait_for(
+    server: &Server,
+    path: &str,
+    done: impl Fn(&Value) -> bool,
+) -> Fallible<Value> {
     let mut last: Value = Value::Null;
     for _ in 0..POLLS {
         last = server.get(path).await?.json()?;
@@ -439,5 +443,34 @@ async fn a_pc_that_adds_another_is_found_nearby_until_its_code_is_used() -> Test
     assert_eq!(before, json!([]));
     assert_eq!(waiting[0]["code"], json!(code));
     assert_eq!(used, json!([]));
+    Ok(())
+}
+
+/// Past the default 5-minute auto-lock delay.
+const IDLE: Duration = Duration::from_mins(5);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_a_pc_holds_off_the_idle_lock_until_it_ends() -> TestResult {
+    let (host, _): (Server, Node) = creator().await?;
+    code_of(&host).await?;
+    host.time.set_input_idle(Some(IDLE));
+    let during: bool = host
+        .state
+        .lock_if_idle(Instant::now() + IDLE)
+        .map_err(|error| error.0)?;
+    host.post("/api/devices/cancel", json!({})).await?;
+    let after: bool = host
+        .state
+        .lock_if_idle(Instant::now() + IDLE)
+        .map_err(|error| error.0)?;
+    assert_eq!((during, after), (false, true));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_the_pc_locks_the_vault_even_while_a_pc_is_added() -> TestResult {
+    let (host, _): (Server, Node) = creator().await?;
+    code_of(&host).await?;
+    assert!(crate::server::lock_on_leave(&host.state, "Windows locked"));
     Ok(())
 }

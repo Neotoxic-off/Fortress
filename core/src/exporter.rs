@@ -479,7 +479,10 @@ impl Job {
         // renamed into place, and the failed write removes it.
         reader.finish()?;
         let written: Written = mark(&node.kind, &part, written);
-        file.set_modified(UNIX_EPOCH + Duration::from_secs(node.modified))?;
+        // A date no clock shows, which someone else may have written, is left out.
+        if let Some(modified) = UNIX_EPOCH.checked_add(Duration::from_secs(node.modified)) {
+            file.set_modified(modified)?;
+        }
         file.sync_all()?;
         drop(file);
         fs::rename(&part, &target)?;
@@ -750,6 +753,7 @@ mod tests {
         fs::write(&source, name)?;
         let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
         let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
+            replaces: None,
             parent: parent.cloned(),
             name: name.to_owned(),
             staged,
@@ -932,6 +936,7 @@ mod tests {
                 fs::write(&source, &name)?;
                 let parent: &Node = if number % 3 == 0 { &inner } else { &notes };
                 Ok(NewFile {
+                    replaces: None,
                     parent: Some(parent.id.clone()),
                     staged: vault.stage_file(&source, &mut |_| Ok(()))?,
                     name,
@@ -1042,6 +1047,7 @@ mod tests {
         fs::write(PathBuf::from(marked), stream)?;
         let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
         let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
+            replaces: None,
             parent: None,
             name: name.to_owned(),
             staged,
@@ -1515,6 +1521,7 @@ mod tests {
         fs::write(&source, bytes)?;
         let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
         let mut results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
+            replaces: None,
             parent: None,
             name: name.to_owned(),
             staged,

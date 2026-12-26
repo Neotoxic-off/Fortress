@@ -29,24 +29,36 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   vault could undo a deletion, a new password or a stronger setting. The list of files, the
   protection settings and the header each count their writes, under the vault key, and this PC
   records the counts it last saw, outside the vault folder and sealed for your Windows account. At
-  unlock, a file older than that record, or a list of approved PCs older than it, makes Fortress say so before it opens anything. You can
+  unlock, a file older than that record, or changes from your PCs that it had and that are missing, makes Fortress say so before it opens anything. You can
   open it anyway, as after putting back a backup; Fortress then writes those files again, so a
-  copy taken earlier still counts as older afterwards. The list of approved PCs is the exception: once
-  you opened an older one, Fortress does not warn about that copy again. On another PC, or after the record was
+  copy taken earlier still counts as older afterwards. The changes of your PCs are the exception: once
+  you opened a vault without some of them, Fortress does not warn about that copy again. On another PC, or after the record was
   deleted, there is nothing to compare with: the first unlock there only starts a record.
+- **Someone who has you import a file, then copies it over one of Fortress's own.** The list of files,
+  the protection settings and the list of exports to clean carry a proof only Fortress can make, so
+  another file of the vault put in their place is refused.
 - **Other programs reading Fortress's memory.** Fortress denies other programs running as you
   the right to read its memory or take a dump of it, keeps Windows Error Reporting from collecting
   crash dumps of it, and keeps the unlocked vault key out of the page file. The device key of a
   format 2 vault is sealed with DPAPI for your Windows account.
-- **A fake library beside the program.** Windows loads the libraries `fortress.exe` needs from
-  System32 only, so a DLL that a download left in the folder Fortress runs from, such as
-  Downloads, is never loaded.
+- **A fake library beside the program.** Windows takes every library `fortress.exe` needs, and
+  those they need in turn, from System32 only, so a DLL that a download left in the folder Fortress
+  runs from, such as Downloads, is never loaded.
+- **A PC of yours that turns hostile or breaks.** What it sends is checked before it is kept, has a
+  size limit and a time limit, and a log that does not check out stops neither the vault nor the
+  changes of your other PCs.
 - **A stranger who tries to join or read a synced vault.** A PC gets a vault only while you add one,
   for ten minutes at most, and only once you typed on the PC that has the vault the 6 digits the new
   one shows. Another PC shows other digits, and three wrong tries end it. Neither the password nor
-  the vault key is ever sent. The new PC writes nothing before you confirm that the vault is yours. Only the PCs you added are answered, each proved by its own key, and
+  the vault key is ever sent, and the keys of a shared folder go only to the people you let into it. The new PC writes nothing before you confirm that the vault is yours. The name of a PC on the network is cut to letters and digits, and hidden
+  when it could pass for the code. Only the PCs you added are answered, each proved by its own key, and
   everything that arrives is checked before the vault takes it. A vault with no other PC never
   goes on the network to sync, and locking stops the sync.
+- **The people of a shared folder, toward the rest of your vault.** A shared folder is a vault of its
+  own, with its own keys: those you invite get what is in it and hold no key to anything else. They come
+  in only once you typed the 6 digits they read to you. What a person may do is checked on
+  every PC of the folder against signed changes, so a person who can only view cannot change
+  anything, and one who can edit cannot delete for good, even with a modified Fortress.
 - **Accidental loss while importing.** An original is erased only after its encrypted copy has
   been checked and saved in the vault.
 
@@ -58,6 +70,16 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   Denying memory reads to other programs raises the bar but does not change this: a program
   running as you can still capture the screen and the keyboard, and an administrator can read any
   process.
+- **A copied password.** Fortress asks Windows to keep it out of the clipboard history and the cloud
+  clipboard, and clears it after 30 seconds or at lock. Until then every program running as you can
+  read it, and a program that ignores those requests can keep it.
+- **The page's own memory.** What you view is drawn by WebView2, whose processes do not have the
+  protection above: a program running as you can read there the file on screen, though never the
+  vault key.
+- **What the vault folder shows without the password.** Someone who sees the folder learns how many
+  files it holds, their sizes and when each was added, but no name and no content.
+- **A PC you added, once someone knows its password.** Every PC of the vault can read, change and
+  delete everything in it for good, on all your PCs. Keep a backup.
 - **Text copied from a PDF.** The PDF viewer built into WebView2 copies selected text by itself,
   so that copy does not ask you to confirm it is you. Copying from other previews does.
 - **Someone watching you type** your password or reading your recovery key.
@@ -65,7 +87,8 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   a password used elsewhere, or one that is easy to guess about you, can still be found. Use a
   long passphrase you use nowhere else.
 - **Someone at your PC while it is unlocked and you are away**, before the auto-lock delay has
-  passed. They can look at what is on the screen. Lock Windows (Win+L) when you step away.
+  passed. They can look at what is on the screen. While you add a PC, auto-lock waits for up to ten
+  minutes. Lock Windows (Win+L) when you step away.
 - **Traces Windows kept before the import**, such as thumbnails, recent-file lists, search indexes
   and older copies in backups. On SSDs and flash drives, erased originals may also survive in
   blocks Windows cannot reach. Turn on BitLocker for every drive. Details:
@@ -76,6 +99,16 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   next sync, and it cannot join again without a new code that you confirm. It still opens the copy it already holds with the password. If it was stolen,
   run Re-key Vault **and** change the password: one without the other is not enough. Then add your
   other PCs again.
+- **What someone in a shared folder does with what they received.** They can copy it, export it or pass it
+  on, whatever their role. Removing someone gives the folder a new key, so they cannot read what is added
+  afterwards; they keep what they had. Until the other people's PCs learned of the removal, at
+  their next sync, those can still send that person new files. Someone who can edit can also move
+  everything to the Trash, from where it can be put back. One person can also keep file transfers of
+  the folder waiting for up to half an hour at a time, by sending slowly.
+- **A stolen PC that takes part in a shared folder.** Re-key Vault does not change the keys of shared folders.
+  Ask an owner to remove that PC from each of them.
+- **A mistake in the design of shared folders or sync.** They are new and have not been reviewed by
+  outside experts. For what must never leak, use a vault on a single PC.
 - **Who sees that your PCs sync.** What syncs is encrypted between your PCs, and a relay only
   carries encrypted data. A relay, yours or the public ones of n0, does see the IP addresses of
   your PCs, when they are on and how much they exchange. So does your network. Someone who knows

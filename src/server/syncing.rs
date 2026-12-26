@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -15,9 +15,10 @@ use tokio::task::{AbortHandle, spawn_blocking};
 use tokio::time::Instant;
 
 use super::devices::computer_name;
+use super::folders::WeakState;
 use super::{ApiError, AppState, LocalNetwork, blocking, internal};
 use fortress_core::journal;
-use fortress_core::oplog::{DeviceId, Devices};
+use fortress_core::oplog::{DeviceId, Devices, Role};
 use fortress_core::vault::{Vault, VaultError};
 use fortress_sync::{Announced, EndpointAddr, Relays, SyncNode};
 
@@ -70,6 +71,12 @@ impl SyncState {
         }
     }
 
+    /// Remembers that the device at `host` let this one in.
+    pub fn start_from(&self, host: EndpointAddr) -> Result<(), ApiError> {
+        *self.host()? = Some(host);
+        Ok(())
+    }
+
     fn running(&self) -> Result<MutexGuard<'_, Option<Running>>, ApiError> {
         self.running
             .lock()
@@ -84,15 +91,18 @@ impl SyncState {
 }
 
 impl AppState {
-    /// The relays of the vault shown, the public ones while there is none.
+    /// The relays of the vault shown, the public ones while there is none. A shared folder has
+    /// those its invitation named, else those of the vault it is in.
     pub(super) fn relays(&self) -> Result<Relays, ApiError> {
-        if let Some(fixed) = &self.0.sync.fixed_relays {
+        if let Some(fixed) = &self.sync().fixed_relays {
             return Ok(fixed.clone());
         }
-        let own: Option<String> = match self.vault() {
-            Ok(vault) => self.0.config.sync_relay(vault.root())?,
-            Err(_) => None,
-        };
+        let mut own: Option<String> = None;
+        for vault in [self.vault(), self.home().vault()].into_iter().flatten() {
+            if own.is_none() {
+                own = self.0.config.sync_relay(vault.root())?;
+            }
+        }
         Ok(own.map_or(Relays::Public, Relays::Own))
     }
 
@@ -105,16 +115,9 @@ impl AppState {
         }
     }
 
-    /// Remembers that the device at `host` let this one into the vault now shown.
-    pub(super) fn remember_host(&self, host: EndpointAddr) -> Result<(), ApiError> {
-        *self.0.sync.host()? = Some(host);
-        Ok(())
-    }
-
     pub(super) fn sync_node(&self) -> Result<Option<Arc<SyncNode>>, ApiError> {
         Ok(self
-            .0
-            .sync
+            .sync()
             .running()?
             .as_ref()
             .map(|running| Arc::clone(&running.node)))
@@ -122,7 +125,7 @@ impl AppState {
 
     /// Syncs with every device now rather than at the next round.
     pub(super) fn sync_now(&self) -> Result<(), ApiError> {
-        if let Some(running) = self.0.sync.running()?.as_ref() {
+        if let Some(running) = self.sync().running()?.as_ref() {
             running.now.notify_one();
         }
         Ok(())
@@ -131,18 +134,24 @@ impl AppState {
     /// Puts the open vault on the network, unless it is there or must stay off; returns its node
     /// when it is there.
     pub(super) async fn start_sync(&self, alone: Alone) -> Result<Option<Arc<SyncNode>>, ApiError> {
-        let _one: tokio::sync::MutexGuard<'_, ()> = self.0.sync.starting.lock().await;
+        let _one: tokio::sync::MutexGuard<'_, ()> = self.sync().starting.lock().await;
         self.start_alone(alone).await
     }
 
     /// A code another device can join with, on the network until it ends (`leave_if_alone`).
-    pub(super) async fn invite(&self) -> Result<Option<anyhow::Result<String>>, ApiError> {
-        let _one: tokio::sync::MutexGuard<'_, ()> = self.0.sync.starting.lock().await;
+    pub(super) async fn invite(
+        &self,
+        role: Role,
+    ) -> Result<Option<anyhow::Result<String>>, ApiError> {
+        let _one: tokio::sync::MutexGuard<'_, ()> = self.sync().starting.lock().await;
         let Some(node) = self.start_alone(Alone::GoesOn).await? else {
             return Ok(None);
         };
-        let code: anyhow::Result<String> = node.invite().await;
-        if let Ok(code) = &code {
+        let code: anyhow::Result<String> = node.invite(role).await;
+        // A folder is shared with people elsewhere: its invitation is only sent by the user.
+        if let Ok(code) = &code
+            && !self.is_about_a_folder()
+        {
             self.announce(&node, code.clone()).await?;
         }
         Ok(Some(code))
@@ -160,6 +169,11 @@ impl AppState {
         Ok(())
     }
 
+    /// A re-key gives the vault new logs. It leaves the shared folders as they are.
+    fn is_rekeying(&self) -> Result<bool, ApiError> {
+        Ok(!self.is_about_a_folder() && self.0.rekey.is_running()?)
+    }
+
     /// `start_sync`, for who holds `starting`.
     async fn start_alone(&self, alone: Alone) -> Result<Option<Arc<SyncNode>>, ApiError> {
         if let Some(node) = self.sync_node()? {
@@ -167,12 +181,12 @@ impl AppState {
         }
         let vault: Arc<Vault> = self.vault()?;
         let asked: Arc<Vault> = Arc::clone(&vault);
-        if self.0.rekey.is_running()? || !blocking(move || may_go_on(&asked, alone)).await? {
+        if self.is_rekeying()? || !blocking(move || may_go_on(&asked, alone)).await? {
             return Ok(None);
         }
         let node: Arc<SyncNode> =
             Arc::new(SyncNode::open(Arc::clone(&vault), &self.relays()?).await?);
-        if let Some(host) = self.0.sync.host()?.clone() {
+        if let Some(host) = self.sync().host()?.clone() {
             node.remember(host)?;
         }
         let now: Arc<Notify> = Arc::default();
@@ -180,17 +194,17 @@ impl AppState {
             Arc::clone(&node),
             Arc::clone(&vault),
             Arc::clone(&now),
-            Arc::downgrade(&self.0),
+            self.downgrade(),
         ))
         .abort_handle();
-        *self.0.sync.running()? = Some(Running {
+        *self.sync().running()? = Some(Running {
             node: Arc::clone(&node),
             now,
             rounds,
             runtime: Handle::current(),
         });
         // A lock and a re-key stop the sync once they began: one of the two sees the other.
-        if !vault.is_unlocked()? || self.0.rekey.is_running()? {
+        if !vault.is_unlocked()? || self.is_rekeying()? {
             self.stop_sync()?;
             return Ok(None);
         }
@@ -209,14 +223,14 @@ impl AppState {
 
     /// Takes the vault off the network at once.
     pub(super) fn stop_sync(&self) -> Result<(), ApiError> {
-        let stopped: Option<Running> = self.0.sync.running()?.take();
+        let stopped: Option<Running> = self.sync().running()?.take();
         drop(stopped);
         Ok(())
     }
 
     /// Takes a vault that has no other device, and no code that may bring one, off the network.
     pub(super) async fn leave_if_alone(&self) -> Result<(), ApiError> {
-        let _one: tokio::sync::MutexGuard<'_, ()> = self.0.sync.starting.lock().await;
+        let _one: tokio::sync::MutexGuard<'_, ()> = self.sync().starting.lock().await;
         let Some(node) = self.sync_node()? else {
             return Ok(());
         };
@@ -244,12 +258,7 @@ fn may_go_on(vault: &Vault, alone: Alone) -> Result<bool, VaultError> {
 /// Syncs with the other devices, over and over, each at its own pace: one that is slow or off
 /// holds up no other. Of two devices the one with the smaller id connects, except in the first
 /// round and when asked to sync now.
-async fn rounds(
-    node: Arc<SyncNode>,
-    vault: Arc<Vault>,
-    now: Arc<Notify>,
-    app: Weak<super::Shared>,
-) {
+async fn rounds(node: Arc<SyncNode>, vault: Arc<Vault>, now: Arc<Notify>, app: WeakState) {
     let mut everyone: bool = true;
     let mut failures: HashMap<DeviceId, String> = HashMap::new();
     let mut busy: HashSet<DeviceId> = HashSet::new();
@@ -284,7 +293,7 @@ async fn rounds(
         };
         // A code may have ended without a device.
         let Some(app) = app.upgrade() else { return };
-        if let Err(error) = AppState(app).leave_if_alone().await {
+        if let Err(error) = app.leave_if_alone().await {
             journal::error(&format!("sync: {}", error.0));
         }
     }

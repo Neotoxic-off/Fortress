@@ -73,11 +73,11 @@
   max-width: 240px;
   padding: 6px 12px;
   overflow: hidden;
-  border: 1px solid var(--hairline-strong);
+  border: var(--line) solid var(--hairline-strong);
   border-radius: var(--radius-pill);
-  background: var(--glass-raised);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-raised);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -138,7 +138,7 @@ body:has(#app:not([hidden])) .toasts {
 .text-segment {
   width: auto;
   padding: 0 14px;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 500;
 }
 
@@ -157,9 +157,9 @@ body:has(#app:not([hidden])) .toasts {
   align-items: baseline;
   gap: 10px;
   padding: 8px 12px;
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-row);
-  background: var(--glass-soft);
+  background: var(--surface-soft);
   box-shadow: var(--highlight);
 }
 
@@ -168,13 +168,13 @@ body:has(#app:not([hidden])) .toasts {
 }
 
 .photo-title {
-  font-size: 15px;
+  font-size: var(--text-title);
   line-height: 20px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
 }
 
 .photo-count {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--color-secondary);
   font-variant-numeric: tabular-nums;
 }

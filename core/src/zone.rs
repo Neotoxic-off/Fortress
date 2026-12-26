@@ -38,6 +38,25 @@ impl Zone {
         }
     }
 
+    /// What a file from someone else has when it came with no mark.
+    #[must_use]
+    pub const fn internet() -> Self {
+        Self {
+            zone_id: INTERNET,
+            referrer_url: None,
+            host_url: None,
+        }
+    }
+
+    #[must_use]
+    pub fn without_addresses(self) -> Self {
+        Self {
+            zone_id: self.zone_id,
+            referrer_url: None,
+            host_url: None,
+        }
+    }
+
     /// The stream's text, as Windows writes it.
     fn text(&self) -> String {
         let lines: [Option<String>; 4] = [

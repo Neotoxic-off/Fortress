@@ -34,6 +34,8 @@ Sections 1 to 19 describe format 1; what format 2 changes is in section 20.
 18. [Details the code does not settle](#18-details-the-code-does-not-settle)
 19. [Share packages: `.fortress-share`](#19-share-packages-fortress-share)
 20. [Format 2: the change log](#20-format-2-the-change-log)
+21. [Records: passwords, stars and tags](#21-records-passwords-stars-and-tags)
+22. [Shared folders: `shared/<id>`](#22-shared-folders-sharedid)
 
 ## 1. Primitives
 
@@ -91,6 +93,8 @@ Fortress Vault/
     <id>.part           a blob being written, not yet committed (FTB1)
   thumbs/
     <id>                encrypted JPEG thumbnail (FTB1)
+  shared/
+    <vaultId>/Fortress Vault/   one shared folder, a vault of its own (section 22)
 ```
 
 Short-lived `*.tmp` and `*.rekey` files may also be there (section 12).
@@ -432,6 +436,27 @@ is served, once per unlock for each container, which its nonce prefix names (`co
 differs is removed, never renamed into place (`core/src/crypto.rs`, `CheckedReader`;
 `core/src/exporter.rs`, `fill`; `core/src/share.rs`, `write_files`). A file without a `hash` is
 not compared.
+
+### The files Fortress acts on: `proof`
+
+An imported document is encrypted with the same key as `index.bin`, `settings.bin` and
+`exports.bin`. So that one copied over them is not taken for the real file, the JSON of these three
+starts with a field only Fortress can make (`core/src/trusted_file.rs`, `TrustedFile`):
+
+```
+{"proof":"<64 hex>","kind":"fortress-settings", ...}
+```
+
+`proof` is BLAKE3 keyed with the key `derive_key` makes from the vault key with the context
+`fortress index proof v1`, `fortress settings proof v1` or `fortress export list proof v1`, over
+every byte that follows `"<64 hex>",` to the end of the JSON (`MasterKey::proof`). Without a proof
+that checks, the settings and the export list count as damaged, and the index as generation 0
+(section 13), which makes unlock ask before it opens the vault.
+
+Versions before 1.2.0 write no proof, and skip the field when they read. The first unlock by a newer
+one adds it to the files of a vault this PC already has a record of (section 13). Without a
+record, only the index gets it: the settings go back to the defaults
+(`core/src/vault/adoption.rs`). A re-key makes each proof again with the new key.
 
 ## 6. The index: `index.bin`
 
@@ -777,9 +802,10 @@ unnoticed (`core/src/vault/rollback.rs`; `core/src/vault.rs`, `load`). Three fil
 
 - `index.bin`: in its encrypted JSON (`StoredIndex`), raised by every save (`Vault::write_index`).
   A format 2 vault keeps its index in logs and has none to check. The log of the device that created
-  it is compared instead, by the number of its last frame (`Vault::creator_log_seq`): it only grows,
-  and a copy put back from earlier could hide the removal of a device. A damaged one is not
-  compared, as no device then counts as approved; nor is any during a re-key.
+  it is compared instead, by the number of its last frame (`Vault::creator_log`): it only grows,
+  and a copy put back from earlier could hide the removal of a device. A damaged one counts up to
+  the damage. The logs of the other devices are compared the same way (`Vault::check_logs`). None is
+  during a re-key.
 - `settings.bin`: in its encrypted JSON, raised by every save (`Vault::save_protection`). A
   missing file counts as 0; one that does not open is not compared (section 10 sets it aside).
 - `vault.json`: `generation` is `{"value": n, "nonce": "<48 hex>", "tag": "<32 hex>"}`. `tag` is
@@ -793,9 +819,11 @@ unnoticed (`core/src/vault/rollback.rs`; `core/src/vault.rs`, `load`). Three fil
 The record lives outside the vault folder, in `%LOCALAPPDATA%\Fortress\generations` (`core/src/config.rs`,
 `generations_folder`), one file per vault named by 64 hex digits that BLAKE3 `derive_key` makes with
 the context `fortress rollback record name v1` from the vault key (`RollbackRecords::path`). It
-holds `{"seen": {"index": n, "settings": n, "header": n, "creatorLog": n}, "floor": {...}}` (`Record`): `seen` is
-what the vault held when last opened or written on this PC, and `floor` the highest generation
-of each file this PC ever saw, never lowered. It is sealed with XChaCha20-Poly1305 under the key
+holds `{"seen": {"index": n, "settings": n, "header": n, "creatorLog": n}, "floor": {...}, "logs":
+{"<device id>": n}, "proved": true}` (`Record`): `seen` is
+what the vault held when last opened or written on this PC, `floor` the highest generation
+of each file this PC ever saw, never lowered, `logs` the last frame seen in the log of each device but
+the creator, and `proved` says that the files carry a proof (section 5). It is sealed with XChaCha20-Poly1305 under the key
 derived with `fortress rollback record v1`, the file name as associated data, as a 24-byte nonce
 then the sealed bytes, then protected by DPAPI for the Windows account (`RollbackRecords::save`).
 
@@ -840,6 +868,7 @@ finished, replaces every file that only the old key opens.
 | Item              | Version marker                                                | Source                                                       |
 | ----------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
 | Vault             | `vault.json` `version`, 1, or 3 for format 2 (2 in a preview) | `core/src/vault.rs` (`FORMAT_VERSION`, `LOG_FORMAT_VERSION`) |
+| Shared folder     | `vault.json` `version` 4                                      | `core/src/vault.rs` (`SHARED_FORMAT_VERSION`)                |
 | Log file          | the magic `FTL1`                                              | `core/src/oplog/log.rs` (`MAGIC`)                            |
 | Log frame         | version byte 1, signing domain `fortress/log-frame/v1`        | `core/src/oplog/frame.rs` (`VERSION`, `DOMAIN`)              |
 | FTB1 container    | the magic `FTB1`                                              | `core/src/crypto.rs` (`BLOB_MAGIC`)                          |
@@ -1586,3 +1615,130 @@ the user types the password on it.
 `index.bin.v1` stays, unread: it is the way back to format 1. Put it back as
 `index.bin`, and return `vault.json` and `vault.json.bak` to version 1 without `vaultId` and
 `genesisDevice`.
+
+## 21. Records: passwords, stars and tags
+
+A record is a file node of its own type, at the vault root, that Fortress never shows as an item
+(`core/src/index.rs`, `RecordKind`, `Node::is_record`; `core/src/vault/records.rs`). Its name is its id.
+Its blob holds UTF-8 JSON followed by spaces, up to a multiple of 4096 bytes, so its size tells
+little about its content. One over 8 MiB is not read. In every other way it is a file: it is backed up,
+re-keyed, checked and synced like the rest, in both formats. A type that starts with
+`application/vnd.fortress.` and is not in this table is hidden too, and kept.
+
+| `mime`                           | Content                                    | Source                     |
+| -------------------------------- | ------------------------------------------ | -------------------------- |
+| `application/vnd.fortress.marks` | the stars, tags and folder colors of items | `core/src/vault/marks.rs`  |
+| `application/vnd.fortress.login` | one login                                  | `core/src/vault/logins.rs` |
+| `application/vnd.fortress.share` | how a shared folder opens (section 22)     | `core/src/vault/shares.rs` |
+
+A record is never changed in place: a new one is written, then those it merges are deleted for good,
+but one: the newest that is at least a day old, or the oldest when none is (`replaceable`). Were this
+device lost before the new record reached the others, they would still have that one. A record that
+cannot be parsed, or whose `version` is newer, is neither used nor deleted. Two devices that change the same thing apart leave two records. A reader merges all records of
+the marks, and all login records with the same `id`: each value is stored as `{"at": <milliseconds
+since the epoch>, "value": ...}`, the one with the greater `at` wins, and the greater value when both
+are equal (`core/src/vault/stamped.rs`, `Stamped`). An `at` after the year 2200 counts as 0. The next change writes the merged record.
+
+A login record is `{"version": 1, "id": "<32 hex digits>", "fields": {...}, "past": [...]}`. `id` names
+the login, not the record. `fields` maps `title`, `username`, `password`, `website`, `notes` and `otp` to
+stamped texts; an empty text is a field that was cleared. `otp` is a Base32 secret or an
+`otpauth://totp/` address (`core/src/otp.rs`, RFC 6238). `past` holds up to 10 stamped passwords the
+login had before, newest first; a password that lost a merge goes there.
+
+## 22. Shared folders: `shared/<id>`
+
+A folder shared between people is a vault of format 2 of its own, with its own keys, logs and
+blobs. Its people hold no key of the vault it is listed in. It is at
+`shared/<vaultId of the folder>/Fortress Vault/` inside the user's vault, and at the same place in a
+backup (`core/src/vault/shares.rs`, `share_location`). Everything in section 20 holds for it, but
+what follows.
+
+### The record that opens it
+
+Each copy of a shared folder is opened by a secret of its own, 32 random bytes in hex, used as the
+password of its `vault.json`, with Argon2id at 1 MiB and one pass (`SHARED_KDF`), as nobody can guess
+it. The secret is in a record of the user's vault (section 21):
+`{"version": 1, "folder": <vaultId>, "device": <device id>, "secret": <64 hex digits>, "name": <text>}`.
+`device` is the device that takes part in the folder. The user's other PCs receive this record but not
+the folder: each is invited on its own and adds its own record.
+
+### Keys
+
+A shared folder has one key at first, and one more each time someone is removed; what was written
+before stays under its key. In `vault.json`, whose `version` is 4:
+
+- the password slot holds the **home key**: random, made for this copy, never sent. It seals what
+  only this copy keeps, such as `settings.bin`, and the generation of the header;
+- `folderKeys` is the list of the folder's keys in the order they came, 1000 at most, each wrapped
+  by the home key as a master key is by the password (section 4);
+- there is no recovery slot, and a shared folder is not re-keyed.
+
+The name of a key is the hex of BLAKE3 in key derivation mode, context
+`fortress shared folder key name v1`, over the key (`MasterKey::folder_key_name`). What is written
+is sealed with the key that the `keyChange` with the highest `turn`, of an author who was not removed,
+names; the first key when there is none. A reader tries every key it has.
+
+### Ops of shared folders
+
+These appear only in the logs of shared folders (`core/src/oplog.rs`, `Op`):
+
+| `op`         | Fields                                         | Meaning                                                 |
+| ------------ | ---------------------------------------------- | ------------------------------------------------------- |
+| `grant`      | `device`, `role`, `afterSeq`, `turn`: integers | from its entry `afterSeq` + 1 on, the device has `role` |
+| `keyChange`  | `name`: of the key, `turn`, `without`: ids     | the new key, and the removed devices its author knew of |
+| `folderName` | `name`                                         | what the folder is called                               |
+
+`role` is `viewer`, `editor` or `owner`. The change with the highest `turn` wins, not the latest
+clock, so a clock set ahead does not win for ever; for one `turn`, that of the device that made the
+folder wins. An author takes the highest `turn` it saw plus one, so a `turn` above the number of `grant`
+and `keyChange` entries of the owners counts as 0. Of the `keyChange` entries of any other owner, only
+the first 100 count.
+
+### Who may do what
+
+Its people do not all trust each other, so every device works out from the signed entries which of
+them count (`core/src/oplog/members.rs`, `Members`), and all get the same answer whatever order the
+entries arrived in. An entry counts when its author had the role for it at that point of its log:
+
+| Role     | Its entries that count                                                                                  |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| any      | `deviceJoin`, `deviceName`                                                                              |
+| `editor` | the above, `create`, `rename`, `place`                                                                  |
+| `owner`  | the above, `purge`, `folderName`, `keyChange`, and `grant` and `deviceRemove` of those who are no owner |
+
+- The device that made the folder (`genesisDevice`) owns it for good, and it alone names other owners,
+  takes that role back or removes them.
+- `deviceAdd` never counts here: a `grant` lets a device in. A removal is final.
+- The last 16 hex digits of an item's id are the first 8 bytes of BLAKE3 in key derivation mode, context
+  `fortress shared item maker v1`, over the device id then the first 16 digits (`NodeId::is_made_by`).
+  A `create` whose id was made by another device does not count, so nobody can take the id of
+  someone else's item.
+- A `create` of a file without its `hash`, or of a record, does not count.
+- A device takes at most 64 MiB and 200,000 entries from the log of someone who was ever an editor or
+  an owner, and 1 MiB and 1,000 entries from that of anyone else.
+- An item more than 64 folders deep goes to the root with all it holds, and a date past the year 9999
+  is taken as its last second.
+
+A removal and the new key's name are one batch, sealed with the former key. When a removal and a new
+key were made apart, a `keyChange` whose `without` lacks a removed device is followed by another
+(`Vault::renew_folder_key`).
+
+### Sync of shared folders
+
+Each open folder is on the network with the key of its own device. Its people sync as in section 20,
+with one more request: `folderKeys`, without fields, answered with every key the asked device has, 32
+bytes each, one after the other. Like the others it is answered only to those who take part, asked
+again at each request. A key received is kept only once a `keyChange` that counts names it.
+
+### Inviting someone
+
+As in "Adding a device", with these differences (`sync/src/pairing.rs`, `Kind::Folder`): the code
+starts with `fortressfolder1-`, the ALPN is `fortress/share/1`, and nothing is announced on the local
+network. Any owner can invite. `files` is answered with the length of a JSON object (4 bytes,
+big-endian) and that object, `{"vault": <vaultId>, "genesis": <device id>}`, the length of the keys and the keys,
+then the log of the device that made the folder. The host writes a `grant` with the chosen role just
+before. The new device refuses a folder whose log does not make the host an owner
+(`Vault::write_shared`).
+
+Keys therefore travel, unlike those of a vault: only inside a connection whose two ends proved
+their device keys, after the 6 digits were typed.

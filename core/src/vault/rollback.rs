@@ -3,6 +3,7 @@
 //! the log of the vault's creator only grows, so that one put back could hide the removal of a
 //! device, and this machine records the latest it saw of each, outside the vault folder.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use super::{Vault, VaultError, write_atomic};
 use crate::crypto::{MasterKey, random_bytes};
 use crate::index::Index;
 use crate::journal;
-use crate::oplog::SecretProtector;
+use crate::oplog::{DeviceId, SecretProtector};
 
 /// Names the record of a vault, so the file name says nothing that opens it.
 const RECORD_NAME_CONTEXT: &str = "fortress rollback record name v1";
@@ -106,7 +107,7 @@ impl Generations {
 }
 
 /// What this machine records of a vault.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Record {
     /// What the vault held when last opened or written here: unlock compares with it.
@@ -114,28 +115,51 @@ pub(super) struct Record {
     /// The highest generation ever seen here, never lowered: each write here goes past it, so
     /// no copy taken earlier can pass for newer, even after an older copy was opened knowingly.
     floor: Generations,
+    /// The last frame seen in the log of each device but the creator.
+    #[serde(default)]
+    logs: BTreeMap<DeviceId, u64>,
+    /// The files Fortress trusts have carried a proof since; false in a record made before.
+    #[serde(default)]
+    proved: bool,
 }
 
 impl Record {
+    fn new() -> Self {
+        Self {
+            seen: Generations::default(),
+            floor: Generations::default(),
+            logs: BTreeMap::new(),
+            proved: true,
+        }
+    }
+
     /// The record once the vault holds `seen`.
     fn after(self, seen: Generations) -> Self {
         Self {
             seen,
             floor: self.floor.highest(seen),
+            ..self
         }
     }
 }
 
+/// The creator's log as unlock found it: its sound frames, before any damage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CreatorLog {
+    pub frames: u64,
+    pub is_damaged: bool,
+}
+
 /// What unlock found in the vault folder; `None` for a file that carries no generation to
-/// compare: the index of a vault of format 2, kept in logs, settings that are missing or do not
-/// open, which give the defaults, or a creator's log that is damaged, which lets no device sync.
+/// compare: the index of a vault of format 2, kept in logs, settings that do not open, which give
+/// the defaults, or a creator's log that cannot be read now.
 pub(super) struct Found {
     pub index: Option<u64>,
     /// The index came from `index.bin.bak` or an unfinished save, `index.bin` being damaged.
     pub index_from_backup: bool,
     pub settings: Option<u64>,
     pub header: u64,
-    pub creator_log: Option<u64>,
+    pub creator_log: Option<CreatorLog>,
 }
 
 impl Found {
@@ -144,7 +168,16 @@ impl Found {
             Tracked::Index => self.index,
             Tracked::Settings => self.settings,
             Tracked::Header => Some(self.header),
-            Tracked::CreatorLog => self.creator_log,
+            Tracked::CreatorLog => self.creator_log.map(|log| log.frames),
+        }
+    }
+
+    /// True when `file` was read only in part, or from its previous copy, as it is damaged.
+    fn is_damaged(&self, file: Tracked) -> bool {
+        match file {
+            Tracked::Index => self.index_from_backup,
+            Tracked::CreatorLog => self.creator_log.is_some_and(|log| log.is_damaged),
+            Tracked::Settings | Tracked::Header => false,
         }
     }
 }
@@ -196,6 +229,7 @@ impl RollbackRecords {
     /// (altered, or sealed for another account), which is journaled and then replaced by the
     /// next save.
     fn load(&self, key: &MasterKey) -> io::Result<Option<Record>> {
+        let key: &MasterKey = &key.home();
         let path: PathBuf = self.path(key);
         let stored: Vec<u8> = match fs::read(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -232,12 +266,13 @@ impl RollbackRecords {
     }
 
     /// Seals `record` as the record of the vault of `key`.
-    fn save(&self, key: &MasterKey, record: Record) -> anyhow::Result<()> {
+    fn save(&self, key: &MasterKey, record: &Record) -> anyhow::Result<()> {
+        let key: &MasterKey = &key.home();
         let nonce: [u8; NONCE_SIZE] = random_bytes()?;
         let body: Vec<u8> = key.derive(RECORD_KEY_CONTEXT).seal(
             &nonce,
             key.public_name(RECORD_NAME_CONTEXT).as_bytes(),
-            &serde_json::to_vec(&record)?,
+            &serde_json::to_vec(record)?,
         )?;
         let sealed: Vec<u8> = [&nonce[..], &body].concat();
         let stored: Vec<u8> = match &self.protector {
@@ -251,25 +286,33 @@ impl RollbackRecords {
 
 const INDEX_DAMAGED: &str = "The vault's list of files (index.bin) was damaged, and its previous copy was used: the latest changes may be missing.";
 
-/// The message of `VaultError::OlderCopy` for the `stale` files. An index that is older because
-/// `index.bin` was damaged and its previous copy was read is said plainly, as no one undid it.
-fn older_copy_message(stale: &[Tracked], index_from_backup: bool) -> String {
-    let (damaged, older): (Vec<Tracked>, Vec<Tracked>) = stale
-        .iter()
-        .partition(|file| index_from_backup && **file == Tracked::Index);
+const CREATOR_LOG_DAMAGED: &str = "The log of the PC that created the vault is damaged: changes made there may be missing, such as the removal of a PC. Open the vault only if you know why, then sync with your other PCs.";
+const LOGS_OLDER: &str = "Changes this PC already had from your PCs are missing: a log in the vault folder is damaged or was put back to an earlier copy. That happens when a backup was put back, or when someone replaced files in the vault folder to undo your changes. Open the vault only if you know why, then sync with your other PCs.";
+
+/// Said plainly of a file that is older because it is damaged, as no one undid it.
+fn damaged_message(file: Tracked) -> String {
+    match file {
+        Tracked::CreatorLog => CREATOR_LOG_DAMAGED,
+        Tracked::Index | Tracked::Settings | Tracked::Header => INDEX_DAMAGED,
+    }
+    .to_owned()
+}
+
+/// The message of `VaultError::OlderCopy` for the `stale` files, `is_damaged` telling which of
+/// them are damaged.
+fn older_copy_message(stale: &[Tracked], is_damaged: impl Fn(Tracked) -> bool) -> String {
+    let (damaged, older): (Vec<Tracked>, Vec<Tracked>) =
+        stale.iter().partition(|file| is_damaged(**file));
     let names: Vec<&str> = older.iter().map(|file| file.file_name()).collect();
     let undone: Option<String> = (!names.is_empty()).then(|| format!(
         "This vault is older than the one this PC last opened: {} {} an earlier copy. That happens when a backup was put back, or when someone replaced files in the vault folder to undo your changes. Open it only if you know why.",
         names.join(", "),
         if names.len() == 1 { "is" } else { "are" },
     ));
-    let messages: [Option<String>; 2] = [
-        (!damaged.is_empty()).then(|| INDEX_DAMAGED.to_owned()),
-        undone,
-    ];
-    messages
+    damaged
         .into_iter()
-        .flatten()
+        .map(damaged_message)
+        .chain(undone)
         .collect::<Vec<String>>()
         .join(" ")
 }
@@ -279,7 +322,7 @@ impl Vault {
     /// `current`, and past every one this machine saw, so no copy taken earlier passes for newer.
     pub(super) fn next_generation(&self, key: &MasterKey, file: Tracked, current: u64) -> u64 {
         let floor: u64 = self.recorded(key).map_or(0, |record| record.floor.of(file));
-        current.max(floor) + 1
+        current.max(floor).saturating_add(1)
     }
 
     /// The record of this vault; `None` without one. A record that cannot be read is journaled
@@ -294,7 +337,7 @@ impl Vault {
 
     /// Saves `record`, unless it is `before`. A failure is journaled: the write it follows is
     /// done, and a record left behind only lets an older copy go unnoticed.
-    fn keep_record(&self, key: &MasterKey, before: Option<Record>, record: Record) {
+    fn keep_record(&self, key: &MasterKey, before: Option<&Record>, record: &Record) {
         let Some(records): Option<&RollbackRecords> = self.rollback_records.as_ref() else {
             return;
         };
@@ -310,11 +353,85 @@ impl Vault {
 
     /// Records that `file` was written with `generation`.
     pub(super) fn record_generation(&self, key: &MasterKey, file: Tracked, generation: u64) {
+        self.change_record(key, |record| {
+            let mut seen: Generations = record.seen;
+            seen.set(file, generation);
+            record.after(seen)
+        });
+    }
+
+    fn change_record(&self, key: &MasterKey, change: impl FnOnce(Record) -> Record) {
         let before: Option<Record> = self.recorded(key);
-        let record: Record = before.unwrap_or_default();
-        let mut seen: Generations = record.seen;
-        seen.set(file, generation);
-        self.keep_record(key, before, record.after(seen));
+        let record: Record = change(before.clone().unwrap_or_else(Record::new));
+        self.keep_record(key, before.as_ref(), &record);
+    }
+
+    /// Records that the log of `device`, not the creator, now ends with the frame `seq`.
+    pub(super) fn record_log(&self, key: &MasterKey, device: &DeviceId, seq: u64) {
+        self.change_record(key, |mut record| {
+            record.logs.insert(device.clone(), seq);
+            record
+        });
+    }
+
+    /// Records that the vault starts new logs, with the creator's alone, of `seq` frames.
+    pub(super) fn record_new_logs(&self, key: &MasterKey, seq: u64) {
+        self.change_record(key, |mut record| {
+            record.logs.clear();
+            record
+        });
+        self.record_generation(key, Tracked::CreatorLog, seq);
+    }
+
+    /// Whether this machine knows the vault as one whose files carry a proof; `None` when it does
+    /// not know the vault.
+    pub(super) fn proves_files(&self, key: &MasterKey) -> Option<bool> {
+        self.recorded(key).map(|record| record.proved)
+    }
+
+    /// Records that the files of the vault carry a proof from now on.
+    pub(super) fn record_proofs(&self, key: &MasterKey) {
+        self.change_record(key, |record| Record {
+            proved: true,
+            ..record
+        });
+    }
+
+    /// The record as Fortress 1.1 left it.
+    #[cfg(test)]
+    pub(super) fn forget_proofs(&self, key: &MasterKey) -> anyhow::Result<()> {
+        let records: &RollbackRecords = self.rollback_records.as_ref().ok_or(anyhow!("none"))?;
+        let record: Record = self.recorded(key).ok_or(anyhow!("no record"))?;
+        records.save(
+            key,
+            &Record {
+                proved: false,
+                ..record
+            },
+        )
+    }
+
+    /// Like `check_generations`, for `found`, where each log but the creator's ends.
+    pub(super) fn check_logs(
+        &self,
+        key: &MasterKey,
+        found: &BTreeMap<DeviceId, u64>,
+        older: OlderCopy,
+    ) -> Result<(), VaultError> {
+        let is_older: bool = self.recorded(key).is_some_and(|record| {
+            record
+                .logs
+                .iter()
+                .any(|(device, seq)| found.get(device).copied().unwrap_or(0) < *seq)
+        });
+        if is_older && older == OlderCopy::Refuse {
+            return Err(VaultError::OlderCopy(LOGS_OLDER.to_owned()));
+        }
+        self.change_record(key, |record| Record {
+            logs: found.clone(),
+            ..record
+        });
+        Ok(())
     }
 
     /// Compares what unlock `found` with what this machine saw last, and returns the files found
@@ -328,7 +445,7 @@ impl Vault {
         older: OlderCopy,
     ) -> Result<Vec<Tracked>, VaultError> {
         let before: Option<Record> = self.recorded(key);
-        let record: Record = before.unwrap_or_default();
+        let record: Record = before.clone().unwrap_or_else(Record::new);
         let stale: Vec<Tracked> = TRACKED
             .into_iter()
             .filter(|file| {
@@ -338,10 +455,11 @@ impl Vault {
             })
             .collect();
         if !stale.is_empty() && older == OlderCopy::Refuse {
-            let message: String = older_copy_message(&stale, found.index_from_backup);
+            let message: String = older_copy_message(&stale, |file| found.is_damaged(file));
             return Err(VaultError::OlderCopy(message));
         }
-        self.keep_record(key, before, record.after(record.seen.following(found)));
+        let seen: Generations = record.seen.following(found);
+        self.keep_record(key, before.as_ref(), &record.after(seen));
         Ok(stale)
     }
 
@@ -397,6 +515,8 @@ mod tests {
             header: 3,
             creator_log: None,
         },
+        logs: BTreeMap::new(),
+        proved: true,
     };
 
     #[test]
@@ -404,7 +524,7 @@ mod tests {
         let scratch: ScratchDir = ScratchDir::new()?;
         let records: RollbackRecords = records(&scratch);
         let key: MasterKey = MasterKey::generate()?;
-        records.save(&key, SEEN)?;
+        records.save(&key, &SEEN)?;
         assert_eq!(records.load(&key)?, Some(SEEN));
         assert_eq!(records.load(&MasterKey::generate()?)?, None);
         Ok(())
@@ -416,16 +536,16 @@ mod tests {
         let scratch: ScratchDir = ScratchDir::new()?;
         let records: RollbackRecords = records(&scratch);
         let (key, other): (MasterKey, MasterKey) = (MasterKey::generate()?, MasterKey::generate()?);
-        records.save(&other, SEEN)?;
+        records.save(&other, &SEEN)?;
         fs::rename(records.path(&other), records.path(&key))?;
         let moved: Option<Record> = records.load(&key)?;
-        records.save(&key, SEEN)?;
+        records.save(&key, &SEEN)?;
         let mut altered: Vec<u8> = fs::read(records.path(&key))?;
         let last: usize = altered.len() - 1;
         altered[last] ^= 1;
         fs::write(records.path(&key), &altered)?;
         let changed: Option<Record> = records.load(&key)?;
-        RollbackRecords::new(records.folder.clone()).save(&key, SEEN)?;
+        RollbackRecords::new(records.folder.clone()).save(&key, &SEEN)?;
         let unsealed: Option<Record> = records.load(&key)?;
         assert_eq!((moved, changed, unsealed), (None, None, None));
         Ok(())
@@ -434,11 +554,13 @@ mod tests {
     #[test]
     fn older_copy_message_names_each_older_file() {
         assert!(
-            older_copy_message(&[Tracked::Index], false).contains("index.bin is an earlier copy")
+            older_copy_message(&[Tracked::Index], |_| false)
+                .contains("index.bin is an earlier copy")
         );
         assert!(
-            older_copy_message(&[Tracked::Settings, Tracked::Header], true)
-                .contains("settings.bin, vault.json are an earlier copy")
+            older_copy_message(&[Tracked::Settings, Tracked::Header], |file| file
+                == Tracked::Index)
+            .contains("settings.bin, vault.json are an earlier copy")
         );
     }
 
@@ -543,6 +665,43 @@ mod tests {
         let whole: Result<(), VaultError> = on_this_pc().unlock(PASSWORD);
         assert!(older_copy_of(&older, "the log of the PC that created"));
         assert!(whole.is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_with_the_removal_of_a_device_damaged_is_refused_and_says_so() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let on_this_pc = || tracked(&scratch).with_devices(scratch.0.join("devices"));
+        let vault: Vault = on_this_pc();
+        vault.create(PASSWORD)?;
+        vault.upgrade()?;
+        remove_a_device(&vault)?;
+        let log: PathBuf = crate::oplog::log_path(vault.root(), &vault.device_id()?);
+        vault.lock()?;
+        let mut bytes: Vec<u8> = fs::read(&log)?;
+        let last: usize = bytes.len() - 1;
+        bytes[last] ^= 1;
+        fs::write(&log, bytes)?;
+        let result: Result<(), VaultError> = on_this_pc().unlock(PASSWORD);
+        assert!(older_copy_of(&result, CREATOR_LOG_DAMAGED));
+        Ok(())
+    }
+
+    #[test]
+    fn unlock_without_the_changes_another_device_sent_is_refused_until_opened_knowingly()
+    -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = tracked(&scratch).with_devices(scratch.0.join("devices"));
+        vault.create(PASSWORD)?;
+        vault.upgrade()?;
+        let other: DeviceId = crate::oplog::Device::generate()?.id();
+        vault.record_log(&vault.key()?, &other, 3);
+        vault.lock()?;
+        let refused: Result<(), VaultError> = vault.unlock(PASSWORD);
+        vault.unlock_with(PASSWORD, OlderCopy::Open)?;
+        vault.lock()?;
+        vault.unlock(PASSWORD)?;
+        assert!(older_copy_of(&refused, LOGS_OLDER));
         Ok(())
     }
 

@@ -7,11 +7,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use fortress_core::crypto::{from_hex, to_hex};
 use fortress_core::index::NodeId;
-use fortress_core::oplog::{DeviceId, Head, MAX_LOG_BYTES};
+use fortress_core::oplog::{DeviceId, Head};
 use fortress_core::vault::LogEnd;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 const REQUEST_LIMIT: usize = 4 * 1024;
 /// The bidirectional marks, embeddings, overrides and isolates of Unicode.
@@ -22,7 +23,7 @@ const REORDERING: [char; 12] = [
 const DONE: u8 = 0;
 const REFUSED: u8 = 1;
 /// The answer is still being made.
-const WAIT: u8 = 2;
+pub const WAIT: u8 = 2;
 /// Longest silence of the other device before it counts as gone.
 const QUIET_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 45 });
 /// How often a device says that it is still at work.
@@ -30,6 +31,8 @@ const WAIT_EVERY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 }
 /// Bytes read or written at once: small enough that a slow relay carries them within
 /// `QUIET_LIMIT`.
 const PIECE_BYTES: usize = 64 * 1024;
+/// The longest batch taken: it waits in memory until whole, before any signature is checked.
+const MOST_LOG_PART_BYTES: usize = 256 * 1024 * 1024;
 const REFUSAL_CHARS: usize = 300;
 const REFUSAL_BYTES: usize = 4 * REFUSAL_CHARS;
 
@@ -73,6 +76,8 @@ impl TryFrom<WireEnd> for LogEnd {
 pub enum Request {
     /// Where each log ends there.
     LogEnds,
+    /// Every key of a shared folder, which goes only to those who take part in it.
+    FolderKeys,
     /// The frames of a log after the end given.
     LogPart { after: WireEnd },
     /// Encrypted bytes of a file.
@@ -89,12 +94,11 @@ pub trait Ask: Serialize {
 }
 
 impl Ask for Request {
-    /// A log part holds at least one batch, however long: a large import
-    /// is one.
+    /// A log part holds at least one batch, however long: a large import is one.
     fn answer_limit(&self) -> usize {
         match self {
-            Self::LogEnds | Self::FetchLogs | Self::FetchFiles => 1024 * 1024,
-            Self::LogPart { .. } => usize::try_from(MAX_LOG_BYTES).unwrap_or(usize::MAX),
+            Self::LogEnds | Self::FolderKeys | Self::FetchLogs | Self::FetchFiles => 1024 * 1024,
+            Self::LogPart { .. } => MOST_LOG_PART_BYTES,
             Self::BlobPart { .. } => 9 * 1024 * 1024,
         }
     }
@@ -176,16 +180,29 @@ impl Reply {
         }
     }
 
+    /// What is left of the answer. It may hold keys, so no copy stays behind in memory.
     async fn rest(&mut self) -> Result<Vec<u8>> {
-        let mut content: Vec<u8> = Vec::new();
-        let mut buffer: Vec<u8> = vec![0; PIECE_BYTES];
+        let mut content: Zeroizing<Vec<u8>> = Zeroizing::default();
+        let mut buffer: Zeroizing<Vec<u8>> = Zeroizing::new(vec![0; PIECE_BYTES]);
         loop {
             match self.read(&mut buffer).await? {
-                0 => return Ok(content),
-                count => content.extend_from_slice(&buffer[..count]),
+                0 => return Ok(std::mem::take(&mut *content)),
+                count => extend_wiping(&mut content, &buffer[..count]),
             }
         }
     }
+}
+
+/// Adds `more` to `content`. Growing in place would leave what it held in the memory given back.
+fn extend_wiping(content: &mut Zeroizing<Vec<u8>>, more: &[u8]) {
+    let needed: usize = content.len() + more.len();
+    if needed > content.capacity() {
+        let mut grown: Zeroizing<Vec<u8>> =
+            Zeroizing::new(Vec::with_capacity(needed.max(2 * content.capacity())));
+        grown.extend_from_slice(content);
+        *content = grown;
+    }
+    content.extend_from_slice(more);
 }
 
 /// Sends `request` on a stream of its own; the reply is then read as it arrives. Fails when the
@@ -238,9 +255,9 @@ pub async fn write_answer(
             Err(_) => in_time(send.write_all(&[WAIT])).await?,
         }
     };
-    let (status, content): (u8, Vec<u8>) = match answer {
-        Ok(content) => (DONE, content),
-        Err(refused) => (REFUSED, refused.0.into_bytes()),
+    let (status, content): (u8, Zeroizing<Vec<u8>>) = match answer {
+        Ok(content) => (DONE, Zeroizing::new(content)),
+        Err(refused) => (REFUSED, Zeroizing::new(refused.0.into_bytes())),
     };
     in_time(send.write_all(&[status])).await?;
     for piece in content.chunks(PIECE_BYTES) {

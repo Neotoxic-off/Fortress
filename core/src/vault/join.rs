@@ -102,33 +102,53 @@ impl Vault {
         let origin: Origin = log_origin_of(&files.header)?
             .filter(|origin| origin.genesis == *host)
             .ok_or_else(|| VaultError::Rejected(NOT_THIS_VAULT.to_owned()))?;
-        if root.try_exists()? {
-            return Err(VaultError::Rejected(FOLDER_IN_USE.to_owned()));
-        }
-        let previous: Option<DeviceId> = devices.load(&origin.vault)?.map(|known| known.id());
-        fs::create_dir(root)?;
-        let written: Result<(), VaultError> = write_folder(root, files, &origin)
-            .and_then(|()| replace_key(devices, &origin.vault, device, previous.as_ref()));
-        if written.is_err() {
-            remove_made(root);
-        }
-        written.map(|()| Joined {
-            root: root.to_path_buf(),
-            vault: origin.vault,
-            previous,
+        place_joined(root, &origin, &files.log, device, devices, || {
+            Ok(write_atomic(&root.join(HEADER_FILE), &files.header)?)
         })
     }
 }
 
+/// Makes at `root`, which must not exist, a folder of the vault `origin` that holds the creator's
+/// `log` and the header `write_header` writes, and puts `device` in use there.
+pub(super) fn place_joined(
+    root: &Path,
+    origin: &Origin,
+    log: &[u8],
+    device: &Device,
+    devices: &Devices,
+    write_header: impl FnOnce() -> Result<(), VaultError>,
+) -> Result<Joined, VaultError> {
+    if root.try_exists()? {
+        return Err(VaultError::Rejected(FOLDER_IN_USE.to_owned()));
+    }
+    let previous: Option<DeviceId> = devices.load(&origin.vault)?.map(|known| known.id());
+    fs::create_dir(root)?;
+    let written: Result<(), VaultError> = write_folder(root, log, origin, write_header)
+        .and_then(|()| replace_key(devices, &origin.vault, device, previous.as_ref()));
+    if written.is_err() {
+        remove_made(root);
+    }
+    written.map(|()| Joined {
+        root: root.to_path_buf(),
+        vault: origin.vault,
+        previous,
+    })
+}
+
 /// The header goes last in the folder, which is no vault without it.
-fn write_folder(root: &Path, files: &JoinFiles, origin: &Origin) -> Result<(), VaultError> {
+fn write_folder(
+    root: &Path,
+    creator_log: &[u8],
+    origin: &Origin,
+    write_header: impl FnOnce() -> Result<(), VaultError>,
+) -> Result<(), VaultError> {
     for folder in [BLOBS_DIR, THUMBS_DIR] {
         fs::create_dir(root.join(folder))?;
     }
     create_log_folder(root)?;
     let log: PathBuf = log_path(root, &origin.genesis);
-    write_atomic(&log, &files.log)?;
-    Ok(write_atomic(&root.join(HEADER_FILE), &files.header)?)
+    write_atomic(&log, creator_log)?;
+    write_header()
 }
 
 #[cfg(test)]

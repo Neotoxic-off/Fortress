@@ -1,7 +1,15 @@
 import { isPredictable, PATTERN_HINT } from "./password.js";
+import type { FolderColor } from "./marks.js";
 import type { ImportProgress, Status } from "./schema.js";
 
 export type NodeId = string;
+
+/** What the user marked an item with. */
+export interface Marks {
+  readonly starred: boolean;
+  readonly tags: readonly string[];
+  readonly color: FolderColor | null;
+}
 
 interface NodeBase {
   readonly id: NodeId;
@@ -11,6 +19,8 @@ interface NodeBase {
   readonly modified: number;
   /** When it was moved to the Trash, in seconds since the Unix epoch; unset on what is inside it. */
   readonly trashedAt?: number;
+  /** Unset on an item without any. */
+  readonly marks?: Marks;
 }
 
 export interface FolderNode extends NodeBase {
@@ -64,7 +74,8 @@ export function nameParts(text: string): readonly NamePart[] {
   return parts;
 }
 
-export type FileKind = "image" | "video" | "audio" | "pdf" | "text" | "other";
+export type FileKind =
+  "image" | "video" | "audio" | "pdf" | "text" | "document" | "archive" | "font" | "other";
 
 /** Kinds the viewer can show; anything else downloads. */
 export type PreviewKind = Exclude<FileKind, "other">;
@@ -127,7 +138,143 @@ const FAIR_STRENGTH: number = 0.6;
 
 const collator: Intl.Collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
-export function fileKind(mime: string): FileKind {
+/** Told by the extension: the media type of these says nothing, or something else. */
+const KINDS_BY_EXTENSION: ReadonlyMap<string, FileKind> = new Map(
+  (
+    [
+      [
+        "document",
+        [
+          "docx",
+          "docm",
+          "dotx",
+          "xlsx",
+          "xlsm",
+          "xltx",
+          "pptx",
+          "pptm",
+          "ppsx",
+          "odt",
+          "ott",
+          "ods",
+          "ots",
+          "odp",
+          "otp",
+          "epub",
+          "eml",
+          "svg",
+        ],
+      ],
+      ["archive", ["zip", "jar", "apk", "cbz"]],
+      ["font", ["ttf", "otf", "woff", "woff2"]],
+      [
+        "text",
+        [
+          "txt",
+          "log",
+          "ini",
+          "cfg",
+          "conf",
+          "toml",
+          "yaml",
+          "yml",
+          "json",
+          "jsonl",
+          "ndjson",
+          "geojson",
+          "xml",
+          "xsd",
+          "xsl",
+          "plist",
+          "sql",
+          "sh",
+          "bash",
+          "zsh",
+          "fish",
+          "ps1",
+          "psm1",
+          "bat",
+          "cmd",
+          "py",
+          "rb",
+          "php",
+          "pl",
+          "lua",
+          "r",
+          "swift",
+          "kt",
+          "kts",
+          "java",
+          "scala",
+          "groovy",
+          "gradle",
+          "go",
+          "rs",
+          "c",
+          "h",
+          "cc",
+          "cpp",
+          "hpp",
+          "cs",
+          "fs",
+          "vb",
+          "dart",
+          "ts",
+          "tsx",
+          "jsx",
+          "js",
+          "mjs",
+          "cjs",
+          "vue",
+          "svelte",
+          "css",
+          "scss",
+          "sass",
+          "less",
+          "md",
+          "markdown",
+          "rst",
+          "adoc",
+          "org",
+          "tex",
+          "bib",
+          "srt",
+          "vtt",
+          "ass",
+          "ssa",
+          "lrc",
+          "gpx",
+          "kml",
+          "ics",
+          "vcf",
+          "reg",
+          "properties",
+          "env",
+          "diff",
+          "patch",
+          "nfo",
+          "cmake",
+          "dockerfile",
+          "gitignore",
+        ],
+      ],
+    ] satisfies readonly (readonly [FileKind, readonly string[]])[]
+  ).flatMap(([kind, extensions]: readonly [FileKind, readonly string[]]) =>
+    extensions.map((extension: string): [string, FileKind] => [extension, kind]),
+  ),
+);
+
+/** "gz" for "photos.tar.GZ"; empty without one. */
+export function extensionOf(name: string): string {
+  const dot: number = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
+
+export function fileKind(file: Pick<FileNode, "name" | "mime">): FileKind {
+  return KINDS_BY_EXTENSION.get(extensionOf(file.name)) ?? kindOfMime(file.mime);
+}
+
+function kindOfMime(mime: string): FileKind {
   if (mime === "application/pdf") return "pdf";
   if (mime === "application/json") return "text";
   if (mime === "image/svg+xml") return "other";
@@ -194,14 +341,6 @@ export function childCounts(nodes: readonly VaultNode[]): Map<NodeId, number> {
     if (node.parent !== null) counts.set(node.parent, (counts.get(node.parent) ?? 0) + 1);
   }
   return counts;
-}
-
-export function searchNodes(nodes: readonly VaultNode[], query: string): VaultNode[] {
-  const needle: string = query.trim().toLocaleLowerCase();
-  if (needle === "") return [];
-  return nodes
-    .filter((node: VaultNode) => node.name.toLocaleLowerCase().includes(needle))
-    .sort(compareNodes);
 }
 
 /** The folders from the root down to `id`, both included; empty for the root. */
@@ -438,13 +577,18 @@ function bytesDone(progress: ImportProgress): string {
 
 function importTitle(progress: ImportProgress): string {
   if (progress.cancelled) return progress.running ? "Cancelling the import…" : "Import cancelled";
-  return progress.running ? "Encrypting into your vault" : "Import finished";
+  if (!progress.running) return "Import finished";
+  if (progress.totalFiles === 0) return "Preparing the import…";
+  const done: string = progress.doneFiles.toLocaleString("en-US");
+  return `Importing ${done} of ${progress.totalFiles.toLocaleString("en-US")}…`;
 }
 
 export function describeImport(progress: ImportProgress): ImportSummary {
-  const title: string = importTitle(progress);
-  const counts: string = `${progress.doneFiles.toLocaleString("en-US")} of ${formatCount(progress.totalFiles, "item")}`;
-  return { title, detail: `${counts} · ${bytesDone(progress)}`, ratio: progressRatio(progress) };
+  return {
+    title: importTitle(progress),
+    detail: bytesDone(progress),
+    ratio: progressRatio(progress),
+  };
 }
 
 /** "Exporting 12 of 40…" while running. */

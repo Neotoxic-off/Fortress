@@ -33,7 +33,8 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   password and recovery key, and Fortress refuses to back up over it.
 - **Auto-lock** after 1, 5 (default), 15 or 30 minutes without activity, set in Settings, under
   Privacy & Lock. Playing media, a slideshow, and a running check, repair, re-key or share package
-  count as activity. A running import or export is cancelled first: what it already did stays.
+  count as activity. While you add a PC, auto-lock waits, for ten minutes at most; locking Windows,
+  sleep and a window that stopped responding still lock. A running import or export is cancelled first: what it already did stays.
   Waking the computer from sleep
   or hibernation locks at once. **Ctrl+L** locks at any time. If the window stops responding,
   the server locks the vault on its own a minute after the delay. It cancels a running import or
@@ -69,11 +70,15 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
 - **Moved in, not copied:** each file is encrypted, read back and checked, then its original is
   overwritten with zeros and deleted. A file that fails, or changes during the import, keeps its
   original. A compressed or sparse original cannot be overwritten in place: it is deleted without
-  that, and listed as not wiped. A cloud original, from OneDrive say, is deleted without being
+  that, and listed as not wiped. So is one that has another name on the drive (a hard link), as its
+  content stays readable there. Extra NTFS streams that some programs attach to a file are not imported,
+  except the mark of a downloaded file. A cloud original, from OneDrive say, is deleted without being
   overwritten too, since its provider keeps its own copies; the OneDrive notice says so.
 - **No duplicates by accident:** when an import holds files whose content is already in the
   vault, Fortress asks once whether to skip them. Skipped files keep their originals.
-- **Previews** for photos, videos, audio, PDF, plain text and Markdown. Thumbnails are generated
+- **Previews** for photos, videos, audio, PDF, plain text, Markdown, CSV, Word, Excel, PowerPoint,
+  OpenDocument, e-mails (`.eml`) and the list of files in a ZIP. Documents show their text and tables,
+  not their exact layout, and never run macros or load anything from the Internet. Thumbnails are generated
   and stored encrypted. Other files can be downloaded on demand.
 - **Downloads ask first:** a download is an unencrypted copy, so Fortress asks where to save
   each one ("Save an unencrypted copy", Downloads folder by default). Cancel and nothing is
@@ -90,7 +95,7 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   blocks without being re-encoded; a JPEG keeps only its orientation. A photo Fortress cannot
   read to its end, one over 256 MB, and every other image or video (HEIC, TIFF, MP4…) are
   exported unchanged and listed as not cleaned. Other files are untouched.
-- **Share as Package…** seals the selection into one encrypted `<name>.fortress-share` file in a
+- **Send a Copy…** seals the selection into one encrypted `<name>.fortress-share` file in a
   folder you pick, protected by a passphrase Fortress makes and shows once, to write down or
   read out (it cannot be copied). **Open Share Package…**, in the Import menu, asks for that
   passphrase, checks the whole package, then adds its content to a new `Shared – <date>` folder;
@@ -103,9 +108,12 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   is gone), and Delete Permanently or Empty Trash, after a confirmation, overwrites their
   encrypted data with zeros and removes it. That is the only way to destroy an item.
 - **Grid and list views**, multi-select, context menu, rename, move, move to Trash, new folders,
-  search by name. Drag items onto a folder, in the grid or the sidebar, to move them there, or
+  search. Drag items onto a folder, in the grid or the sidebar, to move them there, or
   onto the Trash. After Move to Trash or a move, the toast offers **Undo** (or Ctrl+Z while it
   shows).
+- **Replace with New Version…**, in the menu of a file, puts a file you pick in its place, with the same name, star
+  and tags. The earlier one goes to the Trash, from where you can put it back. As with every import, the file you picked is
+  then erased, except in a shared folder.
 - **Sort** by name, kind, date modified or size, either way, from the list column headers or the
   Sort By button; folders stay first.
 - **Keyboard:** arrows, Home and End move between items (Shift extends the selection, Ctrl moves
@@ -128,7 +136,15 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   of the vault, and the server refuses every other request. Closing the preview locks the vault;
   the password brings everything back. A selected folder stands for the files in it that have a
   preview. It guards Fortress, not Windows: whoever uses the PC can still switch to other windows.
-- **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
+- **Search** finds names that hold every word. `"two words"` wants them together and `-word` leaves
+  names out. `type:photos`, `is:starred`, `tag:taxes`, `before:2026` and `after:2025-06` narrow it down;
+  the usual ones are buttons under the field.
+- **Stars, tags and folder colors,** from the context menu (S stars the selection). Starred and each
+  tag have a page under Library in the sidebar. They sync to your other PCs.
+- **Passwords:** see [Passwords](#passwords).
+- **Themes:** Graphite (default) and 21 others, nine of them for seasons and holidays, picked in
+  Settings. **Your Look**, below them, sets the accent color, shapes, icons, folders, typeface, spacing
+  and animated background over any theme. The theme, the
   grid or list view, the sort order and the lock screen light are saved in
   `%APPDATA%\Fortress\config.json`, next to the vault location, so they hold across launches
   and show on the lock screen too.
@@ -148,6 +164,38 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
 - **Setup wizard** to pick where the vault is saved, or open an existing one.
 - **Check Vault**, **Back Up Vault** and **Repair from Backup** in Settings, under Vault: see
   [Backup and moving to another PC](#backup-and-moving-to-another-pc).
+
+## Passwords
+
+**Passwords**, at the bottom left, keeps logins: a name, user name, password, website, notes and the
+secret of one-time codes. They are encrypted like your files, and sync, back up and re-key with
+them.
+
+- **Hidden until you ask.** Showing, copying or deleting a login asks for Windows Hello or your
+  password, then holds for 60 seconds. What you show hides again after 30 seconds, or as soon as you
+  use another window.
+- **Copy** keeps the password out of the Windows clipboard history and off your other devices, and
+  clears it after 30 seconds, when the vault locks or when Fortress closes. Until then, any program running as you can read
+  it.
+- **Generate** makes a random password of 8 to 64 characters.
+- **One-time codes:** paste the secret a site shows next to its QR code. A password and its codes in
+  the same vault are only as separate as that vault: keep the codes elsewhere for your most important accounts.
+- **Weak** and **Reused** list the passwords to change. This is worked out on your PC; nothing is sent
+  to check whether a password leaked.
+- **Earlier Passwords** keeps the last ten of each login.
+- **Import…** reads the CSV file your browser or password manager exports (Chrome, Edge, Firefox, Safari,
+  1Password, KeePassXC, LastPass, Bitwarden) or the unencrypted JSON of Bitwarden. That file holds every
+  password in plain text, so Fortress offers to erase it. Logins already there are not added twice.
+  Cards, identities and entries without a name are not imported: Fortress says how many before you
+  erase the file. Bitwarden's own fields and further addresses go to the notes of the login.
+
+Fortress does not fill in forms in your browser, and does not keep passkeys. A deleted login is gone
+for good, without going through the Trash. If another PC changed it before it learned of the
+deletion, that change brings it back: delete it again. An encrypted copy of what the login was may
+also stay in the vault for a day after a change, so a lost PC takes no password with it.
+
+**Use this version on every PC of the vault.** An older one shows logins, stars and tags as files
+with a code for a name, and deleting them there deletes them everywhere.
 
 ## How it works
 
@@ -303,7 +351,7 @@ and no server holding your files.
 Put both PCs on the same network, then:
 
 1. On the PC that created the vault, or upgraded it, choose **Devices** at the bottom left, then
-   **Add a PC**. Keep the vault unlocked: it waits ten minutes.
+   **Add a PC**. It waits ten minutes, and auto-lock waits with it.
 2. On the other PC, start Fortress, choose **Use a Vault from Another PC** and pick the first PC in the
    list. If that PC already has a vault, lock it and choose **Use Another Vault…** first.
 3. The new PC shows 6 digits. Type them on the first PC. If you did not start this, choose **Don’t
@@ -336,6 +384,46 @@ are asked for all the same.
   Only the PC that upgraded, created or last re-keyed the vault can add or remove others, so a
   stolen PC cannot shut the others out. If that PC is lost, run **Re-key Vault** on another one:
   it takes over, and the other PCs must be added again.
+
+### Sharing a folder with other people
+
+A shared folder is one several people keep in their own vault. What one adds or changes
+reaches the others. They see that folder only, never the rest of your vault. There is no account and
+no server holding the files.
+
+1. Choose **+** next to **Shared** in the sidebar, or **New Shared Folder…** in the Import menu. Give it a
+   name, and the name the others will see for you.
+2. In the folder, choose **People**, pick what the new person may do, then **Invite Someone…**. Copy the
+   invitation and send it by mail or chat. Leave the window open.
+3. The other person needs a vault in Fortress 1.2 or later. They choose **Import**, then **Join a Shared Folder…**, and paste
+   the invitation. Their Fortress shows 6 digits.
+4. They read them to you by voice or in person, and you type them. Never take the digits from a
+   message: someone who can read the invitation could have sent them.
+
+An invitation works once, for ten minutes. A new person also gets the files that were there before.
+
+| Role         | See and export | Add, rename, move, trash | Delete for good, rename the folder, invite, remove |
+| ------------ | -------------- | ------------------------ | -------------------------------------------------- |
+| **Can view** | yes            |                          |                                                    |
+| **Can edit** | yes            | yes                      |                                                    |
+| **Owner**    | yes            | yes                      | yes                                                |
+
+Only the person who made the folder can name other owners. Name a second one: if the first PC is
+lost, no one else can.
+
+- **Moving files in:** select them, then **Copy to…**, or import straight into the folder. A copy goes
+  to the top of the folder, and the original stays where it is. An import into a shared folder does not
+  erase your originals.
+- **When it syncs:** while Fortress is unlocked on both PCs at the same time.
+- **Your other PCs** are not in the folder. Invite each one, as you would a person.
+- **Removing someone** stops new files from reaching them, and the folder gets a new key. They keep
+  what they already received. To come back they need a new invitation.
+- **Activity…**, under People, lists who added, renamed, moved or deleted what, and who let whom in.
+- **Leaving** removes the folder from your vault; the others keep theirs. A copy in an earlier backup stays there.
+- **Backups:** Back Up Vault copies your shared folders too. Restored on another PC, such a folder
+  opens but can only be read, until you are invited again.
+- **Limits:** 20 shared folders per vault. Stars, tags, folder colors, Send a Copy and Show Only These do
+  not work inside one, and passwords cannot be shared. **Re-key Vault** leaves shared folders as they are.
 
 ### Where do my originals go?
 
@@ -412,8 +500,9 @@ its version history and its online recycle bin. Delete them there too if they mu
 ## Updates
 
 At each start Fortress asks GitHub whether a newer version is out (Settings, Updates
-turns this off; Check Now asks at once). A newer version shows in the sidebar: What’s New shows its
-patch notes, and Install Update downloads it. Fortress installs it only if its signed manifest names
+turns this off; Check Now asks at once). A newer version shows in the sidebar: **Update Now** downloads
+it, with a bar and the time left, and **What’s New** shows its patch notes. Fortress installs it only if its signed manifest names
 that version, its size and its SHA-256, so a file changed on the way, or an older release, is
-refused. It runs from the next start; your vault and settings stay. To update by hand, lock the
+refused. **Restart Now** opens the new version at once, locked; otherwise it opens at the next start. Your
+vault and settings stay. To update by hand, lock the
 vault, close Fortress and replace the file.

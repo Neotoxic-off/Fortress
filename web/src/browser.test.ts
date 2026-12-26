@@ -12,6 +12,7 @@ import {
   moveTitle,
   putBackMessage,
   selectionLabel,
+  SHARED_EMPTY,
   visibleItems,
   type EmptyCopy,
   type Heading,
@@ -70,7 +71,7 @@ describe("visibleItems", () => {
 });
 
 describe("locationHeading", () => {
-  it.each<[string, HeadingView, Heading]>([
+  it.each<[string, Omit<HeadingView, "root">, Heading]>([
     [
       "the root",
       { location: null, query: "", items: [], byId },
@@ -106,8 +107,13 @@ describe("locationHeading", () => {
       { location: PHOTOS, query: " be ", items: [beach], byId },
       { name: "Photos", detail: "1 result for “be”" },
     ],
-  ])("names %s", (_case: string, view: HeadingView, expected: Heading) => {
-    expect(locationHeading(view)).toEqual(expected);
+  ])("names %s", (_case: string, view: Omit<HeadingView, "root">, expected: Heading) => {
+    expect(locationHeading({ ...view, root: "Fortress" })).toEqual(expected);
+  });
+
+  it("starts the path at the name of a shared folder", () => {
+    const view: HeadingView = { location: "trips", query: "", items: [], byId, root: "Family" };
+    expect(locationHeading(view).detail).toBe("Family · Empty");
   });
 });
 
@@ -131,12 +137,7 @@ describe("emptyCopy", () => {
         detail: "Deleted items wait here until you delete them permanently.",
       },
     ],
-    [
-      "a search",
-      " cat ",
-      TRASH,
-      { title: "No results", detail: "Nothing in your vault matches “cat”." },
-    ],
+    ["a search", " cat ", TRASH, { title: "No results", detail: "Nothing here matches “cat”." }],
     [
       "Photos",
       "",
@@ -154,6 +155,16 @@ describe("emptyCopy", () => {
     ],
   ])("explains %s", (_case: string, query: string, location: Location, expected: EmptyCopy) => {
     expect(emptyCopy(query, location)).toEqual(expected);
+  });
+});
+
+describe("emptyCopy of a shared folder", () => {
+  it("says what the folder says when it is empty", () => {
+    expect(emptyCopy("", null, SHARED_EMPTY)).toEqual(SHARED_EMPTY);
+  });
+
+  it("keeps the words of a search", () => {
+    expect(emptyCopy("cat", null, SHARED_EMPTY).title).toBe("No results");
   });
 });
 

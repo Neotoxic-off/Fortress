@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Result, bail};
@@ -20,7 +21,6 @@ use wry::{DragDropEvent, NewWindowResponse, PageLoadEvent, WebContext, WebView, 
 use crate::grants::{GrantKind, Grants};
 use fortress_core::journal;
 
-const BACKGROUND: (u8, u8, u8, u8) = (10, 10, 11, 255);
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 const SAVE_TITLE: &str = "Save an unencrypted copy";
 /// Where `WebView2` keeps crash dumps inside its user data folder.
@@ -81,6 +81,8 @@ enum PageRequest {
     Minimize,
     ToggleMaximize,
     Close,
+    /// Closes the window, then starts the program again: an update took its place.
+    Restart,
     Drag,
     Resize(ResizeDirection),
 }
@@ -93,6 +95,7 @@ fn page_request(message: &str) -> Option<PageRequest> {
         "window:minimize" => PageRequest::Minimize,
         "window:maximize" => PageRequest::ToggleMaximize,
         "window:close" => PageRequest::Close,
+        "window:restart" => PageRequest::Restart,
         "window:drag" => PageRequest::Drag,
         _ => PageRequest::Resize(resize_direction(message.strip_prefix("window:resize-")?)?),
     })
@@ -120,10 +123,10 @@ fn on_page_message(proxy: &EventLoopProxy<NativeEvent>, message: &str) {
     }
 }
 
-/// Carries out a page request on the event-loop thread; Close ends the loop.
+/// Carries out a page request on the event-loop thread; Close and Restart end the loop.
 fn apply_request(window: &Window, request: PageRequest) -> ControlFlow {
     let moved: Result<(), ExternalError> = match request {
-        PageRequest::Close => return ControlFlow::Exit,
+        PageRequest::Close | PageRequest::Restart => return ControlFlow::Exit,
         PageRequest::FullScreen(on) => {
             window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
             Ok(())
@@ -272,8 +275,12 @@ pub struct Launch {
     pub origin: String,
     pub grants: Grants,
     pub content_protection: bool,
+    /// Shown until the page is drawn.
+    pub background: [u8; 3],
     /// The `WebView2` user data folder.
     pub webview_folder: PathBuf,
+    /// What Restart starts.
+    pub program: PathBuf,
     /// Where the window's handle goes once built, for the Windows Hello prompt to sit over it.
     pub window_handle: Arc<OnceLock<isize>>,
     /// False while only chosen files are shown: whoever holds the window may look, not save.
@@ -289,6 +296,12 @@ pub fn remove_crash_reports(webview_folder: &Path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => journal::error(&format!("could not remove {}: {error}", reports.display())),
+    }
+}
+
+fn start_again(program: &Path) {
+    if let Err(error) = Command::new(program).spawn() {
+        journal::error(&format!("could not start {}: {error}", program.display()));
     }
 }
 
@@ -318,7 +331,7 @@ impl NativeWindow {
         move || send(&proxy, NativeEvent::Page(PageEvent::Handoff))
     }
 
-    pub fn run(self, launch: Launch) -> Result<()> {
+    pub fn run(self, launch: Launch, on_close: impl Fn() + 'static) -> Result<()> {
         let event_loop: EventLoop<NativeEvent> = self.event_loop;
         let window: Window = with_system_shadow(WindowBuilder::new())
             .with_title("Fortress")
@@ -332,6 +345,8 @@ impl NativeWindow {
             .build(&event_loop)?;
         publish_handle(&window, &launch.window_handle);
         let webview_folder: PathBuf = launch.webview_folder.clone();
+        let program: PathBuf = launch.program.clone();
+        let mut restart: bool = false;
         remove_crash_reports(&webview_folder);
         let mut context: WebContext = WebContext::new(Some(webview_folder.clone()));
         let builder: WebViewBuilder<'_> = WebViewBuilder::new_with_web_context(&mut context);
@@ -352,6 +367,7 @@ impl NativeWindow {
                     window.set_content_protection(protected);
                 }
                 Event::UserEvent(NativeEvent::Request(request)) => {
+                    restart = request == PageRequest::Restart;
                     *control_flow = apply_request(&window, request);
                 }
                 Event::WindowEvent {
@@ -368,7 +384,13 @@ impl NativeWindow {
                     event: WindowEvent::CloseRequested,
                     ..
                 } => *control_flow = ControlFlow::Exit,
-                Event::LoopDestroyed => remove_crash_reports(&webview_folder),
+                Event::LoopDestroyed => {
+                    on_close();
+                    remove_crash_reports(&webview_folder);
+                    if restart {
+                        start_again(&program);
+                    }
+                }
                 _ => {}
             }
         })
@@ -385,6 +407,7 @@ fn configure_webview(
         origin,
         grants,
         may_save,
+        background: [red, green, blue],
         ..
     }: Launch = launch;
     let page_proxy: EventLoopProxy<NativeEvent> = proxy.clone();
@@ -393,7 +416,7 @@ fn configure_webview(
         .with_url(start_url)
         // InPrivate: WebView2 keeps no history, cache or download list on disk.
         .with_incognito(true)
-        .with_background_color(BACKGROUND)
+        .with_background_color((red, green, blue, u8::MAX))
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |url| is_own_page(&url, &origin))
         .with_on_page_load_handler(move |event: PageLoadEvent, _: String| {
@@ -619,6 +642,7 @@ mod tests {
         page_request_reads_minimize: "window:minimize" => Some(PageRequest::Minimize),
         page_request_reads_maximize: "window:maximize" => Some(PageRequest::ToggleMaximize),
         page_request_reads_close: "window:close" => Some(PageRequest::Close),
+        page_request_reads_restart: "window:restart" => Some(PageRequest::Restart),
         page_request_reads_drag: "window:drag" => Some(PageRequest::Drag),
         page_request_reads_an_edge: "window:resize-n" => Some(PageRequest::Resize(ResizeDirection::North)),
         page_request_reads_a_corner: "window:resize-sw" => Some(PageRequest::Resize(ResizeDirection::SouthWest)),

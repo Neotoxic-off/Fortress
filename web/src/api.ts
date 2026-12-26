@@ -1,3 +1,14 @@
+import type {
+  CopiedField,
+  Login,
+  LoginChange,
+  LoginField,
+  LoginImport,
+  OneTimeCode,
+  PasswordRecipe,
+  PastPassword,
+} from "./logins.js";
+import { type MarkChange, type MarksById, withMarks } from "./marks.js";
 import type { NodeId, VaultNode } from "./model.js";
 import {
   parseDevices,
@@ -11,6 +22,16 @@ import {
   parseJoin,
   parseNearby,
   parseJoinStarted,
+  parseLoginCode,
+  parseLoginImport,
+  parseLogins,
+  parseMadeFolder,
+  parseMarks,
+  parsePastPasswords,
+  parseActivity,
+  parsePeople,
+  parseRevealed,
+  parseSavedLogin,
   parseNode,
   parseNewRecoveryKey,
   parseNodes,
@@ -21,6 +42,7 @@ import {
   parseRekeyedKey,
   parseShortcutCount,
   parseSealStarted,
+  parseSharedFolders,
   parseStatus,
   parseStringList,
   parseSync,
@@ -32,16 +54,29 @@ import {
   type JoinState,
   type NearbyPc,
   type NewRecoveryKey,
+  type Person,
   type Preferences,
   type ReauthStatus,
+  type Role,
+  type Deed,
   type SealStarted,
+  type SharedFolder,
   type Status,
   type SyncStatus,
   type UpdateStatus,
 } from "./schema.js";
+import { currentSpace, type Space, spacePath } from "./space.js";
 
 export type PickMode =
-  "files" | "folders" | "location" | "export" | "backup" | "repair" | "package";
+  | "files"
+  | "version"
+  | "folders"
+  | "location"
+  | "export"
+  | "backup"
+  | "repair"
+  | "package"
+  | "logins";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 const TEXT_PREVIEW_BYTES: number = 2048;
@@ -120,12 +155,12 @@ async function post(path: string, body: unknown): Promise<Response> {
   return send(path, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) });
 }
 
-function thumbnailPath(id: NodeId): string {
-  return `/api/thumbs/${encodeURIComponent(id)}`;
+function thumbnailPath(id: NodeId, space: Space): string {
+  return spacePath(space, `thumbs/${encodeURIComponent(id)}`);
 }
 
-export function fileUrl(id: NodeId): string {
-  return `/api/files/${encodeURIComponent(id)}`;
+export function fileUrl(id: NodeId, space: Space = currentSpace()): string {
+  return spacePath(space, `files/${encodeURIComponent(id)}`);
 }
 
 /** Without the viewer's toolbar, so it shows no Save or Print button. */
@@ -254,8 +289,8 @@ export async function fetchDevices(): Promise<DeviceList> {
   return parseDevices(await getJson("/api/devices"));
 }
 
-export async function fetchSync(): Promise<SyncStatus> {
-  return parseSync(await getJson("/api/sync"));
+export async function fetchSync(space: Space = null): Promise<SyncStatus> {
+  return parseSync(await getJson(spacePath(space, "sync")));
 }
 
 /** Syncs with every device now, rather than within half a minute. */
@@ -269,12 +304,12 @@ export async function inviteDevice(): Promise<string> {
 }
 
 /** Lets in the PC that asks when it shows `number`; null turns it away. */
-export async function answerPairing(number: string | null): Promise<void> {
-  await post("/api/devices/answer", { number });
+export async function answerPairing(space: Space, number: string | null): Promise<void> {
+  await post(spacePath(space, "devices/answer"), { number });
 }
 
-export async function cancelPairing(): Promise<void> {
-  await post("/api/devices/cancel", {});
+export async function cancelPairing(space: Space): Promise<void> {
+  await post(spacePath(space, "devices/cancel"), {});
 }
 
 export async function removeDevice(id: string): Promise<void> {
@@ -315,40 +350,67 @@ export async function showOnly(ids: readonly NodeId[]): Promise<void> {
   await post("/api/show", { ids });
 }
 
-export async function fetchNodes(): Promise<VaultNode[]> {
-  return parseNodes(await getJson("/api/nodes"));
+export async function fetchNodes(space: Space = null): Promise<VaultNode[]> {
+  return parseNodes(await getJson(spacePath(space, "nodes")));
+}
+
+/** Every item of the vault, each with its marks. */
+export async function fetchMarkedNodes(): Promise<VaultNode[]> {
+  const [nodes, marks]: [VaultNode[], MarksById] = await Promise.all([
+    fetchNodes(),
+    getJson("/api/marks").then(parseMarks),
+  ]);
+  return withMarks(nodes, marks);
+}
+
+export async function markItems(ids: readonly NodeId[], change: MarkChange): Promise<void> {
+  await post("/api/marks", { ids, change });
 }
 
 export async function createFolder(parent: NodeId | null, name: string): Promise<VaultNode> {
-  return parseNode(await readJson(await post("/api/folders", { parent, name })));
+  return parseNode(
+    await readJson(await post(spacePath(currentSpace(), "folders"), { parent, name })),
+  );
 }
 
 export async function renameNode(id: NodeId, name: string): Promise<void> {
-  await post(`/api/nodes/${encodeURIComponent(id)}/rename`, { name });
+  await post(spacePath(currentSpace(), `nodes/${encodeURIComponent(id)}/rename`), { name });
 }
 
 export async function moveNodes(ids: readonly NodeId[], parent: NodeId | null): Promise<void> {
-  await post("/api/move", { ids, parent });
+  await post(spacePath(currentSpace(), "move"), { ids, parent });
 }
 
 export async function trashNodes(ids: readonly NodeId[]): Promise<void> {
-  await post("/api/trash", { ids });
+  await post(spacePath(currentSpace(), "trash"), { ids });
 }
 
 export async function restoreNodes(ids: readonly NodeId[]): Promise<void> {
-  await post("/api/restore", { ids });
+  await post(spacePath(currentSpace(), "restore"), { ids });
 }
 
 /** Deletes trashed items for good. */
 export async function purgeNodes(ids: readonly NodeId[]): Promise<void> {
-  await post("/api/purge", { ids });
+  await post(spacePath(currentSpace(), "purge"), { ids });
 }
 
 export async function startImport(
+  space: Space,
   parent: NodeId | null,
   paths: readonly string[],
 ): Promise<ImportProgress> {
-  return parseImportProgress(await readJson(await post("/api/import", { parent, paths })));
+  const path: string = spacePath(space, "import");
+  return parseImportProgress(await readJson(await post(path, { parent, paths })));
+}
+
+/** Imports `path` as the new version of `old`, which goes to the Trash. */
+export async function startVersion(
+  space: Space,
+  old: NodeId,
+  path: string,
+): Promise<ImportProgress> {
+  const request: object = { parent: null, replaces: old, paths: [path] };
+  return parseImportProgress(await readJson(await post(spacePath(space, "import"), request)));
 }
 
 export async function fetchImportProgress(): Promise<ImportProgress> {
@@ -372,6 +434,7 @@ export async function cancelImport(): Promise<ImportProgress> {
  * `cleanPhotos` removes location and camera details from JPEG, PNG and WebP photos.
  */
 export async function startExport(
+  space: Space,
   ids: readonly NodeId[],
   destination: string,
   cleanPhotos: boolean,
@@ -381,7 +444,7 @@ export async function startExport(
     destination,
     cleanPhotos,
   };
-  return parseImportProgress(await readJson(await post("/api/export", body)));
+  return parseImportProgress(await readJson(await post(spacePath(space, "export"), body)));
 }
 
 export async function fetchExportProgress(): Promise<ImportProgress> {
@@ -469,27 +532,36 @@ export async function declineHandoff(id: string): Promise<void> {
 }
 
 /** The stored JPEG thumbnail, or null when the item has none yet. */
-export async function fetchThumbnail(id: NodeId): Promise<Blob | null> {
-  const response: Response = await fetch(thumbnailPath(id));
+export async function fetchThumbnail(id: NodeId, space: Space): Promise<Blob | null> {
+  const response: Response = await fetch(thumbnailPath(id, space));
   if (response.status === 404) return null;
   if (!response.ok) throw await failure(response);
   return response.blob();
 }
 
 /** False for a file listed here that has not arrived from another PC. */
-export async function isHere(id: NodeId): Promise<boolean> {
-  return (await fetch(fileUrl(id), { method: "HEAD" })).ok;
+export async function isHere(id: NodeId, space: Space): Promise<boolean> {
+  return (await fetch(fileUrl(id, space), { method: "HEAD" })).ok;
 }
 
-export async function storeThumbnail(id: NodeId, image: Blob): Promise<void> {
-  await send(thumbnailPath(id), { method: "PUT", body: image });
+export async function storeThumbnail(id: NodeId, space: Space, image: Blob): Promise<void> {
+  await send(thumbnailPath(id, space), { method: "PUT", body: image });
+}
+
+/** The bytes of a file from `start` to `end`, excluded; fewer when it ends before. */
+export async function fetchBytes(
+  id: NodeId,
+  start: number,
+  end: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const range: string = `bytes=${String(start)}-${String(end - 1)}`;
+  const response: Response = await send(fileUrl(id), { headers: { Range: range } });
+  return new Uint8Array(await response.arrayBuffer());
 }
 
 /** The first `bytes` bytes of a non-empty file, decoded as UTF-8. */
 export async function fetchTextStart(id: NodeId, bytes: number): Promise<string> {
-  const range: string = `bytes=0-${String(bytes - 1)}`;
-  const response: Response = await send(fileUrl(id), { headers: { Range: range } });
-  return new TextDecoder().decode(await response.arrayBuffer());
+  return new TextDecoder().decode(await fetchBytes(id, 0, bytes));
 }
 
 /** The first 2 KB of a text file, decoded as UTF-8. */
@@ -527,4 +599,123 @@ export async function reportMediaPlaying(): Promise<void> {
 /** Resolves once the server lets the page copy text it shows; asks the user first if needed. */
 export async function allowCopy(): Promise<void> {
   await post("/api/clipboard", {});
+}
+
+function loginPath(id: NodeId, what: string): string {
+  return `/api/logins/${encodeURIComponent(id)}/${what}`;
+}
+
+export async function fetchLogins(): Promise<Login[]> {
+  return parseLogins(await getJson("/api/logins"));
+}
+
+/** Changes a login, or adds one when `id` is null; returns its id. */
+export async function saveLogin(id: NodeId | null, fields: LoginChange): Promise<NodeId> {
+  return parseSavedLogin(await readJson(await post("/api/logins", { id, fields })));
+}
+
+export async function deleteLogin(id: NodeId): Promise<void> {
+  await post(loginPath(id, "delete"), {});
+}
+
+export async function revealLogin(id: NodeId, field: LoginField): Promise<string> {
+  return parseRevealed(await getJson(loginPath(id, `field/${field}`)));
+}
+
+export async function fetchPastPasswords(id: NodeId): Promise<PastPassword[]> {
+  return parsePastPasswords(await getJson(loginPath(id, "past")));
+}
+
+export async function fetchLoginCode(id: NodeId): Promise<OneTimeCode> {
+  return parseLoginCode(await getJson(loginPath(id, "code")));
+}
+
+/** The server copies it, out of the clipboard history, and takes it back after 30 seconds. */
+export async function copyLogin(id: NodeId, field: CopiedField): Promise<void> {
+  await post(loginPath(id, `copy/${field}`), {});
+}
+
+export async function generatePassword(recipe: PasswordRecipe): Promise<string> {
+  return parseRevealed(await readJson(await post("/api/logins/generate", recipe)));
+}
+
+/** Reads an export picked with `pickPaths("logins")`. */
+export async function importLogins(path: string): Promise<LoginImport> {
+  return parseLoginImport(await readJson(await post("/api/logins/import", { path })));
+}
+
+export async function wipeLoginExport(path: string): Promise<void> {
+  await post("/api/logins/import/wipe", { path });
+}
+
+/** The shared folders of the vault, each opened when it can be. */
+export async function fetchSharedFolders(): Promise<SharedFolder[]> {
+  return parseSharedFolders(await getJson("/api/shared"));
+}
+
+/** Makes a shared folder where the others see the user as `me`; returns its id. */
+export async function createSharedFolder(name: string, me: string): Promise<string> {
+  return parseMadeFolder(await readJson(await post("/api/shared", { name, me })));
+}
+
+/** Uses an invitation to a shared folder; returns the number to read to who sent it. */
+export async function startFolderJoin(code: string, me: string): Promise<string> {
+  return parseJoinStarted(await readJson(await post("/api/shared/join", { code, me })));
+}
+
+/** Opens a shared folder older than this PC last saw, which the user chose to. */
+export async function openOlderFolder(id: string): Promise<void> {
+  await post("/api/shared/older", { id });
+}
+
+/** Removes a shared folder and its files from this PC. */
+export async function leaveSharedFolder(id: string): Promise<void> {
+  await post("/api/shared/leave", { id });
+}
+
+export async function fetchPeople(folder: string): Promise<Person[]> {
+  return parsePeople(await getJson(spacePath(folder, "people")));
+}
+
+/** What people did in a shared folder, newest first. */
+export async function fetchActivity(folder: string): Promise<Deed[]> {
+  return parseActivity(await getJson(spacePath(folder, "activity")));
+}
+
+/** Makes the invitation one person joins with; one made before stops working. */
+export async function invitePerson(folder: string, role: Role): Promise<string> {
+  return parseInvitation(await readJson(await post(spacePath(folder, "invite"), { role })));
+}
+
+/** Null removes the person. */
+export async function changeRole(folder: string, id: string, role: Role | null): Promise<void> {
+  await post(spacePath(folder, "role"), { id, role });
+}
+
+export async function renameSharedFolder(folder: string, name: string): Promise<void> {
+  await post(spacePath(folder, "name"), { name });
+}
+
+/** Changes what the others in a shared folder see the user as. */
+export async function renameMe(folder: string, name: string): Promise<void> {
+  await post(spacePath(folder, "me"), { name });
+}
+
+/** Copies items of one space to the top of another. */
+export async function startCopy(
+  ids: readonly NodeId[],
+  from: Space,
+  to: Space,
+): Promise<ImportProgress> {
+  const body: { ids: readonly NodeId[]; from: Space; to: Space; parent: null } = {
+    ids,
+    from,
+    to,
+    parent: null,
+  };
+  return parseImportProgress(await readJson(await post("/api/copy", body)));
+}
+
+export async function fetchCopyProgress(): Promise<ImportProgress> {
+  return parseImportProgress(await getJson("/api/copy"));
 }

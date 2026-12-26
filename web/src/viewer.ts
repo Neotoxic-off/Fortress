@@ -1,8 +1,18 @@
 import { downloadUrl, fetchTextPreview, fetchTextStart, fileUrl, pdfUrl } from "./api.js";
 import type { ViewerControl } from "./contracts.js";
-import { button, cloneTemplate, element, icon, nameElement, nameNodes, required } from "./dom.js";
+import {
+  button,
+  cloneTemplate,
+  element,
+  forgetPreviewFont,
+  icon,
+  nameElement,
+  nameNodes,
+  required,
+} from "./dom.js";
 import {
   extensionLabel,
+  extensionOf,
   fileKind,
   type FileKind,
   type FileNode,
@@ -47,6 +57,7 @@ const AUDIO_HUES: number = 6;
 const TEXT_VIEW_BYTES: number = 512 * 1024;
 const TRUNCATED_NOTE: string = "Showing the first 512 KB.";
 const MARKDOWN_NAME: RegExp = /\.(md|markdown)$/i;
+const TABLE_EXTENSIONS: ReadonlySet<string> = new Set(["csv", "tsv"]);
 const ARROW_STEPS: ReadonlyMap<string, number> = new Map([
   ["ArrowLeft", -1],
   ["ArrowRight", 1],
@@ -151,37 +162,50 @@ function pdfStage(file: FileNode): HTMLElement {
   return frame;
 }
 
-function textStage(file: FileNode): HTMLElement {
+/** The sheet that shows what `load` gives, once it does. */
+function sheetStage(file: FileNode, load: () => Promise<readonly Node[]>): HTMLElement {
   const sheet: HTMLDivElement = element("div", "viewer-text is-loading");
   // Focusable so the keyboard can scroll it.
   sheet.tabIndex = 0;
   sheet.setAttribute("aria-label", visibleText(file.name));
-  const loading: Promise<string> =
-    file.size === 0 ? Promise.resolve("") : fetchTextStart(file.id, TEXT_VIEW_BYTES);
-  loading.then(
-    (text: string) => {
-      fillText(sheet, file, text);
+  load().then(
+    (shown: readonly Node[]) => {
+      sheet.classList.remove("is-loading");
+      sheet.append(...shown);
     },
     (error: unknown) => {
       // A sheet already replaced by another file has no parent, so this does nothing then.
       sheet.replaceWith(unavailable());
-      console.warn("Fortress: a text preview could not be loaded.", error);
+      console.warn("Fortress: a preview could not be loaded.", error);
     },
   );
   return sheet;
 }
 
-function fillText(sheet: HTMLElement, file: FileNode, text: string): void {
-  sheet.classList.remove("is-loading");
-  const note: string | null = truncationNote(file.size);
-  if (note !== null) sheet.append(element("p", "text-note", note));
-  if (!isMarkdown(file)) {
-    sheet.append(element("pre", "plain-text", text));
-    return;
+function textStage(file: FileNode): HTMLElement {
+  return sheetStage(file, async (): Promise<readonly Node[]> => {
+    const text: string = file.size === 0 ? "" : await fetchTextStart(file.id, TEXT_VIEW_BYTES);
+    const note: string | null = truncationNote(file.size);
+    const shown: Node = await textElement(file, text);
+    return note === null ? [shown] : [element("p", "text-note", note), shown];
+  });
+}
+
+async function textElement(file: FileNode, text: string): Promise<Node> {
+  if (TABLE_EXTENSIONS.has(extensionOf(file.name))) {
+    return (await import("./documents.js")).tablePreview(text);
   }
+  if (!isMarkdown(file)) return element("pre", "plain-text", text);
   const article: HTMLElement = element("article", "markdown");
   article.append(renderMarkdown(parseMarkdown(text)));
-  sheet.append(article);
+  return article;
+}
+
+/** The code that reads documents is loaded with the first one opened. */
+function documentStage(file: FileNode): HTMLElement {
+  return sheetStage(file, async (): Promise<readonly Node[]> =>
+    (await import("./documents.js")).documentPreview(file),
+  );
 }
 
 const STAGE_BUILDERS: Readonly<Record<PreviewKind, StageBuilder>> = {
@@ -190,6 +214,9 @@ const STAGE_BUILDERS: Readonly<Record<PreviewKind, StageBuilder>> = {
   audio: audioStage,
   pdf: pdfStage,
   text: textStage,
+  document: documentStage,
+  archive: documentStage,
+  font: documentStage,
 };
 
 function unavailable(): HTMLElement {
@@ -357,6 +384,8 @@ export class Viewer implements ViewerControl {
     this.stopSlideshow();
     this.setFullScreen(false);
     this.root.hidden = true;
+    this.title.textContent = "";
+    forgetPreviewFont();
     this.zoom = null;
     this.stage.replaceChildren();
     this.strip.replaceChildren();
@@ -416,7 +445,7 @@ export class Viewer implements ViewerControl {
   /** Slideshows show photos only, so the play button is there only among photos. */
   private canPlay(): boolean {
     const file: FileNode | undefined = this.files[this.index];
-    return this.files.length > 1 && file !== undefined && fileKind(file.mime) === "image";
+    return this.files.length > 1 && file !== undefined && fileKind(file) === "image";
   }
 
   private startSlideshow(): void {
@@ -465,7 +494,7 @@ export class Viewer implements ViewerControl {
   }
 
   private renderStage(file: FileNode): void {
-    const kind: FileKind = fileKind(file.mime);
+    const kind: FileKind = fileKind(file);
     this.root.dataset["kind"] = kind;
     const shown: HTMLElement = isPreviewable(kind)
       ? STAGE_BUILDERS[kind](file, this.hooks)
@@ -526,7 +555,7 @@ export class Viewer implements ViewerControl {
   }
 
   private stripArt(file: FileNode): HTMLElement {
-    switch (fileKind(file.mime)) {
+    switch (fileKind(file)) {
       case "image":
       case "video":
         return stripThumbnail(file);
@@ -535,6 +564,9 @@ export class Viewer implements ViewerControl {
       case "text":
         return this.stripSnippet(file);
       case "audio":
+      case "document":
+      case "archive":
+      case "font":
       case "other":
         return stripLabel(file);
     }

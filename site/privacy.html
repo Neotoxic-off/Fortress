@@ -36,15 +36,16 @@
 
     <main id="main" class="page">
       <h1 class="title">Privacy policy</h1>
-      <p class="note">Last updated 23 December 2026.</p>
+      <p class="note">Last updated 26 December 2026.</p>
 
       <section class="section" aria-labelledby="summary-title">
         <h2 id="summary-title">In short</h2>
         <p>
           Fortress collects no personal data. It has no telemetry, no analytics and no crash
-          reporting. Your files, their names, your password and your recovery key never leave your
-          computer. The only thing Fortress sends over the internet is the update check described
-          below.
+          reporting. Your password and your recovery key never leave your computer, and nor do your
+          files unless you add another PC to the vault or share a folder. Fortress uses the internet
+          for two things only, described below: the update check, and sync between the PCs you
+          added.
         </p>
       </section>
 
@@ -63,10 +64,37 @@
             GitHub sees your IP address, as with any request.
           </li>
           <li>
-            <strong>Installing an update:</strong> only when you choose
-            <strong>Install Update</strong>, Fortress downloads <code>fortress.manifest.json</code>,
-            <code>fortress.manifest.sig</code> and <code>fortress.exe</code> from that release on
-            GitHub.
+            <strong>Installing an update:</strong> only when you ask for it, Fortress downloads
+            <code>fortress.manifest.json</code>, <code>fortress.manifest.sig</code> and
+            <code>fortress.exe</code> from that release on GitHub.
+          </li>
+        </ul>
+      </section>
+
+      <section class="section" aria-labelledby="sync-title">
+        <h2 id="sync-title">Sync between your PCs</h2>
+        <ul class="list">
+          <li>
+            <strong>When:</strong> only once you add a PC to a vault or take part in a shared
+            folder, and only while that vault is unlocked. A vault on a single PC, without a shared
+            folder, never syncs.
+          </li>
+          <li>
+            <strong>What is sent:</strong> the vault's files, their names and its changes, encrypted
+            from one of your PCs to the other. No server keeps them. The people of a shared folder
+            receive what is in that folder and the name you chose there, and nothing else.
+          </li>
+          <li>
+            <strong>The relay:</strong> your PCs find each other through a relay, which also carries
+            the encrypted data when they cannot connect directly. Fortress uses the public relays of
+            <a href="https://www.iroh.computer">n0</a>, or
+            <a href="https://github.com/Neotoxic-off/Fortress/blob/master/docs/RELAY.md">your own</a
+            >. A relay cannot read what it carries, but it sees the IP addresses of your PCs, when
+            they are on and how much they exchange.
+          </li>
+          <li>
+            <strong>On your local network:</strong> while you add a PC, recent versions announce
+            this PC's name, its addresses and a one-time code there, for ten minutes at most.
           </li>
         </ul>
       </section>

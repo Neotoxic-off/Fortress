@@ -52,6 +52,8 @@ function view(overrides: Partial<PaletteView> = {}): PaletteView {
     canExport: false,
     viewMode: "grid",
     hasPhotos: false,
+    canEdit: true,
+    root: "Fortress",
     ...overrides,
   };
 }
@@ -148,6 +150,10 @@ describe("paletteActions", () => {
     expect(labels(paletteActions(view({ hasPhotos: true })))[0]).toBe("Photos");
   });
 
+  it("offers no change in a folder the user may only view", () => {
+    expect(labels(paletteActions(view({ canEdit: false })))[0]).toBe("New Shared Folder…");
+  });
+
   it("offers the view that is not on screen", () => {
     expect(labels(paletteActions(view()))).toContain("Switch to List");
     expect(labels(paletteActions(view({ viewMode: "list" })))).toContain("Switch to Grid");
@@ -159,16 +165,37 @@ describe("paletteActions", () => {
       "New Folder",
       "Import Files…",
       "Import Folders…",
+      "New Shared Folder…",
+      "Join a Shared Folder…",
       "Back Up Vault…",
       "Check Vault…",
+      "Passwords",
       "Devices",
       "Settings",
       "Switch to List",
       "Lock Vault",
       "Theme: Graphite",
-      "Theme: Rose",
+      "Theme: Ink",
+      "Theme: Slate",
       "Theme: Midnight",
+      "Theme: Rose",
       "Theme: Sage",
+      "Theme: Forest",
+      "Theme: Bordeaux",
+      "Theme: Terminal",
+      "Theme: Paper",
+      "Theme: Sepia",
+      "Theme: Porcelain",
+      "Theme: Contrast",
+      "Theme: New Year",
+      "Theme: Valentine",
+      "Theme: Blossom",
+      "Theme: Easter",
+      "Theme: Summer",
+      "Theme: Birthday",
+      "Theme: Autumn",
+      "Theme: Halloween",
+      "Theme: Christmas",
     ]);
   });
 });

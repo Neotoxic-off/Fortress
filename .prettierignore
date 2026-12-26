@@ -3,3 +3,5 @@ web/dist/
 node_modules/
 package-lock.json
 .claude/worktrees/
+# A real vault of 0.1.0, kept byte for byte
+core/testdata/

@@ -19,6 +19,11 @@
   gap: 8px;
 }
 
+#update-settings-bar {
+  max-width: 320px;
+  margin-top: 8px;
+}
+
 /* The Settings page takes the place of the files, like What's New: a section menu, then rows. */
 .settings-view {
   container: settings / inline-size;
@@ -36,7 +41,7 @@
   width: var(--sidebar-width);
   margin: 0 10px 10px;
   padding: 14px 10px;
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-panel);
   background: var(--fill-panel);
   box-shadow: var(--highlight);
@@ -51,7 +56,7 @@
   padding: 0 10px;
   font-size: 20px;
   line-height: 26px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
   letter-spacing: -0.02em;
 }
 
@@ -70,7 +75,7 @@
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   text-align: left;
   transition: background var(--motion-fast) var(--ease);
@@ -104,21 +109,21 @@
   margin-bottom: 18px;
   font-size: 22px;
   line-height: 28px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
   letter-spacing: -0.01em;
 }
 
 .settings-subheading {
   margin: 28px 0 10px;
   padding: 0 4px;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   font-weight: 600;
   color: var(--color-tertiary);
 }
 
 .settings-card {
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-panel);
   background: var(--fill-panel);
   box-shadow: var(--highlight);
@@ -132,7 +137,7 @@
 }
 
 .settings-row + .settings-row {
-  border-top: 1px solid var(--hairline-faint);
+  border-top: var(--line) solid var(--hairline-faint);
 }
 
 .settings-row-stacked {
@@ -148,7 +153,7 @@
 
 .settings-row-title {
   display: block;
-  font-size: 14px;
+  font-size: var(--text-large);
   line-height: 19px;
   font-weight: 500;
 }
@@ -156,7 +161,7 @@
 .settings-row-detail,
 .settings-row-status {
   margin-top: 2px;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   color: var(--color-secondary);
 }
@@ -191,7 +196,7 @@
   width: 42px;
   height: 26px;
   margin: 0;
-  border: 1px solid var(--hairline-strong);
+  border: var(--line) solid var(--hairline-strong);
   border-radius: var(--radius-pill);
   background: var(--track);
   cursor: pointer;
@@ -243,7 +248,7 @@
   align-items: flex-start;
   gap: 10px;
   margin-top: 10px;
-  font-size: 13px;
+  font-size: var(--text-body);
   cursor: pointer;
 }
 
@@ -255,13 +260,13 @@
 .toggle-detail {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--color-secondary);
 }
 
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
   gap: 12px;
 }
 
@@ -270,11 +275,11 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 18px 8px 14px;
-  border: 1px solid var(--hairline);
+  padding: 10px 10px 12px;
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-panel);
   background: var(--fill-panel);
-  font-size: 14px;
+  font-size: var(--text-large);
   cursor: pointer;
   transition:
     background var(--motion-fast) var(--ease),
@@ -295,28 +300,37 @@
   outline-offset: 2px;
 }
 
+/* A window in miniature. It carries data-theme, so it reads the colors and shapes of its own theme. */
 .theme-swatch {
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 50%;
-  box-shadow: var(--highlight);
+  position: relative;
+  width: 100%;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid var(--color-tertiary);
+  border-radius: min(var(--radius-panel), 10px);
+  background: linear-gradient(90deg, var(--color-base) 30%, var(--surface-raised) 30%);
 }
 
-.theme-swatch-graphite {
-  background: linear-gradient(135deg, #2c2c2e 50%, #f5f5f7 50%);
+.theme-swatch::before,
+.theme-swatch::after {
+  position: absolute;
+  left: 42%;
+  content: "";
 }
 
-.theme-swatch-rose {
-  background: linear-gradient(135deg, #2a1822 50%, #f4a6c6 50%);
+.theme-swatch::before {
+  top: 26%;
+  width: 40%;
+  height: 5px;
+  background: var(--color-text);
 }
 
-.theme-swatch-midnight {
-  background: linear-gradient(135deg, #18223b 50%, #8ab4ff 50%);
-}
-
-.theme-swatch-sage {
-  background: linear-gradient(135deg, #1c2a21 50%, #a8d5b5 50%);
+.theme-swatch::after {
+  bottom: 24%;
+  width: 28%;
+  height: 12px;
+  border-radius: min(var(--radius-row), 6px);
+  background: var(--color-accent);
 }
 
 /* ==========================================================================
@@ -327,11 +341,11 @@
   margin: -4px -6px;
   padding: 4px 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   /* A larger target, without moving what is around it. */
   outline-offset: 0;
   background: none;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--color-accent);
   cursor: pointer;
 }
@@ -354,8 +368,8 @@
 .recovery-key {
   margin: 16px 0 4px;
   padding: 16px;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
+  border: var(--line) solid var(--hairline);
+  border-radius: var(--radius-art);
   background: var(--fill-control);
   font-family: var(--font-mono);
   font-size: 20px;
@@ -367,7 +381,7 @@
 
 .settings-note {
   margin-bottom: 18px;
-  font-size: 14px;
+  font-size: var(--text-large);
   line-height: 20px;
   color: var(--color-secondary);
 }
@@ -387,10 +401,10 @@
 .add-row {
   width: 100%;
   border: 0;
-  border-top: 1px solid var(--hairline-faint);
+  border-top: var(--line) solid var(--hairline-faint);
   border-radius: 0 0 var(--radius-panel) var(--radius-panel);
   background: transparent;
-  font-size: 14px;
+  font-size: var(--text-large);
   font-weight: 500;
   color: var(--color-accent);
   text-align: left;
@@ -421,7 +435,7 @@
   gap: 12px;
   margin-top: 10px;
   padding: 0 16px;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 18px;
   color: var(--color-secondary);
 }
@@ -454,7 +468,7 @@
   list-style: none;
   margin-bottom: 10px;
   padding: 0 16px;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--color-secondary);
   cursor: pointer;
 }
@@ -544,9 +558,9 @@
   gap: 10px;
   margin: 4px 0;
   padding: 14px 16px 14px 36px;
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--fill-panel);
-  font-size: 14px;
+  font-size: var(--text-large);
   line-height: 20px;
   text-align: left;
 }
@@ -569,7 +583,7 @@
 }
 
 .pair-name {
-  font-size: 15px;
+  font-size: var(--text-title);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -609,7 +623,7 @@
   display: grid;
   place-items: center;
   height: 54px;
-  border: 1px solid var(--tint-border);
+  border: var(--line) solid var(--tint-border);
   border-radius: var(--radius-field);
   background: var(--fill-control);
   font-size: 26px;
@@ -624,4 +638,97 @@
 
 .code-entry input:disabled ~ .code-cell {
   opacity: 0.5;
+}
+
+/* ==========================================================================
+   Your Look
+   ========================================================================== */
+
+.theme-group {
+  margin: 0 0 10px;
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--color-tertiary);
+}
+
+.theme-options + .theme-group {
+  margin-top: 22px;
+}
+
+.look-row {
+  gap: 10px;
+}
+
+.look-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.look-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 13px;
+  border: var(--line) solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--fill-panel);
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+
+.look-option:hover {
+  background: var(--fill-hover);
+}
+
+.look-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: var(--tint-strong);
+  font-weight: 600;
+}
+
+.look-option:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.look-accent .look-option:not([data-choice="theme"])::before {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--choice);
+  content: "";
+}
+
+.look-option[data-choice="blue"] {
+  --choice: light-dark(#0058b8, #8ab4ff);
+}
+
+.look-option[data-choice="purple"] {
+  --choice: light-dark(#6b3fa8, #c9adff);
+}
+
+.look-option[data-choice="pink"] {
+  --choice: light-dark(#a3205b, #ffa3cd);
+}
+
+.look-option[data-choice="red"] {
+  --choice: light-dark(#a3221a, #ffa39b);
+}
+
+.look-option[data-choice="orange"] {
+  --choice: light-dark(#8a4100, #ffb473);
+}
+
+.look-option[data-choice="yellow"] {
+  --choice: light-dark(#6b5300, #f5d35c);
+}
+
+.look-option[data-choice="green"] {
+  --choice: light-dark(#1b662e, #83dd99);
+}
+
+.look-option[data-choice="teal"] {
+  --choice: light-dark(#0b5f63, #74d8d2);
 }

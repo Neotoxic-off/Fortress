@@ -6,10 +6,11 @@ import {
   fetchImportProgress,
   startExport,
   startImport,
+  startVersion,
 } from "./api.js";
 import type { ExportControl, ImportControl } from "./contracts.js";
 import { confirmFirstImport, confirmImportDuplicates, dismissImportDuplicates } from "./dialogs.js";
-import { element, nameElement, nameNodes, required } from "./dom.js";
+import { element, nameElement, nameNodes, required, showProgress } from "./dom.js";
 import { repeatInWindow } from "./idle.js";
 import {
   describeExport,
@@ -22,7 +23,9 @@ import {
 import { isInOneDrive, ONEDRIVE_IMPORT_WARNING } from "./onedrive.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import { offerRecentCleanup } from "./recent.js";
+import { RemainingTime, remainingText } from "./remaining.js";
 import type { ImportFailure, ImportProgress } from "./schema.js";
+import type { Space } from "./space.js";
 import { reportError, showNotice, showToast } from "./toast.js";
 
 const POLL_MILLISECONDS: number = 600;
@@ -83,6 +86,15 @@ export function importedMessage(progress: ImportProgress): string {
   const skipped: string = `${formatCount(progress.skipped, "file")} already in the vault, skipped.`;
   if (imported === 0) return progress.skipped === 0 ? "Nothing was imported." : skipped;
   return progress.skipped === 0 ? moved : `${moved} ${skipped}`;
+}
+
+/** The same for an import into a shared folder, which leaves the originals alone. */
+export function sharedImportMessage(progress: ImportProgress): string {
+  const imported: number = progress.doneFiles - progress.skipped;
+  if (imported === 0) return "Nothing was imported.";
+  const added: string =
+    imported === 1 ? "1 item was added." : `${formatCount(imported, "item")} were added.`;
+  return `${added} Originals put in a shared folder stay on this PC, unencrypted.`;
 }
 
 /**
@@ -175,6 +187,11 @@ export function finishedMessage(copy: PanelCopy, progress: ImportProgress): stri
   return progress.cancelled ? `${copy.describe(progress).title}. ${done}` : done;
 }
 
+/** The time left comes first: it is what people look for. */
+export function detailWithTime(detail: string, left: string): string {
+  return left === "" ? detail : `${left} · ${detail}`;
+}
+
 async function delay(milliseconds: number): Promise<void> {
   await new Promise<void>((resolve: () => void) => {
     window.setTimeout(resolve, milliseconds);
@@ -201,6 +218,7 @@ export class ProgressPanel {
   private readonly failures: HTMLUListElement;
   private readonly dismiss: HTMLButtonElement;
   private readonly cancelButton: HTMLButtonElement | null;
+  private readonly remaining: RemainingTime = new RemainingTime();
   private polling: boolean = false;
   /** Settles once the followed job has ended. */
   private ended: Promise<void> = Promise.resolve();
@@ -287,6 +305,13 @@ export class ProgressPanel {
     }
   }
 
+  /** Empty while there is no telling, and once the job is stopping. */
+  private timeLeft(progress: ImportProgress): string {
+    if (!progress.running || progress.cancelled) return "";
+    const { doneBytes, totalBytes }: ImportProgress = progress;
+    return remainingText(this.remaining.record(Date.now(), doneBytes, totalBytes));
+  }
+
   private render(progress: ImportProgress): void {
     const summary: ImportSummary = this.copy.describe(progress);
     this.panel.hidden = false;
@@ -294,8 +319,8 @@ export class ProgressPanel {
     this.failures.hidden = true;
     this.failures.replaceChildren();
     this.title.textContent = summary.title;
-    this.detail.textContent = summary.detail;
-    this.meter.style.setProperty("--ratio", String(summary.ratio));
+    this.detail.textContent = detailWithTime(summary.detail, this.timeLeft(progress));
+    showProgress(this.meter, summary.ratio);
     this.current.replaceChildren(
       ...nameNodes(progress.current === null ? "" : baseName(progress.current)),
     );
@@ -325,10 +350,14 @@ export class ImportMonitor implements ImportControl {
   private oneDriveFolders: readonly string[] = [];
   /** True once an import from OneDrive started; the notice shows when the run ends. */
   private fromOneDrive: boolean = false;
+  /** True when the run puts files into a shared folder. */
+  private intoShared: boolean = false;
 
   public constructor(refresh: () => Promise<void>) {
     const copy: PanelCopy = {
       ...IMPORT_COPY,
+      done: (progress: ImportProgress): string =>
+        this.intoShared ? sharedImportMessage(progress) : importedMessage(progress),
       finished: (): void => {
         this.warnAboutOneDrive();
         void offerRecentCleanup().catch(reportError);
@@ -341,16 +370,37 @@ export class ImportMonitor implements ImportControl {
     this.oneDriveFolders = folders;
   }
 
-  public async start(parent: NodeId | null, paths: readonly string[]): Promise<void> {
+  public async start(space: Space, parent: NodeId | null, paths: readonly string[]): Promise<void> {
     if (paths.length === 0) return;
-    if (!(await firstImportAgreed())) return;
-    this.follow(await startImport(parent, paths), paths);
+    await this.launch(space, paths, () => startImport(space, parent, paths));
+  }
+
+  public async replace(space: Space, old: NodeId, path: string): Promise<void> {
+    await this.launch(space, [path], () => startVersion(space, old, path));
+  }
+
+  private async launch(
+    space: Space,
+    paths: readonly string[],
+    request: () => Promise<ImportProgress>,
+  ): Promise<void> {
+    if (space !== null) {
+      this.show(await request(), true);
+      return;
+    }
+    if (await firstImportAgreed()) this.follow(await request(), paths);
   }
 
   /** Shows the import of `paths` the server just started. */
   public follow(started: ImportProgress, paths: readonly string[]): void {
     if (paths.some((path: string) => isInOneDrive(path, this.oneDriveFolders)))
       this.fromOneDrive = true;
+    this.show(started, false);
+  }
+
+  private show(started: ImportProgress, intoShared: boolean): void {
+    // One that joins a run under way ends with it, and is told of with it.
+    this.intoShared = intoShared || (this.panel.running && this.intoShared);
     this.panel.follow(started, fetchImportProgress);
   }
 
@@ -381,12 +431,13 @@ export class ExportMonitor implements ExportControl {
   );
 
   public async start(
+    space: Space,
     ids: readonly NodeId[],
     destination: string,
     cleanPhotos: boolean,
   ): Promise<void> {
     if (ids.length === 0) return;
-    this.panel.follow(await startExport(ids, destination, cleanPhotos), fetchExportProgress);
+    this.panel.follow(await startExport(space, ids, destination, cleanPhotos), fetchExportProgress);
   }
 
   /** True while an export is being followed to its end. */

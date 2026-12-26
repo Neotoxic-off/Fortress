@@ -1,0 +1,251 @@
+/* ==========================================================================
+   The look people choose over their theme (web/src/look.ts). On <html> only: the miniatures of the
+   themes in Settings keep their own look. web/src/contrast.test.ts checks the colors on every theme.
+   ========================================================================== */
+
+:root:is(
+  [data-look-accent="blue"],
+  [data-look-accent="purple"],
+  [data-look-accent="pink"],
+  [data-look-accent="red"],
+  [data-look-accent="orange"],
+  [data-look-accent="yellow"],
+  [data-look-accent="green"],
+  [data-look-accent="teal"]
+) {
+  --color-accent-ink: light-dark(#ffffff, #0d0d10);
+  --folder-back: color-mix(in srgb, var(--color-accent) 68%, #000000);
+  --folder-front: var(--color-accent);
+}
+
+:root[data-look-accent="blue"] {
+  --color-accent: light-dark(#0058b8, #8ab4ff);
+}
+
+:root[data-look-accent="purple"] {
+  --color-accent: light-dark(#6b3fa8, #c9adff);
+}
+
+:root[data-look-accent="pink"] {
+  --color-accent: light-dark(#a3205b, #ffa3cd);
+}
+
+:root[data-look-accent="red"] {
+  --color-accent: light-dark(#a3221a, #ffa39b);
+}
+
+:root[data-look-accent="orange"] {
+  --color-accent: light-dark(#8a4100, #ffb473);
+}
+
+:root[data-look-accent="yellow"] {
+  --color-accent: light-dark(#6b5300, #f5d35c);
+}
+
+:root[data-look-accent="green"] {
+  --color-accent: light-dark(#1b662e, #83dd99);
+}
+
+:root[data-look-accent="teal"] {
+  --color-accent: light-dark(#0b5f63, #74d8d2);
+}
+
+/* ==========================================================================
+   Shapes
+   ========================================================================== */
+
+:root[data-look-shape="square"] {
+  --radius-window: 0;
+  --radius-sheet: 0;
+  --radius-dialog: 0;
+  --radius-panel: 0;
+  --radius-menu: 0;
+  --radius-art: 0;
+  --radius-row: 0;
+  --radius-field: 0;
+  --radius-small: 0;
+  --radius-pill: 0;
+}
+
+:root[data-look-shape="soft"] {
+  --radius-window: 12px;
+  --radius-sheet: 10px;
+  --radius-dialog: 12px;
+  --radius-panel: 9px;
+  --radius-menu: 9px;
+  --radius-art: 8px;
+  --radius-row: 6px;
+  --radius-field: 7px;
+  --radius-small: 3px;
+  --radius-pill: 8px;
+}
+
+:root[data-look-shape="round"] {
+  --radius-window: 26px;
+  --radius-sheet: 24px;
+  --radius-dialog: 28px;
+  --radius-panel: 20px;
+  --radius-menu: 18px;
+  --radius-art: 20px;
+  --radius-row: 999px;
+  --radius-field: 999px;
+  --radius-small: 6px;
+  --radius-pill: 999px;
+}
+
+/* ==========================================================================
+   Icons and folders
+   ========================================================================== */
+
+:root[data-look-icons="thin"] {
+  --icon-stroke: 1.1;
+}
+
+:root[data-look-icons="regular"] {
+  --icon-stroke: 1.6;
+}
+
+:root[data-look-icons="bold"] {
+  --icon-stroke: 2.3;
+}
+
+:root[data-look-icons="duotone"] .icon {
+  fill: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+/* Lines only: filled, they would read as another sign. */
+:root[data-look-icons="duotone"]
+  .icon:has(
+    use:is(
+      [href="#i-check"],
+      [href="#i-close"],
+      [href="#i-back"],
+      [href="#i-forward"],
+      [href="#i-arrow-right"],
+      [href="#i-plus"],
+      [href="#i-download"],
+      [href="#i-sort"]
+    )
+  ) {
+  fill: none;
+}
+
+/* The third path of a folder is the light on its edge. */
+:root[data-look-folders="flat"] .folder-art {
+  filter: none;
+}
+
+:root[data-look-folders="flat"] .folder-art path:last-child {
+  display: none;
+}
+
+:root[data-look-folders="outline"] .folder-art {
+  filter: none;
+}
+
+:root[data-look-folders="outline"] :is(.folder-back, .folder-front) {
+  fill: none;
+  stroke: var(--folder-front);
+  stroke-width: calc(var(--icon-stroke) * 1.4);
+  stroke-linejoin: round;
+}
+
+:root[data-look-folders="outline"] .folder-front {
+  fill: color-mix(in srgb, var(--folder-front) 10%, transparent);
+}
+
+:root[data-look-folders="outline"] .folder-art path:last-child {
+  display: none;
+}
+
+:root[data-look-folders="glass"] .folder-front {
+  fill: color-mix(in srgb, var(--folder-front) 62%, transparent);
+}
+
+/* ==========================================================================
+   Type and spacing
+   ========================================================================== */
+
+:root[data-look-typeface="system"] {
+  --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-heading: var(--font-text);
+}
+
+:root[data-look-typeface="rounded"] {
+  --font-text: "Arial Rounded MT Bold", "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  --font-heading: var(--font-text);
+}
+
+:root[data-look-typeface="serif"] {
+  --font-text: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --font-heading: var(--font-text);
+}
+
+:root[data-look-typeface="mono"] {
+  --font-text: var(--font-mono);
+  --font-heading: var(--font-mono);
+}
+
+:root[data-look-density="compact"] {
+  --row-padding: 1px;
+  --nav-row-height: 25px;
+  --grid-column: 128px;
+  --grid-gap: 6px;
+}
+
+:root[data-look-density="regular"] {
+  --row-padding: 4px;
+  --nav-row-height: 28px;
+}
+
+:root[data-look-density="roomy"] {
+  --row-padding: 9px;
+  --nav-row-height: 36px;
+  --grid-column: 200px;
+  --grid-gap: 18px;
+}
+
+/* ==========================================================================
+   Animated background
+   ========================================================================== */
+
+.scene {
+  position: absolute;
+  inset: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+}
+
+:root[data-scene] .scene {
+  display: block;
+}
+
+/* The scene takes the place of the lock screen's dots, and shows through the window. */
+:root[data-scene] body .stage-art {
+  display: none;
+}
+
+:root[data-scene] .window {
+  background: transparent;
+}
+
+/* What holds text stays plain enough to read it. */
+:root[data-scene] :is(.sidebar, .art:not(.art-folder)) {
+  background-color: color-mix(in srgb, var(--surface-window) 90%, transparent);
+}
+
+:root[data-scene] .settings-card {
+  background: color-mix(in srgb, var(--color-sheet) 94%, transparent);
+}
+
+:root[data-scene] :is(.tile, .toolbar, .settings-heading) {
+  text-shadow:
+    0 0 2px var(--surface-window),
+    0 0 5px var(--surface-window),
+    0 0 9px var(--surface-window);
+}
+
+:root[data-scene] :is(.tile .art, .toolbar .button) {
+  text-shadow: none;
+}

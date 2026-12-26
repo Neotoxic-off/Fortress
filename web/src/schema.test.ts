@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FileNode, FolderNode, VaultNode } from "./model.js";
+import { DEFAULT_LOOK, type Look } from "./look.js";
 import {
   type NewRecoveryKey,
   parseErrorCode,
@@ -26,6 +27,8 @@ import {
   parseDevices,
   parseJoin,
   parseNearby,
+  parsePeople,
+  parseSharedFolders,
   parseSync,
 } from "./schema.js";
 import type { ImportProgress, Status } from "./schema.js";
@@ -464,6 +467,7 @@ describe("parsePreferences", () => {
     sort: { key: string; direction: string };
     checkUpdates: boolean;
     animatedBackground: boolean;
+    look: Look;
     importExplained: boolean;
   } = {
     theme: "midnight",
@@ -473,6 +477,7 @@ describe("parsePreferences", () => {
     sort: { key: "modified", direction: "descending" },
     checkUpdates: true,
     animatedBackground: false,
+    look: DEFAULT_LOOK,
     importExplained: true,
   };
 
@@ -496,6 +501,8 @@ describe("parsePreferences", () => {
     ["an update flag as text", { ...valid, checkUpdates: "yes" }],
     ["a missing update flag", { ...valid, checkUpdates: undefined }],
     ["a background flag as text", { ...valid, animatedBackground: "no" }],
+    ["a missing look", { ...valid, look: undefined }],
+    ["an unknown scene", { ...valid, look: { ...DEFAULT_LOOK, scene: "lava" } }],
     ["a missing background flag", { ...valid, animatedBackground: undefined }],
     ["an import flag as text", { ...valid, importExplained: "yes" }],
     ["a missing import flag", { ...valid, importExplained: undefined }],
@@ -598,6 +605,53 @@ describe("parseSync", () => {
     ["no object", null],
   ])("rejects %s", (_: string, value: unknown) => {
     expect(() => parseSync(value)).toThrow(SchemaError);
+  });
+});
+
+describe("parseSharedFolders", () => {
+  const open: Readonly<Record<string, unknown>> = {
+    id: "a",
+    name: "Trip",
+    state: "open",
+    role: "viewer",
+    arrivals: 2,
+    filesLeft: 1,
+  };
+
+  it.each<[string, Readonly<Record<string, unknown>>]>([
+    ["an open folder", open],
+    ["one the user was removed from", { ...open, role: null }],
+    ["an older one", { id: "a", name: "Trip", state: "older", reason: "Older." }],
+    ["one that is gone", { id: "a", name: "Trip", state: "missing" }],
+  ])("reads %s", (_: string, folder: Readonly<Record<string, unknown>>) => {
+    expect(parseSharedFolders([folder])).toEqual([folder]);
+  });
+
+  it.each<[string, unknown]>([
+    ["an unknown role", [{ ...open, role: "admin" }]],
+    ["an unknown state", [{ ...open, state: "closed" }]],
+    ["a failure without a reason", [{ id: "a", name: "Trip", state: "failed" }]],
+    ["no list", {}],
+  ])("rejects %s", (_: string, value: unknown) => {
+    expect(() => parseSharedFolders(value)).toThrow(SchemaError);
+  });
+});
+
+describe("parsePeople", () => {
+  const person: Readonly<Record<string, unknown>> = {
+    id: "a",
+    name: null,
+    role: "owner",
+    isMe: true,
+    isFounder: true,
+  };
+
+  it("reads someone who never synced", () => {
+    expect(parsePeople([person])).toEqual([person]);
+  });
+
+  it("rejects someone without an id", () => {
+    expect(() => parsePeople([{ ...person, id: 3 }])).toThrow(SchemaError);
   });
 });
 

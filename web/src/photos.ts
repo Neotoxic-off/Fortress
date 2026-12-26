@@ -36,7 +36,7 @@ const MONTH_LABEL: Intl.DateTimeFormat = new Intl.DateTimeFormat("en-US", {
 /** Photos and videos; SVG drawings are not photos. */
 export function isPhoto(node: VaultNode): node is FileNode {
   if (!isFile(node)) return false;
-  const kind: string = fileKind(node.mime);
+  const kind: string = fileKind(node);
   return kind === "image" || kind === "video";
 }
 
@@ -55,10 +55,13 @@ function localDay(date: Date): string {
   return `${String(date.getFullYear()).padStart(4, "0")}-${month}-${day}`;
 }
 
+/** The last moment a Date holds: past it, formatting one throws. */
+const LATEST_TIME: number = 8.64e15;
+
 /** When the photo was taken, else when the file was last modified, in milliseconds. */
 export function photoTime(file: FileNode): number {
   const taken: number | null = file.taken === null ? null : parseTaken(file.taken);
-  return taken ?? file.modified * MILLISECONDS_PER_SECOND;
+  return taken ?? Math.min(file.modified * MILLISECONDS_PER_SECOND, LATEST_TIME);
 }
 
 /** Every photo and video outside the Trash whose name holds `query`, newest first, ties by name. */
@@ -102,7 +105,7 @@ export function photoSections(
 
 /** "12 photos · 2 videos", or "Empty". */
 export function photoCount(files: readonly FileNode[]): string {
-  const videos: number = files.filter((file: FileNode) => fileKind(file.mime) === "video").length;
+  const videos: number = files.filter((file: FileNode) => fileKind(file) === "video").length;
   const photos: number = files.length - videos;
   const parts: string[] = [
     photos > 0 ? formatCount(photos, "photo") : "",

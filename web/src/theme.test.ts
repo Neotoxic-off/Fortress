@@ -16,9 +16,27 @@ describe("themes", () => {
   it("each have a label", () => {
     expect(THEMES.map((name: ThemeName) => THEME_LABELS[name])).toEqual([
       "Graphite",
-      "Rose",
+      "Ink",
+      "Slate",
       "Midnight",
+      "Rose",
       "Sage",
+      "Forest",
+      "Bordeaux",
+      "Terminal",
+      "Paper",
+      "Sepia",
+      "Porcelain",
+      "Contrast",
+      "New Year",
+      "Valentine",
+      "Blossom",
+      "Easter",
+      "Summer",
+      "Birthday",
+      "Autumn",
+      "Halloween",
+      "Christmas",
     ]);
   });
 

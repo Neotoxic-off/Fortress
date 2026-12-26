@@ -13,8 +13,7 @@ import {
 } from "./model.js";
 import { showPane } from "./panes.js";
 import { chooseTheme } from "./settings.js";
-import { ROOT_NAME } from "./sidebar.js";
-import { THEME_LABELS, THEMES, type ThemeName } from "./theme.js";
+import { THEME_LABELS, THEMES, themeSwatch, type ThemeName } from "./theme.js";
 
 /** Opens the palette while the browser is on screen and no dialog is open. */
 /** Ctrl+Space (Alt+Space opens the window menu of Windows); the key of the space bar is " ". */
@@ -35,7 +34,9 @@ export type BrowserCommand =
   | "export"
   | "view-grid"
   | "view-list"
-  | "photos";
+  | "photos"
+  | "new-shared"
+  | "join-shared";
 
 export type PaletteCommand =
   | { readonly kind: "browser"; readonly name: BrowserCommand }
@@ -58,6 +59,10 @@ export interface PaletteView {
   readonly viewMode: ViewMode;
   /** The vault holds a photo or a video outside the Trash, so Photos has something to show. */
   readonly hasPhotos: boolean;
+  /** False in a shared folder the user may only view. */
+  readonly canEdit: boolean;
+  /** The name of the top, above every folder. */
+  readonly root: string;
 }
 
 export interface NodeMatch {
@@ -78,6 +83,15 @@ export interface PaletteHost {
   /** Opens a folder, or a file in the viewer from its folder. */
   reveal(id: NodeId): void;
 }
+
+const NO_VIEW: PaletteView = {
+  nodes: [],
+  canExport: false,
+  viewMode: "grid",
+  hasPhotos: false,
+  canEdit: false,
+  root: "",
+};
 
 interface Scored<T> {
   readonly item: T;
@@ -185,17 +199,18 @@ function snapshotIndex(nodes: readonly VaultNode[]): Map<NodeId, VaultNode> {
 }
 
 /** Every action that applies now, in the order an empty query lists them. */
-export function paletteActions(view: Omit<PaletteView, "nodes">): PaletteAction[] {
+export function paletteActions(view: Omit<PaletteView, "nodes" | "root">): PaletteAction[] {
   const other: ViewMode = view.viewMode === "grid" ? "list" : "grid";
   const exportAction: PaletteAction = browserAction("Export Selection…", "export", "export");
   return [
     ...(view.hasPhotos ? [browserAction("Photos", "photos", "photos")] : []),
-    browserAction("New Folder", "folder-plus", "new-folder"),
-    browserAction("Import Files…", "plus", "import-files"),
-    browserAction("Import Folders…", "folder", "import-folders"),
+    ...(view.canEdit ? editActions() : []),
     ...(view.canExport ? [exportAction] : []),
+    browserAction("New Shared Folder…", "people", "new-shared"),
+    browserAction("Join a Shared Folder…", "people", "join-shared"),
     buttonAction("Back Up Vault…", "download", "backup-reminder-button"),
     buttonAction("Check Vault…", "check", "check-vault-button"),
+    buttonAction("Passwords", "key", "passwords-button"),
     buttonAction("Devices", "laptop", "devices-button"),
     buttonAction("Settings", "settings", "settings-button"),
     other === "list"
@@ -203,6 +218,14 @@ export function paletteActions(view: Omit<PaletteView, "nodes">): PaletteAction[
       : browserAction("Switch to Grid", "all", "view-grid"),
     buttonAction("Lock Vault", "lock", "lock-button"),
     ...THEMES.map(themeAction),
+  ];
+}
+
+function editActions(): PaletteAction[] {
+  return [
+    browserAction("New Folder", "folder-plus", "new-folder"),
+    browserAction("Import Files…", "plus", "import-files"),
+    browserAction("Import Folders…", "folder", "import-folders"),
   ];
 }
 
@@ -232,20 +255,24 @@ export function paletteResults(query: string, view: PaletteView): PaletteResults
     actions: rankMatches(query, actions, (action: PaletteAction) => action.label),
     nodes: nodes.slice(0, MATCH_LIMIT).map((node: VaultNode) => ({
       node,
-      path: nodePath(byId, node),
+      path: nodePath(byId, node, view.root),
     })),
   };
 }
 
-/** The folders above `node`, or the vault's name for what is at the root. */
-export function nodePath(byId: ReadonlyMap<NodeId, VaultNode>, node: VaultNode): string {
+/** The folders above `node`, or `root` for what is at the top. */
+export function nodePath(
+  byId: ReadonlyMap<NodeId, VaultNode>,
+  node: VaultNode,
+  root: string,
+): string {
   const folders: FolderNode[] = ancestry(byId, node.parent);
-  if (folders.length === 0) return ROOT_NAME;
+  if (folders.length === 0) return root;
   return folders.map((folder: VaultNode) => visibleText(folder.name)).join(PATH_SEPARATOR);
 }
 
 function nodeGlyph(node: VaultNode): IconName {
-  return node.kind === "folder" ? "folder" : FALLBACK_GLYPHS[fileKind(node.mime)];
+  return node.kind === "folder" ? "folder" : FALLBACK_GLYPHS[fileKind(node)];
 }
 
 function optionElement(art: Element, name: string, path: string): HTMLElement {
@@ -262,7 +289,7 @@ function optionElement(art: Element, name: string, path: string): HTMLElement {
 function actionArt(action: PaletteAction): Element {
   const { command }: PaletteAction = action;
   if (command.kind !== "theme") return icon(action.icon);
-  return element("span", `theme-swatch theme-swatch-${command.theme}`);
+  return themeSwatch(command.theme);
 }
 
 /** A labelled group of options, or nothing when it has none. */
@@ -284,12 +311,7 @@ export class CommandPalette {
   private readonly input: HTMLInputElement = required("palette-input", HTMLInputElement);
   private readonly results: HTMLElement = required("palette-results", HTMLElement);
   private readonly empty: HTMLElement = required("palette-empty", HTMLElement);
-  private view: PaletteView = {
-    nodes: [],
-    canExport: false,
-    viewMode: "grid",
-    hasPhotos: false,
-  };
+  private view: PaletteView = NO_VIEW;
   private entries: readonly Entry[] = [];
   private active: number = -1;
 
@@ -321,12 +343,7 @@ export class CommandPalette {
 
   /** Names stay out of the page once the palette closes. */
   private forget(): void {
-    this.view = {
-      nodes: [],
-      canExport: false,
-      viewMode: "grid",
-      hasPhotos: false,
-    };
+    this.view = NO_VIEW;
     this.entries = [];
     this.results.replaceChildren();
     this.input.value = "";

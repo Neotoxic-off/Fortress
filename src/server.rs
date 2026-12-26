@@ -5,6 +5,9 @@ mod devices;
 mod error;
 mod explorer;
 mod files;
+mod folders;
+mod logins;
+mod marks;
 mod nodes;
 mod preferences;
 mod reauth;
@@ -16,6 +19,7 @@ mod syncing;
 mod transfer;
 mod update;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LockResult, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -32,7 +36,8 @@ use axum::routing::{MethodRouter, get, post};
 use crate::explorer::ExplorerMenu;
 use crate::grants::Grants;
 use crate::handoff::Handoffs;
-use fortress_core::config::{ConfigStore, Preferences, Protection};
+use crate::secrets::SecretClipboard;
+use fortress_core::config::{ConfigStore, Look, Preferences, Protection};
 use fortress_core::crypto::KdfParams;
 use fortress_core::exporter::Exporter;
 use fortress_core::importer::Importer;
@@ -46,6 +51,7 @@ use zeroize::Zeroizing;
 use devices::Join;
 pub use devices::{LocalNetwork, NearbyPc};
 use error::{ApiError, blocking, internal};
+use folders::{Folders, OpenFolder};
 pub use fortress_sync::Announced;
 use fortress_sync::Relays;
 pub use reauth::Hello;
@@ -74,6 +80,9 @@ const CSS: &str = "text/css; charset=utf-8";
 const ABANDON_GRACE: Duration = Duration::from_mins(1);
 const ABANDON_CHECK: Duration = Duration::from_secs(15);
 
+/// The pictures of the animated backgrounds: name, type and content.
+const ARTWORK: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/artwork.rs"));
+
 /// Files embedded from one folder, each served only under its own name.
 macro_rules! assets {
     ($folder:literal: $($name:literal),* $(,)?) => {
@@ -84,44 +93,71 @@ macro_rules! assets {
 /// The compiled UI modules (`npm run build` writes them to web/dist).
 const SCRIPTS: &[(&str, &str)] = assets!(
     "../web/dist/":
+    "activity.js",
     "api.js",
+    "art.js",
+    "aurora.js",
+    "blocks.js",
     "browser.js",
     "clipboard.js",
     "codeentry.js",
+    "csv.js",
     "devices.js",
     "devicespanel.js",
     "dialogs.js",
+    "documents.js",
     "dom.js",
     "drag.js",
+    "drawing.js",
     "explorer.js",
+    "folderdialogs.js",
     "grid.js",
     "idle.js",
     "imports.js",
     "joining.js",
+    "logindialog.js",
+    "logins.js",
+    "look.js",
+    "mail.js",
     "main.js",
     "markdown.js",
     "menu.js",
+    "marks.js",
     "model.js",
     "navigation.js",
+    "office.js",
     "onboarding.js",
     "onedrive.js",
+    "pairing.js",
     "palette.js",
     "panes.js",
     "password.js",
+    "passwords.js",
+    "people.js",
     "photos.js",
     "preferences.js",
     "reauth.js",
     "recent.js",
     "recovery.js",
+    "remaining.js",
+    "scenes.js",
     "schema.js",
     "sections.js",
     "security.js",
+    "search.js",
     "settings.js",
     "share.js",
+    "shared.js",
+    "sharedfolders.js",
+    "sheets.js",
     "shortcuts.js",
     "sidebar.js",
     "sort.js",
+    "space.js",
+    "sprites.js",
+    "stage.js",
     "syncwatch.js",
+    "tagsdialog.js",
     "theme.js",
     "titlebar.js",
     "thumbs.js",
@@ -132,6 +168,8 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "upgrade.js",
     "version.js",
     "viewer.js",
+    "xml.js",
+    "zip.js",
     "zoom.js",
 );
 
@@ -139,6 +177,8 @@ const SCRIPTS: &[(&str, &str)] = assets!(
 const STYLES: &[(&str, &str)] = assets!(
     "../web/css/":
     "tokens.css",
+    "themes.css",
+    "look.css",
     "base.css",
     "lock.css",
     "layout.css",
@@ -152,6 +192,8 @@ const STYLES: &[(&str, &str)] = assets!(
     "settings.css",
     "browsing.css",
     "safety.css",
+    "passwords.css",
+    "shared.css",
     "titlebar.css",
 );
 
@@ -203,6 +245,7 @@ pub struct Settings {
     /// Times the grace of a confirmation that it is still the user.
     pub clock: Clock,
     pub hello: Arc<dyn Hello>,
+    pub clipboard: Arc<dyn SecretClipboard>,
     pub network: Arc<dyn LocalNetwork>,
     /// In place of the relays the user chose, for tests.
     pub fixed_relays: Option<Relays>,
@@ -238,6 +281,9 @@ struct Shared {
     input_idle: InputIdle,
     clock: Clock,
     hello: Arc<dyn Hello>,
+    clipboard: Arc<dyn SecretClipboard>,
+    /// The number of the last secret copied, until it is taken back.
+    copied: Mutex<Option<u32>>,
     network: Arc<dyn LocalNetwork>,
     /// What imports took since the vault was unlocked: shortcuts to these may be removed.
     imported_sources: Mutex<Vec<PathBuf>>,
@@ -256,13 +302,17 @@ struct Shared {
     /// The user left the PC while a job kept the vault open: it locks once the job ends.
     leave_pending: AtomicBool,
     sync: SyncState,
+    folders: Folders,
+    /// Copying items between the vault and a shared folder.
+    copying: Task,
     join: Mutex<Join>,
     /// Numbers each use of a code.
     join_attempts: AtomicU64,
 }
 
+/// The app, about the vault or about one of its shared folders.
 #[derive(Clone)]
-pub struct AppState(Arc<Shared>);
+pub struct AppState(Arc<Shared>, Option<Arc<OpenFolder>>);
 
 /// The vault at `root`, keeping this device's keys for vaults of format 2 in `devices_folder`.
 fn new_vault(
@@ -305,7 +355,7 @@ impl AppState {
                 &settings.vault_guards,
             ))
         });
-        Self(Arc::new(Shared {
+        let shared: Shared = Shared {
             token: settings.token,
             host: settings.host,
             config: settings.config,
@@ -334,6 +384,8 @@ impl AppState {
             input_idle: settings.input_idle,
             clock: settings.clock,
             hello: settings.hello,
+            clipboard: settings.clipboard,
+            copied: Mutex::default(),
             network: settings.network,
             imported_sources: Mutex::default(),
             rekey_recovery_key: Mutex::default(),
@@ -344,9 +396,12 @@ impl AppState {
             reauth_until: Mutex::default(),
             leave_pending: AtomicBool::new(false),
             sync: SyncState::new(settings.fixed_relays),
+            folders: Folders::default(),
+            copying: Task::new("copy"),
             join: Mutex::default(),
             join_attempts: AtomicU64::default(),
-        }))
+        };
+        Self(Arc::new(shared), None)
     }
 
     fn record_request(&self, at: Instant) {
@@ -372,7 +427,8 @@ impl AppState {
     }
 
     /// Locks the vault once Windows saw no input past the auto-lock delay, whatever the page
-    /// does; media the page reports playing counts as input (see `lock_unattended`).
+    /// does; media the page reports playing counts as input (see `lock_unattended`). A PC being
+    /// added holds it off: the user is at that other PC.
     fn lock_if_idle(&self, now: Instant) -> Result<bool, ApiError> {
         let Some(idle): Option<Duration> = (self.0.input_idle)() else {
             return Ok(false);
@@ -386,7 +442,20 @@ impl AppState {
         if idle < limit || now.saturating_duration_since(last_media) < limit {
             return Ok(false);
         }
+        if self.is_adding()? {
+            return Ok(false);
+        }
         self.lock_unattended()
+    }
+
+    /// True while a PC or a person is being let in.
+    fn is_adding(&self) -> Result<bool, ApiError> {
+        for state in self.each_folder()?.iter().chain([self]) {
+            if state.sync_node()?.is_some_and(|node| node.is_adding()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Locks the vault now that the user left the PC; when a job keeps it open, it locks once
@@ -545,7 +614,11 @@ impl AppState {
             .map_err(|_| internal("preferences lock poisoned"))?)
     }
 
+    /// The vault, or the shared folder this is about.
     fn vault(&self) -> Result<Arc<Vault>, ApiError> {
+        if let Some(folder) = self.scoped_vault() {
+            return Ok(folder);
+        }
         let current: RwLockReadGuard<'_, Option<Arc<Vault>>> = self
             .0
             .vault
@@ -570,6 +643,8 @@ impl AppState {
             "re-key"
         } else if self.0.sharing.is_running()? {
             "share package"
+        } else if self.0.copying.is_running()? {
+            "copy"
         } else {
             return Ok(());
         };
@@ -652,6 +727,8 @@ impl AppState {
             vault.lock()?;
             // After the lock, so a sync that was starting is stopped too (`start_sync`).
             self.stop_sync()?;
+            self.close_folders()?;
+            self.forget_copied_secret();
             crate::window::remove_crash_reports(&self.0.webview_folder);
             Ok(self.forget_session()?)
         })
@@ -691,6 +768,7 @@ impl AppState {
         *slot = Some(vault);
         drop(slot);
         self.stop_sync()?;
+        self.close_folders()?;
         self.forget_session()
     }
 }
@@ -799,6 +877,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/css/{name}", get(style))
         .route("/js/{name}", get(script))
+        .route("/art/{name}", get(artwork))
         .route(
             "/favicon.svg",
             get(|| async { static_asset("image/svg+xml", FAVICON) }),
@@ -814,33 +893,25 @@ pub fn router(state: AppState) -> Router {
         .route("/api/update/install", post(update::install_update))
         .route("/api/pick", post(session::pick))
         .merge(session_routes())
+        .merge(login_routes(&state))
         .merge(device_routes(&state))
         .route("/api/show", post(showing::show_only))
-        .route("/api/nodes", get(nodes::list_nodes))
-        .route("/api/folders", post(nodes::create_folder))
-        .route("/api/nodes/{id}/rename", post(nodes::rename))
-        .route("/api/move", post(nodes::move_nodes))
-        .route("/api/trash", post(nodes::trash_nodes))
-        .route("/api/restore", post(nodes::restore_nodes))
-        .route("/api/purge", confirmed(&state, post(nodes::purge_nodes)))
+        .route("/api/marks", get(marks::list_marks).post(marks::mark_items))
         .route(
             "/api/clipboard",
             confirmed(&state, post(reauth::allow_copy)),
         )
-        .route(
-            "/api/import",
-            get(transfer::import_progress).post(transfer::start_import),
-        )
+        .nest("/api", item_routes(&state))
+        .nest("/api/shared/{folder}", item_routes(&state))
+        .merge(folder_routes(&state))
+        .route("/api/import", get(transfer::import_progress))
         .route("/api/import/cancel", post(transfer::cancel_import))
         .route("/api/import/duplicates", post(transfer::answer_duplicates))
         .route(
             "/api/recent-shortcuts",
             get(recent::count_shortcuts).post(recent::remove_shortcuts),
         )
-        .route(
-            "/api/export",
-            get(transfer::export_progress).merge(confirmed(&state, post(transfer::start_export))),
-        )
+        .route("/api/export", get(transfer::export_progress))
         .route("/api/export/cancel", post(transfer::cancel_export))
         .route(
             "/api/check",
@@ -866,15 +937,64 @@ pub fn router(state: AppState) -> Router {
         .route("/api/handoff", get(explorer::next_handoff))
         .route("/api/handoff/confirm", post(explorer::confirm_handoff))
         .route("/api/handoff/decline", post(explorer::decline_handoff))
-        .route("/api/files/{id}", get(files::read_file))
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+/// What works the same way in the vault and in a shared folder, below the path of either.
+fn item_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route("/nodes", get(nodes::list_nodes))
+        .route("/folders", post(nodes::create_folder))
+        .route("/nodes/{id}/rename", post(nodes::rename))
+        .route("/move", post(nodes::move_nodes))
+        .route("/trash", post(nodes::trash_nodes))
+        .route("/restore", post(nodes::restore_nodes))
+        .route("/purge", confirmed(state, post(nodes::purge_nodes)))
+        .route("/import", post(transfer::start_import))
+        .route("/export", confirmed(state, post(transfer::start_export)))
+        .route("/files/{id}", get(files::read_file))
         .route(
-            "/api/thumbs/{id}",
+            "/thumbs/{id}",
             get(files::read_thumbnail)
                 .put(files::store_thumbnail)
                 .layer(DefaultBodyLimit::max(MAX_THUMBNAIL_UPLOAD)),
         )
-        .layer(middleware::from_fn_with_state(state.clone(), guard))
-        .with_state(state)
+        .route("/devices/answer", post(devices::answer_pairing))
+        .route("/devices/cancel", post(devices::cancel_pairing))
+        .route("/sync", get(devices::sync_status).post(devices::sync_now))
+}
+
+/// Letting someone into a shared folder, changing what they may do, removing them, leaving and
+/// copying files into it are for the user alone: they confirm it is them.
+fn folder_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/shared",
+            get(folders::list_folders).post(folders::create_folder),
+        )
+        .route("/api/shared/join", post(devices::start_folder_join))
+        .route("/api/shared/older", post(folders::open_older))
+        .route(
+            "/api/shared/leave",
+            confirmed(state, post(folders::leave_folder)),
+        )
+        .route("/api/shared/{folder}/people", get(folders::people))
+        .route("/api/shared/{folder}/activity", get(folders::activity))
+        .route(
+            "/api/shared/{folder}/invite",
+            confirmed(state, post(folders::invite)),
+        )
+        .route(
+            "/api/shared/{folder}/role",
+            confirmed(state, post(folders::change_role)),
+        )
+        .route("/api/shared/{folder}/name", post(folders::rename_folder))
+        .route("/api/shared/{folder}/me", post(folders::rename_me))
+        .route(
+            "/api/copy",
+            get(folders::copy_progress).merge(confirmed(state, post(folders::copy_items))),
+        )
 }
 
 /// `route`, served only within the grace of the user's confirmation that it is them.
@@ -883,6 +1003,38 @@ fn confirmed(state: &AppState, route: MethodRouter<AppState>) -> MethodRouter<Ap
         state.clone(),
         reauth::require_reauth,
     ))
+}
+
+/// Whatever hands out or destroys a secret asks the user to confirm it is them.
+fn login_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/logins",
+            get(logins::list_logins).post(logins::save_login),
+        )
+        .route("/api/logins/generate", post(logins::generate_password))
+        .route("/api/logins/import", post(logins::import_logins))
+        .route("/api/logins/import/wipe", post(logins::wipe_export))
+        .route(
+            "/api/logins/{id}/delete",
+            confirmed(state, post(logins::delete_login)),
+        )
+        .route(
+            "/api/logins/{id}/field/{field}",
+            confirmed(state, get(logins::reveal_field)),
+        )
+        .route(
+            "/api/logins/{id}/past",
+            confirmed(state, get(logins::past_passwords)),
+        )
+        .route(
+            "/api/logins/{id}/code",
+            confirmed(state, get(logins::one_time_code)),
+        )
+        .route(
+            "/api/logins/{id}/copy/{what}",
+            confirmed(state, post(logins::copy_field)),
+        )
 }
 
 /// Adding a device lets it read the whole vault, and removing one is final: both ask the user to
@@ -894,17 +1046,11 @@ fn device_routes(state: &AppState) -> Router<AppState> {
             "/api/devices/invite",
             confirmed(state, post(devices::invite)),
         )
-        .route("/api/devices/answer", post(devices::answer_pairing))
-        .route("/api/devices/cancel", post(devices::cancel_pairing))
         .route(
             "/api/devices/remove",
             confirmed(state, post(devices::remove_device)),
         )
         .route("/api/devices/relay", post(devices::choose_relay))
-        .route(
-            "/api/sync",
-            get(devices::sync_status).post(devices::sync_now),
-        )
         .route(
             "/api/join",
             get(devices::join_status).post(devices::start_join),
@@ -963,6 +1109,13 @@ async fn script(Path(name): Path<String>) -> Response {
     }
 }
 
+async fn artwork(Path(name): Path<String>) -> Response {
+    match ARTWORK.iter().find(|(known, _, _)| *known == name) {
+        Some((_, mime, body)) => static_asset(mime, *body),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn style(Path(name): Path<String>) -> Response {
     match find_asset(STYLES, &name) {
         Some(body) => static_asset(CSS, body),
@@ -981,20 +1134,29 @@ fn static_asset(content_type: &'static str, body: impl IntoResponse) -> Response
         .into_response()
 }
 
-/// The saved theme and the version are set on `<html>` here: the CSP forbids an inline script.
-fn themed_index(preferences: Preferences) -> String {
-    INDEX_HTML.replacen(
-        HTML_TAG,
-        &format!(
-            "<html lang=\"en\" data-theme=\"{}\" data-version=\"{VERSION}\">",
-            preferences.theme.name()
-        ),
-        1,
-    )
+/// The saved look and the version are set on `<html>` here: the CSP forbids an inline script.
+fn themed_index(preferences: Preferences) -> anyhow::Result<String> {
+    let tag: String = format!(
+        "<html lang=\"en\" data-theme=\"{}\"{} data-version=\"{VERSION}\">",
+        preferences.theme.name(),
+        look_attributes(preferences.look)?
+    );
+    Ok(INDEX_HTML.replacen(HTML_TAG, &tag, 1))
+}
+
+/// One attribute for each choice, as `applyLook` of web/src/look.ts sets them. Every value is the
+/// name of an enum's variant, so none can hold a quote.
+fn look_attributes(look: Look) -> anyhow::Result<String> {
+    let choices: BTreeMap<String, String> = serde_json::from_value(serde_json::to_value(look)?)?;
+    Ok(choices
+        .iter()
+        .fold(String::new(), |attributes, (key, value)| {
+            attributes + " data-look-" + key + "=\"" + value + "\""
+        }))
 }
 
 async fn index(State(state): State<AppState>) -> Result<Response, ApiError> {
-    let mut page: String = themed_index(state.preferences()?);
+    let mut page: String = themed_index(state.preferences()?)?;
     if state.0.menu_is_off {
         page = page.replacen("<html ", "<html data-menu-off ", 1);
     }
@@ -1082,18 +1244,35 @@ mod tests {
     }
 
     #[test]
-    fn themed_index_sets_the_theme_on_the_html_tag() {
+    fn themed_index_sets_the_theme_on_the_html_tag() -> anyhow::Result<()> {
         let preferences: Preferences = Preferences {
             theme: fortress_core::config::Theme::Rose,
             ..Preferences::default()
         };
-        assert!(themed_index(preferences).contains("<html lang=\"en\" data-theme=\"rose\" "));
+        assert!(themed_index(preferences)?.contains("<html lang=\"en\" data-theme=\"rose\" "));
+        Ok(())
     }
 
     #[test]
-    fn themed_index_sets_the_version_on_the_html_tag() {
+    fn themed_index_sets_the_look_on_the_html_tag() -> anyhow::Result<()> {
+        let preferences: Preferences = Preferences {
+            look: Look {
+                accent: fortress_core::config::Accent::Teal,
+                ..Look::default()
+            },
+            ..Preferences::default()
+        };
+        let page: String = themed_index(preferences)?;
+        assert!(page.contains(" data-look-accent=\"teal\" "));
+        assert!(page.contains(" data-look-shape=\"theme\" "));
+        Ok(())
+    }
+
+    #[test]
+    fn themed_index_sets_the_version_on_the_html_tag() -> anyhow::Result<()> {
         let expected: String = format!("data-version=\"{}", env!("CARGO_PKG_VERSION"));
-        assert!(themed_index(Preferences::default()).contains(&expected));
+        assert!(themed_index(Preferences::default())?.contains(&expected));
+        Ok(())
     }
 
     #[test]

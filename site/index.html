@@ -11,7 +11,7 @@
     <meta name="color-scheme" content="dark" />
     <meta
       name="description"
-      content="Fortress is a free, open-source file vault for Windows. Files you import are encrypted on your computer, verified, then removed from their original place."
+      content="Fortress is a free, open-source file vault for Windows. Files you import are encrypted on your computer, and your PCs can share a vault without an account or a cloud."
     />
     <title>Fortress: a private file vault for Windows</title>
     <link rel="icon" href="logo.svg" type="image/svg+xml" />
@@ -53,10 +53,7 @@
                 height="800"
               >
                 <rect width="1280" height="800" fill="#FFFFFF" />
-                <path
-                  d="M616 800 V728 A24 24 0 0 1 664 728 V800 Z M624 448 H632 V488 H624 Z M648 448 H656 V488 H648 Z"
-                  fill="#000000"
-                />
+                <path d="M616 800 V728 A24 24 0 0 1 664 728 V800 Z" fill="#000000" />
               </mask>
             </defs>
             <g class="stage-fortress-dim">
@@ -67,10 +64,6 @@
                 mask="url(#stage-fortress-cut)"
               />
             </g>
-            <path
-              class="stage-fortress-glow"
-              d="M626 452 H630 V484 H626 Z M650 452 H654 V484 H650 Z"
-            />
           </svg>
           <div class="stage-sweep">
             <div class="stage-lit">
@@ -137,8 +130,31 @@
           <li class="card">
             <h3>Private previews</h3>
             <p>
-              Photos, videos, audio, PDF, text and Markdown open inside the vault. Thumbnails are
-              stored encrypted, and a Photos timeline sorts pictures by the date they were taken.
+              Photos, videos, audio, PDF, Office documents, e-mails and text open inside the vault.
+              Thumbnails are stored encrypted, and a Photos timeline sorts pictures by the date they
+              were taken.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Passwords too</h3>
+            <p>
+              Logins and one-time codes live in the same vault, with a generator and a list of the
+              weak and reused ones. A copied password stays out of the clipboard history and is
+              cleared after 30 seconds.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Easy to find</h3>
+            <p>
+              Stars, tags and folder colors keep things in order, and the search filters by type,
+              tag or date.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Made to look like yours</h3>
+            <p>
+              22 themes, some for seasons and holidays, with colors, shapes, icons and animated
+              backgrounds you can mix.
             </p>
           </li>
           <li class="card">
@@ -147,6 +163,28 @@
               Fortress adds no drive letter, so no other program can read your files in the clear.
               An unencrypted copy exists only when you export or download one, and Fortress asks
               where first.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Synced between your PCs</h3>
+            <p>
+              Your PCs can share one vault and sync it with each other, encrypted from one to the
+              other. There is no account, and no server keeps your files. You approve each new PC by
+              typing the 6 digits it shows.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Folders for several people</h3>
+            <p>
+              Share a folder with people you choose, who can view, edit or own it. It has its own
+              key, so they never see the rest of your vault.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Backup and repair</h3>
+            <p>
+              Back Up Vault keeps an encrypted copy on another drive. Check Vault finds damaged
+              files, and Repair from Backup puts back sound ones.
             </p>
           </li>
           <li class="card">
@@ -160,7 +198,8 @@
             <h3>Auto-lock</h3>
             <p>
               The vault locks after 1, 5, 15 or 30 minutes without activity, when the computer
-              sleeps, or on Ctrl+L. The window is hidden from screen capture by default.
+              sleeps, when you lock Windows, or on Ctrl+L. The window is hidden from screen capture
+              by default.
             </p>
           </li>
           <li class="card">
@@ -217,9 +256,16 @@
           The on-disk format is fully documented in
           <a href="https://github.com/Neotoxic-off/Fortress/blob/master/docs/FORMAT.md">FORMAT.md</a
           >, precise enough to write an independent decryptor, and all of Fortress is open source.
-          To report a vulnerability, follow
-          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/SECURITY.md">SECURITY.md</a
-          >.
+          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/SECURITY.md">SECURITY.md</a>
+          says what Fortress protects against, what it does not, and how to report a vulnerability.
+        </p>
+        <p>
+          Sync goes directly between your PCs when it can, and otherwise through a relay that
+          carries only encrypted data. The relay sees the IP addresses of your PCs and how much they
+          exchange; you can
+          <a href="https://github.com/Neotoxic-off/Fortress/blob/master/docs/RELAY.md"
+            >run your own</a
+          >. A vault on a single PC never syncs.
         </p>
         <p>
           Wiping originals is best effort on SSDs, and Windows may keep thumbnails, search entries

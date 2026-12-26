@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufWriter, Read, Write};
+use std::mem;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,17 +19,20 @@ use zeroize::Zeroizing;
 use crate::blob_meta::{self, BlobMeta};
 use crate::crypto::{
     BlobReader, BlobWriter, CHUNK_SIZE, ContentCheck, KdfParams, MasterKey, NONCE_PREFIX_SIZE,
-    OtherContent, decrypt_bytes, encrypt_bytes,
+    OtherContent, chunks_at_once, decrypt_bytes, encrypt_bytes,
 };
 use crate::export_list::PendingExport;
-use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind};
+use crate::index::{ExportItem, Index, IndexError, Node, NodeId, NodeKind, RecordKind};
 use crate::journal;
-use crate::oplog::{Origin, SecretProtector};
+use crate::oplog::{DeviceId, Origin, SecretProtector};
 use crate::parallel;
 use crate::thumbnail;
+use crate::trusted_file::TrustedFile;
 use crate::zone::{self, Zone};
 use crate::{exif, index};
 
+mod activity;
+mod adoption;
 mod backup;
 mod check;
 mod devices;
@@ -38,24 +42,35 @@ mod join;
 mod log_backup;
 mod log_rekey;
 mod log_session;
+pub mod logins;
+pub mod marks;
 mod migrate;
+#[cfg(test)]
+mod past_releases;
 mod pending_exports;
+pub mod records;
 mod rekey;
 mod repair;
 mod restore;
 mod rollback;
 mod settings;
+mod shared;
+mod shares;
+mod stamped;
 
+pub use activity::Deed;
 pub use backup::BackupTarget;
 pub use devices::KnownDevice;
 pub use exchange::{LogEnd, MissingBlob};
 pub use join::{JoinFiles, Joined};
 pub use rollback::{OlderCopy, RollbackRecords};
+pub use shared::{SHARED_KDF, SharedFiles, SharedFolder, forget_shared};
+pub use shares::{Share, new_share_secret, share_location};
 
 use header::Unlocking;
 use header::check_strength;
 use log_session::LogSession;
-use rollback::{Found, Tracked};
+use rollback::{CreatorLog, Found, Tracked};
 
 pub const MIN_PASSWORD_CHARS: usize = 15;
 const HEADER_FILE: &str = "vault.json";
@@ -74,6 +89,9 @@ const OPEN_ELSEWHERE: &str = "This vault is open in another Fortress window.";
 const FORMAT_VERSION: u32 = 1;
 /// The format whose index is merged from each device's log in `log/`.
 const LOG_FORMAT_VERSION: u32 = 3;
+/// The same format for a folder shared between people, whose header holds its keys and which no
+/// older Fortress opens.
+const SHARED_FORMAT_VERSION: u32 = 4;
 /// The same format as the prerelease of Fortress 1.0 wrote it. That build would show a vault whose
 /// logs name devices as empty, so the header is raised to `LOG_FORMAT_VERSION`, which it refuses.
 const PREVIEW_LOG_FORMAT_VERSION: u32 = 2;
@@ -168,6 +186,9 @@ struct Content {
 }
 
 pub struct NewFile {
+    /// The file this one is a new version of: it takes its folder and its name, whatever `parent`
+    /// is, and that one goes to the Trash.
+    pub replaces: Option<NodeId>,
     pub parent: Option<NodeId>,
     pub name: String,
     pub staged: StagedFile,
@@ -220,10 +241,15 @@ fn file_kind(name: &str, size: u64) -> NodeKind {
     }
 }
 
-fn staged_kind(name: &str, content: Content) -> NodeKind {
+/// The type a file is listed with: that of the record it is, else the one its name tells.
+fn type_of(name: &str, record: Option<RecordKind>) -> String {
+    record.map_or_else(|| mime_of(name), |kind| kind.mime().to_owned())
+}
+
+fn staged_kind(mime: String, content: Content) -> NodeKind {
     NodeKind::File {
         size: content.size,
-        mime: mime_of(name),
+        mime,
         taken: content.taken,
         hash: Some(content.hash),
         zone: content.zone,
@@ -278,6 +304,8 @@ pub struct Vault {
     /// Held while a part of a file from another device is added and checked, so no two calls write
     /// the same file.
     receiving: Mutex<()>,
+    /// Held while records are read, changed and written back (`records`).
+    record_change: Mutex<()>,
     /// Where this device keeps its key for each vault of format 2 (`oplog::Devices`).
     devices_folder: Option<PathBuf>,
     /// What this device calls itself in the logs of a vault of format 2.
@@ -369,18 +397,26 @@ fn acquire_writer_lock(root: &Path) -> Result<File, VaultError> {
 /// Saves the index encrypted into `root`, keeping the previous save as `index.bin.bak`.
 fn save_index(root: &Path, key: &MasterKey, index: &Index) -> Result<(), VaultError> {
     let plain: Zeroizing<Vec<u8>> = Zeroizing::new(serde_json::to_vec(index)?);
-    let blob: Vec<u8> = encrypt_bytes(key, &plain)?;
+    let blob: Vec<u8> = TrustedFile::Index.seal(key, &plain)?;
     Ok(write_keeping_backup(&root.join(INDEX_FILE), &blob)?)
 }
 
-/// The inner result is the damage check; an index from a newer build fails the outer one.
+/// The inner result is the damage check; an index from a newer build fails the outer one. An index
+/// without its proof counts as never saved: it may be an imported document put in its place.
 fn decode_index(key: &MasterKey, bytes: &[u8]) -> Result<anyhow::Result<Index>, IndexError> {
     let plain: Zeroizing<Vec<u8>> = match decrypt_bytes(key, bytes) {
         Ok(plain) => Zeroizing::new(plain),
         Err(error) => return Ok(Err(error)),
     };
     index::check_version(&plain)?;
-    Ok(serde_json::from_slice(&plain).map_err(anyhow::Error::from))
+    let mut index: Index = match serde_json::from_slice(&plain) {
+        Ok(index) => index,
+        Err(error) => return Ok(Err(error.into())),
+    };
+    if !TrustedFile::Index.is_proved(key, &plain) {
+        index.set_generation(0);
+    }
+    Ok(Ok(index))
 }
 
 /// Reads an index file with its encrypted bytes; `None` when it is missing or damaged.
@@ -421,8 +457,8 @@ fn wipe_leftover(path: &Path) {
     }
 }
 
-fn read_up_to_chunk(input: &mut impl Read) -> io::Result<Vec<u8>> {
-    let mut buffer: Vec<u8> = Vec::with_capacity(CHUNK_SIZE);
+fn read_up_to_chunk(input: &mut impl Read) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut buffer: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(CHUNK_SIZE));
     input
         .by_ref()
         .take(CHUNK_SIZE as u64)
@@ -438,23 +474,34 @@ fn encrypt_stream(
 ) -> anyhow::Result<Content> {
     let mut writer: BlobWriter<BufWriter<File>> =
         BlobWriter::new(BufWriter::new(create_replacing(target)?), key)?;
-    let mut current: Vec<u8> = read_up_to_chunk(input)?;
-    let taken: Option<String> = exif::date_taken(&current);
+    let mut next: Zeroizing<Vec<u8>> = read_up_to_chunk(input)?;
+    let taken: Option<String> = exif::date_taken(&next);
     let mut hasher: blake3::Hasher = blake3::Hasher::new();
-    loop {
-        hasher.update(&current);
-        let next: Vec<u8> = if current.len() == CHUNK_SIZE {
-            read_up_to_chunk(input)?
-        } else {
-            Vec::new()
-        };
-        let last: bool = next.is_empty();
-        writer.write_chunk(&current, last)?;
-        progress(current.len() as u64)?;
-        if last {
-            break;
+    let mut done: u64 = 0;
+    let mut last: bool = false;
+    while !last {
+        let mut batch: Vec<Zeroizing<Vec<u8>>> = Vec::new();
+        while !last && batch.len() < chunks_at_once(done) {
+            hasher.update(&next);
+            let after: Zeroizing<Vec<u8>> = if next.len() == CHUNK_SIZE {
+                read_up_to_chunk(input)?
+            } else {
+                Zeroizing::default()
+            };
+            last = after.is_empty();
+            batch.push(mem::replace(&mut next, after));
         }
-        current = next;
+        writer.write_chunks(
+            &batch
+                .iter()
+                .map(|chunk| chunk.as_slice())
+                .collect::<Vec<&[u8]>>(),
+            last,
+        )?;
+        for chunk in &batch {
+            progress(chunk.len() as u64)?;
+        }
+        done += batch.len() as u64;
     }
     let (buffered, size): (BufWriter<File>, u64) = writer.finish()?;
     buffered
@@ -477,6 +524,7 @@ impl Vault {
             kdf,
             session: Mutex::new(None),
             header_change: Mutex::new(()),
+            record_change: Mutex::new(()),
             devices_folder: None,
             receiving: Mutex::new(()),
             device_name: None,
@@ -679,8 +727,11 @@ impl Vault {
         }
         let pending_exports: Option<Vec<PendingExport>> =
             self.clean_interrupted_exports(&opened.key);
+        let key: MasterKey = log
+            .as_ref()
+            .map_or_else(|| opened.key.clone(), |log| log.leading(&opened.key));
         self.start_session(Session {
-            key: opened.key,
+            key,
             index,
             log,
             pending_exports,
@@ -708,10 +759,11 @@ impl Vault {
         older: OlderCopy,
     ) -> Result<(Index, Option<LogSession>), VaultError> {
         let key: &MasterKey = &opened.key;
-        let creator_log: Option<u64> = opened
+        self.adopt_files(key);
+        let creator_log: Option<CreatorLog> = opened
             .origin
             .as_ref()
-            .and_then(|origin| self.creator_log_seq(key, origin));
+            .and_then(|origin| self.creator_log(key, origin));
         let found: Found = Found {
             creator_log,
             index: None,
@@ -724,7 +776,7 @@ impl Vault {
         };
         let stale: Vec<Tracked> = self.check_generations(key, &found, older)?;
         self.raise_stale(key, &stale);
-        let (index, log): (Index, LogSession) = self.open_logs(key, origin)?;
+        let (index, log): (Index, LogSession) = self.open_logs(key, origin, older)?;
         self.repair_files(&index);
         self.wipe_purged(&index);
         Ok((index, Some(log)))
@@ -816,17 +868,32 @@ impl Vault {
         Ok(session.index.content_hashes())
     }
 
+    /// Every item of the user, the Trash included.
     pub fn nodes(&self) -> Result<Vec<Node>, VaultError> {
         let guard: MutexGuard<'_, Option<Session>> = self.session()?;
         let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
-        Ok(session.index.nodes().cloned().collect())
+        Ok(session
+            .index
+            .nodes()
+            .filter(|node| !node.is_record())
+            .cloned()
+            .collect())
     }
 
-    /// What exporting `ids` writes; a trashed item is not found.
+    /// What exporting `ids` writes; a trashed item is not found. In a shared folder, what someone
+    /// else put there counts as downloaded, so Windows warns before opening it.
     pub fn export_plan(&self, ids: &[NodeId]) -> Result<Vec<ExportItem>, VaultError> {
         let guard: MutexGuard<'_, Option<Session>> = self.session()?;
         let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
-        Ok(session.index.export_plan(ids)?)
+        session.index.require_items(ids)?;
+        let mut plan: Vec<ExportItem> = session.index.export_plan(ids)?;
+        if let Some(log) = session.log.as_ref().filter(|log| log.origin().is_shared) {
+            let own: DeviceId = log.device_id();
+            plan.iter_mut()
+                .filter(|item| !item.node.id.is_made_by(own.as_str()))
+                .for_each(|item| item.node.kind.came_from_elsewhere());
+        }
+        Ok(plan)
     }
 
     /// Applies a change to a copy of the index and keeps it only once it is saved.
@@ -849,7 +916,7 @@ impl Vault {
     }
 
     pub fn create_folder(&self, parent: Option<&NodeId>, name: &str) -> Result<Node, VaultError> {
-        let (id, time): (NodeId, u64) = (NodeId::generate()?, now()?);
+        let (id, time): (NodeId, u64) = (self.new_id()?, now()?);
         self.mutate(|index| index.create_folder(id, parent, name, time))
     }
 
@@ -862,8 +929,8 @@ impl Vault {
         let time: u64 = now()?;
         let fresh_ids: Vec<Vec<NodeId>> = paths
             .iter()
-            .map(|segments| segments.iter().map(|_| NodeId::generate()).collect())
-            .collect::<anyhow::Result<Vec<Vec<NodeId>>>>()?;
+            .map(|segments| segments.iter().map(|_| self.new_id()).collect())
+            .collect::<Result<Vec<Vec<NodeId>>, VaultError>>()?;
         self.mutate(|index| {
             Ok(paths
                 .iter()
@@ -874,28 +941,53 @@ impl Vault {
     }
 
     pub fn rename(&self, id: &NodeId, name: &str) -> Result<Node, VaultError> {
-        self.mutate(|index| index.rename(id, name))
+        self.mutate(|index| {
+            index.require_items(std::slice::from_ref(id))?;
+            index.rename(id, name)
+        })
     }
 
     pub fn move_nodes(&self, ids: &[NodeId], parent: Option<&NodeId>) -> Result<(), VaultError> {
-        self.mutate(|index| ids.iter().try_for_each(|id| index.move_node(id, parent)))
+        self.mutate(|index| {
+            index.require_items(ids)?;
+            ids.iter().try_for_each(|id| index.move_node(id, parent))
+        })
     }
 
     pub fn trash(&self, ids: &[NodeId]) -> Result<(), VaultError> {
         let time: u64 = now()?;
-        self.mutate(|index| index.trash(ids, time))
+        self.mutate(|index| {
+            index.require_items(ids)?;
+            index.trash(ids, time)
+        })
     }
 
     pub fn restore(&self, ids: &[NodeId]) -> Result<(), VaultError> {
-        self.mutate(|index| index.restore(ids))
+        self.mutate(|index| {
+            index.require_items(ids)?;
+            index.restore(ids)
+        })
     }
 
     /// Deletes trashed items for good: blobs, sidecars and thumbnails are overwritten with zeros,
     /// then removed. The index keeps their ids, so the next unlock wipes whatever is left.
     pub fn purge(&self, ids: &[NodeId]) -> Result<(), VaultError> {
-        let purged: Vec<NodeId> = self.mutate(|index| index.purge(ids))?;
+        let purged: Vec<NodeId> = self.mutate(|index| {
+            index.require_items(ids)?;
+            index.purge(ids)
+        })?;
         parallel::map(&purged, |id| self.wipe_item_files(id));
         Ok(())
+    }
+
+    /// The id of a new item: in a shared folder one that tells this device made it.
+    fn new_id(&self) -> Result<NodeId, VaultError> {
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        Ok(match &session.log {
+            Some(log) if log.origin().is_shared => NodeId::generate_for(log.device_id().as_str())?,
+            _ => NodeId::generate()?,
+        })
     }
 
     fn key(&self) -> Result<MasterKey, VaultError> {
@@ -905,6 +997,13 @@ impl Vault {
             .ok_or(VaultError::Locked)?
             .key
             .clone())
+    }
+
+    /// Refuses a record: only `records` reads those.
+    fn require_item(&self, id: &NodeId) -> Result<(), VaultError> {
+        let guard: MutexGuard<'_, Option<Session>> = self.session()?;
+        let session: &Session = guard.as_ref().ok_or(VaultError::Locked)?;
+        Ok(session.index.item(id).map(drop)?)
     }
 
     fn key_and_file(&self, id: &NodeId) -> Result<(MasterKey, FileInfo), VaultError> {
@@ -939,7 +1038,11 @@ impl Vault {
     ) -> Result<StagedFile, VaultError> {
         let mut input: File =
             File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
-        let zone: Option<Zone> = zone::read(source);
+        let mut zone: Option<Zone> = zone::read(source);
+        if self.is_shared()? {
+            // Where a file was downloaded from is nothing the others need to know.
+            zone = zone.map(Zone::without_addresses);
+        }
         Ok(self.stage_stream(&mut input, progress)?.with_zone(zone))
     }
 
@@ -950,7 +1053,7 @@ impl Vault {
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> Result<StagedFile, VaultError> {
         let key: MasterKey = self.key()?;
-        let id: NodeId = NodeId::generate()?;
+        let id: NodeId = self.new_id()?;
         let staging: PathBuf = self.staging_path(&id);
         let sealed: anyhow::Result<Content> = encrypt_stream(&key, input, &staging, progress)
             .and_then(|content| {
@@ -973,10 +1076,29 @@ impl Vault {
         &self,
         files: Vec<NewFile>,
     ) -> Result<Vec<Result<Node, VaultError>>, VaultError> {
+        let replaced: Vec<Option<NodeId>> =
+            files.iter().map(|file| file.replaces.clone()).collect();
+        let outcomes: Vec<Result<Node, VaultError>> = self.commit_as(files, None)?;
+        for (old, outcome) in replaced.iter().zip(&outcomes) {
+            if let (Some(old), Ok(new)) = (old, outcome)
+                && let Err(error) = self.copy_marks(old, &new.id)
+            {
+                journal::error(&format!("a new version has no star or tag: {error}"));
+            }
+        }
+        Ok(outcomes)
+    }
+
+    /// `commit_files`, for records of one kind when `record` names it.
+    fn commit_as(
+        &self,
+        files: Vec<NewFile>,
+        record: Option<RecordKind>,
+    ) -> Result<Vec<Result<Node, VaultError>>, VaultError> {
         let ids: Vec<NodeId> = files.iter().map(|file| file.staged.id.clone()).collect();
         let committed: Result<Vec<Result<Node, IndexError>>, VaultError> = now().and_then(|time| {
-            self.write_sidecars(&files, time)?;
-            self.list_files(files, time)
+            self.write_sidecars(&files, record, time)?;
+            self.list_files(files, record, time)
         });
         let results: Vec<Result<Node, IndexError>> = match committed {
             Ok(results) => results,
@@ -1041,12 +1163,17 @@ impl Vault {
     }
 
     /// Written before the index save, so a listed blob always has its name next to it.
-    fn write_sidecars(&self, files: &[NewFile], time: u64) -> Result<(), VaultError> {
+    fn write_sidecars(
+        &self,
+        files: &[NewFile],
+        record: Option<RecordKind>,
+        time: u64,
+    ) -> Result<(), VaultError> {
         let key: MasterKey = self.key()?;
         let written: Vec<Result<(), VaultError>> = parallel::map(files, |file| {
             let meta: BlobMeta = BlobMeta {
                 name: file.name.clone(),
-                mime: mime_of(&file.name),
+                mime: type_of(&file.name, record),
                 modified: modified_secs(file, time),
                 size: file.staged.size(),
             };
@@ -1059,14 +1186,18 @@ impl Vault {
     fn list_files(
         &self,
         files: Vec<NewFile>,
+        record: Option<RecordKind>,
         time: u64,
     ) -> Result<Vec<Result<Node, IndexError>>, VaultError> {
         self.mutate(|index| {
             let added = files.into_iter().map(|file| {
                 let modified: u64 = modified_secs(&file, time);
-                let kind: NodeKind = staged_kind(&file.name, file.staged.content);
-                let parent: Option<&NodeId> = file.parent.as_ref();
-                index.add_file(file.staged.id, parent, &file.name, kind, modified)
+                let kind: NodeKind = staged_kind(type_of(&file.name, record), file.staged.content);
+                let id: NodeId = file.staged.id;
+                match &file.replaces {
+                    Some(old) => index.replace_file(old, id, &file.name, kind, modified, time),
+                    None => index.add_file(id, file.parent.as_ref(), &file.name, kind, modified),
+                }
             });
             Ok(added.collect::<Vec<_>>())
         })
@@ -1076,6 +1207,7 @@ impl Vault {
     /// another of the same size is refused. A container is read whole once per unlock; its nonce
     /// prefix then marks it as checked, since no other container can share it.
     pub fn open_file(&self, id: &NodeId) -> Result<(BlobReader<File>, FileInfo), VaultError> {
+        self.require_item(id)?;
         let (mut reader, info): (BlobReader<File>, FileInfo) = self.open_blob(id)?;
         if let Some(hash) = info.hash.as_deref() {
             self.check_once(id, &mut reader, hash)?;
@@ -1206,6 +1338,7 @@ impl Vault {
     /// item (made by an older Fortress, or moved from another item): it is then made again. Cheap,
     /// it decodes no image.
     pub fn cached_thumbnail(&self, id: &NodeId) -> Result<Option<Vec<u8>>, VaultError> {
+        self.require_item(id)?;
         let (key, _): (MasterKey, FileInfo) = self.key_and_file(id)?;
         let jpeg: Vec<u8> = match fs::read(self.thumbnail_path(id)) {
             Ok(blob) => decrypt_bytes(&key, &blob)?,
@@ -1461,12 +1594,14 @@ pub mod tests {
         let bad_blob: PathBuf = vault.staging_path(&bad.id);
         let results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![
             NewFile {
+                replaces: None,
                 parent: None,
                 name: "a.txt".to_owned(),
                 staged: good,
                 modified: None,
             },
             NewFile {
+                replaces: None,
                 parent: None,
                 name: "../a.txt".to_owned(),
                 staged: bad,
@@ -1491,6 +1626,7 @@ pub mod tests {
                 fs::write(&source, number.to_string())?;
                 let staged: StagedFile = vault.stage_file(&source, &mut |_| Ok(()))?;
                 Ok(NewFile {
+                    replaces: None,
                     parent: None,
                     name,
                     staged,
@@ -1818,6 +1954,7 @@ pub mod tests {
         fs::write(&staging, b"being encrypted")?;
         vault.unlock(PASSWORD)?;
         let committed: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
+            replaces: None,
             parent: None,
             name: "a.txt".to_owned(),
             staged,
@@ -1937,6 +2074,7 @@ pub mod tests {
         // A folder under the final name makes every rename onto it fail.
         fs::create_dir(vault.blob_path(&id))?;
         let results: Vec<Result<Node, VaultError>> = vault.commit_files(vec![NewFile {
+            replaces: None,
             parent: None,
             name: "notes.txt".to_owned(),
             staged,

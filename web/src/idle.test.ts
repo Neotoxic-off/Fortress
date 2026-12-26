@@ -28,6 +28,7 @@ function idleFor(elapsed: number): IdleCheck {
     limit: LIMIT,
     mediaPlaying: false,
     jobRunning: false,
+    addingPc: false,
     visible: true,
   };
 }
@@ -47,6 +48,8 @@ describe("shouldLock", () => {
     ["after a night asleep", idleFor(8 * HOUR), true],
     ["past the limit while media plays", { ...idleFor(LIMIT), mediaPlaying: true }, false],
     ["past the limit while a re-key runs", { ...idleFor(LIMIT), jobRunning: true }, false],
+    ["past the limit while a PC is added", { ...idleFor(LIMIT), addingPc: true }, false],
+    ["a late check while a PC is added", checkedAfter(HOUR, { addingPc: true }), true],
     ["at a one-minute limit", { ...idleFor(60_000), limit: 60_000 }, true],
     ["under a thirty-minute limit", { ...idleFor(29 * 60_000), limit: 30 * 60_000 }, false],
     ["a check exactly at the latest allowed", checkedAfter(LATEST_CHECK), false],
@@ -69,6 +72,7 @@ interface World {
   time: number;
   media: boolean;
   jobRunning: boolean;
+  addingPc: boolean;
   visible: boolean;
   tick: (() => void) | null;
   intervalsStarted: number;
@@ -81,6 +85,7 @@ function idleLock(onIdle: () => Promise<void>): { world: World; lock: IdleLock }
     time: LAST_ACTIVITY,
     media: false,
     jobRunning: false,
+    addingPc: false,
     // Hidden, so the tests below can jump the clock between checks without it counting as sleep.
     visible: false,
     tick: null,
@@ -98,6 +103,7 @@ function idleLock(onIdle: () => Promise<void>): { world: World; lock: IdleLock }
     },
     jobRunning: (): boolean => world.jobRunning,
     mediaPlaying: (): boolean => world.media,
+    addingPc: (): boolean => world.addingPc,
     visible: (): boolean => world.visible,
     limit: (): number => LIMIT,
     now: (): number => world.time,
@@ -175,6 +181,17 @@ describe("IdleLock", () => {
       expect(world.idleCalls).toBe(0);
     },
   );
+
+  it("adding a PC does not count as activity: once it ends, a limit already past locks", () => {
+    const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
+    lock.start();
+    Object.assign(world, { addingPc: true, time: world.time + LIMIT });
+    fire(world);
+    const during: number = world.idleCalls;
+    world.addingPc = false;
+    fire(world);
+    expect([during, world.idleCalls]).toEqual([0, 1]);
+  });
 
   it("onIdle fires once and stops the timer, even with activity afterwards", () => {
     const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);

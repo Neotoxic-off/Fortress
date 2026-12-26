@@ -30,9 +30,9 @@
   padding: 0 10px;
   overflow: hidden;
   scrollbar-gutter: stable;
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: var(--line) solid var(--hairline);
   color: var(--color-tertiary);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 14px;
   font-weight: 600;
 }
@@ -47,14 +47,15 @@
   grid-template-columns: var(--list-columns);
   align-items: center;
   gap: 12px;
-  padding: 4px 10px;
+  padding: var(--row-padding) 10px;
   border-radius: var(--radius-row);
 }
 
 .is-list .tile-name {
   justify-self: start;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
+  line-height: 20px;
 }
 
 .is-list .is-selected .tile-name {
@@ -69,7 +70,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--color-secondary);
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 16px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -84,7 +85,7 @@
   width: 36px;
   height: 36px;
   aspect-ratio: auto;
-  border-radius: 8px;
+  border-radius: var(--radius-row);
 }
 
 .is-list .folder-art {

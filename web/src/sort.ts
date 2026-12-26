@@ -67,7 +67,7 @@ export function previewableFiles(
     if (node.kind === "folder") {
       return previewableFiles(sortNodes(children.get(node.id) ?? [], order), children, order);
     }
-    return isPreviewable(fileKind(node.mime)) ? [node] : [];
+    return isPreviewable(fileKind(node)) ? [node] : [];
   });
 }
 

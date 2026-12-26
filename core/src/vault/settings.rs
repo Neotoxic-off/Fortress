@@ -12,8 +12,9 @@ use super::pending_exports::set_aside;
 use super::rollback::Tracked;
 use super::{Vault, VaultError, write_atomic};
 use crate::config::Protection;
-use crate::crypto::{MasterKey, decrypt_bytes, encrypt_bytes};
+use crate::crypto::MasterKey;
 use crate::journal;
+use crate::trusted_file::TrustedFile;
 
 pub(super) const SETTINGS_FILE: &str = "settings.bin";
 const KIND: &str = "fortress-settings";
@@ -37,11 +38,11 @@ fn encode(key: &MasterKey, protection: Protection, generation: u64) -> Result<Ve
         protection,
         generation,
     };
-    encrypt_bytes(key, &serde_json::to_vec(&stored)?)
+    TrustedFile::Settings.seal(key, &serde_json::to_vec(&stored)?)
 }
 
 fn decode(key: &MasterKey, bytes: &[u8]) -> Result<Stored> {
-    let stored: Stored = serde_json::from_slice(&decrypt_bytes(key, bytes)?)?;
+    let stored: Stored = serde_json::from_slice(&TrustedFile::Settings.open(key, bytes)?)?;
     if stored.kind != KIND || stored.version != VERSION {
         bail!("not Fortress settings of version {VERSION}");
     }
@@ -114,7 +115,10 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::config::AutoLockMinutes;
-    use crate::testing::{PASSWORD, ScratchDir, TestResult, new_vault};
+    use crate::crypto::encrypt_bytes;
+    use crate::index::Node;
+    use crate::testing::{PASSWORD, ScratchDir, TestResult, import, new_vault};
+    use crate::vault::tests::relock;
 
     fn weak() -> Result<Protection, String> {
         Ok(Protection {
@@ -163,14 +167,30 @@ mod tests {
         Ok(())
     }
 
+    /// What someone who can write into the vault folder may have the user import, then copy over
+    /// the settings.
+    const fn imported_settings() -> &'static [u8] {
+        br#"{"kind":"fortress-settings","version":1,"generation":99,"protection":{"contentProtection":false,"autoLockMinutes":30,"checkUpdates":false}}"#
+    }
+
+    #[test]
+    fn an_imported_document_copied_over_the_settings_changes_no_protection() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let vault: Vault = new_vault(&scratch)?;
+        let node: Node = import(&vault, &scratch, "notes.json", imported_settings())?;
+        let blob: PathBuf = vault.root.join("blobs").join(node.id.as_str());
+        fs::copy(blob, vault.root.join(SETTINGS_FILE))?;
+        relock(&vault)?;
+        assert_eq!(vault.protection()?, None);
+        Ok(())
+    }
+
     #[test]
     fn decode_refuses_another_kind_of_file_under_the_vault_key() -> TestResult {
         let key: MasterKey = MasterKey::generate()?;
-        let other: Vec<u8> = encrypt_bytes(
-            &key,
-            br#"{"kind":"fortress-exports","version":1,"protection":{"contentProtection":false,"autoLockMinutes":30,"checkUpdates":false}}"#,
-        )?;
-        assert!(decode(&key, &other).is_err());
+        let exports: &[u8] = br#"{"kind":"fortress-exports","version":1,"protection":{"contentProtection":false,"autoLockMinutes":30,"checkUpdates":false}}"#;
+        assert!(decode(&key, &TrustedFile::Settings.seal(&key, exports)?).is_err());
+        assert!(decode(&key, &encrypt_bytes(&key, imported_settings())?).is_err());
         assert_eq!(
             decode(&key, &encode(&key, weak()?, 1)?)?.protection,
             weak()?

@@ -1,0 +1,620 @@
+/* ==========================================================================
+   Themes: the colors of each one, and the shapes and fonts that make it differ. web/css/tokens.css
+   derives every other color from these. The first is the default. web/src/contrast.test.ts checks
+   that each can be read; web/src/theme.ts and core/src/config.rs (Theme) list them.
+   ========================================================================== */
+
+:root,
+[data-theme="graphite"] {
+  color-scheme: dark;
+  --color-base: #0a0a0b;
+  --surface-window: #151517;
+  --color-sheet: #161618;
+  --surface-raised: #252527;
+  --color-text: #f5f5f7;
+  --color-secondary: #a1a1a6;
+  --color-tertiary: #98989d;
+  --color-muted: #98989d;
+  --color-accent: #f5f5f7;
+  --color-accent-ink: #0a0a0b;
+  --color-danger: #ee8a82;
+  --folder-back: #7c7c80;
+  --folder-front: #c7c7cc;
+}
+
+[data-theme="ink"] {
+  color-scheme: dark;
+  --color-base: #000000;
+  --surface-window: #000000;
+  --color-sheet: #000000;
+  --surface-raised: #0e0e0e;
+  --color-text: #ffffff;
+  --color-secondary: #b0b0b0;
+  --color-tertiary: #a0a0a0;
+  --color-muted: #9a9a9a;
+  --color-accent: #ffffff;
+  --color-accent-ink: #000000;
+  --color-danger: #ff8078;
+  --folder-back: #8a8a8a;
+  --folder-front: #ffffff;
+  --radius-window: 0;
+  --radius-sheet: 0;
+  --radius-dialog: 0;
+  --radius-panel: 0;
+  --radius-menu: 0;
+  --radius-art: 0;
+  --radius-row: 0;
+  --radius-field: 0;
+  --radius-small: 0;
+  --radius-pill: 0;
+  --icon-stroke: 1.3;
+  --line-level: 24%;
+  --shadow-level: 0%;
+}
+
+[data-theme="slate"] {
+  color-scheme: dark;
+  --color-base: #22262e;
+  --surface-window: #262b34;
+  --color-sheet: #2a2f39;
+  --surface-raised: #343a46;
+  --color-text: #eceff4;
+  --color-secondary: #bcc4d2;
+  --color-tertiary: #b0b9c8;
+  --color-muted: #b0b9c8;
+  --color-accent: #88c0d0;
+  --color-accent-ink: #10222a;
+  --color-danger: #f5a3a9;
+  --folder-back: #5e93a3;
+  --folder-front: #88c0d0;
+  --radius-window: 10px;
+  --radius-sheet: 10px;
+  --radius-dialog: 10px;
+  --radius-panel: 8px;
+  --radius-menu: 8px;
+  --radius-art: 6px;
+  --radius-row: 5px;
+  --radius-field: 6px;
+  --row-padding: 1px;
+  --nav-row-height: 26px;
+}
+
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --color-base: #0a0d16;
+  --surface-window: #0f1421;
+  --color-sheet: #141a2a;
+  --surface-raised: #181f31;
+  --color-text: #f1f4fa;
+  --color-secondary: #a4adc2;
+  --color-tertiary: #97a1b7;
+  --color-muted: #97a1b7;
+  --color-accent: #8ab4ff;
+  --color-accent-ink: #0b1631;
+  --color-danger: #ff9aa6;
+  --folder-back: #5f86d6;
+  --folder-front: #8ab4ff;
+}
+
+[data-theme="rose"] {
+  color-scheme: dark;
+  --color-base: #110b10;
+  --surface-window: #181016;
+  --color-sheet: #1e161c;
+  --surface-raised: #22171e;
+  --color-text: #f7eef3;
+  --color-secondary: #b9a5b1;
+  --color-tertiary: #ab97a3;
+  --color-muted: #a8939f;
+  --color-accent: #f4a6c6;
+  --color-accent-ink: #2b0f1d;
+  --color-danger: #ff9aae;
+  --folder-back: #d9789f;
+  --folder-front: #f4a6c6;
+  --radius-window: 24px;
+  --radius-sheet: 24px;
+  --radius-dialog: 26px;
+  --radius-panel: 20px;
+  --radius-menu: 18px;
+  --radius-art: 18px;
+  --radius-row: 14px;
+  --radius-field: 14px;
+  --icon-stroke: 1.8;
+}
+
+[data-theme="sage"] {
+  color-scheme: dark;
+  --color-base: #0b0f0d;
+  --surface-window: #111713;
+  --color-sheet: #151d18;
+  --surface-raised: #1c2620;
+  --color-text: #f1f6f2;
+  --color-secondary: #a7b8ad;
+  --color-tertiary: #98aa9e;
+  --color-muted: #96a89c;
+  --color-accent: #a8d5b5;
+  --color-accent-ink: #0f2417;
+  --color-danger: #ffa3a3;
+  --folder-back: #6fae86;
+  --folder-front: #a8d5b5;
+}
+
+[data-theme="forest"] {
+  color-scheme: dark;
+  --color-base: #0e1512;
+  --surface-window: #121a16;
+  --color-sheet: #16201b;
+  --surface-raised: #1e2b25;
+  --color-text: #ece8dc;
+  --color-secondary: #b3bcae;
+  --color-tertiary: #a3ae9f;
+  --color-muted: #a3ae9f;
+  --color-accent: #d9b36a;
+  --color-accent-ink: #1f1705;
+  --color-danger: #ff9d8f;
+  --folder-back: #a8853f;
+  --folder-front: #d9b36a;
+  --font-heading: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --heading-weight: 500;
+  --row-padding: 7px;
+  --nav-row-height: 33px;
+  --radius-window: 8px;
+  --radius-sheet: 8px;
+  --radius-dialog: 8px;
+  --radius-panel: 6px;
+  --radius-menu: 6px;
+  --radius-art: 5px;
+  --radius-row: 5px;
+  --radius-field: 5px;
+  --icon-stroke: 1.4;
+}
+
+[data-theme="bordeaux"] {
+  color-scheme: dark;
+  --color-base: #170b0e;
+  --surface-window: #1d0f13;
+  --color-sheet: #221216;
+  --surface-raised: #2d191e;
+  --color-text: #f6ebe6;
+  --color-secondary: #c8adad;
+  --color-tertiary: #b99d9d;
+  --color-muted: #b99d9d;
+  --color-accent: #e5a08c;
+  --color-accent-ink: #2b0d08;
+  --color-danger: #ffa39b;
+  --folder-back: #a85f50;
+  --folder-front: #e5a08c;
+  --font-heading: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --heading-weight: 500;
+  --row-padding: 7px;
+  --nav-row-height: 33px;
+  --radius-window: 8px;
+  --radius-sheet: 8px;
+  --radius-dialog: 8px;
+  --radius-panel: 6px;
+  --radius-menu: 6px;
+  --radius-art: 5px;
+  --radius-row: 5px;
+  --radius-field: 5px;
+  --icon-stroke: 1.4;
+}
+
+[data-theme="terminal"] {
+  color-scheme: dark;
+  --color-base: #050805;
+  --surface-window: #070c08;
+  --color-sheet: #0a100b;
+  --surface-raised: #101911;
+  --color-text: #c9f7d0;
+  --color-secondary: #7fb98a;
+  --color-tertiary: #76ae81;
+  --color-muted: #76ae81;
+  --color-accent: #5df08a;
+  --color-accent-ink: #03210d;
+  --color-danger: #ff8f85;
+  --folder-back: #2f8f4e;
+  --folder-front: #5df08a;
+  --font-text: var(--font-mono);
+  --font-heading: var(--font-mono);
+  --heading-weight: 600;
+  --row-padding: 1px;
+  --nav-row-height: 26px;
+  --radius-window: 2px;
+  --radius-sheet: 2px;
+  --radius-dialog: 2px;
+  --radius-panel: 2px;
+  --radius-menu: 2px;
+  --radius-art: 2px;
+  --radius-row: 2px;
+  --radius-field: 2px;
+  --radius-small: 0;
+  --radius-pill: 2px;
+  --icon-stroke: 1.3;
+  --line-level: 18%;
+  --shadow-level: 0%;
+}
+
+[data-theme="paper"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #f5f5f7;
+  --surface-window: #fbfbfc;
+  --color-sheet: #ffffff;
+  --surface-raised: #ffffff;
+  --color-text: #1d1d1f;
+  --color-secondary: #55555a;
+  --color-tertiary: #636368;
+  --color-muted: #636368;
+  --color-accent: #0058b8;
+  --color-accent-ink: #ffffff;
+  --color-danger: #b3261e;
+  --folder-back: #4d94dd;
+  --folder-front: #8cbff2;
+}
+
+[data-theme="sepia"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #f3eadb;
+  --surface-window: #f7efe2;
+  --color-sheet: #faf4e8;
+  --surface-raised: #fffaf0;
+  --color-text: #33291d;
+  --color-secondary: #5e503b;
+  --color-tertiary: #6b5b45;
+  --color-muted: #6b5b45;
+  --color-accent: #8a4413;
+  --color-accent-ink: #ffffff;
+  --color-danger: #a3261a;
+  --folder-back: #b5773f;
+  --folder-front: #dba46c;
+  --font-heading: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --heading-weight: 500;
+  --row-padding: 7px;
+  --nav-row-height: 33px;
+  --radius-window: 8px;
+  --radius-sheet: 8px;
+  --radius-dialog: 8px;
+  --radius-panel: 6px;
+  --radius-menu: 6px;
+  --radius-art: 5px;
+  --radius-row: 5px;
+  --radius-field: 5px;
+  --icon-stroke: 1.4;
+}
+
+[data-theme="porcelain"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #e9eef2;
+  --surface-window: #f0f4f7;
+  --color-sheet: #f6f9fb;
+  --surface-raised: #ffffff;
+  --color-text: #13232f;
+  --color-secondary: #435766;
+  --color-tertiary: #4f6372;
+  --color-muted: #4f6372;
+  --color-accent: #0b6266;
+  --color-accent-ink: #ffffff;
+  --color-danger: #ad2430;
+  --folder-back: #3f8f93;
+  --folder-front: #86c2c5;
+  --radius-window: 6px;
+  --radius-sheet: 6px;
+  --radius-dialog: 6px;
+  --radius-panel: 4px;
+  --radius-menu: 4px;
+  --radius-art: 4px;
+  --radius-row: 3px;
+  --radius-field: 4px;
+  --radius-small: 2px;
+  --radius-pill: 5px;
+  --icon-stroke: 1.2;
+}
+
+[data-theme="contrast"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #ffffff;
+  --surface-window: #ffffff;
+  --color-sheet: #ffffff;
+  --surface-raised: #ffffff;
+  --color-text: #000000;
+  --color-secondary: #262626;
+  --color-tertiary: #333333;
+  --color-muted: #333333;
+  --color-accent: #000000;
+  --color-accent-ink: #ffffff;
+  --color-danger: #a00000;
+  --folder-back: #000000;
+  --folder-front: #595959;
+  --line: 2px;
+  --line-level: 100%;
+  --heading-weight: 800;
+  --icon-stroke: 2.2;
+  --shadow-level: 0%;
+}
+
+/* Seasons and holidays: each comes with its animated background (web/src/scenes.ts). */
+
+[data-theme="christmas"] {
+  color-scheme: dark;
+  --color-base: #0b1712;
+  --surface-window: #0f1e17;
+  --color-sheet: #12241c;
+  --surface-raised: #1a3026;
+  --color-text: #f6f1e4;
+  --color-secondary: #b9c7ba;
+  --color-tertiary: #a9b9ac;
+  --color-muted: #a9b9ac;
+  --color-accent: #f0c46a;
+  --color-accent-ink: #241a04;
+  --color-danger: #ff9f94;
+  --folder-back: #9c2f2f;
+  --folder-front: #d64545;
+  --font-heading: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --heading-weight: 500;
+}
+
+[data-theme="newyear"] {
+  color-scheme: dark;
+  --color-base: #0a0b18;
+  --surface-window: #0f1122;
+  --color-sheet: #14162a;
+  --surface-raised: #1c1f38;
+  --color-text: #f6f2e6;
+  --color-secondary: #b4b4cc;
+  --color-tertiary: #a5a6c0;
+  --color-muted: #a5a6c0;
+  --color-accent: #f2cf7e;
+  --color-accent-ink: #221a05;
+  --color-danger: #ffa0a6;
+  --folder-back: #a98434;
+  --folder-front: #f2cf7e;
+  --radius-window: 10px;
+  --radius-sheet: 10px;
+  --radius-dialog: 10px;
+  --radius-panel: 8px;
+  --radius-menu: 8px;
+  --radius-art: 8px;
+  --radius-row: 6px;
+  --radius-field: 6px;
+}
+
+[data-theme="valentine"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #fdeef1;
+  --surface-window: #fff5f6;
+  --color-sheet: #fff9fa;
+  --surface-raised: #ffffff;
+  --color-text: #3c1420;
+  --color-secondary: #76404f;
+  --color-tertiary: #7d4757;
+  --color-muted: #7d4757;
+  --color-accent: #b0274f;
+  --color-accent-ink: #ffffff;
+  --color-danger: #9c2414;
+  --folder-back: #c9486b;
+  --folder-front: #f08fa8;
+  --radius-window: 26px;
+  --radius-sheet: 26px;
+  --radius-dialog: 26px;
+  --radius-panel: 20px;
+  --radius-menu: 20px;
+  --radius-art: 20px;
+  --radius-row: 16px;
+  --radius-field: 16px;
+}
+
+[data-theme="blossom"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #fbf3f1;
+  --surface-window: #fdf8f6;
+  --color-sheet: #fffbfa;
+  --surface-raised: #ffffff;
+  --color-text: #352a2c;
+  --color-secondary: #675357;
+  --color-tertiary: #6d595d;
+  --color-muted: #6d595d;
+  --color-accent: #9c3c63;
+  --color-accent-ink: #ffffff;
+  --color-danger: #a3261a;
+  --folder-back: #d9849f;
+  --folder-front: #f6c1d0;
+  --font-heading: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --heading-weight: 500;
+  --radius-window: 14px;
+  --radius-sheet: 14px;
+  --radius-dialog: 14px;
+  --radius-panel: 12px;
+  --radius-menu: 12px;
+  --radius-art: 12px;
+  --radius-row: 9px;
+  --radius-field: 9px;
+}
+
+[data-theme="easter"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #f4f1fb;
+  --surface-window: #f9f7fd;
+  --color-sheet: #fcfbfe;
+  --surface-raised: #ffffff;
+  --color-text: #2b2640;
+  --color-secondary: #565072;
+  --color-tertiary: #5d5779;
+  --color-muted: #5d5779;
+  --color-accent: #5d4499;
+  --color-accent-ink: #ffffff;
+  --color-danger: #a5243a;
+  --folder-back: #8f78cc;
+  --folder-front: #c9b9ee;
+  --radius-window: 22px;
+  --radius-sheet: 22px;
+  --radius-dialog: 22px;
+  --radius-panel: 18px;
+  --radius-menu: 18px;
+  --radius-art: 18px;
+  --radius-row: 12px;
+  --radius-field: 12px;
+}
+
+[data-theme="summer"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #e8f6f8;
+  --surface-window: #f2fafb;
+  --color-sheet: #f8fdfd;
+  --surface-raised: #ffffff;
+  --color-text: #0d2c38;
+  --color-secondary: #3a5b68;
+  --color-tertiary: #426370;
+  --color-muted: #426370;
+  --color-accent: #00647e;
+  --color-accent-ink: #ffffff;
+  --color-danger: #a62a1c;
+  --folder-back: #f0a03c;
+  --folder-front: #ffc66b;
+  --radius-window: 18px;
+  --radius-sheet: 18px;
+  --radius-dialog: 18px;
+  --radius-panel: 14px;
+  --radius-menu: 14px;
+  --radius-art: 14px;
+  --radius-row: 10px;
+  --radius-field: 10px;
+}
+
+[data-theme="autumn"] {
+  color-scheme: dark;
+  --color-base: #1a110b;
+  --surface-window: #21160f;
+  --color-sheet: #271b13;
+  --surface-raised: #33241a;
+  --color-text: #f7ebdc;
+  --color-secondary: #ccb6a0;
+  --color-tertiary: #bda690;
+  --color-muted: #bda690;
+  --color-accent: #f0a35e;
+  --color-accent-ink: #2b1503;
+  --color-danger: #ff9f93;
+  --folder-back: #a6502a;
+  --folder-front: #dd7a3c;
+  --font-heading: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --heading-weight: 500;
+  --radius-window: 10px;
+  --radius-sheet: 10px;
+  --radius-dialog: 10px;
+  --radius-panel: 8px;
+  --radius-menu: 8px;
+  --radius-art: 8px;
+  --radius-row: 6px;
+  --radius-field: 6px;
+}
+
+[data-theme="halloween"] {
+  color-scheme: dark;
+  --color-base: #120c1a;
+  --surface-window: #181022;
+  --color-sheet: #1d142a;
+  --surface-raised: #291d3a;
+  --color-text: #f3ecfa;
+  --color-secondary: #bcacd0;
+  --color-tertiary: #ad9dc2;
+  --color-muted: #ad9dc2;
+  --color-accent: #ff9d4d;
+  --color-accent-ink: #2a1200;
+  --color-danger: #ff9aa0;
+  --folder-back: #b3541a;
+  --folder-front: #f0802f;
+  --radius-window: 12px;
+  --radius-sheet: 12px;
+  --radius-dialog: 12px;
+  --radius-panel: 9px;
+  --radius-menu: 9px;
+  --radius-art: 9px;
+  --radius-row: 7px;
+  --radius-field: 7px;
+}
+
+[data-theme="birthday"] {
+  color-scheme: light;
+  --overlay: #000000;
+  --shadow-level: 16%;
+  --shine-level: 0%;
+  --well-level: 4%;
+  --backdrop-level: 32%;
+  --color-switch: #1f7a33;
+  --color-base: #fff6e9;
+  --surface-window: #fffaf2;
+  --color-sheet: #fffdf8;
+  --surface-raised: #ffffff;
+  --color-text: #2d2440;
+  --color-secondary: #5b5072;
+  --color-tertiary: #625779;
+  --color-muted: #625779;
+  --color-accent: #c0286a;
+  --color-accent-ink: #ffffff;
+  --color-danger: #a1261a;
+  --folder-back: #2f8fc9;
+  --folder-front: #7cc4ee;
+  --radius-window: 24px;
+  --radius-sheet: 24px;
+  --radius-dialog: 24px;
+  --radius-panel: 18px;
+  --radius-menu: 18px;
+  --radius-art: 18px;
+  --radius-row: 14px;
+  --radius-field: 14px;
+}
+
+/* More contrast asked for in Windows: quieter text reads as secondary text, lines get stronger. */
+@media (prefers-contrast: more) {
+  :root[data-theme] {
+    --color-tertiary: var(--color-secondary);
+    --color-muted: var(--color-secondary);
+    --line-level: 45%;
+    --track: var(--tint-border);
+  }
+}

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_LOOK } from "./look.js";
 import type { Preferences } from "./schema.js";
 
 type PreferencesModule = typeof import("./preferences.js");
@@ -12,6 +13,7 @@ const SAVED: Preferences = {
   sort: { key: "size", direction: "descending" },
   checkUpdates: false,
   animatedBackground: false,
+  look: { ...DEFAULT_LOOK, accent: "teal" },
   importExplained: true,
 };
 
@@ -65,6 +67,7 @@ describe("preferences", () => {
       sort: { key: "name", direction: "ascending" },
       checkUpdates: true,
       animatedBackground: true,
+      look: DEFAULT_LOOK,
       importExplained: false,
     });
   });

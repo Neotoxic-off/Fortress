@@ -12,20 +12,54 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use fortress_core::crypto::{from_hex, from_hex_bytes, random_bytes, to_hex};
-use fortress_core::oplog::{Device, DeviceId, Devices};
-use fortress_core::vault::{JoinFiles, Joined, Vault, VaultError};
+use fortress_core::oplog::{Device, DeviceId, Devices, Role, VaultId};
+use fortress_core::vault::{JoinFiles, Joined, SharedFiles, Vault, VaultError};
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use zeroize::Zeroizing;
 
-use crate::wire::{Answer, Ask, Refused, ask, printable, read_request, write_answer};
+use crate::wire::{Answer, Ask, Refused, ask, read_request, write_answer};
 use crate::{
     CONNECT_TIMEOUT, FINISHED, NOT_ALLOWED, Relays, Shared, SyncNode, UNREACHABLE, device_of, note,
     on_vault, resolver,
 };
 
-pub const PROTOCOL: &[u8] = b"fortress/pair/1";
+/// What a code brings a device into. Each kind has its own protocol and its own codes, so an
+/// invitation to a shared folder never passes for one into the user's own vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The user's vault, on another PC of theirs.
+    Vault,
+    /// A folder shared with other people.
+    Folder,
+}
+
+impl Kind {
+    #[must_use]
+    pub const fn protocol(self) -> &'static [u8] {
+        match self {
+            Self::Vault => b"fortress/pair/1",
+            Self::Folder => b"fortress/share/1",
+        }
+    }
+
+    const fn code_prefix(self) -> &'static str {
+        match self {
+            Self::Vault => "fortress1-",
+            Self::Folder => "fortressfolder1-",
+        }
+    }
+
+    /// The kind the code `text` is of, and what follows its prefix.
+    fn of_code(text: &str) -> Option<(Self, &str)> {
+        [Self::Vault, Self::Folder]
+            .into_iter()
+            .find_map(|kind| Some((kind, text.strip_prefix(kind.code_prefix())?)))
+    }
+}
+
 const CODE_LIFE: Duration = Duration::from_mins(10);
 /// How long the creator waits for a relay before it gives a code without one, good on the local
 /// network only.
@@ -44,31 +78,57 @@ const MOST_JOIN_BYTES: usize = 256 * 1024 * 1024;
 pub const MOST_GUESTS: usize = 4;
 /// How a device that joins closes the connection when it did not get its vault.
 const GAVE_UP: VarInt = VarInt::from_u32(3);
-const CODE_PREFIX: &str = "fortress1-";
 const SECRET_BYTES: usize = 16;
 const NONCE_BYTES: usize = 16;
 const MOST_ADDRESSES: usize = 8;
 const MOST_CODE_CHARS: usize = 2048;
-const MOST_NAME_CHARS: usize = 64;
+/// What Windows allows in the name of a PC.
+const MOST_NAME_CHARS: usize = 15;
+/// Shown for a PC whose name could pass for the code the user must type.
+const NAMELESS: &str = "PC";
+/// Digits of the number both devices show.
+const NUMBER_DIGITS: usize = 6;
 const NUMBER_CONTEXT: &str = "fortress pairing number v1";
 const COMMITMENT_CONTEXT: &str = "fortress pairing commitment v1";
 
 const NOT_A_CODE: &str = "That is not a Fortress invitation. Copy the whole invitation again.";
-const CODE_USED: &str =
-    "That invitation is no longer valid. Choose Add a PC again on the other PC.";
+const CODE_USED: &str = "That invitation is no longer valid. Make a new one on the other PC.";
 const DECLINED: &str = "The other PC did not let this one in.";
 const NOT_THE_CREATOR: &str = "Only the PC that created the vault can add others.";
+const NOT_AN_OWNER: &str = "Only an owner of the folder can invite people.";
+const NO_FILES: &str = "The other PC sent nothing this Fortress can open.";
 const GUEST_LEFT: &str = "The other PC left before it got the vault.";
 const NOT_CONFIRMED: &str = "The other PC did not confirm in time.";
 const CANCELLED: &str = "You cancelled before the other PC confirmed.";
 const UNSURE: &str = "The connection was lost at the very end. If the other PC did not get the vault, remove it from the list and add it again.";
-const CODE_REFUSED: &str = "That invitation is no longer valid, or the connection was lost. Choose Add a PC again on the other PC.";
+const CODE_REFUSED: &str = "That invitation is no longer valid, or the connection was lost. Make a new one on the other PC.";
 const HOST_LEFT: &str =
-    "The connection to the other PC was lost. Choose Add a PC again on that PC.";
-const HOST_REFUSED: &str = "The other PC could not add this one. Choose Add a PC again there.";
+    "The connection to the other PC was lost. Make a new invitation on that PC.";
+const HOST_REFUSED: &str = "The other PC could not add this one. Make a new invitation there.";
 const NO_ONE_ASKS: &str = "No PC is asking to join.";
 const WRONG_NUMBER: &str = "That is not the code the other PC shows.";
 const TOO_MANY_MISSES: &str = "The code was wrong three times, so the PC was not added.";
+
+/// The name of a PC as the network gives it, safe to show: letters, digits, `-` and `_` only, so it
+/// holds no sentence that tells the user what to do, and never as many digits as the code the user
+/// reads from one screen to the other.
+#[must_use]
+pub fn pc_name(text: &str) -> String {
+    let name: String = text
+        .chars()
+        .filter(|character: &char| character.is_alphanumeric() || "-_".contains(*character))
+        .take(MOST_NAME_CHARS)
+        .collect();
+    let digits: usize = name
+        .chars()
+        .filter(|character| character.is_numeric())
+        .count();
+    if digits < NUMBER_DIGITS {
+        name
+    } else {
+        NAMELESS.to_owned()
+    }
+}
 
 /// The number both devices show, as "123 456".
 pub type Number = String;
@@ -147,12 +207,15 @@ pub struct Invitation {
     /// Gone as soon as a device used the code, or its time is over.
     announced: Option<Announced>,
     secret: [u8; SECRET_BYTES],
+    /// What the guest may do in a shared folder.
+    role: Role,
     until: Instant,
     guest: Option<Guest>,
 }
 
 /// What a code holds.
 struct Code {
+    kind: Kind,
     host: EndpointAddr,
     secret: [u8; SECRET_BYTES],
 }
@@ -236,7 +299,7 @@ impl Code {
             }
             bytes.extend(address.port().to_be_bytes());
         }
-        Ok(format!("{CODE_PREFIX}{}", to_hex(&bytes)))
+        Ok(format!("{}{}", self.kind.code_prefix(), to_hex(&bytes)))
     }
 
     /// Spaces and line breaks, which a copy may add, are ignored.
@@ -245,7 +308,8 @@ impl Code {
             return None;
         }
         let compact: String = text.split_whitespace().collect();
-        let bytes: Vec<u8> = from_hex_bytes(compact.strip_prefix(CODE_PREFIX)?)?;
+        let (kind, digits): (Kind, &str) = Kind::of_code(&compact)?;
+        let bytes: Vec<u8> = from_hex_bytes(digits)?;
         let (id, rest): (&[u8; 32], &[u8]) = bytes.split_first_chunk()?;
         let (secret, rest): (&[u8; SECRET_BYTES], &[u8]) = rest.split_first_chunk()?;
         let (length, rest): (&u8, &[u8]) = rest.split_first()?;
@@ -272,16 +336,17 @@ impl Code {
             rest = after;
         }
         rest.is_empty().then_some(Self {
+            kind,
             host,
             secret: *secret,
         })
     }
 }
 
-/// True for a code that reads as one.
+/// What the code `text` leads to; `None` when it does not read as one.
 #[must_use]
-pub fn is_code(text: &str) -> bool {
-    Code::parse(text).is_some()
+pub fn kind_of(text: &str) -> Option<Kind> {
+    Code::parse(text).map(|code| code.kind)
 }
 
 impl Relays {
@@ -300,7 +365,8 @@ impl Relays {
 
 impl SyncNode {
     /// A code that lets one device join within `CODE_LIFE`; any code given before stops working.
-    pub async fn invite(&self) -> Result<String> {
+    /// In a shared folder whoever uses it gets `role`.
+    pub async fn invite(&self, role: Role) -> Result<String> {
         // Without a relay in time the code still works on the local network.
         if !self.relays.urls()?.is_empty()
             && tokio::time::timeout(RELAY_WAIT, self.endpoint.online())
@@ -311,15 +377,19 @@ impl SyncNode {
                 "no relay answered: the pairing code is for the local network",
             );
         }
-        if !on_vault(&self.shared, Vault::is_creator).await?? {
-            return Err(VaultError::Rejected(NOT_THE_CREATOR.to_owned()).into());
-        }
+        on_vault(&self.shared, may_invite).await??;
         let host: EndpointAddr = self.address();
         let secret: [u8; SECRET_BYTES] = random_bytes()?;
-        let text: String = Code { host, secret }.text()?;
+        let code: Code = Code {
+            kind: self.shared.kind,
+            host,
+            secret,
+        };
+        let text: String = code.text()?;
         *self.shared.invitation() = Some(Invitation {
             announced: None,
             secret,
+            role,
             until: Instant::now() + CODE_LIFE,
             guest: None,
         });
@@ -404,6 +474,21 @@ impl SyncNode {
         })
     }
 
+    /// True while a device can still use the code, or is being let in: at most `CODE_LIFE`.
+    #[must_use]
+    pub fn is_adding(&self) -> bool {
+        let in_time: bool = self
+            .shared
+            .invitation()
+            .as_ref()
+            .is_some_and(|invitation| left_of(invitation).is_some());
+        in_time
+            && matches!(
+                self.pairing(),
+                Pairing::Waiting { .. } | Pairing::Asking { .. } | Pairing::Sending
+            )
+    }
+
     /// Ends the life of the code now, as if it was given long ago.
     #[cfg(test)]
     pub fn expire_code(&self) {
@@ -415,6 +500,21 @@ impl SyncNode {
     /// Takes the code back, and turns away a device that waits for an answer.
     pub fn cancel_pairing(&self) {
         self.shared.invitation().take();
+    }
+}
+
+/// Refuses unless this device may let others in.
+fn may_invite(vault: &Vault) -> Result<(), VaultError> {
+    let (allowed, refusal): (bool, &str) = if vault.is_shared()? {
+        let role: Option<Role> = vault.shared_folder()?.role;
+        (role == Some(Role::Owner), NOT_AN_OWNER)
+    } else {
+        (vault.is_creator()?, NOT_THE_CREATOR)
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(VaultError::Rejected(refusal.to_owned()))
     }
 }
 
@@ -476,7 +576,7 @@ impl Shared {
         invitation.announced = None;
         invitation.guest = Some(Guest {
             device: device.clone(),
-            name: printable(&hello.name, MOST_NAME_CHARS),
+            name: pc_name(&hello.name),
             nonce,
             commitment: hello.commitment,
             number: None,
@@ -519,6 +619,17 @@ impl Shared {
         {
             guest.ended = Some(ended);
         }
+    }
+
+    /// The role the code gives `device`, which used it.
+    fn role_for(&self, device: &DeviceId) -> Option<Role> {
+        let slot = self.invitation();
+        let invitation: &Invitation = slot.as_ref()?;
+        let used: bool = invitation
+            .guest
+            .as_ref()
+            .is_some_and(|guest| guest.device == *device);
+        used.then_some(invitation.role)
     }
 
     /// Follows the user's answer about `device`; `None` when it did not use the code.
@@ -633,7 +744,13 @@ async fn bring_in(connection: &Connection, shared: &Arc<Shared>, device: &Device
     connection.close(NOT_ALLOWED, b"not added");
     if approved {
         let guest: DeviceId = device.clone();
-        if let Err(error) = on_vault(shared, move |vault| vault.remove_device(&guest)).await? {
+        let kind: Kind = shared.kind;
+        let removed: Result<(), VaultError> = on_vault(shared, move |vault| match kind {
+            Kind::Vault => vault.remove_device(&guest),
+            Kind::Folder => vault.remove_member(&guest),
+        })
+        .await?;
+        if let Err(error) = removed {
             note(
                 "a device that did not join stays in the list",
                 &error.into(),
@@ -708,6 +825,9 @@ async fn accepted(shared: &Shared, device: &DeviceId) -> Result<(), Refused> {
 /// Approves the device and gives it what the vault starts from: the length of the header, the
 /// header, and the creator's log.
 async fn files_for(shared: &Arc<Shared>, device: &DeviceId) -> Result<Answer> {
+    if shared.kind == Kind::Folder {
+        return folder_for(shared, device).await;
+    }
     let guest: DeviceId = device.clone();
     let files: JoinFiles = match on_vault(shared, move |vault| vault.let_in(&guest)).await? {
         Ok(files) => files,
@@ -717,10 +837,79 @@ async fn files_for(shared: &Arc<Shared>, device: &DeviceId) -> Result<Answer> {
     Ok(Ok([&length[..], &files.header, &files.log].concat()))
 }
 
+/// What tells a shared folder from another, as it travels.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FolderNames {
+    vault: VaultId,
+    genesis: DeviceId,
+}
+
+/// Lets the device into the shared folder and gives it what that starts from: its names and its
+/// keys, each after its length, then the first owner's log.
+async fn folder_for(shared: &Arc<Shared>, device: &DeviceId) -> Result<Answer> {
+    let Some(role): Option<Role> = shared.role_for(device) else {
+        return Ok(Err(Refused::new(CODE_USED)));
+    };
+    let guest: DeviceId = device.clone();
+    let given: Result<SharedFiles, VaultError> =
+        on_vault(shared, move |vault| vault.let_into_folder(&guest, role)).await?;
+    let files: SharedFiles = match given {
+        Ok(files) => files,
+        Err(error) => return Ok(Err(crate::refusal(&error))),
+    };
+    let names: Vec<u8> = serde_json::to_vec(&FolderNames {
+        vault: files.vault,
+        genesis: files.genesis,
+    })?;
+    let mut content: Vec<u8> =
+        Vec::with_capacity(8 + names.len() + files.keys.len() + files.log.len());
+    for part in [&names, &*files.keys] {
+        content.extend(u32::try_from(part.len())?.to_be_bytes());
+        content.extend(part);
+    }
+    content.extend(&files.log);
+    Ok(Ok(content))
+}
+
+/// The first part of `content`, whose length comes before it, and what follows.
+fn split_sized(content: &[u8]) -> Result<(&[u8], &[u8])> {
+    let (length, rest): (&[u8; 4], &[u8]) = content.split_first_chunk().context(NO_FILES)?;
+    rest.split_at_checked(usize::try_from(u32::from_be_bytes(*length))?)
+        .context(NO_FILES)
+}
+
+/// What a device starts from.
+enum Files {
+    Vault(JoinFiles),
+    Folder(SharedFiles),
+}
+
+impl Files {
+    fn read(kind: Kind, content: &[u8]) -> Result<Self> {
+        let (first, rest): (&[u8], &[u8]) = split_sized(content)?;
+        if kind == Kind::Vault {
+            return Ok(Self::Vault(JoinFiles {
+                header: first.to_vec(),
+                log: rest.to_vec(),
+            }));
+        }
+        let (keys, log): (&[u8], &[u8]) = split_sized(rest)?;
+        let names: FolderNames = serde_json::from_slice(first).context(NO_FILES)?;
+        Ok(Self::Folder(SharedFiles {
+            vault: names.vault,
+            genesis: names.genesis,
+            keys: Zeroizing::new(keys.to_vec()),
+            log: log.to_vec(),
+        }))
+    }
+}
+
 /// A device on its way into a vault, once the creator took its code. Dropping it gives up.
 pub struct Joining {
     /// For the user to type on the creator.
     pub number: Number,
+    pub kind: Kind,
     host: EndpointAddr,
     device: Device,
     link: Link,
@@ -757,7 +946,7 @@ impl Joining {
             .secret_key(SecretKey::from_bytes(device.key.as_bytes()))
             .bind()
             .await?;
-        let connecting = endpoint.connect(code.host.clone(), PROTOCOL);
+        let connecting = endpoint.connect(code.host.clone(), code.kind.protocol());
         let connection: Connection = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
             .await
             .context(UNREACHABLE)?
@@ -774,6 +963,7 @@ impl Joining {
             .context(CODE_REFUSED)??;
         Ok(Self {
             number,
+            kind: code.kind,
             host: code.host,
             device,
             link,
@@ -788,17 +978,10 @@ impl Joining {
             .context(HOST_LEFT)?
             .map_err(|error| lost(&error, HOST_LEFT))?
             .map_err(|refused| told_of(&refused))?;
-        let (length, rest): (&[u8; 4], &[u8]) = content
-            .split_first_chunk()
-            .ok_or_else(|| anyhow!("The other PC sent no vault."))?;
-        let (header, log): (&[u8], &[u8]) = rest
-            .split_at_checked(usize::try_from(u32::from_be_bytes(*length))?)
-            .ok_or_else(|| anyhow!("The other PC sent half a vault."))?;
+        // It may hold the keys of a shared folder.
+        let content: Zeroizing<Vec<u8>> = Zeroizing::new(content);
         Ok(Arrived {
-            files: JoinFiles {
-                header: header.to_vec(),
-                log: log.to_vec(),
-            },
+            files: Files::read(self.kind, &content)?,
             host: self.host,
             device: self.device,
             link: self.link,
@@ -855,7 +1038,7 @@ fn lost(error: &anyhow::Error, told: &'static str) -> anyhow::Error {
 /// What a vault starts from, on the device that joins. The creator takes this device out again
 /// when it is dropped before `keep`.
 pub struct Arrived {
-    files: JoinFiles,
+    files: Files,
     host: EndpointAddr,
     device: Device,
     link: Link,
@@ -869,18 +1052,49 @@ impl Arrived {
 
     /// Makes the vault at `root`, which must not exist. It writes files: not for a network thread.
     pub fn write(&self, root: &Path, devices: &Devices) -> Result<Joined> {
-        // The other device removed this one, or is gone: the vault would never sync.
+        let host: DeviceId = self.present_host()?;
+        let Files::Vault(files) = &self.files else {
+            bail!(NO_FILES);
+        };
+        let device: &Device = &self.device;
+        Ok(Vault::write_joined(root, files, &host, device, devices)?)
+    }
+
+    /// Makes the shared folder at `root`, which must not exist, for `secret` to open. It writes
+    /// files: not for a network thread.
+    pub fn write_folder(&self, root: &Path, devices: &Devices, secret: &str) -> Result<Joined> {
+        let host: DeviceId = self.present_host()?;
+        let Files::Folder(files) = &self.files else {
+            bail!(NO_FILES);
+        };
+        let device: &Device = &self.device;
+        Ok(Vault::write_shared(
+            root, files, &host, device, devices, secret,
+        )?)
+    }
+
+    /// The shared folder it is, `None` for a vault.
+    #[must_use]
+    pub const fn folder(&self) -> Option<&VaultId> {
+        match &self.files {
+            Files::Folder(files) => Some(&files.vault),
+            Files::Vault(_) => None,
+        }
+    }
+
+    /// The id this device has in what it joins.
+    #[must_use]
+    pub fn device_id(&self) -> DeviceId {
+        self.device.id()
+    }
+
+    /// The device that let this one in. Refused once it removed this one or is gone: the vault
+    /// would never sync.
+    fn present_host(&self) -> Result<DeviceId> {
         if self.link.connection.close_reason().is_some() {
             bail!(HOST_LEFT);
         }
-        let host: DeviceId = device_of(&self.host.id)?;
-        Ok(Vault::write_joined(
-            root,
-            &self.files,
-            &host,
-            &self.device,
-            devices,
-        )?)
+        device_of(&self.host.id)
     }
 
     /// Where the creator is, for the first sync.
@@ -900,7 +1114,8 @@ impl Arrived {
 #[must_use]
 pub fn sample_code() -> String {
     format!(
-        "{CODE_PREFIX}{}{}00",
+        "{}{}{}00",
+        Kind::Vault.code_prefix(),
         to_hex(SecretKey::from_bytes(&[5; 32]).public().as_bytes()),
         "09".repeat(SECRET_BYTES)
     )
@@ -928,6 +1143,7 @@ mod tests {
             host = host.with_ip_addr(address.parse()?);
         }
         Ok(Code {
+            kind: Kind::Vault,
             host,
             secret: [9; SECRET_BYTES],
         })

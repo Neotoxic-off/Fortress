@@ -15,7 +15,7 @@
   min-width: 0;
   padding-top: var(--titlebar-height);
   /* No blur of its own: inside it, glass such as the Photos headers would show sharp tiles. */
-  background: var(--glass-window);
+  background: var(--surface-window);
   overflow: hidden;
 }
 
@@ -31,7 +31,7 @@
   width: var(--sidebar-width);
   margin: 0 10px 10px;
   padding: 16px 10px 14px;
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-panel);
   background: var(--fill-panel);
   box-shadow: var(--highlight);
@@ -43,14 +43,14 @@
   flex-direction: column;
 }
 
-.sidebar-folders {
+.sidebar-last {
   flex: 1 0 auto;
 }
 
 .section-title {
   margin-bottom: 6px;
   padding: 0 10px;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 14px;
   font-weight: 600;
   color: var(--color-tertiary);
@@ -67,12 +67,12 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 28px;
+  min-height: var(--nav-row-height);
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 16px;
   text-align: left;
   transition: background var(--motion-fast) var(--ease);
@@ -86,6 +86,13 @@
   background: var(--tint-strong);
   color: var(--color-accent-light);
   font-weight: 600;
+}
+
+/* The folder the files would come back to is not the page on screen. */
+.sidebar:has(#passwords-button.is-active) .folder-row.is-active:not(:hover) {
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
 }
 
 .nav-row .icon {
@@ -102,7 +109,7 @@
 }
 
 .nav-count {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--color-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -192,7 +199,7 @@
   display: flex;
   flex: none;
   height: var(--control-height);
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-pill);
   background: var(--fill-control);
   box-shadow: var(--highlight);
@@ -243,11 +250,11 @@
 .location-name {
   font-size: 17px;
   line-height: 22px;
-  font-weight: 700;
+  font-weight: var(--heading-weight);
 }
 
 .location-detail {
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 15px;
   color: var(--color-tertiary);
 }
@@ -260,7 +267,7 @@
   min-width: 120px;
   height: var(--control-height);
   padding: 0 16px;
-  border: 1px solid var(--hairline);
+  border: var(--line) solid var(--hairline);
   border-radius: var(--radius-pill);
   background: var(--fill-control);
   color: var(--color-tertiary);
@@ -284,9 +291,26 @@
   border: 0;
   background: transparent;
   color: var(--color-text);
-  font-size: 13px;
+  font-size: var(--text-body);
   outline: none;
   appearance: none;
+}
+
+/* An update in the sidebar: what it is, its progress, then the one thing to do. */
+.update-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.update-notice .link-button {
+  margin: -2px 0;
+}
+
+.update-view > .meter {
+  flex: none;
+  max-width: 420px;
 }
 
 /* What's New: the patch notes of an update, in place of the browser. */

@@ -13,6 +13,8 @@ use ed25519_dalek::SigningKey;
 use zeroize::Zeroizing;
 
 use super::log_rekey::REKEYED_FOLDER;
+use super::rollback::{CreatorLog, OlderCopy};
+use super::shared::{entry_count, require_allowed};
 use super::{Vault, VaultError};
 use crate::crypto::MasterKey;
 use crate::index::Index;
@@ -44,10 +46,14 @@ pub(super) struct LogSession {
     path: PathBuf,
     /// Where the log's whole frames end; what lies past it is cut by the next append.
     end: u64,
+    /// How many entries it holds, for the limit of a shared folder.
+    entries: u64,
     /// The latest stamp this device made or saw.
     clock: Hlc,
     /// Who the devices are, once asked for; forgotten when an op may change it.
     roster: Option<Roster>,
+    /// Keys of a shared folder another device gave, which no log names yet.
+    offered: Vec<MasterKey>,
     /// What this device calls itself when it opens a log.
     name: Option<String>,
     /// Writes a frame to the log; tests make it fail.
@@ -77,7 +83,7 @@ pub(super) fn device_of(path: &Path) -> Option<DeviceId> {
 /// The key the logs are sealed with: during a re-key still the previous one, as the logs change
 /// key all at once when it finishes.
 pub(super) fn log_key(key: &MasterKey) -> MasterKey {
-    key.previous().unwrap_or_else(|| key.current())
+    key.previous().unwrap_or_else(|| key.clone())
 }
 
 /// Every log of `vault` in `root`. A damaged log keeps the frames before the damage, and one
@@ -125,6 +131,14 @@ pub(super) fn entries_of<'a>(
             hlc: change.hlc,
             op: change.op.clone(),
         })
+}
+
+/// The number of the last sound frame of each log but the creator's, which `Found` holds.
+fn seqs_of(origin: &Origin, logs: &BTreeMap<DeviceId, Log>) -> BTreeMap<DeviceId, u64> {
+    logs.iter()
+        .filter(|(device, _)| **device != origin.genesis)
+        .map(|(device, log)| (device.clone(), Head::of(log).seq))
+        .collect()
 }
 
 /// This device in a vault, and where the whole frames of its log end.
@@ -286,8 +300,10 @@ impl LogSession {
             device: tail.device,
             devices,
             end: tail.end,
+            entries: 0,
             clock: Hlc::default(),
             roster: None,
+            offered: Vec::new(),
             name: None,
             append: append_frame,
         }
@@ -305,7 +321,28 @@ impl LogSession {
         if ops.is_empty() {
             return Ok(());
         }
+        if self.origin.is_shared {
+            require_allowed(self, key, &ops)?;
+        }
         self.append_after_opening(&log_key(key), ops)
+    }
+
+    /// `key` as the shared folder now writes with it: the key its owners chose last, when it is
+    /// here.
+    pub(super) fn leading(&self, key: &MasterKey) -> MasterKey {
+        self.roster
+            .as_ref()
+            .filter(|_| self.origin.is_shared)
+            .and_then(|roster| key.led_by(roster.folder_key()))
+            .unwrap_or_else(|| key.clone())
+    }
+
+    pub(super) fn offer(&mut self, keys: Vec<MasterKey>) {
+        self.offered = keys;
+    }
+
+    pub(super) fn offered(&self) -> &[MasterKey] {
+        &self.offered
     }
 
     /// Appends `ops`, opening a log not yet begun with `DeviceJoin` and this device's name.
@@ -334,6 +371,10 @@ impl LogSession {
     }
 
     /// The number of the last frame of this device's log.
+    pub(super) const fn entries(&self) -> u64 {
+        self.entries
+    }
+
     pub(super) const fn head_seq(&self) -> u64 {
         self.device.head.seq
     }
@@ -370,7 +411,9 @@ impl LogSession {
         };
         sealer.seal(changes, false)?;
         let (frames, head): (Vec<Vec<u8>>, Head) = (sealer.frames, sealer.head);
-        self.write_batch(&frames, head)
+        self.write_batch(&frames, head)?;
+        self.entries += changes.len() as u64;
+        Ok(())
     }
 
     /// Appends every frame of a batch, then records `head`, where the batch ends. When an append
@@ -511,6 +554,7 @@ pub(super) fn write_genesis_log(
     let origin: Origin = Origin {
         vault,
         genesis: tail.device.id(),
+        is_shared: false,
     };
     let mut session: LogSession = LogSession::new(root, origin, None, tail);
     session.name = name;
@@ -544,9 +588,11 @@ impl Vault {
         })
     }
 
-    /// How many frames the creator's log holds, 0 when it is gone. `None` when it is damaged or
-    /// cannot be read, or during a re-key: the next logs start again under the same key.
-    pub(super) fn creator_log_seq(&self, key: &MasterKey, origin: &Origin) -> Option<u64> {
+    /// The creator's log, up to its damage if any: what is missing from there counts as put back
+    /// to an earlier copy, or damaging the frame that removes a device would hide it. `None` when
+    /// it cannot be read, which `require_creator_log` tells, or during a re-key: the next logs
+    /// start again under the same key.
+    pub(super) fn creator_log(&self, key: &MasterKey, origin: &Origin) -> Option<CreatorLog> {
         if key.previous().is_some() {
             return None;
         }
@@ -557,10 +603,17 @@ impl Vault {
         } else {
             log_path(&self.root.join(REKEYED_FOLDER), &origin.genesis)
         };
-        read_log_file(&origin.vault, &origin.genesis, key, &path)
-            .ok()
-            .filter(|log| log.damaged.is_none())
-            .map(|log| Head::of(&log).seq)
+        match read_log_file(&origin.vault, &origin.genesis, key, &path) {
+            Ok(log) => Some(CreatorLog {
+                frames: Head::of(&log).seq,
+                is_damaged: log.damaged.is_some(),
+            }),
+            Err(LogError::NotALog) => Some(CreatorLog {
+                frames: 0,
+                is_damaged: true,
+            }),
+            Err(LogError::TooLarge | LogError::Newer { .. } | LogError::Unreadable(_)) => None,
+        }
     }
 
     /// The index merged from every log of the vault `origin` describes, and this device's
@@ -569,16 +622,21 @@ impl Vault {
         &self,
         key: &MasterKey,
         origin: &Origin,
+        older: OlderCopy,
     ) -> Result<(Index, LogSession), VaultError> {
         let devices: Devices = self.devices()?;
         self.settle_rekeyed_logs(origin)?;
         create_log_folder(&self.root)?;
+        let is_rekeying: bool = key.previous().is_some();
         let key: &MasterKey = &log_key(key);
         let vault: VaultId = origin.vault;
         let loaded: Option<Device> = devices.load(&vault)?;
         let own: Option<DeviceId> = loaded.as_ref().map(Device::id);
         let logs: BTreeMap<DeviceId, Log> = read_logs(&self.root, &vault, key)?;
         require_creator_log(&self.root, origin, key, &logs)?;
+        if !is_rekeying {
+            self.check_logs(key, &seqs_of(origin, &logs), older)?;
+        }
         let roster: Roster = roster_of(origin, &logs);
         let name: Option<String> = own
             .as_ref()
@@ -587,7 +645,10 @@ impl Vault {
         // What a removed device adds to its log never counts, so its edits here would vanish. When
         // the creator's log cannot tell, this device may have been removed.
         let counts = |device: &Device| {
-            creator_log_whole(origin, &logs) && roster.standing(&device.id()) != Standing::Removed
+            // In a shared folder it stays who it is, able to read: a new one would be a stranger.
+            origin.is_shared
+                || (creator_log_whole(origin, &logs)
+                    && roster.standing(&device.id()) != Standing::Removed)
         };
         let kept: Option<Tail> = own_tail(&devices, &vault, loaded, &logs, counts)?;
         if kept.is_none() && own.is_some() {
@@ -605,19 +666,22 @@ impl Vault {
             .map_or_else(Hlc::default, |change| change.hlc);
         let mut session: LogSession =
             LogSession::new(&self.root, origin.clone(), Some(devices), tail);
+        session.entries = logs.get(&session.device_id()).map_or(0, entry_count);
         session.clock = clock_after(&logs, now).max(own_latest);
         session.name = name;
+        session.roster = origin.is_shared.then_some(roster);
         Ok((merged_at(origin, &logs, now), session))
     }
 
-    /// Creates an empty vault of format 2, left locked: this device's log opened with
-    /// `Genesis`, then the header. Returns the recovery key.
-    #[cfg(test)]
-    pub(super) fn create_log_vault(
+    /// Starts `vault`, an empty vault of format 2, left locked: this device's log opened with `Genesis`,
+    /// its name and `ops`, then the header `write_header` writes, without which there is no vault.
+    pub(super) fn start_log_vault<T>(
         &self,
-        password: &str,
-    ) -> Result<zeroize::Zeroizing<String>, VaultError> {
-        super::check_strength(password)?;
+        vault: VaultId,
+        key: &MasterKey,
+        ops: Vec<Op>,
+        write_header: impl FnOnce(&Origin) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
         if self.is_unlocked()? {
             return Err(VaultError::AlreadyInitialized);
         }
@@ -627,18 +691,32 @@ impl Vault {
         if self.is_initialized() {
             return Err(VaultError::AlreadyInitialized);
         }
-        let key: MasterKey = MasterKey::generate()?;
-        let vault: VaultId = VaultId::generate()?;
         create_log_folder(&self.root)?;
-        let tail: Tail = Tail::fresh(&self.root, &vault, &key)?;
+        let tail: Tail = Tail::fresh(&self.root, &vault, key)?;
         let origin: Origin = Origin {
             vault,
             genesis: tail.device.id(),
+            is_shared: !key.folder_keys().is_empty(),
         };
         let mut session: LogSession =
             LogSession::new(&self.root, origin.clone(), Some(self.devices()?), tail);
-        session.append(&key, vec![Op::Genesis { vault }])?;
-        self.write_new_header(password, &key, Some(&origin))
+        session.name.clone_from(&self.device_name);
+        session.append(key, vec![Op::Genesis { vault }])?;
+        let named: Vec<Op> = session.naming().into_iter().chain(ops).collect();
+        if !named.is_empty() {
+            session.append(key, named)?;
+        }
+        write_header(&origin)
+    }
+
+    /// Creates an empty vault of format 2, left locked. Returns the recovery key.
+    #[cfg(test)]
+    pub(super) fn create_log_vault(&self, password: &str) -> Result<Zeroizing<String>, VaultError> {
+        super::check_strength(password)?;
+        let key: MasterKey = MasterKey::generate()?;
+        self.start_log_vault(VaultId::generate()?, &key, Vec::new(), |origin| {
+            self.write_new_header(password, &key, Some(origin))
+        })
     }
 }
 
