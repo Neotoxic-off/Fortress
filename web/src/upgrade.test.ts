@@ -1,18 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { type UpgradeChoice, type UpgradeRow, upgradeChoice, upgradeRow } from "./upgrade.js";
+import { type UpgradeChoice, canUpgrade, upgradeChoice } from "./upgrade.js";
 
-describe("upgradeRow", () => {
-  it.each<[string, boolean, boolean, UpgradeRow]>([
-    ["a locked vault", false, false, "hidden"],
-    ["a vault of format 1", true, false, "offered"],
-    ["a vault of format 2", true, true, "upgraded"],
-  ])(
-    "for %s is %s",
-    (_case: string, unlocked: boolean, logFormat: boolean, expected: UpgradeRow) => {
-      expect(upgradeRow({ unlocked, logFormat })).toBe(expected);
-    },
-  );
+describe("canUpgrade", () => {
+  it.each<[string, boolean, boolean, boolean]>([
+    ["a locked vault", false, false, false],
+    ["a vault of format 1", true, false, true],
+    ["a vault of format 2", true, true, false],
+  ])("for %s is %s", (_case: string, unlocked: boolean, logFormat: boolean, expected: boolean) => {
+    expect(canUpgrade({ unlocked, logFormat })).toBe(expected);
+  });
 });
 
 describe("upgradeChoice", () => {

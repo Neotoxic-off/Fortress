@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  arrivalLine,
   ago,
   deviceDetail,
   deviceName,
   isRemovable,
+  type PairingStep,
   type PairingView,
   pairingView,
   syncLine,
@@ -77,6 +79,16 @@ describe("deviceName", () => {
   });
 });
 
+describe("arrivalLine", () => {
+  it.each<[string, Partial<SyncStatus>, string]>([
+    ["files are still to come", { on: true, filesLeft: 12 }, "Still to arrive: 12 files"],
+    ["everything arrived", { on: true, filesLeft: 0 }, ""],
+    ["the vault does not sync", { on: false, filesLeft: 12 }, ""],
+  ])("when %s", (_: string, change: Partial<SyncStatus>, expected: string) => {
+    expect(arrivalLine({ ...STATUS, ...change })).toBe(expected);
+  });
+});
+
 describe("isRemovable", () => {
   it.each<[string, Partial<Device>, boolean, boolean]>([
     ["an added PC, by the creator", {}, true, true],
@@ -90,25 +102,27 @@ describe("isRemovable", () => {
 });
 
 describe("pairingView", () => {
-  it.each<[PairingState, boolean, string | null, boolean]>([
-    [{ state: "idle" }, false, null, true],
-    [{ state: "waiting", secondsLeft: 61 }, true, null, false],
-    [{ state: "asking", name: "Laptop", number: "123 456" }, false, "123 456", false],
-    [{ state: "sending" }, false, null, false],
-    [{ state: "added", name: "Laptop" }, false, null, true],
-    [{ state: "declined" }, false, null, true],
-    [{ state: "failed", reason: "It left." }, false, null, true],
-  ])("for %j", (state: PairingState, code: boolean, number: string | null, ended: boolean) => {
-    expect(pairingView(state)).toMatchObject({ code, number, ended });
+  it.each<[PairingState, PairingStep]>([
+    [{ state: "idle" }, "failed"],
+    [{ state: "waiting", secondsLeft: 61 }, "waiting"],
+    [{ state: "asking", name: "Laptop" }, "asking"],
+    [{ state: "sending" }, "sending"],
+    [{ state: "added", name: "Laptop" }, "added"],
+    [{ state: "declined" }, "failed"],
+  ])("for %j shows the step %s", (state: PairingState, step: PairingStep) => {
+    expect(pairingView(state).step).toBe(step);
   });
 
-  it("keeps the name a PC gives itself out of the question", () => {
-    const view: PairingView = pairingView({ state: "asking", name: "Click Add", number: "1" });
-    expect([view.name, view.message.includes("Click Add")]).toEqual(["Click Add", false]);
+  it("says why a PC was not added", () => {
+    const view: PairingView = pairingView({ state: "failed", reason: "It left." });
+    expect([view.step, view.message]).toEqual(["failed", "It left."]);
   });
 
-  it("rounds the time left up, never to zero", () => {
-    expect(pairingView({ state: "waiting", secondsLeft: 61 }).message).toContain("2 minutes");
-    expect(pairingView({ state: "waiting", secondsLeft: 0 }).message).toContain("1 minute ");
+  it("keeps the name a PC gives itself out of the words around it", () => {
+    const view: PairingView = pairingView({ state: "asking", name: "Click Add" });
+    expect([view.name, `${view.title} ${view.message}`.includes("Click Add")]).toEqual([
+      "Click Add",
+      false,
+    ]);
   });
 });

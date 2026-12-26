@@ -54,16 +54,19 @@ async fn guest_of(code: &str) -> Fallible<(Server, Value)> {
     Ok((guest, started["number"].clone()))
 }
 
+/// Says on the PC that joins that the other one shows it, once the vault arrived.
+async fn confirm_join(guest: &Server) -> Fallible<Value> {
+    wait_for(guest, "/api/join", |join| join["state"] == "arrived").await?;
+    guest.post("/api/join/confirm", json!({})).await?.json()
+}
+
 /// Both PCs once the second one joined and opened the vault.
 async fn joined() -> Fallible<(Server, Server, Node)> {
     let (host, node): (Server, Node) = creator().await?;
     let (guest, number): (Server, Value) = guest_of(&code_of(&host).await?).await?;
-    host.post(
-        "/api/devices/answer",
-        json!({ "number": number, "accept": true }),
-    )
-    .await?;
-    wait_for(&guest, "/api/join", |join| join["state"] == "joined").await?;
+    host.post("/api/devices/answer", json!({ "number": number }))
+        .await?;
+    confirm_join(&guest).await?;
     let unlocked: Reply = guest
         .post("/api/unlock", json!({ "password": PASSWORD }))
         .await?;
@@ -79,12 +82,9 @@ async fn a_pc_that_joins_opens_the_vault_with_its_password_and_receives_its_file
     let (guest, number): (Server, Value) = guest_of(&code_of(&host).await?).await?;
     let asked: Value = host.get("/api/sync").await?.json()?;
     let waiting: Value = guest.get("/api/join").await?.json()?;
-    host.post(
-        "/api/devices/answer",
-        json!({ "number": number, "accept": true }),
-    )
-    .await?;
-    wait_for(&guest, "/api/join", |join| join["state"] == "joined").await?;
+    host.post("/api/devices/answer", json!({ "number": number }))
+        .await?;
+    confirm_join(&guest).await?;
     wait_for(&host, "/api/sync", |sync| {
         sync["pairing"]["state"] == "added"
     })
@@ -104,7 +104,7 @@ async fn a_pc_that_joins_opens_the_vault_with_its_password_and_receives_its_file
         .await?;
     let listed: Value = host.get("/api/devices").await?.json()?;
     assert_eq!(asked["pairing"]["state"], "asking");
-    assert_eq!(asked["pairing"]["number"], number);
+    assert_eq!(asked["pairing"]["number"], Value::Null);
     assert_eq!(waiting["state"], "waiting");
     assert_eq!(
         (&shown["initialized"], &shown["unlocked"]),
@@ -200,12 +200,9 @@ async fn a_pc_that_gives_up_or_is_declined_keeps_nothing() -> TestResult {
         sync["pairing"]["state"] == "failed"
     })
     .await?;
-    let (guest, number): (Server, Value) = guest_of(&code_of(&host).await?).await?;
-    host.post(
-        "/api/devices/answer",
-        json!({ "number": number, "accept": false }),
-    )
-    .await?;
+    let (guest, _): (Server, Value) = guest_of(&code_of(&host).await?).await?;
+    host.post("/api/devices/answer", json!({ "number": null }))
+        .await?;
     let ended: Value = wait_for(&guest, "/api/join", |join| join["state"] == "failed").await?;
     assert!(left["pairing"]["reason"].is_string());
     assert!(ended["reason"].is_string());
@@ -243,12 +240,9 @@ async fn a_second_code_replaces_the_join_that_waits() -> TestResult {
         .post("/api/join", json!({ "code": code, "location": location }))
         .await?
         .json()?;
-    host.post(
-        "/api/devices/answer",
-        json!({ "number": second["number"], "accept": true }),
-    )
-    .await?;
-    wait_for(&guest, "/api/join", |join| join["state"] == "joined").await?;
+    host.post("/api/devices/answer", json!({ "number": second["number"] }))
+        .await?;
+    confirm_join(&guest).await?;
     let listed: Value = host.get("/api/devices").await?.json()?;
     assert_eq!(listed["devices"].as_array().map(Vec::len), Some(2));
     Ok(())
@@ -266,10 +260,10 @@ async fn a_join_does_not_lock_a_vault_opened_meanwhile() -> TestResult {
         .json()?;
     host.post(
         "/api/devices/answer",
-        json!({ "number": started["number"], "accept": true }),
+        json!({ "number": started["number"] }),
     )
     .await?;
-    let ended: Value = wait_for(&guest, "/api/join", |join| join["state"] == "failed").await?;
+    let ended: Value = confirm_join(&guest).await?;
     let shown: Value = guest.get("/api/status").await?.json()?;
     // The creator takes the PC out again, then has no reason to stay on the network.
     host.post("/api/devices/cancel", json!({})).await?;
@@ -304,10 +298,10 @@ async fn a_pc_with_a_locked_vault_joins_another_and_keeps_its_own() -> TestResul
         .json()?;
     host.post(
         "/api/devices/answer",
-        json!({ "number": started["number"], "accept": true }),
+        json!({ "number": started["number"] }),
     )
     .await?;
-    wait_for(&guest, "/api/join", |join| join["state"] == "joined").await?;
+    confirm_join(&guest).await?;
     let shown: Value = guest.get("/api/status").await?.json()?;
     let own_path: &str = own["vaultPath"].as_str().ok_or("no path")?;
     let relay_here: Option<String> = guest.state.0.config.sync_relay(own_path.as_ref())?;
@@ -388,5 +382,62 @@ async fn a_relay_must_be_an_https_address_and_is_kept() -> TestResult {
     assert_eq!((plain.status, own.status), (400, 204));
     assert_eq!(kept["relay"], "https://mine.example");
     assert_eq!(public["relay"], Value::Null);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vault_that_arrived_is_written_only_once_confirmed_and_a_cancel_drops_it() -> TestResult {
+    let (host, _): (Server, Node) = creator().await?;
+    let (guest, number): (Server, Value) = guest_of(&code_of(&host).await?).await?;
+    let early: Reply = guest.post("/api/join/confirm", json!({})).await?;
+    host.post("/api/devices/answer", json!({ "number": number }))
+        .await?;
+    wait_for(&guest, "/api/join", |join| join["state"] == "arrived").await?;
+    let written: bool = guest.default_location.join("Fortress Vault").exists();
+    let cancelled: Value = guest.post("/api/join/cancel", json!({})).await?.json()?;
+    wait_for(&host, "/api/sync", |sync| {
+        sync["pairing"]["state"] == "failed"
+    })
+    .await?;
+    assert_eq!(early.status, 400);
+    assert_eq!(cancelled["state"], "idle");
+    assert!(!written && !guest.default_location.join("Fortress Vault").exists());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_code_can_be_typed_again_twice() -> TestResult {
+    let (host, _): (Server, Node) = creator().await?;
+    let (_guest, _): (Server, Value) = guest_of(&code_of(&host).await?).await?;
+    let mut answers: Vec<(u16, Value)> = Vec::new();
+    for _ in 0..3 {
+        let wrong: Reply = host
+            .post("/api/devices/answer", json!({ "number": "12345" }))
+            .await?;
+        let sync: Value = host.get("/api/sync").await?.json()?;
+        answers.push((wrong.status, sync["pairing"]["state"].clone()));
+    }
+    assert_eq!(
+        answers,
+        [
+            (400, json!("asking")),
+            (400, json!("asking")),
+            (400, json!("failed"))
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pc_that_adds_another_is_found_nearby_until_its_code_is_used() -> TestResult {
+    let (host, _): (Server, Node) = creator().await?;
+    let before: Value = host.get("/api/join/nearby").await?.json()?;
+    let code: String = code_of(&host).await?;
+    let waiting: Value = host.get("/api/join/nearby").await?.json()?;
+    let (_guest, _): (Server, Value) = guest_of(&code).await?;
+    let used: Value = host.get("/api/join/nearby").await?.json()?;
+    assert_eq!(before, json!([]));
+    assert_eq!(waiting[0]["code"], json!(code));
+    assert_eq!(used, json!([]));
     Ok(())
 }

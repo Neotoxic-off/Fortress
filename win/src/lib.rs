@@ -7,5 +7,6 @@ pub mod dpapi;
 pub mod hello;
 pub mod input;
 pub mod memory;
+pub mod nearby;
 pub mod process;
 pub mod session;

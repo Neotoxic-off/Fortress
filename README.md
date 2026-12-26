@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Neotoxic-off/Fortress/releases/latest"><img alt="Release v1.1.0" src="https://img.shields.io/badge/release-v1.1.0-2EA043" /></a>
+  <a href="https://github.com/Neotoxic-off/Fortress/releases/latest"><img alt="Release v1.2.0" src="https://img.shields.io/badge/release-v1.2.0-2EA043" /></a>
   <img alt="Rust 1.99+" src="https://img.shields.io/badge/Rust-1.99%2B-B7410E?logo=rust&logoColor=white" />
   <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" />
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white" />
@@ -97,7 +97,8 @@ video.</sub>
 - **Share as Package:** one encrypted file opened with a passphrase.
 - **Trash**, then delete for good: the only way to destroy an item.
 - **Back Up, Check and Repair** the vault; **Re-key** so old passwords and copies stop working.
-- **Sync between your PCs**, encrypted and with no account: add a PC with a code you confirm on both.
+- **Sync between your PCs**, encrypted and with no account: pick your other PC in a
+  list, type the 6 digits it shows, and it is added.
 - **Auto-lock**, also when Windows locks or sleeps, hidden from screen capture, and **Show Only
   These** to hand the PC to someone.
 - **Confirm it's you** (Windows Hello or password) before files leave the vault or protection drops.

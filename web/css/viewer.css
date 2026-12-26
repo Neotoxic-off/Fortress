@@ -4,10 +4,11 @@
 
 .viewer {
   position: fixed;
-  inset: var(--titlebar-height) 0 0;
+  inset: 0;
   z-index: var(--layer-viewer);
   display: flex;
   flex-direction: column;
+  padding-top: var(--titlebar-height);
   background: var(--viewer-backdrop);
   transition:
     opacity var(--motion) var(--ease),
@@ -102,7 +103,6 @@
   border: 1px solid var(--hairline-strong);
   border-radius: 50%;
   background: var(--glass-soft);
-  backdrop-filter: var(--blur-capsule);
   color: var(--color-text);
   translate: 0 -50%;
   transition: background var(--motion-fast) var(--ease);
@@ -134,7 +134,6 @@
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-window);
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-media);
 }
 
@@ -203,7 +202,6 @@
   border: 1px solid var(--hairline-strong);
   border-radius: 20px;
   background: var(--glass-soft);
-  backdrop-filter: var(--blur-raised);
   overflow-x: auto;
 }
 
@@ -226,7 +224,7 @@
   padding: 0;
   border: 0;
   border-radius: 8px;
-  background: var(--gradient-soft);
+  background: var(--art-fill);
   opacity: 0.6;
   overflow: hidden;
   transition: opacity var(--motion-fast) var(--ease);
@@ -313,7 +311,6 @@
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-window);
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-media);
   overflow: auto;
   overscroll-behavior: contain;

@@ -3,6 +3,32 @@
 What changed in each version of Fortress, newest first. Versions are `Major.Minor.Build`.
 Fortress shows the section of a new version in its What’s New tab before you install it.
 
+## [1.2.0] - 2026-12-26
+
+Adding a PC no longer needs a long code, and the whole window is simpler.
+
+### Added
+
+- **Add a PC in a few clicks:** on the new PC, pick your other PC in the list, then type the 6
+  digits it shows on the first one. An invitation to copy remains for PCs on different networks.
+- **Devices** has its own button at the bottom left, next to Settings.
+- An older vault can be upgraded for several PCs right from Devices.
+
+### Changed
+
+- The setup screen asks one question: create a vault, use one from another PC, or open one here.
+- Settings has a single menu, lighter rows and clearer switches, and the relay moved under Advanced.
+- The window lost its inner frame and black title bar, and every theme its blur and colored glows.
+- The sidebar says how many files are still to arrive from your other PCs.
+- PCs find each other in the list only when both have this version; a copied invitation works with 1.1 too.
+
+### Security
+
+- The number is now typed instead of compared, so it cannot be confirmed without a look at the other
+  PC. Three wrong tries end the attempt.
+- The new PC asks you to confirm before it writes the vault it received.
+- While you add a PC, its name and a one-time code are visible on the local network. See SECURITY.md.
+
 ## [1.1.0] - 2026-12-24
 
 Your PCs can now share a vault: add one with a code, and changes made on either reach the other.

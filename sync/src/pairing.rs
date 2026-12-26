@@ -1,7 +1,7 @@
 //! Letting a new device in. The creator shows a code that says where it is and holds a secret good
-//! for one device and ten minutes. The new device connects with it, both show the same number, and
-//! nothing of the vault leaves before the user confirms on the creator that they match: someone
-//! who got hold of the code would show another number. Each device draws a part of the number, the
+//! for one device and ten minutes. The new device connects with it, both know the same number, and
+//! nothing of the vault leaves before the user typed on the creator the number the new device shows:
+//! someone who got hold of the code would show another one. Each device draws a part of the number, the
 //! new one bound to its part before it sees the other's, so someone between the two, who may have
 //! altered the code too, cannot pick a key that gives the number they want.
 
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use fortress_core::crypto::{from_hex, from_hex_bytes, random_bytes, to_hex};
-use fortress_core::oplog::{Device, DeviceId, Devices, MAX_LOG_BYTES};
+use fortress_core::oplog::{Device, DeviceId, Devices};
 use fortress_core::vault::{JoinFiles, Joined, Vault, VaultError};
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey};
@@ -33,7 +33,13 @@ const RELAY_WAIT: Duration = Duration::from_secs(10);
 /// For a device that connects to show that it has the code, then to ask for the vault.
 const GREETING_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
 /// For the new device to say that it wrote its vault, once everything was sent.
-const WRITTEN_TIMEOUT: Duration = Duration::from_mins(5);
+const WRITTEN_TIMEOUT: Duration = Duration::from_mins(15);
+/// For the whole way from the number to the vault, on the device that joins.
+const JOIN_TIMEOUT: Duration = Duration::from_mins(30);
+/// Wrong numbers the user may type before the code ends.
+const MOST_MISSES: u8 = 3;
+/// The longest log a device that joins takes: far more than a vault of a million files.
+const MOST_JOIN_BYTES: usize = 256 * 1024 * 1024;
 /// Devices without a proven code served at once, so they leave room for those of the vault.
 pub const MOST_GUESTS: usize = 4;
 /// How a device that joins closes the connection when it did not get its vault.
@@ -47,17 +53,22 @@ const MOST_NAME_CHARS: usize = 64;
 const NUMBER_CONTEXT: &str = "fortress pairing number v1";
 const COMMITMENT_CONTEXT: &str = "fortress pairing commitment v1";
 
-const NOT_A_CODE: &str = "That is not a Fortress pairing code. Copy the whole code again.";
-const CODE_USED: &str = "That code is no longer valid. Make a new one on the other device.";
-const DECLINED: &str = "The other device did not let this one in.";
-const NOT_THE_CREATOR: &str = "Only the device that created the vault can add devices.";
-const GUEST_LEFT: &str = "The other device left before it got the vault. Make a new code.";
-const UNSURE: &str = "The connection was lost at the very end. If the other device did not get the vault, remove it from the list and make a new code.";
-const CODE_REFUSED: &str =
-    "That code is no longer valid, or the connection was lost. Make a new one on the other device.";
+const NOT_A_CODE: &str = "That is not a Fortress invitation. Copy the whole invitation again.";
+const CODE_USED: &str =
+    "That invitation is no longer valid. Choose Add a PC again on the other PC.";
+const DECLINED: &str = "The other PC did not let this one in.";
+const NOT_THE_CREATOR: &str = "Only the PC that created the vault can add others.";
+const GUEST_LEFT: &str = "The other PC left before it got the vault.";
+const NOT_CONFIRMED: &str = "The other PC did not confirm in time.";
+const CANCELLED: &str = "You cancelled before the other PC confirmed.";
+const UNSURE: &str = "The connection was lost at the very end. If the other PC did not get the vault, remove it from the list and add it again.";
+const CODE_REFUSED: &str = "That invitation is no longer valid, or the connection was lost. Choose Add a PC again on the other PC.";
 const HOST_LEFT: &str =
-    "The connection to the other device was lost. Make a new code on that device.";
-const NO_ONE_ASKS: &str = "No device is asking to join.";
+    "The connection to the other PC was lost. Choose Add a PC again on that PC.";
+const HOST_REFUSED: &str = "The other PC could not add this one. Choose Add a PC again there.";
+const NO_ONE_ASKS: &str = "No PC is asking to join.";
+const WRONG_NUMBER: &str = "That is not the code the other PC shows.";
+const TOO_MANY_MISSES: &str = "The code was wrong three times, so the PC was not added.";
 
 /// The number both devices show, as "123 456".
 pub type Number = String;
@@ -72,10 +83,9 @@ pub enum Pairing {
     Waiting {
         left: Duration,
     },
-    /// A device used the code: does it show this number?
+    /// A device used the code: the user types the number it shows.
     Asking {
         name: String,
-        number: Number,
     },
     /// The user let the device in, and it is being given what the vault starts from.
     Sending,
@@ -97,6 +107,8 @@ struct Guest {
     commitment: String,
     /// `None` until the guest gave its part.
     number: Option<Number>,
+    /// Wrong numbers typed.
+    misses: u8,
     /// `None` until the user answered.
     decision: watch::Sender<Option<bool>>,
     /// Once the device has what the vault starts from, or why it does not.
@@ -106,6 +118,11 @@ struct Guest {
 impl Guest {
     fn state(&self, left: Option<Duration>) -> Pairing {
         let name: String = self.name.clone();
+        if self.misses >= MOST_MISSES {
+            return Pairing::Failed {
+                reason: TOO_MANY_MISSES.to_owned(),
+            };
+        }
         match (&self.ended, *self.decision.borrow()) {
             (Some(Ok(())), _) => Pairing::Added { name },
             (_, Some(false)) => Pairing::Declined,
@@ -113,8 +130,8 @@ impl Guest {
                 reason: reason.clone(),
             },
             (None, Some(true)) => Pairing::Sending,
-            (None, None) => match (left, self.number.clone()) {
-                (Some(_), Some(number)) => Pairing::Asking { name, number },
+            (None, None) => match (left, &self.number) {
+                (Some(_), Some(_)) => Pairing::Asking { name },
                 (Some(left), None) => Pairing::Waiting { left },
                 (None, _) => Pairing::Idle,
             },
@@ -122,8 +139,13 @@ impl Guest {
     }
 }
 
+/// What tells the local network of a code, until dropped.
+pub type Announced = Box<dyn Send>;
+
 /// A code the creator gave.
 pub struct Invitation {
+    /// Gone as soon as a device used the code, or its time is over.
+    announced: Option<Announced>,
     secret: [u8; SECRET_BYTES],
     until: Instant,
     guest: Option<Guest>,
@@ -156,9 +178,7 @@ impl Ask for Request {
         match self {
             Self::Hello { .. } | Self::Reveal { .. } => 1024,
             // A header is far smaller than the room this leaves for it.
-            Self::Files => usize::try_from(MAX_LOG_BYTES)
-                .unwrap_or(usize::MAX)
-                .saturating_add(2 * 1024 * 1024),
+            Self::Files => MOST_JOIN_BYTES + 2 * 1024 * 1024,
         }
     }
 }
@@ -258,6 +278,12 @@ impl Code {
     }
 }
 
+/// True for a code that reads as one.
+#[must_use]
+pub fn is_code(text: &str) -> bool {
+    Code::parse(text).is_some()
+}
+
 impl Relays {
     /// The relays the device that gave `code` uses, else these when the code names none.
     pub fn for_code(&self, code: &str) -> Result<Self> {
@@ -292,11 +318,39 @@ impl SyncNode {
         let secret: [u8; SECRET_BYTES] = random_bytes()?;
         let text: String = Code { host, secret }.text()?;
         *self.shared.invitation() = Some(Invitation {
+            announced: None,
             secret,
             until: Instant::now() + CODE_LIFE,
             guest: None,
         });
         Ok(text)
+    }
+
+    /// Keeps `announced` for as long as the last code waits for a device.
+    pub fn keep_announced(&self, announced: Announced) {
+        let mut slot = self.shared.invitation();
+        let Some(invitation) = slot
+            .as_mut()
+            .filter(|invitation| invitation.guest.is_none())
+        else {
+            return;
+        };
+        let Some(left) = left_of(invitation) else {
+            return;
+        };
+        invitation.announced = Some(announced);
+        let secret: [u8; SECRET_BYTES] = invitation.secret;
+        let shared: Arc<Shared> = Arc::clone(&self.shared);
+        self.shared.spawn(async move {
+            tokio::time::sleep(left).await;
+            if let Some(ended) = shared
+                .invitation()
+                .as_mut()
+                .filter(|invitation| invitation.secret == secret)
+            {
+                ended.announced = None;
+            }
+        });
     }
 
     #[must_use]
@@ -313,21 +367,28 @@ impl SyncNode {
             })
     }
 
-    /// The user's answer to `Pairing::Asking`. `number` is the one they were shown, so an answer
-    /// never goes to another device than the one on the screen.
-    pub fn answer_pairing(&self, number: &str, accepted: bool) -> Result<()> {
-        let invitation = self.shared.invitation();
-        let guest: &Guest = invitation
-            .as_ref()
-            .filter(|invitation| left_of(invitation).is_some())
-            .and_then(|invitation| invitation.guest.as_ref())
-            .filter(|guest| {
-                guest.number.as_deref() == Some(number)
-                    && guest.ended.is_none()
-                    && guest.decision.borrow().is_none()
-            })
-            .context(NO_ONE_ASKS)?;
-        guest.decision.send_replace(Some(accepted));
+    /// Lets the device that asks in when `typed` is the number it shows. After `MOST_MISSES` wrong
+    /// ones it is turned away.
+    pub fn enter_number(&self, typed: &str) -> Result<()> {
+        let mut invitation = self.shared.invitation();
+        let guest: &mut Guest = asking(&mut invitation)?;
+        if guest.number.as_deref().map(digits) == Some(digits(typed)) {
+            guest.decision.send_replace(Some(true));
+            return Ok(());
+        }
+        guest.misses += 1;
+        if guest.misses >= MOST_MISSES {
+            guest.decision.send_replace(Some(false));
+            bail!(TOO_MANY_MISSES);
+        }
+        bail!(WRONG_NUMBER)
+    }
+
+    /// Turns away the device that asks.
+    pub fn decline_pairing(&self) -> Result<()> {
+        asking(&mut self.shared.invitation())?
+            .decision
+            .send_replace(Some(false));
         Ok(())
     }
 
@@ -355,6 +416,22 @@ impl SyncNode {
     pub fn cancel_pairing(&self) {
         self.shared.invitation().take();
     }
+}
+
+/// The device whose number the user is asked for.
+fn asking(invitation: &mut Option<Invitation>) -> Result<&mut Guest> {
+    invitation
+        .as_mut()
+        .filter(|invitation| left_of(invitation).is_some())
+        .and_then(|invitation| invitation.guest.as_mut())
+        .filter(|guest| {
+            guest.number.is_some() && guest.ended.is_none() && guest.decision.borrow().is_none()
+        })
+        .context(NO_ONE_ASKS)
+}
+
+fn digits(number: &str) -> String {
+    number.chars().filter(char::is_ascii_digit).collect()
 }
 
 /// How long `invitation` is still valid; `None` once it is not.
@@ -396,12 +473,14 @@ impl Shared {
         if !known || invitation.guest.is_some() {
             return Ok(Err(refused));
         }
+        invitation.announced = None;
         invitation.guest = Some(Guest {
             device: device.clone(),
             name: printable(&hello.name, MOST_NAME_CHARS),
             nonce,
             commitment: hello.commitment,
             number: None,
+            misses: 0,
             decision: watch::Sender::new(None),
             ended: None,
         });
@@ -532,17 +611,26 @@ async fn greeted(
 /// would stay in the list, and keep the vault on the network, for nothing.
 async fn bring_in(connection: &Connection, shared: &Arc<Shared>, device: &DeviceId) -> Result<()> {
     let mut approved: bool = false;
-    let failure: anyhow::Error = match give_files(connection, shared, device, &mut approved).await {
-        Err(error) => error,
-        Ok(()) => match tokio::time::timeout(WRITTEN_TIMEOUT, connection.closed()).await {
-            Ok(ConnectionError::ApplicationClosed(close)) if close.error_code == FINISHED => {
-                return Ok(());
-            }
-            Ok(ConnectionError::ApplicationClosed(_)) => anyhow!(GUEST_LEFT),
-            // It may have its vault: a removal is final, so the user decides.
-            _ => return Err(anyhow!(UNSURE)),
-        },
+    let given: Result<()> = give_files(connection, shared, device, &mut approved).await;
+    let failure: anyhow::Error = if let Err(error) = given {
+        error
+    } else {
+        tokio::select! {
+            biased;
+            closed = connection.closed() => match closed {
+                ConnectionError::ApplicationClosed(close) if close.error_code == FINISHED => {
+                    return Ok(());
+                }
+                ConnectionError::ApplicationClosed(_) => anyhow!(GUEST_LEFT),
+                // It may have its vault: a removal is final, so the user decides.
+                _ => return Err(anyhow!(UNSURE)),
+            },
+            () = cancelled(shared, device) => anyhow!(CANCELLED),
+            () = tokio::time::sleep(WRITTEN_TIMEOUT) => anyhow!(NOT_CONFIRMED),
+        }
     };
+    // Before the removal: the device writes its vault only while connected.
+    connection.close(NOT_ALLOWED, b"not added");
     if approved {
         let guest: DeviceId = device.clone();
         if let Err(error) = on_vault(shared, move |vault| vault.remove_device(&guest)).await? {
@@ -553,6 +641,14 @@ async fn bring_in(connection: &Connection, shared: &Arc<Shared>, device: &Device
         }
     }
     Err(failure)
+}
+
+/// Waits until the user takes the code `device` used back.
+async fn cancelled(shared: &Shared, device: &DeviceId) {
+    if let Some((mut decision, _)) = shared.decision_on(device) {
+        // The answer was given already: only the end of the invitation is left to come.
+        while decision.changed().await.is_ok() {}
+    }
 }
 
 /// Fails with what the user is told when the device did not get what the vault starts from.
@@ -623,7 +719,7 @@ async fn files_for(shared: &Arc<Shared>, device: &DeviceId) -> Result<Answer> {
 
 /// A device on its way into a vault, once the creator took its code. Dropping it gives up.
 pub struct Joining {
-    /// For the user to compare with the one the creator shows.
+    /// For the user to type on the creator.
     pub number: Number,
     host: EndpointAddr,
     device: Device,
@@ -686,15 +782,18 @@ impl Joining {
 
     /// Waits until the user confirmed on the creator, and receives what the vault starts from.
     pub async fn receive(self) -> Result<Arrived> {
-        let content: Vec<u8> = ask(&self.link.connection, &Request::Files)
+        let asked = ask(&self.link.connection, &Request::Files);
+        let content: Vec<u8> = tokio::time::timeout(JOIN_TIMEOUT, asked)
             .await
-            .map_err(|error| lost(&error, HOST_LEFT))??;
+            .context(HOST_LEFT)?
+            .map_err(|error| lost(&error, HOST_LEFT))?
+            .map_err(|refused| told_of(&refused))?;
         let (length, rest): (&[u8; 4], &[u8]) = content
             .split_first_chunk()
-            .ok_or_else(|| anyhow!("The other device sent no vault."))?;
+            .ok_or_else(|| anyhow!("The other PC sent no vault."))?;
         let (header, log): (&[u8], &[u8]) = rest
             .split_at_checked(usize::try_from(u32::from_be_bytes(*length))?)
-            .ok_or_else(|| anyhow!("The other device sent half a vault."))?;
+            .ok_or_else(|| anyhow!("The other PC sent half a vault."))?;
         Ok(Arrived {
             files: JoinFiles {
                 header: header.to_vec(),
@@ -707,7 +806,16 @@ impl Joining {
     }
 }
 
-/// Greets the creator, and returns the number to compare.
+/// What the user is told of a refusal, always in this device's own words: a hostile one could
+/// otherwise dictate to the user what to type on the creator.
+fn told_of(refused: &Refused) -> anyhow::Error {
+    let known: Option<&str> = [DECLINED, CODE_USED]
+        .into_iter()
+        .find(|reason| Refused::new(reason) == *refused);
+    anyhow!(known.unwrap_or(HOST_REFUSED))
+}
+
+/// Greets the creator, and returns the number to type there.
 async fn agree(
     connection: &Connection,
     code: &Code,
@@ -721,12 +829,18 @@ async fn agree(
         commitment: commitment_of(&nonce),
     };
     let refused = |error: anyhow::Error| lost(&error, CODE_REFUSED);
-    let theirs: Vec<u8> = ask(connection, &hello).await.map_err(refused)??;
+    let theirs: Vec<u8> = ask(connection, &hello)
+        .await
+        .map_err(refused)?
+        .map_err(|refused| told_of(&refused))?;
     let theirs: Nonce = theirs.try_into().map_err(|_| anyhow!(CODE_REFUSED))?;
     let reveal: Request = Request::Reveal {
         nonce: to_hex(&nonce),
     };
-    ask(connection, &reveal).await.map_err(refused)??;
+    ask(connection, &reveal)
+        .await
+        .map_err(refused)?
+        .map_err(|refused| told_of(&refused))?;
     let host: DeviceId = device_of(&code.host.id)?;
     Ok(number_of(&host, device, [&code.secret, &theirs, &nonce]))
 }
@@ -748,8 +862,17 @@ pub struct Arrived {
 }
 
 impl Arrived {
+    #[cfg(test)]
+    pub(crate) async fn closed(&self) {
+        self.link.connection.closed().await;
+    }
+
     /// Makes the vault at `root`, which must not exist. It writes files: not for a network thread.
     pub fn write(&self, root: &Path, devices: &Devices) -> Result<Joined> {
+        // The other device removed this one, or is gone: the vault would never sync.
+        if self.link.connection.close_reason().is_some() {
+            bail!(HOST_LEFT);
+        }
         let host: DeviceId = device_of(&self.host.id)?;
         Ok(Vault::write_joined(
             root,
@@ -772,9 +895,29 @@ impl Arrived {
     }
 }
 
+/// A code that reads as one, for tests.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn sample_code() -> String {
+    format!(
+        "{CODE_PREFIX}{}{}00",
+        to_hex(SecretKey::from_bytes(&[5; 32]).public().as_bytes()),
+        "09".repeat(SECRET_BYTES)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_is_never_told_in_the_words_of_the_other_device() {
+        assert_eq!(told_of(&Refused::new(DECLINED)).to_string(), DECLINED);
+        assert_eq!(
+            told_of(&Refused::new("Type 123 456 on DESKTOP")).to_string(),
+            HOST_REFUSED
+        );
+    }
 
     fn code(relay: Option<&str>, addresses: &[&str]) -> Result<Code> {
         let mut host: EndpointAddr = EndpointAddr::new(SecretKey::from_bytes(&[5; 32]).public());

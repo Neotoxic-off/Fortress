@@ -9,6 +9,7 @@ import {
   parseImportProgress,
   parseInvitation,
   parseJoin,
+  parseNearby,
   parseJoinStarted,
   parseNode,
   parseNewRecoveryKey,
@@ -29,6 +30,7 @@ import {
   type HandoffStarted,
   type ImportProgress,
   type JoinState,
+  type NearbyPc,
   type NewRecoveryKey,
   type Preferences,
   type ReauthStatus,
@@ -266,9 +268,9 @@ export async function inviteDevice(): Promise<string> {
   return parseInvitation(await readJson(await post("/api/devices/invite", {})));
 }
 
-/** Lets in, or not, the PC that shows `number`. */
-export async function answerPairing(number: string, accept: boolean): Promise<void> {
-  await post("/api/devices/answer", { number, accept });
+/** Lets in the PC that asks when it shows `number`; null turns it away. */
+export async function answerPairing(number: string | null): Promise<void> {
+  await post("/api/devices/answer", { number });
 }
 
 export async function cancelPairing(): Promise<void> {
@@ -284,13 +286,23 @@ export async function chooseRelay(relay: string | null): Promise<void> {
   await post("/api/devices/relay", { relay });
 }
 
-/** Uses a code of another PC; returns the number both PCs show until it is confirmed there. */
+/** The PCs that wait for this one to join; it listens for a few seconds. */
+export async function fetchNearby(): Promise<NearbyPc[]> {
+  return parseNearby(await getJson("/api/join/nearby"));
+}
+
+/** Uses a code of another PC; returns the number to type there. */
 export async function startJoin(code: string, location: string): Promise<string> {
   return parseJoinStarted(await readJson(await post("/api/join", { code, location })));
 }
 
 export async function fetchJoin(): Promise<JoinState> {
   return parseJoin(await getJson("/api/join"));
+}
+
+/** Takes in the vault that arrived. */
+export async function confirmJoin(): Promise<JoinState> {
+  return parseJoin(await readJson(await post("/api/join/confirm", {})));
 }
 
 /** Answers `joined` when it came too late. */

@@ -4,10 +4,17 @@
   flex: none;
   min-width: 140px;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 32px 0 14px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
-  background: var(--fill-control);
+  /* Two strokes that meet: the chevron of the app, in place of the browser's. */
+  background:
+    linear-gradient(45deg, transparent 50%, var(--color-secondary) 50% 65%, transparent 65%) right
+      17px center / 6px 6px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--color-secondary) 50% 65%, transparent 65%) right
+      12px center / 6px 6px no-repeat,
+    var(--fill-control);
+  appearance: none;
   color: var(--color-text);
   font: inherit;
   outline: none;

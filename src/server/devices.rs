@@ -19,7 +19,7 @@ use fortress_core::config::vault_root;
 use fortress_core::journal;
 use fortress_core::oplog::{DeviceId, Standing};
 use fortress_core::vault::{Joined, KnownDevice, Vault, VaultError};
-use fortress_sync::{Arrived, Joining, LastSync, Pairing, Progress, Relays, SyncNode};
+use fortress_sync::{Announced, Arrived, Joining, LastSync, Pairing, Progress, Relays, SyncNode};
 
 const NOT_ADDING: &str = "No device is being added.";
 const NOT_READY: &str = "This vault cannot add devices now.";
@@ -27,7 +27,8 @@ const FOLDER_IN_USE: &str =
     "That folder holds a \u{201c}Fortress Vault\u{201d} folder already. Choose another one.";
 const UNNAMED: &str = "Unnamed PC";
 const JOIN_CANCELLED: &str = "Joining the vault was cancelled.";
-const VAULT_OPEN: &str = "A vault is open on this PC now. Lock it, then use a new code.";
+const NOTHING_ARRIVED: &str = "No vault waits for your answer.";
+const VAULT_OPEN: &str = "A vault is open on this PC now. Lock it, then start again.";
 
 /// Joining the vault of another device, on the device that joins.
 #[derive(Default)]
@@ -40,6 +41,9 @@ pub(super) enum Join {
         attempt: u64,
         task: AbortHandle,
     },
+    /// The vault came, and nothing is written until the user said that the other device shows
+    /// this one: anyone on the network could have sent a vault of theirs.
+    Arrived(Box<(Arrived, JoinPlan)>),
     Joined,
     Failed(String),
 }
@@ -124,7 +128,7 @@ pub(super) async fn list_devices(
 pub(super) enum PairingStatus {
     Idle,
     Waiting { seconds_left: u64 },
-    Asking { name: String, number: String },
+    Asking { name: String },
     Sending,
     Added { name: String },
     Declined,
@@ -138,7 +142,7 @@ impl From<Pairing> for PairingStatus {
             Pairing::Waiting { left } => Self::Waiting {
                 seconds_left: left.as_secs(),
             },
-            Pairing::Asking { name, number } => Self::Asking { name, number },
+            Pairing::Asking { name } => Self::Asking { name },
             Pairing::Sending => Self::Sending,
             Pairing::Added { name } => Self::Added { name },
             Pairing::Declined => Self::Declined,
@@ -210,7 +214,7 @@ pub(super) async fn invite(State(state): State<AppState>) -> Result<Json<Invitat
     // Before the vault goes on the network for nothing.
     if !blocking(move || vault.is_creator()).await? {
         return Err(rejected(
-            "Only the device that created the vault can add devices.",
+            "Only the PC that created the vault can add others.",
         ));
     }
     match state.invite().await? {
@@ -225,9 +229,8 @@ pub(super) async fn invite(State(state): State<AppState>) -> Result<Json<Invitat
 
 #[derive(Deserialize)]
 pub(super) struct PairingAnswer {
-    /// The one the user was shown, so the answer is about that device.
-    number: String,
-    accept: bool,
+    /// What the user typed from the screen of the other device; null turns it away.
+    number: Option<String>,
 }
 
 pub(super) async fn answer_pairing(
@@ -235,8 +238,11 @@ pub(super) async fn answer_pairing(
     Json(answer): Json<PairingAnswer>,
 ) -> Result<StatusCode, ApiError> {
     let node: Arc<SyncNode> = state.sync_node()?.ok_or_else(|| rejected(NOT_ADDING))?;
-    node.answer_pairing(&answer.number, answer.accept)
-        .map_err(told)?;
+    match answer.number {
+        Some(number) => node.enter_number(&number),
+        None => node.decline_pairing(),
+    }
+    .map_err(told)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -300,6 +306,32 @@ fn joining(state: &AppState) -> Result<MutexGuard<'_, Join>, ApiError> {
     slot.lock().map_err(|_| internal("join lock poisoned"))
 }
 
+/// A PC of the local network that adds a device now.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct NearbyPc {
+    pub name: String,
+    pub code: String,
+}
+
+/// Where a PC tells the others that it adds one. Both ways wait for the network.
+pub trait LocalNetwork: Send + Sync {
+    fn announce(&self, name: &str, code: &str) -> anyhow::Result<Announced>;
+    fn find(&self) -> anyhow::Result<Vec<NearbyPc>>;
+}
+
+/// The PCs that add a device now; it listens for a few seconds.
+pub(super) async fn nearby(State(state): State<AppState>) -> Result<Json<Vec<NearbyPc>>, ApiError> {
+    let network: Arc<dyn LocalNetwork> = Arc::clone(&state.0.network);
+    Ok(Json(
+        blocking(move || Ok(network.find())).await?.map_err(told)?,
+    ))
+}
+
+/// What this PC is called on the screens of the others.
+pub(super) fn computer_name() -> String {
+    std::env::var(COMPUTER_NAME).unwrap_or_else(|_| UNNAMED.to_owned())
+}
+
 #[derive(Deserialize)]
 pub(super) struct JoinRequest {
     code: String,
@@ -311,8 +343,8 @@ pub(super) struct JoinStarted {
     number: String,
 }
 
-/// Uses a code on this device, then waits in the background until the user confirmed `number` on
-/// the device that gave it.
+/// Uses a code on this device, then waits in the background until the user typed `number` on the
+/// device that gave it.
 pub(super) async fn start_join(
     State(state): State<AppState>,
     Json(request): Json<JoinRequest>,
@@ -343,7 +375,7 @@ pub(super) async fn start_join(
 
 type NumberSender = oneshot::Sender<Result<String, ApiError>>;
 
-struct JoinPlan {
+pub(super) struct JoinPlan {
     code: String,
     root: PathBuf,
     relays: Relays,
@@ -366,10 +398,10 @@ fn begin_join(
     Ok(())
 }
 
-/// Joins a vault from the code to the vault shown. A cancel stops it anywhere before the files
-/// are written, and waits for them after.
+/// Joins a vault from the code to what it starts from, which then waits for `confirm_join`. A
+/// cancel stops it anywhere.
 async fn join(state: AppState, attempt: u64, plan: JoinPlan, tell: NumberSender) {
-    let name: String = std::env::var(COMPUTER_NAME).unwrap_or_else(|_| UNNAMED.to_owned());
+    let name: String = computer_name();
     let started: Joining = match Joining::start(&plan.code, &plan.relays, &name).await {
         Ok(started) => started,
         Err(error) => {
@@ -382,16 +414,11 @@ async fn join(state: AppState, attempt: u64, plan: JoinPlan, tell: NumberSender)
     };
     let _gone: Result<(), _> = tell.send(Ok(started.number.clone()));
     let received: anyhow::Result<Arrived> = started.receive().await;
-    let ending = blocking(move || {
-        match received {
-            Ok(arrived) => settle(&state, attempt, arrived, &plan)?,
-            Err(error) => {
-                end_attempt(&state, attempt, Join::Failed(told(error).0.to_string()))?;
-            }
-        }
-        Ok(())
-    });
-    note_join_end(ending.await);
+    let ended: Join = match received {
+        Ok(arrived) => Join::Arrived(Box::new((arrived, plan))),
+        Err(error) => Join::Failed(told(error).0.to_string()),
+    };
+    note_join_end(end_attempt(&state, attempt, ended));
 }
 
 fn note_join_end(ended: Result<(), ApiError>) {
@@ -409,26 +436,32 @@ fn end_attempt(state: &AppState, attempt: u64, ended: Join) -> Result<(), ApiErr
     Ok(())
 }
 
-/// Makes the vault that arrived and shows it, unless the join was cancelled. The slot is held all
-/// along, so a cancel comes before anything is written or once all is done.
-fn settle(
-    state: &AppState,
-    attempt: u64,
-    arrived: Arrived,
-    plan: &JoinPlan,
-) -> Result<(), ApiError> {
+/// Once the user said that the other device shows this one as being added.
+pub(super) async fn confirm_join(
+    State(state): State<AppState>,
+) -> Result<Json<JoinStatus>, ApiError> {
+    Ok(Json(blocking(move || Ok(settle(&state)?)).await?))
+}
+
+/// Makes the vault that arrived and shows it. The slot is held all along, so a cancel comes before
+/// anything is written or once all is done.
+fn settle(state: &AppState) -> Result<JoinStatus, ApiError> {
     let mut slot: MutexGuard<'_, Join> = joining(state)?;
-    if !slot.is_attempt(attempt) {
-        return Ok(());
-    }
-    *slot = match write_and_show(state, &arrived, plan) {
+    let (arrived, plan): (Arrived, JoinPlan) = match std::mem::take(&mut *slot) {
+        Join::Arrived(waiting) => *waiting,
+        other => {
+            *slot = other;
+            return Err(rejected(NOTHING_ARRIVED));
+        }
+    };
+    *slot = match write_and_show(state, &arrived, &plan) {
         Ok(()) => {
             arrived.keep();
             Join::Joined
         }
         Err(error) => Join::Failed(error.0.to_string()),
     };
-    Ok(())
+    Ok(slot.status())
 }
 
 fn write_and_show(state: &AppState, arrived: &Arrived, plan: &JoinPlan) -> Result<(), ApiError> {
@@ -458,6 +491,7 @@ impl Join {
         match self {
             Self::Idle => JoinStatus::Idle,
             Self::Waiting { .. } => JoinStatus::Waiting,
+            Self::Arrived(_) => JoinStatus::Arrived,
             Self::Joined => JoinStatus::Joined,
             Self::Failed(reason) => JoinStatus::Failed {
                 reason: reason.clone(),
@@ -471,6 +505,7 @@ impl Join {
 pub(super) enum JoinStatus {
     Idle,
     Waiting,
+    Arrived,
     Joined,
     Failed { reason: String },
 }
@@ -496,11 +531,15 @@ async fn stop_join(state: &AppState) -> Result<JoinStatus, ApiError> {
         let mut slot: MutexGuard<'_, Join> = joining(&state)?;
         state.0.join_attempts.fetch_add(1, Ordering::Relaxed);
         let ended: Join = std::mem::take(&mut *slot);
-        if let Join::Waiting { task, .. } = &ended {
-            task.abort();
-            return Ok(JoinStatus::Idle);
+        match &ended {
+            Join::Waiting { task, .. } => {
+                task.abort();
+                Ok(JoinStatus::Idle)
+            }
+            // Dropped here, which tells the other device that this one left.
+            Join::Arrived(_) => Ok(JoinStatus::Idle),
+            _ => Ok(ended.status()),
         }
-        Ok(ended.status())
     })
     .await
 }

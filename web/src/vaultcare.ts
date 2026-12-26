@@ -19,10 +19,8 @@ import {
   askUpgrade,
   installUpgradeDialog,
   type UpgradeChoice,
-  type UpgradeRow,
   UPGRADED_MESSAGE,
-  UPGRADED_NOTE,
-  upgradeRow,
+  canUpgrade,
 } from "./upgrade.js";
 
 const DAY_SECONDS: number = 86_400;
@@ -165,10 +163,7 @@ const noRefresh = (): Promise<void> => Promise.resolve();
 
 /** The Upgrade Vault row. */
 function showFormat(status: Status): void {
-  const row: UpgradeRow = upgradeRow(status);
-  required("upgrade-row", HTMLElement).hidden = row === "hidden";
-  required("upgrade-vault-button", HTMLButtonElement).hidden = row !== "offered";
-  required("upgrade-status", HTMLElement).textContent = row === "upgraded" ? UPGRADED_NOTE : "";
+  required("upgrade-row", HTMLElement).hidden = !canUpgrade(status);
 }
 
 /**
@@ -184,9 +179,12 @@ export class VaultCare {
   private backupFolder: string | null = null;
   /** The backup under way was asked for by the Upgrade Vault question. */
   private upgradeNext: boolean = false;
+  private readonly onUpgraded: () => void;
   private readonly reminder: HTMLElement = required("backup-reminder", HTMLElement);
 
-  public constructor() {
+  /** `onUpgraded` runs once the vault can be shared. */
+  public constructor(onUpgraded: () => void) {
+    this.onUpgraded = onUpgraded;
     this.backupPanel = new ProgressPanel(
       "backup",
       {
@@ -264,6 +262,7 @@ export class VaultCare {
     if (choice !== "upgrade") return;
     await upgradeVault();
     showToast(UPGRADED_MESSAGE);
+    this.onUpgraded();
     await this.refreshBackupAge();
   }
 

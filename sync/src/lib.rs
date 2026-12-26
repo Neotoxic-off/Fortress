@@ -28,7 +28,9 @@ use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
 pub use iroh::EndpointAddr;
-pub use pairing::{Arrived, Joining, Number, Pairing};
+#[cfg(any(test, feature = "test-support"))]
+pub use pairing::sample_code;
+pub use pairing::{Announced, Arrived, Joining, Number, Pairing, is_code};
 pub use progress::{LastSync, Progress};
 
 use pairing::{Invitation, MOST_GUESTS};
@@ -58,7 +60,7 @@ const NOT_ALLOWED: VarInt = VarInt::from_u32(1);
 const TOO_MANY: VarInt = VarInt::from_u32(2);
 const ONLY_THE_LEADER: &str = "Only the device that connected may ask that.";
 const NOT_A_RELAY: &str = "A relay address looks like https://relay.example.org.";
-const UNREACHABLE: &str = "The other device cannot be reached.";
+const UNREACHABLE: &str = "The other PC cannot be reached.";
 const UNAVAILABLE: &str = "The other device could not answer.";
 
 /// The servers that help two devices find a way to each other, and carry their encrypted bytes

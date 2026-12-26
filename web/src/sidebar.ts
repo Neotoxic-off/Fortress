@@ -51,8 +51,8 @@ export function rowLocation(value: string | undefined): Location | undefined {
 }
 
 /** "12.4 GB encrypted · 1,284 items". */
-export function storageSummary(bytes: number, items: number): string {
-  return `${formatBytes(bytes)} encrypted · ${formatCount(items, "item")}`;
+export function storageSummary(bytes: number, files: number): string {
+  return `${formatBytes(bytes)} encrypted · ${formatCount(files, "file")}`;
 }
 
 /** The vault root, its folders in tree order opened down to the one on screen, then the Trash. */

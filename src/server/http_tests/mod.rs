@@ -14,7 +14,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::{AppState, Hello, SESSION_COOKIE, Settings, Updater, VaultGuards, router};
+use super::{
+    Announced, AppState, Hello, LocalNetwork, NearbyPc, SESSION_COOKIE, Settings, Updater,
+    VaultGuards, router,
+};
 use crate::explorer::tests::{EXE, FakeRegistry};
 use crate::grants::{GrantKind, Grants};
 use crate::handoff::Handoffs;
@@ -125,6 +128,41 @@ impl Hello for FakeHello {
 
     fn verify(&self, _: &str) -> anyhow::Result<bool> {
         Ok(self.verifies.load(Ordering::SeqCst))
+    }
+}
+
+/// A local network of one PC, which finds what it announces itself.
+#[derive(Default)]
+struct FakeNetwork(Arc<Mutex<Vec<NearbyPc>>>);
+
+/// Takes its PC off the network once dropped.
+struct FakeAnnounced(Arc<Mutex<Vec<NearbyPc>>>);
+
+impl Drop for FakeAnnounced {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+}
+
+impl LocalNetwork for FakeNetwork {
+    fn announce(&self, name: &str, code: &str) -> anyhow::Result<Announced> {
+        let (name, code): (String, String) = (name.to_owned(), code.to_owned());
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(NearbyPc { name, code });
+        Ok(Box::new(FakeAnnounced(Arc::clone(&self.0))))
+    }
+
+    fn find(&self) -> anyhow::Result<Vec<NearbyPc>> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
     }
 }
 
@@ -252,6 +290,7 @@ impl Server {
             input_idle: Box::new(move || idle.input_idle()),
             clock: Box::new(move || clock.now()),
             hello: Arc::clone(&hello) as Arc<dyn Hello>,
+            network: Arc::new(FakeNetwork::default()),
             fixed_relays: Some(fortress_sync::Relays::Loopback),
         });
         tokio::spawn(axum::serve(listener, router(state.clone())).into_future());

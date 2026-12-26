@@ -36,14 +36,6 @@
   }
 }
 
-/* Each wallpaper glow sets its own --drift-x and --drift-y. */
-@keyframes drift {
-  50% {
-    opacity: 0.75;
-    transform: translate(var(--drift-x), var(--drift-y)) scale(1.05);
-  }
-}
-
 /* The sweep crosses the window in most of its cycle and waits off screen only briefly. */
 @keyframes sweep {
   from {
@@ -64,6 +56,19 @@
   85%,
   to {
     transform: translateX(-100vw);
+  }
+}
+
+/* Jumps from dim to lit, without a fade. */
+@keyframes step-dot {
+  0%,
+  40% {
+    opacity: 1;
+  }
+
+  41%,
+  100% {
+    opacity: 0.25;
   }
 }
 
@@ -109,7 +114,6 @@
     --motion-spin: 0s;
     --motion-shimmer: 0s;
     --motion-stagger: 0s;
-    --motion-drift: 0s;
     --motion-sweep: 0s;
   }
 }

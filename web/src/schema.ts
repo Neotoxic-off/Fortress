@@ -421,7 +421,7 @@ export function parseDevices(value: unknown): DeviceList {
 export type PairingState =
   | { readonly state: "idle" | "sending" | "declined" }
   | { readonly state: "waiting"; readonly secondsLeft: number }
-  | { readonly state: "asking"; readonly name: string; readonly number: string }
+  | { readonly state: "asking"; readonly name: string }
   | { readonly state: "added"; readonly name: string }
   | { readonly state: "failed"; readonly reason: string };
 
@@ -454,7 +454,6 @@ function parsePairing(value: unknown): PairingState {
     case "waiting":
       return { state, secondsLeft: read("secondsLeft", isNumber) };
     case "asking":
-      return { state, name: read("name", isString), number: read("number", isString) };
     case "added":
       return { state, name: read("name", isString) };
     case "failed":
@@ -490,18 +489,34 @@ export function parseInvitation(value: unknown): string {
   return fields(value, "The code")("code", isString);
 }
 
-/** The number to compare, on the PC that joins. */
+/** The number to type on the PC that has the vault. */
 export function parseJoinStarted(value: unknown): string {
   return fields(value, "The join reply")("number", isString);
 }
 
+/** A PC of the local network that adds another one now. */
+export interface NearbyPc {
+  readonly name: string;
+  readonly code: string;
+}
+
+export function parseNearby(value: unknown): NearbyPc[] {
+  return parseList(value, "The PCs nearby", (item: unknown): NearbyPc => {
+    const read: FieldReader = fields(item, "A PC nearby");
+    return { name: read("name", isString), code: read("code", isString) };
+  });
+}
+
 export type JoinState =
-  | { readonly state: "idle" | "waiting" | "joined" }
+  | { readonly state: "idle" | "waiting" | "arrived" | "joined" }
   | { readonly state: "failed"; readonly reason: string };
 
 export function parseJoin(value: unknown): JoinState {
   const read: FieldReader = fields(value, "The join status");
-  const state: JoinState["state"] = read("state", oneOf(["idle", "waiting", "joined", "failed"]));
+  const state: JoinState["state"] = read(
+    "state",
+    oneOf(["idle", "waiting", "arrived", "joined", "failed"]),
+  );
   return state === "failed" ? { state, reason: read("reason", isString) } : { state };
 }
 

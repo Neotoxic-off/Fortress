@@ -25,6 +25,7 @@ import {
   SchemaError,
   parseDevices,
   parseJoin,
+  parseNearby,
   parseSync,
 } from "./schema.js";
 import type { ImportProgress, Status } from "./schema.js";
@@ -581,7 +582,7 @@ describe("parseSync", () => {
   it.each<[Readonly<Record<string, unknown>>]>([
     [{ state: "idle" }],
     [{ state: "waiting", secondsLeft: 60 }],
-    [{ state: "asking", name: "Laptop", number: "123 456" }],
+    [{ state: "asking", name: "Laptop" }],
     [{ state: "sending" }],
     [{ state: "added", name: "Laptop" }],
     [{ state: "declined" }],
@@ -592,7 +593,7 @@ describe("parseSync", () => {
 
   it.each<[string, unknown]>([
     ["an unknown pairing", { ...SYNC, pairing: { state: "open" } }],
-    ["a number that is missing", { ...SYNC, pairing: { state: "asking", name: "Laptop" } }],
+    ["a name that is missing", { ...SYNC, pairing: { state: "asking" } }],
     ["last syncs that are no list", { ...SYNC, lastSyncs: {} }],
     ["no object", null],
   ])("rejects %s", (_: string, value: unknown) => {
@@ -623,10 +624,22 @@ describe("parseDevices", () => {
   });
 });
 
+describe("parseNearby", () => {
+  it("reads the PCs", () => {
+    const found: unknown[] = [{ name: "STUDIO-PC", code: "fortress1-00" }];
+    expect(parseNearby(found)).toEqual(found);
+  });
+
+  it.each<[unknown]>([[{}], [[{ name: "STUDIO-PC" }]]])("rejects %j", (value: unknown) => {
+    expect(() => parseNearby(value)).toThrow(SchemaError);
+  });
+});
+
 describe("parseJoin", () => {
   it.each<[Readonly<Record<string, unknown>>]>([
     [{ state: "idle" }],
     [{ state: "waiting" }],
+    [{ state: "arrived" }],
     [{ state: "joined" }],
     [{ state: "failed", reason: "It was declined." }],
   ])("reads %j", (join: Readonly<Record<string, unknown>>) => {

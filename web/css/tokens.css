@@ -14,6 +14,7 @@
   --color-accent-ink: #0a0a0b;
   --color-accent-light: #ffffff;
   --color-danger: #ee8a82;
+  --color-switch: #30d158;
   --color-white: #ffffff;
   --color-art: #1c1c1e;
   --color-sheet: #161618;
@@ -26,15 +27,12 @@
   --color-check-gap: #121213;
 
   /* Art (wallpaper, stage, folder) */
-  --wallpaper-base: #0a0a0b;
-  --wallpaper-glow: none;
   --stage-dot: rgba(255, 255, 255, 0.08);
   --stage-dot-lit: rgba(255, 255, 255, 0.6);
   --folder-back: #7c7c80;
   --folder-front: #c7c7cc;
 
   /* Accent tints */
-  --tint-weak: rgba(255, 255, 255, 0.05);
   --tint: rgba(255, 255, 255, 0.08);
   --tint-strong: rgba(255, 255, 255, 0.11);
   --tint-max: rgba(255, 255, 255, 0.14);
@@ -47,9 +45,9 @@
 
   /* Surfaces */
   --glass-window: rgba(24, 24, 26, 0.78);
-  --glass-raised: rgba(40, 40, 42, 0.9);
-  --glass-soft: rgba(40, 40, 42, 0.55);
-  --glass-drop: rgba(18, 18, 20, 0.75);
+  --glass-raised: #252527;
+  --glass-soft: rgba(24, 24, 26, 0.94);
+  --glass-drop: rgba(18, 18, 20, 0.9);
   --glass-frost: rgba(10, 10, 12, 0.45);
   --glass-capsule: rgba(255, 255, 255, 0.08);
   --fill-control: rgba(255, 255, 255, 0.07);
@@ -61,7 +59,7 @@
   --scrollbar: rgba(255, 255, 255, 0.18);
   --backdrop: rgba(0, 0, 0, 0.55);
   --viewer-backdrop: rgba(0, 0, 0, 0.94);
-  --gradient-soft: linear-gradient(160deg, #2c2c2e, #1c1c1e);
+  --art-fill: #232325;
   --gradient-shimmer: linear-gradient(
     100deg,
     transparent 30%,
@@ -86,37 +84,28 @@
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --highlight-raised: inset 0 1px 0 rgba(255, 255, 255, 0.1);
   --highlight-capsule: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --highlight-primary: inset 0 1px 0 rgba(255, 255, 255, 0.5);
   --highlight-danger: inset 0 1px 0 rgba(255, 255, 255, 0.4);
 
   /* Shadows */
-  --shadow-window: 0 40px 120px rgba(0, 0, 0, 0.55);
-  --shadow-dialog: 0 40px 120px rgba(0, 0, 0, 0.7);
-  --shadow-raised: 0 24px 60px rgba(0, 0, 0, 0.6);
+  --shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.45);
   --shadow-media: 0 40px 100px rgba(0, 0, 0, 0.6);
   --shadow-capsule: 0 12px 30px rgba(0, 0, 0, 0.35);
   --shadow-art: 0 8px 22px rgba(0, 0, 0, 0.35);
   --shadow-check: 0 4px 10px rgba(0, 0, 0, 0.4);
-  --shadow-primary: 0 8px 20px rgba(0, 0, 0, 0.35);
   --shadow-folder: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.3));
 
-  /* Blur */
-  --blur-window: blur(50px) saturate(0%);
-  --blur-raised: blur(40px) saturate(0%);
-  --blur-capsule: blur(30px) saturate(0%);
-  --blur-backdrop: blur(6px);
-  --blur-drop: blur(8px);
-
   /* Shape */
-  --radius-window: 26px;
+  --radius-window: 18px;
   --radius-sheet: 16px;
-  --radius-dialog: 28px;
-  --radius-panel: 18px;
+  --radius-dialog: 18px;
+  --radius-panel: 14px;
   --radius-menu: 14px;
   --radius-art: 12px;
   --radius-row: 9px;
+  --radius-field: 10px;
   --radius-pill: 999px;
-  --control-height: 44px;
+  --control-height: 36px;
   --control-height-small: 32px;
   --sidebar-width: 248px;
 
@@ -134,7 +123,6 @@
   --motion-spin: 800ms;
   --motion-shimmer: 1.4s;
   --motion-stagger: 12ms;
-  --motion-drift: 48s;
   --motion-sweep: 10s;
   --stage-grid-step: 24px;
   --stage-sweep-width: 28vw;
@@ -152,11 +140,8 @@
   --layer-toast: 50;
   --layer-resize: 60;
 
-  /* Title bar: the same in every theme, like the system frame it replaces */
+  /* Title bar: only the caption buttons show, over the window */
   --titlebar-height: 36px;
-  --titlebar: #000000;
-  --titlebar-border: rgba(255, 255, 255, 0.06);
-  --titlebar-text: #8e8e93;
   --caption-icon: #a1a1a6;
   --caption-hover: rgba(255, 255, 255, 0.08);
   --caption-close: #c42b1c;
@@ -184,7 +169,6 @@
   --color-paper-line: #dccfd6;
   --color-paper-block: #f3e6ec;
   --color-check-gap: #1a1218;
-  --tint-weak: rgba(244, 166, 198, 0.1);
   --tint: rgba(244, 166, 198, 0.12);
   --tint-strong: rgba(244, 166, 198, 0.16);
   --tint-max: rgba(244, 166, 198, 0.18);
@@ -195,30 +179,21 @@
   --danger-border: rgba(255, 154, 174, 0.25);
   --danger-wash: rgba(255, 154, 174, 0.08);
   --glass-window: rgba(26, 18, 24, 0.74);
-  --glass-raised: rgba(36, 25, 32, 0.88);
-  --glass-soft: rgba(36, 25, 32, 0.55);
-  --glass-drop: rgba(26, 14, 22, 0.72);
+  --glass-raised: #22171e;
+  --glass-soft: rgba(26, 18, 24, 0.94);
+  --glass-drop: rgba(26, 14, 22, 0.9);
   --glass-frost: rgba(20, 12, 18, 0.45);
   --backdrop: rgba(10, 6, 9, 0.55);
   --viewer-backdrop: rgba(8, 5, 7, 0.92);
-  --gradient-soft: linear-gradient(160deg, #3a2632, #211820);
+  --art-fill: #2c1e27;
   --hue-0: linear-gradient(135deg, #8c6be6, #c2557f);
   --hue-1: linear-gradient(135deg, #7b5bd6, #3f2c7a);
   --hue-2: linear-gradient(135deg, #c2557f, #6b2a4d);
   --hue-3: linear-gradient(135deg, #e58fb4, #9a4a8c);
   --hue-4: linear-gradient(135deg, #6e7be0, #7b5bd6);
   --hue-5: linear-gradient(135deg, #b06ad9, #5a2346);
-  --shadow-primary: 0 8px 20px rgba(244, 166, 198, 0.22);
-  --blur-window: blur(50px) saturate(160%);
-  --blur-raised: blur(40px) saturate(170%);
-  --blur-capsule: blur(30px) saturate(160%);
-  --wallpaper-base: #110b10;
-  --wallpaper-glow-1: #6b2a4d;
-  --wallpaper-glow-2: #5a2346;
-  --wallpaper-glow-3: #3a1f45;
   --stage-dot: rgba(255, 255, 255, 0.08);
   --stage-dot-lit: rgba(244, 166, 198, 0.6);
-  --wallpaper-glow: block;
   --folder-back: #d9789f;
   --folder-front: #f4a6c6;
 }
@@ -242,7 +217,6 @@
   --color-paper-line: #cfd8ea;
   --color-paper-block: #e8eef9;
   --color-check-gap: #0e1320;
-  --tint-weak: rgba(138, 180, 255, 0.1);
   --tint: rgba(138, 180, 255, 0.12);
   --tint-strong: rgba(138, 180, 255, 0.16);
   --tint-max: rgba(138, 180, 255, 0.18);
@@ -252,29 +226,20 @@
   --danger-tint: rgba(255, 120, 140, 0.14);
   --danger-border: rgba(255, 120, 140, 0.25);
   --danger-wash: rgba(255, 120, 140, 0.08);
-  --shadow-primary: 0 8px 20px rgba(138, 180, 255, 0.22);
-  --blur-window: blur(50px) saturate(160%);
-  --blur-raised: blur(40px) saturate(170%);
-  --blur-capsule: blur(30px) saturate(160%);
-  --wallpaper-glow: block;
   --glass-window: rgba(16, 21, 36, 0.76);
-  --glass-raised: rgba(26, 33, 52, 0.9);
-  --glass-soft: rgba(26, 33, 52, 0.55);
-  --glass-drop: rgba(12, 17, 32, 0.74);
+  --glass-raised: #181f31;
+  --glass-soft: rgba(16, 21, 36, 0.94);
+  --glass-drop: rgba(12, 17, 32, 0.9);
   --glass-frost: rgba(8, 12, 24, 0.45);
   --backdrop: rgba(4, 7, 14, 0.55);
   --viewer-backdrop: rgba(3, 5, 10, 0.93);
-  --gradient-soft: linear-gradient(160deg, #24304d, #151b2b);
+  --art-fill: #1c253a;
   --hue-0: linear-gradient(135deg, #5b7fe0, #2b3f86);
   --hue-1: linear-gradient(135deg, #4a6bd0, #1d2a5c);
   --hue-2: linear-gradient(135deg, #3f8fd8, #1c3f6e);
   --hue-3: linear-gradient(135deg, #8ab4ff, #4a5fb0);
   --hue-4: linear-gradient(135deg, #6b7be0, #2e3577);
   --hue-5: linear-gradient(135deg, #4fb0d8, #1f4a6a);
-  --wallpaper-base: #0a0d16;
-  --wallpaper-glow-1: #1f3366;
-  --wallpaper-glow-2: #1a2b57;
-  --wallpaper-glow-3: #20244f;
   --stage-dot: rgba(255, 255, 255, 0.08);
   --stage-dot-lit: rgba(138, 180, 255, 0.6);
   --folder-back: #5f86d6;
@@ -300,7 +265,6 @@
   --color-paper-line: #d2ded5;
   --color-paper-block: #e9f2ec;
   --color-check-gap: #0f1511;
-  --tint-weak: rgba(168, 213, 181, 0.1);
   --tint: rgba(168, 213, 181, 0.12);
   --tint-strong: rgba(168, 213, 181, 0.16);
   --tint-max: rgba(168, 213, 181, 0.18);
@@ -310,29 +274,20 @@
   --danger-tint: rgba(255, 130, 130, 0.14);
   --danger-border: rgba(255, 130, 130, 0.25);
   --danger-wash: rgba(255, 130, 130, 0.08);
-  --shadow-primary: 0 8px 20px rgba(168, 213, 181, 0.22);
-  --blur-window: blur(50px) saturate(160%);
-  --blur-raised: blur(40px) saturate(170%);
-  --blur-capsule: blur(30px) saturate(160%);
-  --wallpaper-glow: block;
   --glass-window: rgba(19, 26, 22, 0.76);
-  --glass-raised: rgba(30, 40, 34, 0.9);
-  --glass-soft: rgba(30, 40, 34, 0.55);
-  --glass-drop: rgba(14, 20, 17, 0.74);
+  --glass-raised: #1c2620;
+  --glass-soft: rgba(19, 26, 22, 0.94);
+  --glass-drop: rgba(14, 20, 17, 0.9);
   --glass-frost: rgba(9, 13, 11, 0.45);
   --backdrop: rgba(5, 8, 6, 0.55);
   --viewer-backdrop: rgba(4, 6, 5, 0.93);
-  --gradient-soft: linear-gradient(160deg, #2a3a30, #18211c);
+  --art-fill: #212d26;
   --hue-0: linear-gradient(135deg, #6fae86, #2e5a40);
   --hue-1: linear-gradient(135deg, #5a9a74, #1f3d2b);
   --hue-2: linear-gradient(135deg, #8fbf7a, #3f6131);
   --hue-3: linear-gradient(135deg, #a8d5b5, #4f8a68);
   --hue-4: linear-gradient(135deg, #6aa8a0, #24504b);
   --hue-5: linear-gradient(135deg, #b5c98a, #5a6b35);
-  --wallpaper-base: #0b0f0d;
-  --wallpaper-glow-1: #24452f;
-  --wallpaper-glow-2: #1e3a29;
-  --wallpaper-glow-3: #1f3431;
   --stage-dot: rgba(255, 255, 255, 0.08);
   --stage-dot-lit: rgba(168, 213, 181, 0.6);
   --folder-back: #6fae86;
@@ -349,5 +304,6 @@
     --hairline-faint: var(--tint-border);
     --hairline-strong: var(--tint-border);
     --track: var(--tint-border);
+    --stage-sheet-border: var(--tint-border);
   }
 }

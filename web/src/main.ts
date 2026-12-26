@@ -110,7 +110,7 @@ class Shell {
     },
   });
   private readonly exports: ExportMonitor = new ExportMonitor();
-  private readonly care: VaultCare = new VaultCare();
+  private readonly care: VaultCare;
   private readonly updates: UpdateMonitor = new UpdateMonitor();
   private readonly shares: ShareMonitor;
   private readonly browser: Browser;
@@ -124,6 +124,9 @@ class Shell {
   public constructor(settings: SettingsPage) {
     this.settings = settings;
     this.security = settings.security;
+    this.care = new VaultCare(() => {
+      settings.devices.reload();
+    });
     // An import may end after an idle lock skipped its question: the locked vault lists nothing.
     this.imports = new ImportMonitor(() =>
       this.onApp() ? this.browser.reload() : Promise.resolve(),

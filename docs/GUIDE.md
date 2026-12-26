@@ -129,7 +129,7 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   the password brings everything back. A selected folder stands for the files in it that have a
   preview. It guards Fortress, not Windows: whoever uses the PC can still switch to other windows.
 - **Themes:** Graphite (default), Rose, Midnight and Sage, picked in Settings. The theme, the
-  grid or list view, the sort order and the animated background are saved in
+  grid or list view, the sort order and the lock screen light are saved in
   `%APPDATA%\Fortress\config.json`, next to the vault location, so they hold across launches
   and show on the lock screen too.
 - **Protection settings in the vault:** screen capture, the auto-lock delay and update checks
@@ -140,8 +140,8 @@ Everything Fortress does, in detail. The short version is in the [README](../REA
   to this version, or if `settings.bin` was deleted) gets the defaults: capture hidden, auto-lock
   after 5 minutes, update checks on. Set them again once in Settings. `config.json` is never
   read for them, so editing it cannot relax them. A new vault keeps what you chose during setup.
-- **Animated background:** the colors behind the window drift slowly; turn it off in Settings,
-  under Appearance, to keep them still. Reduced motion in Windows stops it too.
+- **Lock screen light:** a light crosses the dots behind the lock screen; turn it off in Settings,
+  under Appearance. Reduced motion in Windows stops it too.
 - **Hidden from screen capture** by default: screenshots, recordings and screen sharing show the
   window blank, including your own screenshots of Fortress. Turn it off in Settings, under
   Privacy & Lock.
@@ -263,7 +263,7 @@ theme, the other preferences and the vault location are only remembered on each 
   is written and checked, and the backup is not changed. What the backup does not hold, or holds
   damaged too, is listed and left as it was. A backup made before a re-key cannot be used.
 - **Restore or move:** copy the `Fortress Vault` folder to the new place while Fortress is
-  closed, or plug in the backup drive. Start Fortress, choose **Open Existing Vault…** and pick
+  closed, or plug in the backup drive. Start Fortress, choose **Open a Vault on This PC** and pick
   that folder. Your password and recovery key work as before.
   A backup of a vault shared by several PCs opens, but no longer syncs: the PC counts as a new one in
   it. To share it again, run **Re-key Vault** there, then add the other PCs.
@@ -300,17 +300,22 @@ since are lost.
 A vault can live on several PCs, which sync with each other directly: there is no account
 and no server holding your files.
 
-1. On the PC that created the vault, or upgraded it, open Settings, under Devices, and choose **Add
-   Device…**. Copy the code it shows. It works once, for ten minutes, while the vault is unlocked.
-2. On the other PC, start Fortress and choose **Join from Another PC…**. Paste the code and choose
-   where to keep the vault. If that PC already has a vault, lock it and choose **Use Another
-   Vault…** first.
-3. Both PCs show a number. If it is the same, choose **Same Number, Add It** on the first PC. If it
-   is not, choose **Don’t Add**: someone else used the code.
-4. Type the vault's password on the new PC. Its files then start to arrive.
+Put both PCs on the same network, then:
+
+1. On the PC that created the vault, or upgraded it, choose **Devices** at the bottom left, then
+   **Add a PC**. Keep the vault unlocked: it waits ten minutes.
+2. On the other PC, start Fortress, choose **Use a Vault from Another PC** and pick the first PC in the
+   list. If that PC already has a vault, lock it and choose **Use Another Vault…** first.
+3. The new PC shows 6 digits. Type them on the first PC. If you did not start this, choose **Don’t
+   Add**.
+4. On the new PC, choose **Use This Vault**, then type the vault's password. Its files start to arrive.
+
+If the PCs are not on the same network, or the list stays empty, as on some guest networks, choose
+**Copy an invitation** on the first PC, send it to the other one, and there choose **Use an invitation**. The 6 digits
+are asked for all the same.
 
 - **Several vaults on one PC:** Fortress opens one at a time, and only that one syncs. To change,
-  lock it, choose **Use Another Vault…**, then **Open Existing Vault…**. The other stays where it is.
+  lock it, choose **Use Another Vault…**, then **Open a Vault on This PC**. The other stays where it is.
 - **When it syncs:** while the vault is unlocked on both PCs, usually within half a minute of a change.
   Locking stops it, and the next sync goes on from there. **Sync Now** does it at once.
 - **A file that has not arrived yet** is listed, but does not open: Fortress says so. Check Vault
@@ -320,7 +325,7 @@ and no server holding your files.
   large vault, make the first sync with both PCs on the same network.
 - **Relay:** PCs find each other through a relay, so sync needs the Internet even at home, except
   the first time. Fortress uses the public relays of n0, or your own (iroh-relay) once you enter its
-  address in Settings, under Devices, on every PC. Each vault has its own choice, tied to its folder:
+  address in Settings, under Devices, **Advanced**, on every PC. Each vault has its own choice, tied to its folder:
   enter it again if you move the vault. [How to run one](RELAY.md).
 - **Windows may ask** whether Fortress may use the network the first time. Allowing it helps PCs
   connect directly.
@@ -372,7 +377,7 @@ its version history and its online recycle bin. Delete them there too if they mu
   door. This is why the recovery key matters: print it or write it down, and keep it away from the
   computer.
 - **My PC died.** If you have a backup of the vault folder (from **Back Up Vault** or a copy of the
-  `Fortress Vault` folder), get Fortress on the new PC, choose **Open Existing Vault…** and pick
+  `Fortress Vault` folder), get Fortress on the new PC, choose **Open a Vault on This PC** and pick
   that folder. Your password and recovery key open it as before. Without a copy of the vault
   folder, the files cannot be brought back: Fortress keeps nothing anywhere else.
 - **Fortress says the vault is older than expected.** Some of its files are earlier copies than
@@ -398,7 +403,7 @@ its version history and its online recycle bin. Delete them there too if they mu
   3. If you have a backup, run **Repair from Backup** and pick the backup folder. Each damaged
      file is replaced with its checked copy from the backup.
   4. Files the backup does not hold can still be opened from an older backup: open it as a vault
-     (**Open Existing Vault…**), export the file, then import it into your vault.
+     (**Open a Vault on This PC**), export the file, then import it into your vault.
 
   Fortress also repairs some damage by itself: it keeps the previous list of files
   (`index.bin.bak`) and a copy of the header (`vault.json.bak`), and puts encrypted files it finds

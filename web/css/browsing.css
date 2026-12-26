@@ -76,7 +76,6 @@
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-pill);
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--shadow-raised);
   font-size: 12px;
   font-weight: 600;
@@ -161,7 +160,6 @@ body:has(#app:not([hidden])) .toasts {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-row);
   background: var(--glass-soft);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight);
 }
 

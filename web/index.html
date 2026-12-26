@@ -26,7 +26,7 @@
   <body>
     <!-- The window has no system frame: this bar moves it, and titlebar.ts runs the buttons. -->
     <div id="titlebar" class="titlebar">
-      <span class="titlebar-title">Fortress</span>
+      <span class="titlebar-space"></span>
       <button
         id="window-minimize"
         type="button"
@@ -76,55 +76,7 @@
       <div class="resize-edge resize-se" data-resize="se"></div>
       <div class="resize-edge resize-sw" data-resize="sw"></div>
     </div>
-    <!-- Each glow is its own layer: it is blurred once, then drifts by transform alone. -->
     <div class="wallpaper" aria-hidden="true">
-      <svg class="wallpaper-layer" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
-        <defs>
-          <filter id="wallpaper-blur" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="60" />
-          </filter>
-        </defs>
-        <rect class="wallpaper-base" width="1440" height="900" />
-      </svg>
-      <svg
-        class="wallpaper-layer wallpaper-glow wallpaper-drift-1"
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="xMidYMid slice"
-      >
-        <path
-          d="M-100 700 C 220 520, 420 800, 760 640 S 1260 420, 1560 560 V 1000 H -100 Z"
-          class="wallpaper-glow-1"
-          filter="url(#wallpaper-blur)"
-        />
-      </svg>
-      <svg
-        class="wallpaper-layer wallpaper-glow wallpaper-drift-2"
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="xMidYMid slice"
-      >
-        <ellipse
-          cx="1180"
-          cy="160"
-          rx="320"
-          ry="150"
-          class="wallpaper-glow-2"
-          filter="url(#wallpaper-blur)"
-        />
-      </svg>
-      <svg
-        class="wallpaper-layer wallpaper-glow wallpaper-drift-3"
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="xMidYMid slice"
-      >
-        <ellipse
-          cx="200"
-          cy="200"
-          rx="240"
-          ry="130"
-          class="wallpaper-glow-3"
-          filter="url(#wallpaper-blur)"
-        />
-      </svg>
       <!-- Shown behind the lock screen and onboarding only; each moving piece is its own layer. -->
       <div class="stage-art">
         <div class="stage-grid"></div>
@@ -193,6 +145,9 @@
       <symbol id="i-key" viewBox="0 0 20 20">
         <circle cx="7" cy="10" r="3.5" />
         <path d="M10.5 10 H17 M14.5 10 V13 M16.5 10 V12" />
+      </symbol>
+      <symbol id="i-laptop" viewBox="0 0 20 20">
+        <path d="M4 5.5 A1.5 1.5 0 0 1 5.5 4 H14.5 A1.5 1.5 0 0 1 16 5.5 V13 H4 Z M2 15.8 H18" />
       </symbol>
       <symbol id="i-lock" viewBox="0 0 20 20">
         <rect x="4" y="8.5" width="12" height="9" rx="2" />
@@ -316,48 +271,35 @@
 
     <!-- Setup wizard -->
     <main id="onboarding" class="center-stage" hidden>
-      <section id="step-welcome" class="sheet" aria-labelledby="welcome-title">
+      <section id="step-welcome" class="sheet sheet-welcome" aria-labelledby="welcome-title">
+        <div class="logo-slot logo-large" data-logo></div>
         <h1 id="welcome-title" class="display">Welcome to Fortress</h1>
-        <p class="lede">
-          A private vault for your photos, videos and documents. Everything is encrypted on this
-          computer, and only your password opens it.
-        </p>
-        <ul class="feature-list">
-          <li>
-            <span class="feature-tile"
-              ><svg class="icon feature-icon" aria-hidden="true"><use href="#i-lock" /></svg
-            ></span>
-            <span
-              ><strong>Encrypted on your device</strong>Each file is sealed with a key only your
-              password unlocks.</span
+        <p class="lede">An encrypted home for your files. Only your password opens it.</p>
+        <div class="choice-list">
+          <button id="welcome-start" type="button" class="choice">
+            <svg class="icon choice-icon" aria-hidden="true"><use href="#i-plus" /></svg>
+            <span class="choice-text"
+              ><strong class="choice-title">Create a New Vault</strong
+              ><span class="choice-detail">Start here if this is your first PC</span></span
             >
-          </li>
-          <li>
-            <span class="feature-tile"
-              ><svg class="icon feature-icon" aria-hidden="true"><use href="#i-folder" /></svg
-            ></span>
-            <span
-              ><strong>Moved in, not copied</strong>Imported files are encrypted, verified, then
-              removed from where they were.</span
-            >
-          </li>
-          <li>
-            <span class="feature-tile"
-              ><svg class="icon feature-icon" aria-hidden="true"><use href="#i-photos" /></svg
-            ></span>
-            <span
-              ><strong>Private previews</strong>Thumbnails and playback never leave the vault.</span
-            >
-          </li>
-        </ul>
-        <div class="sheet-actions">
-          <button id="welcome-join" type="button" class="button secondary">
-            Join from Another PC…
+            <svg class="icon choice-chevron" aria-hidden="true"><use href="#i-forward" /></svg>
           </button>
-          <button id="welcome-open" type="button" class="button secondary">
-            Open Existing Vault…
+          <button id="welcome-join" type="button" class="choice">
+            <svg class="icon choice-icon" aria-hidden="true"><use href="#i-laptop" /></svg>
+            <span class="choice-text"
+              ><strong class="choice-title">Use a Vault from Another PC</strong
+              ><span class="choice-detail">Copies it here and keeps both PCs up to date</span></span
+            >
+            <svg class="icon choice-chevron" aria-hidden="true"><use href="#i-forward" /></svg>
           </button>
-          <button id="welcome-start" type="button" class="button primary">Set Up Vault</button>
+          <button id="welcome-open" type="button" class="choice">
+            <svg class="icon choice-icon" aria-hidden="true"><use href="#i-folder" /></svg>
+            <span class="choice-text"
+              ><strong class="choice-title">Open a Vault on This PC</strong
+              ><span class="choice-detail">Pick its folder, also on an external drive</span></span
+            >
+            <svg class="icon choice-chevron" aria-hidden="true"><use href="#i-forward" /></svg>
+          </button>
         </div>
         <button id="welcome-back" type="button" class="link-button" hidden>
           Back to the Current Vault
@@ -392,7 +334,7 @@
             <span class="step-segment is-done"></span>
             <span class="step-segment"></span>
           </div>
-          <p class="eyebrow">Step 1 of 2</p>
+          <p class="step-label">Step 1 of 2</p>
         </div>
         <h1 id="location-title" class="title">Choose where to keep your vault</h1>
         <p class="lede">
@@ -420,22 +362,49 @@
       </section>
 
       <section id="step-join" class="sheet" aria-labelledby="join-title" hidden>
-        <h1 id="join-title" class="title">Join a vault from another PC</h1>
-        <form id="join-form" class="fields" novalidate>
-          <p class="lede">
-            On the PC that created the vault, open Settings, then Devices, and choose Add Device.
-            Paste the code it shows here.
-          </p>
-          <label class="field">
-            <span class="field-label">Code</span>
-            <textarea
-              id="join-code"
-              rows="4"
-              autocomplete="off"
-              spellcheck="false"
-              required
-            ></textarea>
-          </label>
+        <h1 id="join-title" class="title">Use a vault from another PC</h1>
+        <div id="join-choose" class="fields">
+          <div id="join-search" class="fields">
+            <div id="join-steps" class="fields">
+              <p class="lede">On the PC that has the vault:</p>
+              <ol class="pair-steps">
+                <li>Open Fortress and unlock it.</li>
+                <li>Choose <strong>Devices</strong>, at the bottom left.</li>
+                <li>Choose <strong>Add a PC</strong>. It then shows up here.</li>
+              </ol>
+            </div>
+            <p id="join-pick" class="lede" hidden>Choose the PC that has your vault.</p>
+            <div class="choice-list">
+              <p id="join-looking" class="choice-wait" role="status">
+                <span class="spinner" aria-hidden="true"></span>
+                Looking for your PC…
+              </p>
+              <div id="join-nearby"></div>
+            </div>
+            <p id="join-hint" class="hint" hidden>
+              Still nothing? Check that both PCs use the same Wi-Fi or network, and that Add a PC is
+              open on the other one.
+            </p>
+          </div>
+          <form id="join-form" class="fields" novalidate hidden>
+            <p class="lede">
+              On the PC that has the vault, choose Devices, Add a PC, then “Copy an invitation”.
+              Send it to this PC and paste it here.
+            </p>
+            <label class="field">
+              <span class="field-label">Invitation</span>
+              <textarea
+                id="join-code"
+                rows="4"
+                autocomplete="off"
+                spellcheck="false"
+                required
+              ></textarea>
+            </label>
+          </form>
+          <button id="join-use-code" type="button" class="link-button link-start">
+            Not on the same network? Use an invitation
+          </button>
           <div class="path-card">
             <svg class="icon path-icon" aria-hidden="true"><use href="#i-folder" /></svg>
             <div class="path-text">
@@ -451,20 +420,26 @@
           <p id="join-error" class="error" role="alert" hidden></p>
           <div class="sheet-actions">
             <button id="join-back" type="button" class="button secondary">Back</button>
-            <button id="join-submit" type="submit" class="button primary">Continue</button>
+            <button id="join-submit" type="submit" form="join-form" class="button primary" hidden>
+              Continue
+            </button>
           </div>
-        </form>
+        </div>
         <div id="join-waiting" class="fields" hidden>
-          <p class="lede">
-            The other PC now shows a number. If it is this one, confirm it there. If it is not,
-            cancel: someone else used the code.
-          </p>
           <p id="join-number" class="pair-number" aria-live="polite"></p>
-          <p class="hint">
-            You then type the vault’s password here. It is never sent from one PC to the other.
-          </p>
+          <p class="hint">The vault is copied here once the code is typed there.</p>
           <div class="sheet-actions">
             <button id="join-cancel" type="button" class="button secondary">Cancel</button>
+          </div>
+        </div>
+        <div id="join-arrived" class="fields" hidden>
+          <p class="lede">
+            Continue only if you just typed the code there yourself. Next, you type the vault’s
+            password here.
+          </p>
+          <div class="sheet-actions">
+            <button id="join-refuse" type="button" class="button secondary">Cancel</button>
+            <button id="join-accept" type="button" class="button primary">Use This Vault</button>
           </div>
         </div>
       </section>
@@ -475,11 +450,11 @@
             <span class="step-segment is-done"></span>
             <span class="step-segment is-done"></span>
           </div>
-          <p class="eyebrow">Step 2 of 2</p>
+          <p class="step-label">Step 2 of 2</p>
         </div>
         <h1 id="password-title" class="title">Create a master password</h1>
         <p class="lede">
-          This one password unlocks everything. Fortress cannot recover your files without it.
+          This one password opens your vault. Next, you get a recovery key in case you forget it.
         </p>
         <form id="password-form" class="fields" novalidate>
           <label class="field">
@@ -508,8 +483,8 @@
     <!-- Lock screen -->
     <main id="lock" class="center-stage" hidden>
       <form id="unlock-form" class="lock-panel" novalidate>
+        <div class="logo-slot logo-large" data-logo></div>
         <h1 class="display">Fortress</h1>
-        <p class="lede">Enter your password to unlock your vault.</p>
         <div class="password-capsule">
           <label for="unlock-password" class="visually-hidden">Password</label>
           <input
@@ -525,12 +500,13 @@
         </div>
         <p id="unlock-status" class="hint" aria-live="polite" hidden></p>
         <p id="unlock-error" class="error" role="alert" hidden></p>
-        <button id="forgot-button" type="button" class="link-button">Forgot password?</button>
-        <button id="other-vault-button" type="button" class="link-button">
-          Use Another Vault…
-        </button>
+        <div class="lock-links">
+          <button id="forgot-button" type="button" class="link-button">Forgot password?</button>
+          <button id="other-vault-button" type="button" class="link-button">
+            Use Another Vault…
+          </button>
+        </div>
         <p id="lock-path" class="fine-print"></p>
-        <p class="fine-print" data-version-label></p>
       </form>
       <form id="recover-form" class="lock-panel" aria-labelledby="recover-title" novalidate hidden>
         <h1 id="recover-title" class="title">Reset your password</h1>
@@ -570,11 +546,7 @@
     <!-- Vault browser -->
     <div id="app" class="app" hidden>
       <div class="window">
-        <nav class="sidebar" aria-label="Sidebar">
-          <div class="brand">
-            <div class="logo-slot logo-small" data-logo></div>
-            <span class="brand-name">Fortress</span>
-          </div>
+        <nav id="sidebar" class="sidebar" aria-label="Sidebar">
           <div id="library-section" class="sidebar-section" hidden>
             <p class="section-title">Library</p>
             <div id="library-nav" class="nav-list"></div>
@@ -597,25 +569,25 @@
               </button>
             </div>
             <p id="storage-summary" class="fine-print"></p>
-            <div class="sidebar-actions">
+            <p id="sync-notice" class="fine-print" role="status" hidden></p>
+            <div class="nav-list sidebar-actions">
+              <button id="devices-button" type="button" class="nav-row">
+                <svg class="icon" aria-hidden="true"><use href="#i-laptop" /></svg>
+                Devices
+              </button>
+              <button id="settings-button" type="button" class="nav-row">
+                <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>
+                Settings
+              </button>
               <button
                 id="lock-button"
                 type="button"
-                class="button secondary"
+                class="nav-row"
                 title="Lock Vault (Ctrl+L)"
                 aria-keyshortcuts="Control+L"
               >
                 <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
                 Lock Vault
-              </button>
-              <button
-                id="settings-button"
-                type="button"
-                class="round-button"
-                aria-label="Settings"
-                title="Settings"
-              >
-                <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>
               </button>
             </div>
           </div>
@@ -623,7 +595,7 @@
 
         <main id="browser-pane" class="browser">
           <header class="toolbar">
-            <div class="segmented">
+            <div class="segmented nav-arrows">
               <button id="nav-back" type="button" class="segment" aria-label="Back" title="Back">
                 <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
               </button>
@@ -863,7 +835,7 @@
                 tabindex="-1"
                 data-section="devices"
               >
-                <svg class="icon" aria-hidden="true"><use href="#i-all" /></svg>
+                <svg class="icon" aria-hidden="true"><use href="#i-laptop" /></svg>
                 Devices
               </button>
               <button
@@ -893,6 +865,10 @@
                 About
               </button>
             </div>
+            <button id="settings-lock" type="button" class="settings-tab settings-lock">
+              <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
+              Lock Vault
+            </button>
           </nav>
 
           <div class="settings-content">
@@ -921,10 +897,10 @@
                 <div class="settings-row">
                   <div class="settings-row-text">
                     <label for="animated-background" class="settings-row-title">
-                      Animated background
+                      Lock screen light
                     </label>
                     <p id="animated-background-detail" class="settings-row-detail">
-                      The colors behind the window drift slowly. Off keeps them still.
+                      A light crosses the dots behind the lock screen. Off keeps them still.
                     </p>
                   </div>
                   <input
@@ -1057,7 +1033,7 @@
                 </div>
               </div>
               <h4 class="settings-subheading">Takes a while</h4>
-              <div class="settings-card settings-card-heavy">
+              <div class="settings-card">
                 <div class="settings-row">
                   <div class="settings-row-text">
                     <p class="settings-row-title">Re-key Vault</p>
@@ -1119,7 +1095,7 @@
                 </div>
               </div>
               <h4 class="settings-subheading">Changes files in the vault</h4>
-              <div class="settings-card settings-card-heavy">
+              <div class="settings-card">
                 <div class="settings-row">
                   <div class="settings-row-text">
                     <p class="settings-row-title">Repair from Backup</p>
@@ -1136,7 +1112,6 @@
                 <div id="upgrade-row" class="settings-row" hidden>
                   <div class="settings-row-text">
                     <p class="settings-row-title">Upgrade Vault</p>
-                    <p id="upgrade-status" class="settings-row-status"></p>
                     <p class="settings-row-detail">
                       Lets several PCs share this vault. Back up first: Fortress 1.0 and older
                       cannot open an upgraded vault, and an upgrade cannot be undone.
@@ -1160,57 +1135,60 @@
             >
               <h3 class="settings-heading">Devices</h3>
               <p id="devices-note" class="settings-note" hidden></p>
-              <div id="devices-content" hidden>
-                <div class="settings-card">
-                  <div class="settings-row">
-                    <div class="settings-row-text">
-                      <p class="settings-row-title">Sync</p>
-                      <p id="sync-line" class="settings-row-status"></p>
-                      <p class="settings-row-detail">
-                        Your PCs sync with each other, encrypted, while the vault is unlocked on
-                        both. Locking stops it.
-                      </p>
-                    </div>
-                    <div class="settings-control">
-                      <button id="sync-now-button" type="button" class="button secondary">
-                        Sync Now
-                      </button>
-                    </div>
+              <div id="devices-upgrade" class="settings-card" hidden>
+                <div class="settings-row">
+                  <svg class="icon device-icon" aria-hidden="true"><use href="#i-laptop" /></svg>
+                  <div class="settings-row-text">
+                    <p class="settings-row-title">Use this vault on several PCs</p>
+                    <p class="settings-row-detail">Upgrade the vault once, then add your PCs.</p>
+                  </div>
+                  <div class="settings-control">
+                    <button id="devices-upgrade-button" type="button" class="button primary">
+                      Upgrade Vault…
+                    </button>
                   </div>
                 </div>
-                <h4 class="settings-subheading">PCs with this vault</h4>
-                <div id="device-list" class="settings-card"></div>
-                <div class="settings-after-card">
-                  <button id="add-device-button" type="button" class="button primary">
-                    Add Device…
+              </div>
+              <div id="devices-content" hidden>
+                <div class="settings-card">
+                  <div id="device-list"></div>
+                  <button id="add-device-button" type="button" class="settings-row add-row">
+                    <svg class="icon device-icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                    Add a PC
                   </button>
                 </div>
-                <h4 class="settings-subheading">Relay</h4>
-                <div class="settings-card">
-                  <form id="relay-form" class="settings-row settings-row-stacked" novalidate>
-                    <div class="settings-row-text">
-                      <label for="relay-address" class="settings-row-title">Your own relay</label>
-                      <p id="relay-detail" class="settings-row-detail">
-                        PCs find each other through a relay, which also carries the encrypted data
-                        when they cannot connect directly. It sees their IP addresses, never what
-                        the vault holds. Leave this empty for the public relays of n0, which are
-                        slow for large files. Every PC must use the same relay.
-                      </p>
-                    </div>
-                    <div class="relay-fields field">
-                      <input
-                        id="relay-address"
-                        type="url"
-                        placeholder="https://relay.example.org"
-                        autocomplete="off"
-                        spellcheck="false"
-                        aria-describedby="relay-detail"
-                      />
-                      <button type="submit" class="button secondary">Save</button>
-                    </div>
-                    <p id="relay-error" class="error" role="alert" hidden></p>
-                  </form>
+                <div class="settings-footer">
+                  <p id="sync-line" role="status"></p>
+                  <button id="sync-now-button" type="button" class="link-button">Sync Now</button>
                 </div>
+                <details class="advanced">
+                  <summary>Advanced</summary>
+                  <div class="settings-card">
+                    <form id="relay-form" class="settings-row settings-row-stacked" novalidate>
+                      <div class="settings-row-text">
+                        <label for="relay-address" class="settings-row-title">Your own relay</label>
+                        <p id="relay-detail" class="settings-row-detail">
+                          PCs find each other through a relay, which also carries the encrypted data
+                          when they cannot connect directly. It sees their IP addresses, never what
+                          the vault holds. Leave this empty for the public relays of n0, which are
+                          slow for large files. Every PC must use the same relay.
+                        </p>
+                      </div>
+                      <div class="relay-fields field">
+                        <input
+                          id="relay-address"
+                          type="url"
+                          placeholder="https://relay.example.org"
+                          autocomplete="off"
+                          spellcheck="false"
+                          aria-describedby="relay-detail"
+                        />
+                        <button type="submit" class="button secondary">Save</button>
+                      </div>
+                      <p id="relay-error" class="error" role="alert" hidden></p>
+                    </form>
+                  </div>
+                </details>
               </div>
             </section>
 
@@ -1668,28 +1646,49 @@
       </div>
     </dialog>
 
-    <dialog id="pair-dialog" class="panel-dialog" aria-labelledby="pair-title">
-      <h2 id="pair-title" class="dialog-title">Add Device</h2>
-      <div id="pair-code-step" class="fields">
-        <p class="dialog-detail">
-          On the other PC, open Fortress and choose “Join from Another PC”, then paste this code.
-          Keep this window open: a lock cancels the code.
-        </p>
-        <label class="field">
-          <span class="field-label">Code</span>
-          <textarea id="pair-code" rows="6" readonly spellcheck="false"></textarea>
-        </label>
-        <button id="pair-copy" type="button" class="button secondary">Copy Code</button>
+    <dialog id="pair-dialog" class="panel-dialog pair-dialog" aria-labelledby="pair-title">
+      <div class="pair-art" aria-hidden="true">
+        <svg class="icon pair-laptop"><use href="#i-laptop" /></svg>
+        <span class="pair-link"><span></span><span></span><span></span></span>
+        <svg class="icon pair-check"><use href="#i-check" /></svg>
+        <svg class="icon pair-laptop"><use href="#i-laptop" /></svg>
       </div>
-      <p id="pair-message" class="dialog-detail" aria-live="polite"></p>
+      <h2 id="pair-title" class="dialog-title"></h2>
       <p id="pair-name" class="pair-name" hidden></p>
-      <p id="pair-number" class="pair-number" hidden></p>
-      <div class="dialog-actions">
-        <span class="spacer"></span>
-        <button id="pair-close" type="button" class="button secondary">Cancel</button>
-        <button id="pair-decline" type="button" class="button secondary" hidden>Don’t Add</button>
-        <button id="pair-accept" type="button" class="button primary" hidden>
-          Same Number, Add It
+      <p id="pair-message" class="dialog-detail" aria-live="polite"></p>
+      <div data-step="waiting" class="fields">
+        <ol class="pair-steps">
+          <li>
+            Open Fortress. If it asks for a password, choose <strong>Use Another Vault…</strong>
+          </li>
+          <li>Choose <strong>Use a Vault from Another PC</strong>.</li>
+          <li>Pick this PC in the list.</li>
+        </ol>
+        <p class="hint">Keep this PC unlocked until the other one is added.</p>
+        <p class="hint">
+          Not on the same network?
+          <button id="pair-copy" type="button" class="link-button">Copy an invitation</button>
+        </p>
+      </div>
+      <div data-step="asking" class="fields" hidden>
+        <div class="code-entry">
+          <input
+            id="pair-digits"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            aria-label="Code the other PC shows, 6 digits"
+          />
+        </div>
+      </div>
+      <p id="pair-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions pair-actions">
+        <button id="pair-close" type="button" autofocus class="button secondary">Cancel</button>
+        <button id="pair-decline" type="button" class="button secondary" data-step="asking" hidden>
+          Don’t Add
+        </button>
+        <button id="pair-retry" type="button" class="button primary" data-step="failed" hidden>
+          Try Again
         </button>
       </div>
     </dialog>

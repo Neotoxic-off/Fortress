@@ -34,9 +34,9 @@ const trash: NavEntry = { label: "Trash", icon: "trash", target: "trash", depth:
 
 describe("storageSummary", () => {
   it.each([
-    [12_400_000_000, 1284, "12.4 GB encrypted · 1,284 items"],
-    [0, 0, "0 bytes encrypted · 0 items"],
-    [500, 1, "500 bytes encrypted · 1 item"],
+    [12_400_000_000, 1284, "12.4 GB encrypted · 1,284 files"],
+    [0, 0, "0 bytes encrypted · 0 files"],
+    [500, 1, "500 bytes encrypted · 1 file"],
   ])("describes %s bytes in %s items as %s", (bytes: number, items: number, expected: string) => {
     expect(storageSummary(bytes, items)).toBe(expected);
   });

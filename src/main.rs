@@ -3,6 +3,7 @@
 mod explorer;
 mod grants;
 mod handoff;
+mod nearby;
 mod onedrive;
 mod protection;
 mod range;
@@ -159,6 +160,7 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
         updater: updater(&exe)?,
         input_idle: Box::new(protection::input_idle),
         clock: Box::new(Instant::now),
+        network: Arc::new(nearby::WindowsNetwork),
         hello: Arc::new(WindowsHello {
             window: Arc::clone(&window_handle),
         }),

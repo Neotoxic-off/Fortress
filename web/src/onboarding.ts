@@ -39,7 +39,7 @@ export class Onboarding {
     missing: required("missing-retry", HTMLButtonElement),
     location: required("location-next", HTMLButtonElement),
     password: required("password-new", HTMLInputElement),
-    join: required("join-code", HTMLTextAreaElement),
+    join: required("join-use-code", HTMLButtonElement),
   };
   private readonly locationPath: HTMLElement = required("location-path", HTMLElement);
   private readonly locationError: HTMLElement = required("location-error", HTMLElement);
@@ -117,6 +117,7 @@ export class Onboarding {
       this.showStep("location");
     });
     onClick("welcome-join", () => {
+      this.joinStep.open();
       this.showStep("join");
     });
     onClick("welcome-open", () => {

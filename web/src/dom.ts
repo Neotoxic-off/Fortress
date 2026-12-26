@@ -18,6 +18,7 @@ export type IconName =
   | "folder"
   | "folder-plus"
   | "forward"
+  | "laptop"
   | "lock"
   | "move"
   | "open"

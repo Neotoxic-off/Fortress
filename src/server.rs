@@ -44,7 +44,9 @@ use fortress_core::vault::{KeyMemory, RollbackRecords, Vault, VaultError};
 use zeroize::Zeroizing;
 
 use devices::Join;
+pub use devices::{LocalNetwork, NearbyPc};
 use error::{ApiError, blocking, internal};
+pub use fortress_sync::Announced;
 use fortress_sync::Relays;
 pub use reauth::Hello;
 use syncing::SyncState;
@@ -85,6 +87,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "api.js",
     "browser.js",
     "clipboard.js",
+    "codeentry.js",
     "devices.js",
     "devicespanel.js",
     "dialogs.js",
@@ -200,6 +203,7 @@ pub struct Settings {
     /// Times the grace of a confirmation that it is still the user.
     pub clock: Clock,
     pub hello: Arc<dyn Hello>,
+    pub network: Arc<dyn LocalNetwork>,
     /// In place of the relays the user chose, for tests.
     pub fixed_relays: Option<Relays>,
 }
@@ -234,6 +238,7 @@ struct Shared {
     input_idle: InputIdle,
     clock: Clock,
     hello: Arc<dyn Hello>,
+    network: Arc<dyn LocalNetwork>,
     /// What imports took since the vault was unlocked: shortcuts to these may be removed.
     imported_sources: Mutex<Vec<PathBuf>>,
     /// The recovery key a finished re-key made, until the page takes it.
@@ -329,6 +334,7 @@ impl AppState {
             input_idle: settings.input_idle,
             clock: settings.clock,
             hello: settings.hello,
+            network: settings.network,
             imported_sources: Mutex::default(),
             rekey_recovery_key: Mutex::default(),
             shown: RwLock::default(),
@@ -903,6 +909,8 @@ fn device_routes(state: &AppState) -> Router<AppState> {
             "/api/join",
             get(devices::join_status).post(devices::start_join),
         )
+        .route("/api/join/nearby", get(devices::nearby))
+        .route("/api/join/confirm", post(devices::confirm_join))
         .route("/api/join/cancel", post(devices::cancel_join))
 }
 

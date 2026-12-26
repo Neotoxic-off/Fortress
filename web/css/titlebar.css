@@ -9,19 +9,11 @@
   display: flex;
   align-items: center;
   height: var(--titlebar-height);
-  border-bottom: 1px solid var(--titlebar-border);
-  background: var(--titlebar);
   user-select: none;
 }
 
-.titlebar-title {
+.titlebar-space {
   flex: 1;
-  padding-left: 16px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--titlebar-text);
 }
 
 .caption-button {
@@ -174,15 +166,16 @@
     forced-color-adjust: none;
   }
 
-  .titlebar {
-    border-bottom: 1px solid CanvasText;
-  }
-
   .caption-button:hover,
   .caption-close:hover {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
+  }
+
+  /* The field over the cells is transparent, and so is its own outline. */
+  .code-entry input:focus ~ .code-cell.is-next {
+    outline: 2px solid Highlight;
   }
 
   .settings-switch {

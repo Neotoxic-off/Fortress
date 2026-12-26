@@ -4,9 +4,8 @@
 
 .app {
   position: fixed;
-  inset: var(--titlebar-height) 0 0;
+  inset: 0;
   display: flex;
-  padding: 14px;
   animation: fade var(--motion) var(--ease);
 }
 
@@ -14,11 +13,9 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-window);
+  padding-top: var(--titlebar-height);
   /* No blur of its own: inside it, glass such as the Photos headers would show sharp tiles. */
   background: var(--glass-window);
-  box-shadow: var(--highlight), var(--shadow-window);
   overflow: hidden;
 }
 
@@ -32,25 +29,13 @@
   flex-direction: column;
   gap: 22px;
   width: var(--sidebar-width);
-  margin: 10px;
+  margin: 0 10px 10px;
   padding: 16px 10px 14px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-panel);
   background: var(--fill-panel);
   box-shadow: var(--highlight);
   overflow-y: auto;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px;
-}
-
-.brand-name {
-  font-size: 15px;
-  font-weight: 700;
 }
 
 .sidebar-section {
@@ -122,6 +107,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.nav-row.is-active .nav-count {
+  color: inherit;
+}
+
 .folder-row {
   padding-left: calc(8px + var(--depth, 0) * 16px);
 }
@@ -129,7 +118,7 @@
 .sidebar-footer {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 0 10px;
 }
 
@@ -153,7 +142,7 @@
   flex-wrap: var(--toolbar-wrap, nowrap);
   align-items: center;
   gap: 5px 12px;
-  padding: 18px 24px 14px 18px;
+  padding: 4px 24px 14px 14px;
 }
 
 /* Where two rows are needed, this empty line sends the tools after it to the second one. */
@@ -209,11 +198,23 @@
   box-shadow: var(--highlight);
 }
 
+/* Quiet until pointed at: only what adds files stands out. */
+.nav-arrows,
+.toolbar .round-button {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.toolbar .round-button:hover:not(:disabled) {
+  background: var(--fill-control-hover);
+}
+
 .segment {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 42px;
+  width: calc(var(--control-height) + 2px);
+  height: calc(var(--control-height) - 2px);
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);

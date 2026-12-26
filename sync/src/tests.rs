@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use fortress_core::index::Node;
-use fortress_core::oplog::Devices;
+use fortress_core::oplog::{Devices, Standing};
 use fortress_core::testing::{FAST_KDF, PASSWORD, ScratchDir, TestResult, import};
 
 use super::*;
@@ -403,8 +403,9 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
     // Longer than a device may stay quiet: it is told to wait.
     tokio::time::sleep(Duration::from_secs(4)).await;
     let nothing_yet: bool = !root.exists() && a.known_devices()?.len() == devices_before;
-    let other_number: bool = on_a.answer_pairing("000 00x", true).is_err();
-    on_a.answer_pairing(&number, true)?;
+    let other_number: bool = on_a.enter_number("000 00x").is_err();
+    // As the user types it, without the space.
+    on_a.enter_number(&number.replace(' ', ""))?;
     let host: EndpointAddr = finishing.await??;
     let joined: Arc<Vault> = Arc::new(Vault::new(root, FAST_KDF).with_devices(keys));
     joined.unlock(PASSWORD)?;
@@ -427,8 +428,7 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
     assert_eq!(
         asked,
         Pairing::Asking {
-            name: "New PC".to_owned(),
-            number
+            name: "New PC".to_owned()
         }
     );
     assert_eq!(received.files, 1);
@@ -446,7 +446,7 @@ async fn a_device_the_user_declines_gets_nothing() -> TestResult {
         if cancelled {
             on_a.cancel_pairing();
         } else {
-            on_a.answer_pairing(&joining.number, false)?;
+            on_a.decline_pairing()?;
         }
         let root = scratch.0.join("new-vault");
         let refused: Result<EndpointAddr> =
@@ -484,7 +484,7 @@ async fn a_device_that_leaves_before_the_answer_can_no_longer_be_let_in() -> Tes
         tokio::time::sleep(Duration::from_millis(100)).await;
         state = on_a.pairing();
     }
-    let answered: Result<()> = on_a.answer_pairing(&number, true);
+    let answered: Result<()> = on_a.enter_number(&number);
     on_a.close().await;
     assert!(matches!(state, Pairing::Failed { .. }), "{state:?}");
     assert!(answered.is_err());
@@ -541,7 +541,7 @@ async fn a_device_that_could_not_write_its_vault_is_taken_out_again() -> TestRes
     let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
     let peers: usize = a.sync_peers()?.len();
     let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
-    on_a.answer_pairing(&joining.number, true)?;
+    on_a.enter_number(&joining.number)?;
     let arrived: Arrived = joining.receive().await?;
     let approved: usize = a.sync_peers()?.len();
     drop(arrived);
@@ -671,12 +671,76 @@ async fn a_code_past_its_life_lets_no_one_in() -> TestResult {
     let code: String = on_a.invite().await?;
     let joining: Joining = Joining::start(&code, &Relays::Loopback, "Slow user").await?;
     on_a.expire_code();
-    let answered: Result<()> = on_a.answer_pairing(&joining.number, true);
+    let answered: Result<()> = on_a.enter_number(&joining.number);
     drop(joining);
     on_a.close().await;
     assert_eq!(unused, (false, Pairing::Idle));
     assert!(late.is_err());
     assert!(answered.is_err());
+    assert_eq!(a.known_devices()?.len(), before);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_is_announced_until_a_device_used_it() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (_a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let announced: Arc<()> = Arc::default();
+    on_a.keep_announced(Box::new(Arc::clone(&announced)));
+    let waiting: usize = Arc::strong_count(&announced);
+    let _joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let used: usize = Arc::strong_count(&announced);
+    on_a.keep_announced(Box::new(Arc::clone(&announced)));
+    let late: usize = Arc::strong_count(&announced);
+    on_a.close().await;
+    assert_eq!((waiting, used, late), (2, 1, 1));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_before_the_new_pc_confirmed_removes_it_again() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    on_a.enter_number(&joining.number.clone())?;
+    let arrived: Arrived = joining.receive().await?;
+    on_a.cancel_pairing();
+    tokio::time::timeout(Duration::from_secs(10), arrived.closed()).await?;
+    let devices: Devices = Devices::new(scratch.0.join("late devices"));
+    let written: bool = arrived.write(&scratch.0.join("late"), &devices).is_ok();
+    let removed = async {
+        while !a
+            .known_devices()?
+            .iter()
+            .any(|device| device.standing == Standing::Removed)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), VaultError>(())
+    };
+    tokio::time::timeout(Duration::from_secs(10), removed).await??;
+    on_a.close().await;
+    assert!(!written);
+    assert!(!scratch.0.join("late").exists());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_wrong_numbers_turn_the_device_away() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
+    let before: usize = a.known_devices()?.len();
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let number: Number = joining.number.clone();
+    for _ in 0..3 {
+        assert!(on_a.enter_number("12345").is_err());
+    }
+    let late: Result<()> = on_a.enter_number(&number);
+    let refused: Result<Arrived> = joining.receive().await;
+    let ended: Pairing = on_a.pairing();
+    on_a.close().await;
+    assert!(late.is_err() && refused.is_err());
+    assert!(matches!(ended, Pairing::Failed { .. }), "{ended:?}");
     assert_eq!(a.known_devices()?.len(), before);
     Ok(())
 }

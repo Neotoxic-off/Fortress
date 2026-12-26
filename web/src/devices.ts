@@ -31,6 +31,12 @@ export function syncLine(status: SyncStatus): string {
   return relayed ? `${line} ${RELAYED}` : line;
 }
 
+/** What the sidebar says while files are still to come; empty when there is nothing to say. */
+export function arrivalLine(status: SyncStatus): string {
+  if (!status.on || status.filesLeft === 0) return "";
+  return `Still to arrive: ${formatCount(status.filesLeft, "file")}`;
+}
+
 export function deviceName(device: Pick<Device, "name">): string {
   return device.name ?? "New PC";
 }
@@ -57,48 +63,58 @@ export function isRemovable(device: Device, canManage: boolean): boolean {
   return canManage && device.standing === "approved" && !device.isThisOne;
 }
 
-/** What the Add Device dialog shows for each step. */
+/** The parts of the Add a PC dialog, one for each step. */
+export type PairingStep = "waiting" | "asking" | "sending" | "added" | "failed";
+
+/** What the Add a PC dialog shows for each step. */
 export interface PairingView {
+  readonly step: PairingStep;
+  readonly title: string;
   readonly message: string;
   /** What the other PC calls itself, which may be made up to mislead: shown on a line of its own. */
   readonly name: string | null;
-  /** The code still works: show it. */
-  readonly code: boolean;
-  /** The number both PCs show, with the question about it. */
-  readonly number: string | null;
-  readonly ended: boolean;
 }
 
 export function pairingView(pairing: PairingState): PairingView {
-  const base: PairingView = { message: "", name: null, code: false, number: null, ended: false };
   switch (pairing.state) {
-    case "idle":
-      return { ...base, message: "This code no longer works. Make a new one.", ended: true };
-    case "waiting": {
-      const minutes: number = Math.max(1, Math.ceil(pairing.secondsLeft / MINUTE_SECONDS));
-      const left: string = formatCount(minutes, "minute");
-      return { ...base, message: `It works once, for ${left} more.`, code: true };
-    }
+    case "waiting":
+      return {
+        step: "waiting",
+        title: "Add a PC",
+        message: "On the PC to add, with both on the same network:",
+        name: null,
+      };
     case "asking":
       return {
-        ...base,
-        message: "This PC wants to join. Add it only if it shows this same number:",
+        step: "asking",
+        title: "Type the code",
+        message: "This PC wants to join. Type the 6 digits on its screen.",
         name: pairing.name,
-        number: pairing.number,
       };
     case "sending":
-      return { ...base, message: "Adding the PC…" };
+      return {
+        step: "sending",
+        title: "Confirm on the other PC",
+        message: "The code is right. Choose “Use This Vault” on the other PC to finish.",
+        name: null,
+      };
     case "added":
       return {
-        ...base,
+        step: "added",
+        title: "PC added",
         message:
-          "This PC is added. Type the vault’s password on it; its files then arrive while both PCs are unlocked.",
+          "Now type the vault’s password on it. Keep Fortress unlocked on both PCs while the files arrive.",
         name: pairing.name,
-        ended: true,
       };
     case "declined":
-      return { ...base, message: "The PC was not added. It received nothing.", ended: true };
+      return failed("It received nothing.");
     case "failed":
-      return { ...base, message: pairing.reason, ended: true };
+      return failed(pairing.reason);
+    case "idle":
+      return failed("The time to join is over.");
   }
+}
+
+function failed(message: string): PairingView {
+  return { step: "failed", title: "The PC was not added", message, name: null };
 }

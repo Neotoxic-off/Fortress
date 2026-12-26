@@ -322,5 +322,11 @@ async function showSnippet(art: HTMLElement, file: FileNode): Promise<void> {
   const text: string = await fetchTextPreview(file.id).finally(() => {
     art.classList.remove("is-loading");
   });
+  // An empty file, or one that is not really text, still looks like a file.
+  if (text.trim() === "") {
+    art.classList.add("no-thumb");
+    art.prepend(glyph(fileKind(file.mime)));
+    return;
+  }
   art.prepend(element("pre", "snippet", text));
 }

@@ -108,15 +108,6 @@ describe("theme text contrast", () => {
     },
   );
 
-  it("title bar text reaches 4.5:1 on the title bar", () => {
-    const ratio: number = contrast(
-      hex(token("graphite", "titlebar-text")),
-      hex(token("graphite", "titlebar")),
-    );
-
-    expect(ratio).toBeGreaterThanOrEqual(BODY_TEXT_RATIO);
-  });
-
   it("measures black on white as 21:1", () => {
     expect(contrast([0, 0, 0], [255, 255, 255])).toBeCloseTo(21, 5);
   });

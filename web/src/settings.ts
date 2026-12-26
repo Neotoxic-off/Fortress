@@ -21,14 +21,23 @@ export class SettingsPage {
   public readonly security: SecuritySettings = new SecuritySettings();
   public readonly devices: DevicesPanel = new DevicesPanel();
   private readonly opener: HTMLButtonElement = required("settings-button", HTMLButtonElement);
+  private readonly devicesOpener: HTMLButtonElement = required("devices-button", HTMLButtonElement);
+  private openedBy: HTMLButtonElement = this.opener;
   private readonly tabs: ReadonlyMap<SettingsSection, HTMLButtonElement> = sectionTabs();
   private readonly refreshExplorer: () => Promise<void> = installExplorerSetting();
   private section: SettingsSection = "appearance";
 
   public constructor() {
     installPreferenceControls();
-    this.opener.addEventListener("click", () => {
-      this.open();
+    for (const opener of [this.opener, this.devicesOpener]) {
+      opener.addEventListener("click", () => {
+        this.openedBy = opener;
+        if (opener === this.devicesOpener) this.select("devices");
+        this.open();
+      });
+    }
+    required("settings-lock", HTMLButtonElement).addEventListener("click", () => {
+      required("lock-button", HTMLButtonElement).click();
     });
     required("settings-back", HTMLButtonElement).addEventListener("click", () => {
       this.close();
@@ -58,7 +67,7 @@ export class SettingsPage {
 
   private close(): void {
     leavePane("settings");
-    this.opener.focus();
+    this.openedBy.focus();
   }
 
   /** A vertical tab list: click a section, or move with the arrow keys, Home and End. */

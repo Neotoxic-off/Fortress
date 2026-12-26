@@ -8,7 +8,6 @@
   max-width: calc(100vw - 32px);
   border: 1px solid var(--hairline-strong);
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-window);
   box-shadow: var(--highlight-raised), var(--shadow-dialog);
   color: var(--color-text);
 }
@@ -26,7 +25,6 @@
 .panel-dialog::backdrop,
 .palette::backdrop {
   background: var(--backdrop);
-  backdrop-filter: var(--blur-backdrop);
 }
 
 /* Closing fades out: the dialog stays in the top layer, untouchable, until it has faded. */
@@ -280,8 +278,6 @@
   padding: 10px 12px 4px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--color-tertiary);
 }
 
@@ -334,6 +330,10 @@
   font-size: 11px;
   line-height: 14px;
   color: var(--color-tertiary);
+}
+
+.palette-option[aria-selected="true"] .palette-path {
+  color: inherit;
 }
 
 .palette-empty {

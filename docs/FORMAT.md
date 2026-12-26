@@ -1528,23 +1528,32 @@ a random secret (16), the length of its relay's address (1) and that address, th
 8 IP addresses its length (4 or 16), its bytes and its port (2, big-endian). It works once, for ten
 minutes, while the vault is unlocked, and is kept in memory only.
 
+Until a device uses it, the creator announces the code with the DNS-SD of Windows (`src/nearby.rs`,
+`win/src/nearby.rs`), as `fortress-<8 hex>._fortress._udp.local`, with the properties `name` (15
+characters at most) and `code0`, `code1`... (the code, in parts of 200 characters). The port means
+nothing: the addresses are in the code. Everything there is public to the local network.
+
 The new device makes its key and connects with ALPN `fortress/pair/1`, framed as above:
 
 1. `hello` with `secret` (hex), `name` and `commitment`: the hex of BLAKE3 in key derivation mode,
    context `fortress pairing commitment v1`, over a random 16-byte nonce. A wrong, used or expired
    secret is refused. The answer is a random 16-byte nonce of the creator.
-2. `reveal` with `nonce` (hex), which must match the commitment. Both devices then show a number:
+2. `reveal` with `nonce` (hex), which must match the commitment. Both devices then know a number, which the new one shows:
    the first 8 bytes of BLAKE3 in key derivation mode, context `fortress pairing number v1`, over
    the creator's id and the new device's id (64 hex digits each), the secret, the creator's nonce
    and the new device's, read as a little-endian `u64`, modulo 1 000 000. The ids are those the
    handshake proved. Each side is bound to its part before it knows the other's, so a device between
-   the two, even one that altered the code, has one chance in a million to show the same number.
-3. `files`, answered once the user confirmed the number on the creator, which then writes the
+   the two, even one that altered the code, has one chance in a million to have the same number.
+3. `files`, answered once the user typed the number on the creator (the third wrong one ends the
+   code; the first device to use a code is the only one), which then writes the
    `deviceAdd` (`Vault::let_in`): the length of `vault.json` (4 bytes, big-endian), `vault.json`, and
    the creator's log.
 
-The new device closes the connection with code 0 once it wrote its vault. When it closes with
-another code, or the files could not be sent, the creator removes it again (`bring_in`).
+The new device takes 256 MiB at most, asks the user to confirm, then writes its vault and closes the
+connection with code 0. When it closes with
+another code, does not confirm within 15 minutes, or the user cancels on the creator, or the files
+could not be sent, the creator closes the connection and removes it again (`bring_in`). The new
+device writes nothing once the connection is closed.
 
 The new device refuses a `vault.json` whose `genesisDevice` is not the device it connected to, and
 makes the folder with the header last (`Vault::write_joined`). It got nothing that opens the vault:

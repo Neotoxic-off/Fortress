@@ -14,11 +14,12 @@ use tokio::sync::Notify;
 use tokio::task::{AbortHandle, spawn_blocking};
 use tokio::time::Instant;
 
-use super::{ApiError, AppState, blocking, internal};
+use super::devices::computer_name;
+use super::{ApiError, AppState, LocalNetwork, blocking, internal};
 use fortress_core::journal;
 use fortress_core::oplog::{DeviceId, Devices};
 use fortress_core::vault::{Vault, VaultError};
-use fortress_sync::{EndpointAddr, Relays, SyncNode};
+use fortress_sync::{Announced, EndpointAddr, Relays, SyncNode};
 
 /// Between two syncs with the same device.
 const ROUND: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
@@ -140,7 +141,23 @@ impl AppState {
         let Some(node) = self.start_alone(Alone::GoesOn).await? else {
             return Ok(None);
         };
-        Ok(Some(node.invite().await))
+        let code: anyhow::Result<String> = node.invite().await;
+        if let Ok(code) = &code {
+            self.announce(&node, code.clone()).await?;
+        }
+        Ok(Some(code))
+    }
+
+    /// Lets the PCs of the local network find `code`. It still works typed when they cannot.
+    async fn announce(&self, node: &SyncNode, code: String) -> Result<(), ApiError> {
+        let network: Arc<dyn LocalNetwork> = Arc::clone(&self.0.network);
+        let announced: anyhow::Result<Announced> =
+            blocking(move || Ok(network.announce(&computer_name(), &code))).await?;
+        match announced {
+            Ok(announced) => node.keep_announced(announced),
+            Err(error) => journal::error(&format!("this PC cannot be found nearby: {error:#}")),
+        }
+        Ok(())
     }
 
     /// `start_sync`, for who holds `starting`.

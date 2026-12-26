@@ -161,6 +161,7 @@ describe("paletteActions", () => {
       "Import Folders…",
       "Back Up Vault…",
       "Check Vault…",
+      "Devices",
       "Settings",
       "Switch to List",
       "Lock Vault",

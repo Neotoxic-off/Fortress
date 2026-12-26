@@ -10,6 +10,8 @@ const PANE_IDS: Readonly<Record<Pane, string>> = {
 };
 
 export function showPane(pane: Pane): void {
+  // Settings has a menu of its own: one column of choices at a time.
+  required("sidebar", HTMLElement).hidden = pane === "settings";
   for (const [name, id] of Object.entries(PANE_IDS)) {
     required(id, HTMLElement).hidden = name !== pane;
   }

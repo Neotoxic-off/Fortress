@@ -198,7 +198,7 @@
 .no-thumb {
   display: grid;
   place-items: center;
-  background: var(--gradient-soft);
+  background: var(--art-fill);
 }
 
 .art-glyph {
@@ -350,7 +350,6 @@
   border: 1px solid var(--hairline-strong);
   border-radius: 30px;
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
   translate: -50% 0;
   transition:
@@ -452,7 +451,6 @@
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-menu);
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
   transition:
     opacity var(--motion-fast) var(--ease),

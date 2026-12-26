@@ -14,7 +14,6 @@
   border: 2px dashed var(--color-accent);
   border-radius: var(--radius-window);
   background: var(--glass-drop);
-  backdrop-filter: var(--blur-drop);
   pointer-events: none;
   animation: fade var(--motion-fast) var(--ease);
 }
@@ -82,7 +81,6 @@ body:has(#action-bar:not([hidden])) .job-panels {
   border: 1px solid var(--hairline-strong);
   border-radius: 22px;
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
   transition:
     opacity var(--motion) var(--ease),
@@ -187,7 +185,6 @@ body:has(#action-bar:not([hidden])) .job-panels {
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-pill);
   background: var(--glass-raised);
-  backdrop-filter: var(--blur-raised);
   box-shadow: var(--highlight-raised), var(--shadow-raised);
   font-size: 13px;
   font-weight: 500;
