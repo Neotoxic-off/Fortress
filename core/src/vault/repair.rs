@@ -77,6 +77,7 @@ impl Vault {
     // under Recovered waits until a lost blob can be told from one whose log did not arrive.
     pub(super) fn repair_files(&self, index: &Index) {
         self.promote_listed_staging(index);
+        self.restore_thumbs_folder();
         self.remove_interrupted_writes(index);
     }
 
@@ -143,6 +144,13 @@ impl Vault {
                 }
             }
             Err(error) => journal::error(&format!("could not look for sidecars: {error}")),
+        }
+    }
+
+    /// Copying a vault through a ZIP or a cloud can lose this folder while it is empty.
+    fn restore_thumbs_folder(&self) {
+        if let Err(error) = fs::create_dir_all(self.root.join(THUMBS_DIR)) {
+            journal::error(&format!("could not make the thumbnails folder: {error}"));
         }
     }
 

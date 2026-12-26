@@ -48,6 +48,10 @@ Deleting them there deletes your passwords.
 - The sidebar says how many files are still to arrive from your other PCs.
 - PCs find each other in the list only when both have this version; a copied invitation works with 1.1 too.
 
+### Fixed
+
+- A vault whose empty thumbnails folder was lost, by a ZIP or a cloud copy say, can be re-keyed again.
+
 ### Security
 
 - The number is now typed instead of compared, so it cannot be confirmed without a look at the other
