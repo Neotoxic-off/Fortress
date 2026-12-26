@@ -943,7 +943,7 @@ mod tests {
         together.write_chunks(&chunks[20..], true)?;
         let (blob, size): (Vec<u8>, u64) = together.finish()?;
         assert_eq!(size, plain.len() as u64);
-        assert!(decrypt_bytes(&key, &blob)? == plain);
+        assert_eq!(decrypt_bytes(&key, &blob)?, plain);
         Ok(())
     }
 
