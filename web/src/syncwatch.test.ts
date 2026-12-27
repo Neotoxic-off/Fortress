@@ -9,6 +9,8 @@ function status(arrivals: number): SyncStatus {
     syncing: false,
     arrivals,
     filesLeft: 0,
+    receiving: { active: false, filesLeft: 0, bytesTotal: 0, bytesLeft: 0 },
+    sending: { active: false, filesLeft: 0, bytesTotal: 0, bytesLeft: 0 },
     lastSyncs: [],
     pairing: { state: "idle" },
   };

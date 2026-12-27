@@ -366,6 +366,8 @@ are asked for all the same.
   lock it, choose **Use Another Vault…**, then **Open a Vault on This PC**. The other stays where it is.
 - **When it syncs:** while the vault is unlocked on both PCs, usually within half a minute of a change.
   Locking stops it, and the next sync goes on from there. **Sync Now** does it at once.
+- **How far it is:** the sidebar and the menu of Settings show what is still to arrive and to send,
+  shared folders included, with a progress bar and about how long it takes.
 - **A file that has not arrived yet** is listed, but does not open: Fortress says so. Check Vault
   and Back Up Vault name such files too, so back up a new PC only once it is up to date.
 - **Speed:** PCs on the same network, or that find a direct way to each other, sync fast. When they

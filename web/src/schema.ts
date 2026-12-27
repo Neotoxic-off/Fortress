@@ -556,6 +556,16 @@ export interface DeviceSync {
   readonly relayed: boolean;
 }
 
+/** Files on their way, in the vault and its shared folders together. */
+export interface Transfer {
+  /** Bytes may move now, so a time left can be told. */
+  readonly active: boolean;
+  readonly filesLeft: number;
+  /** Of the files being fetched, those that arrived meanwhile included. */
+  readonly bytesTotal: number;
+  readonly bytesLeft: number;
+}
+
 export interface SyncStatus {
   /** The vault is on the network: it has another device, or is being given one. */
   readonly on: boolean;
@@ -563,6 +573,9 @@ export interface SyncStatus {
   /** Grows each time something arrived. */
   readonly arrivals: number;
   readonly filesLeft: number;
+  readonly receiving: Transfer;
+  /** What the other PCs said they still wait for from this one. */
+  readonly sending: Transfer;
   /** The last sync with each device since the vault was unlocked. */
   readonly lastSyncs: readonly DeviceSync[];
   readonly pairing: PairingState;
@@ -596,6 +609,16 @@ function parseDeviceSync(value: unknown): DeviceSync {
   };
 }
 
+function parseTransfer(value: unknown): Transfer {
+  const read: FieldReader = fields(value, "A transfer");
+  return {
+    active: read("active", isBoolean),
+    filesLeft: read("filesLeft", isNumber),
+    bytesTotal: read("bytesTotal", isNumber),
+    bytesLeft: read("bytesLeft", isNumber),
+  };
+}
+
 export function parseSync(value: unknown): SyncStatus {
   const read: FieldReader = fields(value, "The sync status");
   const parts: JsonObject = isObject(value) ? value : {};
@@ -604,6 +627,8 @@ export function parseSync(value: unknown): SyncStatus {
     syncing: read("syncing", isBoolean),
     arrivals: read("arrivals", isNumber),
     filesLeft: read("filesLeft", isNumber),
+    receiving: parseTransfer(parts["receiving"]),
+    sending: parseTransfer(parts["sending"]),
     lastSyncs: parseList(parts["lastSyncs"], "The last syncs", parseDeviceSync),
     pairing: parsePairing(parts["pairing"]),
   };

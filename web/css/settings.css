@@ -12,6 +12,27 @@
   margin-top: auto;
 }
 
+.sync-notice,
+.sync-transfer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sync-notice {
+  gap: 12px;
+}
+
+.settings-menu > .sync-notice {
+  margin-top: auto;
+  padding: 0 10px;
+}
+
+.sync-notice:not([hidden]) + .settings-lock {
+  margin-top: 0;
+}
+
 .backup-reminder {
   display: flex;
   align-items: center;

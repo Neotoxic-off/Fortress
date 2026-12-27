@@ -7,14 +7,7 @@ import {
   removeDevice,
   syncNow,
 } from "./api.js";
-import {
-  arrivalLine,
-  deviceDetail,
-  deviceName,
-  isRemovable,
-  pairingView,
-  syncLine,
-} from "./devices.js";
+import { deviceDetail, deviceName, isRemovable, pairingView, syncLine } from "./devices.js";
 import { confirmRemoveDevice } from "./dialogs.js";
 import {
   button,
@@ -28,6 +21,8 @@ import {
 } from "./dom.js";
 import type { PairingDialog, PairingTarget } from "./pairing.js";
 import type { Device, DeviceList, PairingState, SyncStatus } from "./schema.js";
+import { SyncNotice } from "./syncnotice.js";
+import { TimeEstimate } from "./syncprogress.js";
 import { errorMessage, reportError, showToast } from "./toast.js";
 import { nowInSeconds } from "./vaultcare.js";
 
@@ -43,6 +38,13 @@ export class DevicesPanel {
   private readonly note: HTMLElement = required("devices-note", HTMLElement);
   private readonly relay: HTMLInputElement = required("relay-address", HTMLInputElement);
   private readonly relayError: HTMLElement = required("relay-error", HTMLElement);
+  /** The sidebar gives way to the menu of Settings, so each has one. */
+  private readonly notices: readonly SyncNotice[] = [
+    new SyncNotice("sync-notice"),
+    new SyncNotice("settings-sync-notice"),
+  ];
+  private readonly arrival: TimeEstimate = new TimeEstimate();
+  private readonly departure: TimeEstimate = new TimeEstimate();
   private readonly pairing: PairingDialog;
   private readonly target: PairingTarget = {
     kind: "pc",
@@ -99,7 +101,10 @@ export class DevicesPanel {
   /** Follows the sync while the page polls it. */
   public show(status: SyncStatus): void {
     this.status = status;
-    showMessage(required("sync-notice", HTMLElement), arrivalLine(status));
+    const now: number = nowInSeconds();
+    const arrivesIn: number | null = this.arrival.update(status.receiving, now);
+    const sentIn: number | null = this.departure.update(status.sending, now);
+    for (const notice of this.notices) notice.show(status, arrivesIn, sentIn);
     this.render();
   }
 

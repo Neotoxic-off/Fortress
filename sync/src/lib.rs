@@ -32,7 +32,7 @@ pub use iroh::EndpointAddr;
 #[cfg(any(test, feature = "test-support"))]
 pub use pairing::sample_code;
 pub use pairing::{Announced, Arrived, Joining, Kind, Number, Pairing, kind_of, pc_name};
-pub use progress::{LastSync, Progress};
+pub use progress::{LastSync, Progress, Transfer};
 
 use pairing::{Invitation, MOST_GUESTS};
 use progress::{Fetching, Tracker};
@@ -64,6 +64,10 @@ const FOLDER_FILES_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 30 } el
 const KEPT_BYTES: usize = 256 * 1024;
 /// Between two exchanges of changes while files, which may take hours, go on.
 const EXCHANGE_EVERY: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+/// Between two reports, to the device that sends files, of how far they are.
+const REPORT_EVERY: Duration = Duration::from_secs(2);
+/// For the answer to one: a report never holds a sync back for long.
+const REPORT_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 const JOURNAL_CHARS: usize = 300;
 const FINISHED: VarInt = VarInt::from_u32(0);
 const NOT_ALLOWED: VarInt = VarInt::from_u32(1);
@@ -626,9 +630,27 @@ async fn fetch_files(connection: &Connection, shared: &Arc<Shared>) -> Result<Re
     };
     let _fetching: Fetching = Fetching::begin(&shared.tracker);
     let missing: Vec<MissingBlob> = on_vault(shared, Vault::missing_blobs).await??;
+    let bytes: u64 = missing.iter().map(|blob| blob.total - blob.received).sum();
+    shared.tracker.to_fetch(missing.len() as u64, bytes);
+    if missing.is_empty() {
+        return Ok(Received::default());
+    }
+    let (under_way, ended): (watch::Sender<()>, watch::Receiver<()>) = watch::channel(());
+    let fetching = async move {
+        let received: Result<Received> = fetch_each_file(connection, shared, missing).await;
+        drop(under_way);
+        received
+    };
+    let (received, ()) = tokio::join!(fetching, report(connection, shared, ended));
+    received
+}
+
+async fn fetch_each_file(
+    connection: &Connection,
+    shared: &Arc<Shared>,
+    missing: Vec<MissingBlob>,
+) -> Result<Received> {
     let mut received: Received = Received::default();
-    let count: usize = missing.len();
-    shared.tracker.files_left(count);
     let started: Instant = Instant::now();
     for blob in missing {
         if shared.kind == Kind::Folder && started.elapsed() > FOLDER_FILES_LIMIT {
@@ -637,13 +659,35 @@ async fn fetch_files(connection: &Connection, shared: &Arc<Shared>) -> Result<Re
         }
         if fetch_file(connection, shared, &blob).await? {
             received.files += 1;
-            shared.tracker.files_left(count - received.files);
-            shared.tracker.arrived();
+            shared.tracker.file_arrived();
         } else {
             received.files_left += 1;
         }
     }
     Ok(received)
+}
+
+/// Tells the other device how far its files are, until `ended` closes. Stops at the first failure:
+/// an older Fortress does not know the request, and the sync goes on without.
+async fn report(connection: &Connection, shared: &Arc<Shared>, mut ended: watch::Receiver<()>) {
+    loop {
+        if !tell(connection, shared.tracker.read().receiving).await {
+            return;
+        }
+        if tokio::time::timeout(REPORT_EVERY, ended.changed())
+            .await
+            .is_ok()
+        {
+            break;
+        }
+    }
+    tell(connection, Transfer::default()).await;
+}
+
+async fn tell(connection: &Connection, transfer: Transfer) -> bool {
+    let request: Request = Request::Receiving { transfer };
+    let told = tokio::time::timeout(REPORT_LIMIT, ask(connection, &request)).await;
+    matches!(told, Ok(Ok(Ok(_))))
 }
 
 /// What became of a piece of a file.
@@ -722,11 +766,15 @@ async fn fetch_file(
                 break;
             }
             let length: u64 = piece.len() as u64;
-            match keep_piece(shared, &blob.id, offset, piece).await? {
-                Kept::Whole => return Ok(true),
-                Kept::Refused => return Ok(false),
-                Kept::Part => offset += length,
+            let kept: Kept = keep_piece(shared, &blob.id, offset, piece).await?;
+            if matches!(kept, Kept::Refused) {
+                return Ok(false);
             }
+            shared.tracker.bytes_arrived(length);
+            if matches!(kept, Kept::Whole) {
+                return Ok(true);
+            }
+            offset += length;
             read?;
         }
         if offset == start {
@@ -813,6 +861,9 @@ async fn serve(connection: Connection, shared: Arc<Shared>, device: DeviceId, si
             }
         });
     }
+    // None may still note a report after this.
+    answering.shutdown().await;
+    shared.tracker.sending(&device, Transfer::default());
 }
 
 async fn answer_one(
@@ -864,6 +915,10 @@ async fn answer_to(
         }
         Request::BlobPart { id, offset } => {
             on_vault(shared, move |vault| vault.blob_part(&id, offset, u64::MAX)).await?
+        }
+        Request::Receiving { transfer } => {
+            shared.tracker.sending(device, transfer);
+            Ok(Vec::new())
         }
         Request::FetchLogs | Request::FetchFiles if side == Side::Leading => {
             return Ok(Err(Refused::new(ONLY_THE_LEADER)));

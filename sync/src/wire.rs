@@ -14,6 +14,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::progress::Transfer;
+
 const REQUEST_LIMIT: usize = 4 * 1024;
 /// The bidirectional marks, embeddings, overrides and isolates of Unicode.
 const REORDERING: [char; 12] = [
@@ -86,6 +88,8 @@ pub enum Request {
     FetchLogs,
     /// Fetch the files of the device that asks, and answer once done.
     FetchFiles,
+    /// Tells how far the files the device that asks fetches are. Versions before 1.3.0 fail it.
+    Receiving { transfer: Transfer },
 }
 
 /// A request and the longest answer read to it.
@@ -97,7 +101,11 @@ impl Ask for Request {
     /// A log part holds at least one batch, however long: a large import is one.
     fn answer_limit(&self) -> usize {
         match self {
-            Self::LogEnds | Self::FolderKeys | Self::FetchLogs | Self::FetchFiles => 1024 * 1024,
+            Self::LogEnds
+            | Self::FolderKeys
+            | Self::FetchLogs
+            | Self::FetchFiles
+            | Self::Receiving { .. } => 1024 * 1024,
             Self::LogPart { .. } => MOST_LOG_PART_BYTES,
             Self::BlobPart { .. } => 9 * 1024 * 1024,
         }

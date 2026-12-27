@@ -31,12 +31,6 @@ export function syncLine(status: SyncStatus): string {
   return relayed ? `${line} ${RELAYED}` : line;
 }
 
-/** What the sidebar says while files are still to come; empty when there is nothing to say. */
-export function arrivalLine(status: SyncStatus): string {
-  if (!status.on || status.filesLeft === 0) return "";
-  return `Still to arrive: ${formatCount(status.filesLeft, "file")}`;
-}
-
 export function deviceName(device: Pick<Device, "name">): string {
   return device.name ?? "New PC";
 }

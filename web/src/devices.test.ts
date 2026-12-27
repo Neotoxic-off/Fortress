@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  arrivalLine,
   ago,
   deviceDetail,
   deviceName,
@@ -19,6 +18,8 @@ const STATUS: SyncStatus = {
   syncing: false,
   arrivals: 0,
   filesLeft: 0,
+  receiving: { active: false, filesLeft: 0, bytesTotal: 0, bytesLeft: 0 },
+  sending: { active: false, filesLeft: 0, bytesTotal: 0, bytesLeft: 0 },
   lastSyncs: [{ id: "b", at: NOW - 120, relayed: false }],
   pairing: { state: "idle" },
 };
@@ -76,16 +77,6 @@ describe("deviceDetail", () => {
 describe("deviceName", () => {
   it("falls back for a PC that has not said its name", () => {
     expect([deviceName(OTHER), deviceName({ name: null })]).toEqual(["Laptop", "New PC"]);
-  });
-});
-
-describe("arrivalLine", () => {
-  it.each<[string, Partial<SyncStatus>, string]>([
-    ["files are still to come", { on: true, filesLeft: 12 }, "Still to arrive: 12 files"],
-    ["everything arrived", { on: true, filesLeft: 0 }, ""],
-    ["the vault does not sync", { on: false, filesLeft: 12 }, ""],
-  ])("when %s", (_: string, change: Partial<SyncStatus>, expected: string) => {
-    expect(arrivalLine({ ...STATUS, ...change })).toBe(expected);
   });
 });
 

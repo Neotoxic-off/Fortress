@@ -308,7 +308,7 @@ impl AppState {
             title: name,
             role,
             arrivals: progress.arrivals,
-            files_left: progress.files_left,
+            files_left: progress.receiving.files_left,
             syncing: progress.fetching > 0,
             pairing: node.map_or(PairingStatus::Idle, |node| node.pairing().into()),
         })
@@ -451,7 +451,7 @@ enum FolderState {
         /// What the user may do; null once removed from the folder.
         role: Option<Role>,
         arrivals: u64,
-        files_left: usize,
+        files_left: u64,
         syncing: bool,
         pairing: PairingStatus,
     },

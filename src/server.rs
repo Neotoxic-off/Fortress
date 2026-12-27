@@ -156,6 +156,8 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "space.js",
     "sprites.js",
     "stage.js",
+    "syncnotice.js",
+    "syncprogress.js",
     "syncwatch.js",
     "tagsdialog.js",
     "theme.js",

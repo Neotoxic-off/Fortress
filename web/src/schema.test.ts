@@ -581,6 +581,8 @@ const SYNC: Readonly<Record<string, unknown>> = {
   syncing: false,
   arrivals: 2,
   filesLeft: 1,
+  receiving: { active: true, filesLeft: 1, bytesTotal: 100, bytesLeft: 40 },
+  sending: { active: false, filesLeft: 0, bytesTotal: 0, bytesLeft: 0 },
   lastSyncs: [{ id: "b", at: 1_800_000_000, relayed: false }],
   pairing: { state: "idle" },
 };
@@ -601,6 +603,7 @@ describe("parseSync", () => {
   it.each<[string, unknown]>([
     ["an unknown pairing", { ...SYNC, pairing: { state: "open" } }],
     ["a name that is missing", { ...SYNC, pairing: { state: "asking" } }],
+    ["no transfer", { ...SYNC, sending: null }],
     ["last syncs that are no list", { ...SYNC, lastSyncs: {} }],
     ["no object", null],
   ])("rejects %s", (_: string, value: unknown) => {

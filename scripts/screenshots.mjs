@@ -136,6 +136,8 @@ const SYNC = {
   syncing: false,
   arrivals: 0,
   filesLeft: 0,
+  receiving: { active: false, filesLeft: 0, bytesTotal: 0, bytesLeft: 0 },
+  sending: { active: false, filesLeft: 0, bytesTotal: 0, bytesLeft: 0 },
   lastSyncs: [],
   pairing: { state: "idle" },
 };
@@ -223,7 +225,7 @@ function answers(shot) {
 async function page(shot) {
   const html = await readFile(join(ROOT, "web/index.html"), "utf8");
   const look = Object.keys(LOOK).map((key) => `data-look-${key}="theme"`);
-  const tag = `<html lang="en" data-theme="${shot.theme ?? "graphite"}" ${look.join(" ")} data-version="1.2.0">`;
+  const tag = `<html lang="en" data-theme="${shot.theme ?? "graphite"}" ${look.join(" ")} data-version="1.3.0">`;
   return html.replace(/<html[^>]*>/u, tag);
 }
 

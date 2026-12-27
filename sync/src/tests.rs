@@ -374,15 +374,101 @@ async fn a_file_cut_by_a_lost_connection_keeps_what_arrived() -> TestResult {
     }));
     let lost: Result<Received> = on_a.sync_with(address).await;
     let received: u64 = a.missing_blobs()?[0].received;
+    let halfway: Transfer = on_a.progress().receiving;
     let on_b: SyncNode = local(&b).await?;
     let resumed: Received = on_a.sync_with(loopback(&on_b)).await?;
+    let whole: Transfer = on_a.progress().receiving;
     answering.abort();
     on_a.close().await;
     on_b.close().await;
     assert!(lost.is_err());
     assert_eq!(received, cut as u64);
+    assert_eq!(halfway.bytes_total - halfway.bytes_left, cut as u64);
+    assert_eq!(
+        (whole.bytes_total, whole.bytes_left),
+        (halfway.bytes_total, 0)
+    );
     assert_eq!(resumed.files, 1);
     assert_eq!(content(&a, "photo.bin")?, large);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_receives_files_reports_them_then_their_end() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let missing: MissingBlob = b.missing_blobs()?.pop().ok_or("nothing missing")?;
+    let (on_b, sending): (SyncNode, Endpoint) = (local(&b).await?, by_hand(&a).await?);
+    let address: EndpointAddr = at(&sending);
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let answering = tokio::spawn(answer_raw(sending, move |request| match request {
+        Request::LogEnds => (b"\0[]".to_vec(), true),
+        Request::BlobPart { .. } => (vec![1], true),
+        Request::Receiving { transfer } => (vec![0], tell.send(transfer).is_ok()),
+        _ => (vec![0], true),
+    }));
+    on_b.sync_with(address).await?;
+    let reports: (Option<Transfer>, Option<Transfer>) = (told.recv().await, told.recv().await);
+    answering.abort();
+    on_b.close().await;
+    let first: Transfer = Transfer {
+        files_left: 1,
+        bytes_total: missing.total,
+        bytes_left: missing.total,
+    };
+    assert_eq!(reports, (Some(first), Some(Transfer::default())));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_arrive_from_a_device_that_knows_no_reports() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let id: NodeId = b.missing_blobs()?.pop().ok_or("nothing missing")?.id;
+    let part: Vec<u8> = a.blob_part(&id, 0, u64::MAX)?;
+    let (on_b, older): (SyncNode, Endpoint) = (local(&b).await?, by_hand(&a).await?);
+    let address: EndpointAddr = at(&older);
+    let answering = tokio::spawn(answer_raw(older, move |request| match request {
+        Request::LogEnds => (b"\0[]".to_vec(), true),
+        Request::BlobPart { .. } => ([&[0], &part[..]].concat(), true),
+        // An older Fortress ends the stream without an answer.
+        Request::Receiving { .. } => (Vec::new(), true),
+        _ => (vec![0], true),
+    }));
+    let received: Received = on_b.sync_with(address).await?;
+    answering.abort();
+    on_b.close().await;
+    assert_eq!(received.files, 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_device_waits_for_is_known_until_it_leaves() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let (on_a, by_b): (SyncNode, Endpoint) = (local(&a).await?, by_hand(&b).await?);
+    let connection: Connection = by_b.connect(loopback(&on_a), PROTOCOL).await?;
+    let transfer: Transfer = Transfer {
+        files_left: 3,
+        bytes_total: 100,
+        bytes_left: 101,
+    };
+    ask(&connection, &Request::Receiving { transfer }).await??;
+    let during: HashMap<DeviceId, Transfer> = on_a.progress().sending;
+    connection.close(FINISHED, b"");
+    let forgotten = async {
+        while !on_a.progress().sending.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let left = tokio::time::timeout(Duration::from_secs(10), forgotten).await;
+    on_a.close().await;
+    let no_more_than_all: Transfer = Transfer {
+        bytes_left: 100,
+        ..transfer
+    };
+    assert_eq!(during, HashMap::from([(b.device_id()?, no_more_than_all)]));
+    assert!(left.is_ok());
     Ok(())
 }
 
@@ -509,7 +595,8 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
         }
     );
     assert!(theirs.arrivals > 0);
-    assert_eq!((theirs.files_left, theirs.fetching), (0, 0));
+    assert_eq!((theirs.receiving.files_left, theirs.fetching), (0, 0));
+    assert!(ours.sending.is_empty());
     assert_eq!((theirs.last_syncs.len(), ours.last_syncs.len()), (1, 1));
     assert!(waiting && nothing_yet && other_number);
     assert_eq!(

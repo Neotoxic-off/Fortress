@@ -24,7 +24,8 @@ use fortress_core::vault::{
     Joined, KnownDevice, Share, Vault, VaultError, new_share_secret, share_location,
 };
 use fortress_sync::{
-    Announced, Arrived, Joining, Kind, LastSync, Pairing, Progress, Relays, SyncNode, kind_of,
+    Announced, Arrived, Joining, Kind, LastSync, Pairing, Progress, Relays, SyncNode, Transfer,
+    kind_of,
 };
 
 const NOT_ADDING: &str = "No device is being added.";
@@ -171,6 +172,34 @@ struct DeviceSync {
     relayed: bool,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TransferStatus {
+    /// Bytes may move now, so a time left can be told.
+    active: bool,
+    #[serde(flatten)]
+    transfer: Transfer,
+}
+
+fn receiving(all: &[Progress]) -> TransferStatus {
+    let waiting = || all.iter().filter(|one| one.receiving.files_left > 0);
+    TransferStatus {
+        active: waiting().any(|one| one.fetching > 0),
+        transfer: waiting().map(|one| one.receiving).sum(),
+    }
+}
+
+fn sending(all: &[Progress]) -> TransferStatus {
+    let transfer: Transfer = all
+        .iter()
+        .flat_map(|one| one.sending.values().copied())
+        .sum();
+    TransferStatus {
+        active: transfer.files_left > 0,
+        transfer,
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SyncStatus {
@@ -179,7 +208,10 @@ pub(super) struct SyncStatus {
     syncing: bool,
     /// Grows each time something arrived, so the page knows to list the files again.
     arrivals: u64,
-    files_left: usize,
+    files_left: u64,
+    /// Here and in the open shared folders together.
+    receiving: TransferStatus,
+    sending: TransferStatus,
     last_syncs: Vec<DeviceSync>,
     pairing: PairingStatus,
 }
@@ -188,11 +220,19 @@ pub(super) struct SyncStatus {
 pub(super) async fn sync_status(Scoped(state): Scoped) -> Result<Json<SyncStatus>, ApiError> {
     let node: Option<Arc<SyncNode>> = state.sync_node()?;
     let progress: Progress = node.as_ref().map_or_default(|node| node.progress());
+    let mut all: Vec<Progress> = vec![progress.clone()];
+    if !state.is_about_a_folder() {
+        for folder in state.each_folder()? {
+            all.extend(folder.sync_node()?.map(|node| node.progress()));
+        }
+    }
     Ok(Json(SyncStatus {
         on: node.is_some(),
         syncing: progress.fetching > 0,
         arrivals: progress.arrivals,
-        files_left: progress.files_left,
+        files_left: progress.receiving.files_left,
+        receiving: receiving(&all),
+        sending: sending(&all),
         last_syncs: progress
             .last_syncs
             .into_iter()
@@ -665,4 +705,63 @@ async fn stop_join(state: &AppState) -> Result<JoinStatus, ApiError> {
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HALF: Transfer = Transfer {
+        files_left: 1,
+        bytes_total: 100,
+        bytes_left: 50,
+    };
+
+    #[test]
+    fn what_a_vault_and_its_folders_receive_adds_up_without_what_is_whole() {
+        let progress = |receiving: Transfer, fetching: usize| Progress {
+            receiving,
+            fetching,
+            ..Progress::default()
+        };
+        let whole: Transfer = Transfer {
+            files_left: 0,
+            bytes_total: 900,
+            bytes_left: 0,
+        };
+        let waiting: [Progress; 2] = [progress(HALF, 0), progress(whole, 1)];
+        let under_way: [Progress; 2] = [progress(HALF, 0), progress(HALF, 1)];
+        assert_eq!(
+            receiving(&waiting),
+            TransferStatus {
+                active: false,
+                transfer: HALF,
+            }
+        );
+        assert_eq!(
+            receiving(&under_way),
+            TransferStatus {
+                active: true,
+                transfer: [HALF, HALF].into_iter().sum(),
+            }
+        );
+    }
+
+    #[test]
+    fn what_every_device_waits_for_adds_up() -> Result<(), &'static str> {
+        let device = |digit: &str| DeviceId::try_from(digit.repeat(64)).map_err(|_| "not an id");
+        let progress: Progress = Progress {
+            sending: [(device("a")?, HALF), (device("b")?, HALF)].into(),
+            ..Progress::default()
+        };
+        assert_eq!(
+            sending(&[progress, Progress::default()]),
+            TransferStatus {
+                active: true,
+                transfer: [HALF, HALF].into_iter().sum(),
+            }
+        );
+        assert!(!sending(&[]).active);
+        Ok(())
+    }
 }

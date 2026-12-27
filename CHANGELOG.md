@@ -3,6 +3,16 @@
 What changed in each version of Fortress, newest first. Versions are `Major.Minor.Build`.
 Fortress shows the section of a new version in its What’s New tab before you install it.
 
+## [1.3.0] - 2026-12-28
+
+You now see how far a sync is, and about how long it still takes, wherever you are in Fortress.
+
+### Added
+
+- While files go between your PCs, the sidebar and the menu of Settings show a progress bar, how much
+  is done, and about how long the rest takes. Shared folders count too.
+- The PC that sends the files shows it as well, once both PCs have this version.
+
 ## [1.2.0] - 2026-12-26
 
 Fortress now keeps your passwords too, adding a PC no longer needs a long code, and the window can
