@@ -2,53 +2,53 @@
 <style>text{font-family:"Segoe UI",system-ui,sans-serif;font-size:12px;fill:#9198a1}.title,.value{font-weight:600;fill:#f0f6fc}.title{font-size:13px}</style>
 <g transform="translate(0 0)">
 <text x="0" y="14" class="title">Import one 512 MB file</text>
-<text x="0" y="36" class="note">8 s</text>
+<text x="0" y="36" class="note">4 s</text>
 <path d="M0 44 H218 M0 146 H218" stroke="#30363d"/>
-<polyline points="4.0,73.0 25.4,71.8 46.8,70.3 68.2,72.1 89.6,73.8 111.0,71.7 132.4,73.4 153.8,72.2 175.2,70.0 196.6,61.4 218.0,89.6" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="218" cy="89.577425" r="4" fill="#338ced"/>
-<text x="228" y="93.577425" class="value">4.4 s</text>
+<polyline points="4.0,85.9 23.5,59.0 42.9,60.4 62.4,85.7 81.8,80.6 101.3,77.0 120.7,55.9 140.2,85.3 159.6,73.9 179.1,74.8 198.5,91.4 218.0,83.3" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="218" cy="83.28275000000001" r="4" fill="#338ced"/>
+<text x="228" y="87.28275000000001" class="value">2.5 s</text>
 <text x="0" y="164" class="note">v0.1.0</text>
-<text x="218" y="164" text-anchor="end" class="note">v1.2.0</text>
+<text x="218" y="164" text-anchor="end" class="note">v1.3.0</text>
 </g>
 <g transform="translate(295 0)">
 <text x="0" y="14" class="title">Import 500 small files</text>
-<text x="0" y="36" class="note">25 s</text>
+<text x="0" y="36" class="note">10 s</text>
 <path d="M0 44 H218 M0 146 H218" stroke="#30363d"/>
-<polyline points="4.0,69.7 25.4,66.9 46.8,59.2 68.2,55.7 89.6,66.0 111.0,66.8 132.4,63.3 153.8,51.7 175.2,90.7 196.6,93.7 218.0,118.4" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="218" cy="118.375136" r="4" fill="#338ced"/>
-<text x="228" y="122.375136" class="value">6.8 s</text>
+<polyline points="4.0,63.7 23.5,71.2 42.9,72.3 62.4,67.0 81.8,70.4 101.3,70.0 120.7,70.4 140.2,66.2 159.6,85.0 179.1,79.4 198.5,120.9 218.0,121.1" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="218" cy="121.12322" r="4" fill="#338ced"/>
+<text x="228" y="125.12322" class="value">2.4 s</text>
 <text x="0" y="164" class="note">v0.1.0</text>
-<text x="218" y="164" text-anchor="end" class="note">v1.2.0</text>
+<text x="218" y="164" text-anchor="end" class="note">v1.3.0</text>
 </g>
 <g transform="translate(590 0)">
 <text x="0" y="14" class="title">Read the 512 MB file</text>
-<text x="0" y="36" class="note">5 s</text>
+<text x="0" y="36" class="note">1.5 s</text>
 <path d="M0 44 H218 M0 146 H218" stroke="#30363d"/>
-<polyline points="4.0,101.9 25.4,103.0 46.8,102.8 68.2,101.3 89.6,101.6 111.0,101.5 132.4,101.5 153.8,100.2 175.2,55.6 196.6,56.4 218.0,75.2" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="218" cy="75.21404" r="4" fill="#338ced"/>
-<text x="228" y="79.21404" class="value">3.5 s</text>
+<polyline points="4.0,98.6 23.5,96.9 42.9,99.6 62.4,100.2 81.8,99.1 101.3,99.3 120.7,99.7 140.2,100.1 159.6,55.2 179.1,55.1 198.5,78.3 218.0,78.4" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="218" cy="78.4488" r="4" fill="#338ced"/>
+<text x="228" y="82.4488" class="value">0.99 s</text>
 <text x="0" y="164" class="note">v0.1.0</text>
-<text x="218" y="164" text-anchor="end" class="note">v1.2.0</text>
+<text x="218" y="164" text-anchor="end" class="note">v1.3.0</text>
 </g>
 <g transform="translate(0 195)">
 <text x="0" y="14" class="title">Rename among 10,000 items</text>
-<text x="0" y="36" class="note">100 ms</text>
+<text x="0" y="36" class="note">25 ms</text>
 <path d="M0 44 H218 M0 146 H218" stroke="#30363d"/>
-<polyline points="4.0,70.3 25.4,78.8 46.8,72.4 68.2,68.8 89.6,66.5 111.0,71.6 132.4,64.2 153.8,60.4 175.2,89.8 196.6,98.2 218.0,96.2" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="218" cy="96.22399999999999" r="4" fill="#338ced"/>
-<text x="228" y="100.22399999999999" class="value">49 ms</text>
+<polyline points="4.0,77.0 23.5,79.5 42.9,80.7 62.4,79.9 81.8,80.3 101.3,79.9 120.7,79.5 140.2,49.3 159.6,92.1 179.1,92.6 198.5,93.4 218.0,92.1" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="218" cy="92.144" r="4" fill="#338ced"/>
+<text x="228" y="96.144" class="value">13 ms</text>
 <text x="0" y="164" class="note">v0.1.0</text>
-<text x="218" y="164" text-anchor="end" class="note">v1.2.0</text>
+<text x="218" y="164" text-anchor="end" class="note">v1.3.0</text>
 </g>
 <g transform="translate(295 195)">
 <text x="0" y="14" class="title">Unlock 10,000 items</text>
-<text x="0" y="36" class="note">1.5 s</text>
+<text x="0" y="36" class="note">0.4 s</text>
 <path d="M0 44 H218 M0 146 H218" stroke="#30363d"/>
-<polyline points="4.0,119.7 25.4,122.8 46.8,119.7 68.2,119.6 89.6,121.9 111.0,120.8 132.4,119.4 153.8,121.9 175.2,53.8 196.6,50.7 218.0,47.8" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="218" cy="47.8284" r="4" fill="#338ced"/>
-<text x="228" y="51.8284" class="value">1.4 s</text>
+<polyline points="4.0,127.6 23.5,125.8 42.9,127.6 62.4,126.8 81.8,126.3 101.3,126.9 120.7,126.7 140.2,127.3 159.6,66.7 179.1,63.6 198.5,64.5 218.0,64.2" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="218" cy="64.1705" r="4" fill="#338ced"/>
+<text x="228" y="68.1705" class="value">0.32 s</text>
 <text x="0" y="164" class="note">v0.1.0</text>
-<text x="218" y="164" text-anchor="end" class="note">v1.2.0</text>
+<text x="218" y="164" text-anchor="end" class="note">v1.3.0</text>
 </g>
 <text x="590" y="255">Time taken by each version:</text>
 <text x="590" y="273">lower is faster.</text>
