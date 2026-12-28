@@ -145,6 +145,27 @@ async fn a_removed_device_is_refused() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_removal_by_an_approved_device_travels_and_the_creator_then_refuses_it() -> TestResult {
+    let scratch: ScratchDir = ScratchDir::new()?;
+    let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;
+    let c: Arc<Vault> = Arc::new(joined(&scratch, &a, "c")?);
+    a.approve_device(&c.device_id()?)?;
+    let (on_a, on_b, on_c): (SyncNode, SyncNode, SyncNode) =
+        (local(&a).await?, local(&b).await?, local(&c).await?);
+    on_c.sync_with(loopback(&on_a)).await?;
+    on_b.sync_with(loopback(&on_a)).await?;
+    b.remove_device(&c.device_id()?)?;
+    on_b.sync_with(loopback(&on_a)).await?;
+    let refused: Result<Received> = on_c.sync_with(loopback(&on_a)).await;
+    on_a.close().await;
+    on_b.close().await;
+    on_c.close().await;
+    assert!(refused.is_err());
+    assert_eq!(a.sync_peers()?, [b.device_id()?]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_file_the_other_device_lacks_is_left_and_the_others_arrive() -> TestResult {
     let scratch: ScratchDir = ScratchDir::new()?;
     let (a, b): (Arc<Vault>, Arc<Vault>) = paired(&scratch)?;

@@ -110,7 +110,7 @@ impl From<KnownDevice> for Device {
 #[serde(rename_all = "camelCase")]
 pub(super) struct DeviceList {
     devices: Vec<Device>,
-    /// This device created the vault, so it may add and remove others.
+    /// This device created the vault, so it may add others.
     can_manage: bool,
     /// The user's own relay; null for the public ones.
     relay: Option<String>,
@@ -318,6 +318,22 @@ pub(super) async fn remove_device(
     // The others learn it now, not at the next round.
     state.sync_now()?;
     state.leave_if_alone().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeviceRename {
+    id: DeviceId,
+    name: String,
+}
+
+pub(super) async fn rename_device(
+    State(state): State<AppState>,
+    Json(change): Json<DeviceRename>,
+) -> Result<StatusCode, ApiError> {
+    let vault: Arc<Vault> = state.vault()?;
+    blocking(move || vault.rename_device(&change.id, &change.name)).await?;
+    state.sync_now()?;
     Ok(StatusCode::NO_CONTENT)
 }
 

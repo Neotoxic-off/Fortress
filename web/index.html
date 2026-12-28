@@ -1270,6 +1270,10 @@
                   <p id="sync-line" role="status"></p>
                   <button id="sync-now-button" type="button" class="link-button">Sync Now</button>
                 </div>
+                <details id="removed-devices" class="advanced" hidden>
+                  <summary>Removed PCs</summary>
+                  <div id="removed-device-list" class="settings-card"></div>
+                </details>
                 <details class="advanced">
                   <summary>Advanced</summary>
                   <div class="settings-card">
@@ -1805,14 +1809,35 @@
       </div>
       <h2 id="remove-device-title" class="alert-title"></h2>
       <p id="remove-device-detail" class="alert-detail">
-        It gets no new changes or files, and this is final. It keeps what it already has, and still
-        opens that with the password. If the PC was stolen, also run Re-key Vault and change the
-        password.
+        It gets no new changes or files, and this is final. Changes it made that have not reached
+        this PC yet are lost. It keeps what it already has, and still opens that with the password.
+        If the PC was stolen, also run Re-key Vault and change the password.
       </p>
       <div class="alert-actions">
         <button id="remove-device-cancel" type="button" class="button secondary">Cancel</button>
         <button id="remove-device-confirm" type="button" class="button danger">Remove</button>
       </div>
+    </dialog>
+
+    <dialog id="rename-device-dialog" class="panel-dialog" aria-labelledby="rename-device-title">
+      <form id="rename-device-form" class="fields" novalidate>
+        <h2 id="rename-device-title">Rename PC</h2>
+        <label class="field">
+          <span class="field-label">Name, as every PC of the vault shows it</span>
+          <input
+            id="rename-device-name"
+            type="text"
+            maxlength="64"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <p id="rename-device-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="rename-device-cancel" type="button" class="button secondary">Cancel</button>
+          <button id="rename-device-submit" type="submit" class="button primary">Rename</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog

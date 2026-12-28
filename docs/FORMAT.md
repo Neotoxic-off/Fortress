@@ -1414,17 +1414,17 @@ frame `seq` count frames; `DeviceRemove`'s `lastSeq` counts entries.
 `op` is internally tagged by `"op"`; tags and field names are camelCase (`Op`). Unknown fields are
 ignored; an unknown `op` makes the batch unparsable, so the frame counts as newer.
 
-| `op`           | Fields                                                | Meaning                                                    |
-| -------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
-| `genesis`      | `vault`: the `vaultId`                                | first entry of the creator's log                           |
-| `deviceJoin`   | none                                                  | first entry of every other device's log                    |
-| `deviceAdd`    | `device`: a device id                                 | the creator approves the device: its log may be sent on    |
-| `deviceName`   | `name`: 1 to 64 characters, no control character      | what the device whose log holds it calls itself            |
-| `deviceRemove` | `device`: a device id, `lastSeq`: integer             | the device's entries numbered past `lastSeq` stop counting |
-| `create`       | `id`, `name`, `place`, `modified`, `kind`             | a new item, with its first name and place                  |
-| `rename`       | `id`, `name`                                          | the item's name                                            |
-| `place`        | `id`, `place`                                         | where the item is                                          |
-| `purge`        | `ids`: array of ids, at most `MAX_PURGE_IDS` = 10 000 | items deleted for good; nothing brings them back           |
+| `op`           | Fields                                                       | Meaning                                                                                     |
+| -------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `genesis`      | `vault`: the `vaultId`                                       | first entry of the creator's log                                                            |
+| `deviceJoin`   | none                                                         | first entry of every other device's log                                                     |
+| `deviceAdd`    | `device`: a device id, `name`: as in `deviceName`, or absent | the creator approves the device: its log may be sent on; `name` is what the author calls it |
+| `deviceName`   | `name`: 1 to 64 characters, no control character             | what the device whose log holds it calls itself                                             |
+| `deviceRemove` | `device`: a device id, `lastSeq`: integer                    | the device's entries numbered past `lastSeq` stop counting                                  |
+| `create`       | `id`, `name`, `place`, `modified`, `kind`                    | a new item, with its first name and place                                                   |
+| `rename`       | `id`, `name`                                                 | the item's name                                                                             |
+| `place`        | `id`, `place`                                                | where the item is                                                                           |
+| `purge`        | `ids`: array of ids, at most `MAX_PURGE_IDS` = 10 000        | items deleted for good; nothing brings them back                                            |
 
 - `place` is `{"in":"folder","parent":<id or null>}` (`null` is the vault root) or
   `{"in":"trash","at":<seconds>,"fromParent":<id or null>}` (`Place`): one field, so a move and a
@@ -1470,9 +1470,11 @@ Only entries of logs that count are applied (`core/src/oplog/roster.rs`, `counte
 Whoever has the vault folder and the password can write a log there, so no approval is needed for a
 log in the folder to count. An approval decides which logs travel between devices: a device is
 **approved** when the creator's log, if it counts, holds a `deviceAdd` naming it and no
-`deviceRemove` does, in any order (`Roster::standing`). A removal is final: at its next unlock a
+`deviceRemove` that counts names it, in any order (`Roster::standing`). A removal is final: at its next unlock a
 removed device takes a new id, which waits for an approval (`Vault::open_logs`). A device's name is
-the last `deviceName` of its log that counts (`Roster::name`).
+the one with the latest stamp among the `deviceName`s of its log that count and the `name`s that a
+`deviceAdd` in the log of the creator or of an approved device gives it (`Roster::name`). A
+`deviceAdd` outside the creator's log approves nothing. Fortress 1.3.0 and earlier ignore its `name`.
 
 While the creator's log is missing or damaged, a removal may be lost: no device then counts as
 approved, and a device starts a new log rather than add to one that may be cut. When that log is there
@@ -1481,11 +1483,17 @@ creator's log cut exactly at the end of a frame, or replaced by an older copy, r
 must remember where the creator's log ended when it last saw it. A device is not removed while its
 own log is damaged or cannot be read, as the cut would lose the entries that are not seen.
 
-Only the creator removes a device (`cuts`): when the creator's log counts, each `deviceRemove` in it
-cuts the named device's entries numbered past `lastSeq`; two removals of one device keep the lower
-number. A `deviceRemove` in any other log is ignored, so a stolen device cannot remove the others,
-and one naming the creator is ignored too. When the creator device is lost, a re-key on another
-device makes that one the creator.
+The creator, and any device its log holds a `deviceAdd` for, remove a device (`cuts`): when the
+creator's log counts, each `deviceRemove` in one of their logs cuts the named device's entries
+numbered past `lastSeq`; two removals of one device keep the lower number. A `deviceRemove` in any
+other log is ignored, and so is one naming the creator. A removal also stops counting when it is
+itself past a cut the creator made, and only then: two devices that remove each other are both out,
+whatever the order the logs arrive in. A stolen device can thus remove the others, but not the
+creator, until the creator removes it. When the creator device is lost, a re-key on another device
+makes that one the creator.
+
+Fortress 1.3.0 and earlier ignore a `deviceRemove` outside the creator's log: they go on syncing with
+the removed device until they are updated.
 
 ### The merge
 

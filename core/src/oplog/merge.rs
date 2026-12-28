@@ -645,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn a_removal_by_a_device_other_than_the_creator_is_ignored() {
+    fn a_removal_by_a_device_the_creator_did_not_approve_is_ignored() {
         let index: Index = merged(&[
             entry(2, 1, 10, file(1, "by two.txt", None)),
             entry(
@@ -764,8 +764,24 @@ mod tests {
         let kept: Entry = entry(2, 1, 10, folder(1, "Photos", None));
         let with_devices: [Entry; 4] = [
             kept.clone(),
-            entry(1, 1, 5, Op::DeviceAdd { device: device(2) }),
-            entry(1, 2, u64::MAX, Op::DeviceAdd { device: device(3) }),
+            entry(
+                1,
+                1,
+                5,
+                Op::DeviceAdd {
+                    device: device(2),
+                    name: None,
+                },
+            ),
+            entry(
+                1,
+                2,
+                u64::MAX,
+                Op::DeviceAdd {
+                    device: device(3),
+                    name: None,
+                },
+            ),
             entry(
                 2,
                 2,

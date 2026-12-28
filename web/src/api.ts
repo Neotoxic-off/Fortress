@@ -316,6 +316,10 @@ export async function removeDevice(id: string): Promise<void> {
   await post("/api/devices/remove", { id });
 }
 
+export async function renameDevice(id: string, name: string): Promise<void> {
+  await post("/api/devices/name", { id, name });
+}
+
 /** The user's own relay, or null for the public ones. */
 export async function chooseRelay(relay: string | null): Promise<void> {
   await post("/api/devices/relay", { relay });

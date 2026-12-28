@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   ago,
+  canChangeOthers,
   deviceDetail,
   deviceName,
   isRemovable,
+  isRenamable,
   type PairingStep,
   type PairingView,
   pairingView,
@@ -80,15 +82,42 @@ describe("deviceName", () => {
   });
 });
 
+describe("canChangeOthers", () => {
+  it.each<[Device["standing"], boolean]>([
+    ["creator", true],
+    ["approved", true],
+    ["waiting", false],
+    ["removed", false],
+  ])("on a PC that is %s", (standing: Device["standing"], expected: boolean) => {
+    expect(canChangeOthers([OTHER, { ...OTHER, id: "a", standing, isThisOne: true }])).toBe(
+      expected,
+    );
+  });
+});
+
 describe("isRemovable", () => {
   it.each<[string, Partial<Device>, boolean, boolean]>([
-    ["an added PC, by the creator", {}, true, true],
-    ["an added PC, by another PC", {}, false, false],
+    ["an added PC", {}, true, true],
+    ["a PC that waits", { standing: "waiting" }, true, true],
+    ["an added PC, by one that may not", {}, false, false],
     ["the creator", { standing: "creator" }, true, false],
     ["a removed PC", { standing: "removed" }, true, false],
     ["this PC", { isThisOne: true }, true, false],
-  ])("for %s", (_: string, change: Partial<Device>, canManage: boolean, expected: boolean) => {
-    expect(isRemovable({ ...OTHER, ...change }, canManage)).toBe(expected);
+  ])("for %s", (_: string, change: Partial<Device>, mayChange: boolean, expected: boolean) => {
+    expect(isRemovable({ ...OTHER, ...change }, mayChange)).toBe(expected);
+  });
+});
+
+describe("isRenamable", () => {
+  it.each<[string, Partial<Device>, boolean, boolean]>([
+    ["an added PC", {}, true, true],
+    ["the creator", { standing: "creator" }, true, true],
+    ["a PC that waits", { standing: "waiting" }, true, false],
+    ["a removed PC", { standing: "removed" }, true, false],
+    ["an added PC, by one that may not", {}, false, false],
+    ["this PC, which waits", { isThisOne: true, standing: "waiting" }, false, true],
+  ])("for %s", (_: string, change: Partial<Device>, mayChange: boolean, expected: boolean) => {
+    expect(isRenamable({ ...OTHER, ...change }, mayChange)).toBe(expected);
   });
 });
 

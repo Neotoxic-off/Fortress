@@ -3,6 +3,24 @@
 What changed in each version of Fortress, newest first. Versions are `Major.Minor.Build`.
 Fortress shows the section of a new version in its What’s New tab before you install it.
 
+## [1.4.0] - 2026-12-28
+
+You now manage the PCs of your vault from any of them.
+
+**Update every PC that shares the vault.** A PC with an older version ignores a removal made on another PC
+than the one that created the vault, and goes on syncing with the removed PC.
+
+### Added
+
+- Any PC of the vault can remove another, but for the one that created the vault. Only that one adds PCs.
+- **Rename…** next to a PC changes its name on every PC of the vault.
+- A PC that was never added, but wrote to the vault folder, can be removed too.
+
+### Changed
+
+- Removed PCs are in a list of their own, folded away.
+- Before you remove a PC, Fortress says that its changes that have not arrived yet are lost.
+
 ## [1.3.0] - 2026-12-28
 
 You now see how far a sync is, and about how long it still takes, wherever you are in Fortress.

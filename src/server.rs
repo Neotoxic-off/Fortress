@@ -140,6 +140,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "recent.js",
     "recovery.js",
     "remaining.js",
+    "renamedevice.js",
     "scenes.js",
     "schema.js",
     "sections.js",
@@ -1053,6 +1054,7 @@ fn device_routes(state: &AppState) -> Router<AppState> {
             confirmed(state, post(devices::remove_device)),
         )
         .route("/api/devices/relay", post(devices::choose_relay))
+        .route("/api/devices/name", post(devices::rename_device))
         .route(
             "/api/join",
             get(devices::join_status).post(devices::start_join),

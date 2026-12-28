@@ -161,6 +161,35 @@ async fn a_change_reaches_the_other_pc_and_a_removed_pc_gets_no_more() -> TestRe
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pc_that_joined_renames_the_creator_which_sees_it() -> TestResult {
+    let (host, guest, _): (Server, Server, Node) = joined().await?;
+    let listed: Value = host.get("/api/devices").await?.json()?;
+    let id: Value = listed["devices"]
+        .as_array()
+        .and_then(|all| all.iter().find(|device| device["isThisOne"] == true))
+        .ok_or("the creator is not listed")?["id"]
+        .clone();
+    let rename = |name: &str| json!({ "id": id, "name": name });
+    // The guest learns that it was added at its first sync.
+    wait_for(&guest, "/api/sync", |sync| {
+        sync["lastSyncs"]
+            .as_array()
+            .is_some_and(|all| !all.is_empty())
+    })
+    .await?;
+    let renamed: Reply = guest.post("/api/devices/name", rename("Desk")).await?;
+    let refused: Reply = guest.post("/api/devices/name", rename("")).await?;
+    wait_for(&host, "/api/devices", |list| {
+        list["devices"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|device| device["name"] == "Desk"))
+    })
+    .await?;
+    assert_eq!((renamed.status, refused.status), (204, 400));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_vault_goes_on_the_network_only_to_sync_and_a_lock_takes_it_off() -> TestResult {
     let (host, _): (Server, Node) = creator().await?;
     let single: Value = host.get("/api/sync").await?.json()?;

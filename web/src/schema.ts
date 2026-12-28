@@ -516,7 +516,7 @@ export interface Device {
 
 export interface DeviceList {
   readonly devices: readonly Device[];
-  /** This PC created the vault: it may add and remove others. */
+  /** This PC created the vault: it may add others. */
   readonly canManage: boolean;
   /** The user's own relay; null for the public ones. */
   readonly relay: string | null;

@@ -7,7 +7,15 @@ import {
   removeDevice,
   syncNow,
 } from "./api.js";
-import { deviceDetail, deviceName, isRemovable, pairingView, syncLine } from "./devices.js";
+import {
+  canChangeOthers,
+  deviceDetail,
+  deviceName,
+  isRemovable,
+  isRenamable,
+  pairingView,
+  syncLine,
+} from "./devices.js";
 import { confirmRemoveDevice } from "./dialogs.js";
 import {
   button,
@@ -21,18 +29,21 @@ import {
 } from "./dom.js";
 import type { PairingDialog, PairingTarget } from "./pairing.js";
 import type { Device, DeviceList, PairingState, SyncStatus } from "./schema.js";
+import { RenameDeviceDialog } from "./renamedevice.js";
 import { SyncNotice } from "./syncnotice.js";
 import { TimeEstimate } from "./syncprogress.js";
 import { errorMessage, reportError, showToast } from "./toast.js";
 import { nowInSeconds } from "./vaultcare.js";
 
 const NOT_THE_CREATOR: string =
-  "Only the PC that created the vault can add or remove PCs. If it is lost, run Re-key Vault here: this PC then takes over.";
+  "Only the PC that created the vault can add PCs. If it is lost, run Re-key Vault here: this PC then takes over.";
 
 /** The Devices section of Settings: the PCs that share this vault, and adding one. */
 export class DevicesPanel {
   private readonly line: HTMLElement = required("sync-line", HTMLElement);
   private readonly rows: HTMLElement = required("device-list", HTMLElement);
+  private readonly removed: HTMLElement = required("removed-devices", HTMLElement);
+  private readonly removedRows: HTMLElement = required("removed-device-list", HTMLElement);
   private readonly add: HTMLButtonElement = required("add-device-button", HTMLButtonElement);
   private readonly syncNow: HTMLButtonElement = required("sync-now-button", HTMLButtonElement);
   private readonly note: HTMLElement = required("devices-note", HTMLElement);
@@ -45,6 +56,7 @@ export class DevicesPanel {
   ];
   private readonly arrival: TimeEstimate = new TimeEstimate();
   private readonly departure: TimeEstimate = new TimeEstimate();
+  private readonly renaming: RenameDeviceDialog = new RenameDeviceDialog();
   private readonly pairing: PairingDialog;
   private readonly target: PairingTarget = {
     kind: "pc",
@@ -127,16 +139,22 @@ export class DevicesPanel {
     // Rows replaced under the pointer would lose its click.
     if (shown === this.shown) return;
     this.shown = shown;
-    // A focused Remove button keeps its focus while only the times change.
+    // A focused button keeps its focus while only the times change.
     const focused: string | null = document.activeElement?.getAttribute("data-device") ?? null;
-    this.rows.replaceChildren(
-      ...list.devices.map((device: Device) => this.row(device, list.canManage, status)),
-    );
+    const mayChange: boolean = canChangeOthers(list.devices);
+    const rowsOf = (areOut: boolean): HTMLElement[] =>
+      list.devices
+        .filter((device: Device) => (device.standing === "removed") === areOut)
+        .map((device: Device) => this.row(device, mayChange, status));
+    const out: HTMLElement[] = rowsOf(true);
+    this.rows.replaceChildren(...rowsOf(false));
+    this.removedRows.replaceChildren(...out);
+    this.removed.hidden = out.length === 0;
     if (focused === null) return;
     this.rows.querySelector<HTMLButtonElement>(`[data-device="${CSS.escape(focused)}"]`)?.focus();
   }
 
-  private row(device: Device, canManage: boolean, status: SyncStatus): HTMLElement {
+  private row(device: Device, mayChange: boolean, status: SyncStatus): HTMLElement {
     const row: HTMLDivElement = element("div", "settings-row");
     const text: HTMLDivElement = element("div", "settings-row-text");
     const detail: string = deviceDetail(device, status, nowInSeconds());
@@ -145,15 +163,25 @@ export class DevicesPanel {
       element("p", "settings-row-detail", detail),
     );
     row.append(icon("laptop", "icon device-icon"), text);
-    if (isRemovable(device, canManage)) {
-      const control: HTMLDivElement = element("div", "settings-control");
-      const remove: HTMLButtonElement = button("button secondary", "Remove…", () => {
+    const control: HTMLDivElement = element("div", "settings-control");
+    const act = (label: string, action: () => void): void => {
+      const choice: HTMLButtonElement = button("button secondary", label, action);
+      choice.dataset["device"] = `${label} ${device.id}`;
+      control.append(choice);
+    };
+    if (isRenamable(device, mayChange)) {
+      act("Rename…", () => {
+        this.renaming.open(device, () => {
+          this.reload();
+        });
+      });
+    }
+    if (isRemovable(device, mayChange)) {
+      act("Remove…", () => {
         void this.remove(device).catch(reportError);
       });
-      remove.dataset["device"] = device.id;
-      control.append(remove);
-      row.append(control);
     }
+    if (control.childElementCount > 0) row.append(control);
     return row;
   }
 

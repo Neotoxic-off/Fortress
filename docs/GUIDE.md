@@ -382,10 +382,16 @@ are asked for all the same.
 - **A PC named “New PC” that never syncs** did not get the vault, say because the first PC was locked
   while it was being added. Remove it, then add it again.
 - **Removing a PC** is final and stops new changes from reaching it, once your other PCs learned of
-  it at their next sync. It keeps what it already has.
-  Only the PC that upgraded, created or last re-keyed the vault can add or remove others, so a
-  stolen PC cannot shut the others out. If that PC is lost, run **Re-key Vault** on another one:
-  it takes over, and the other PCs must be added again.
+  it at their next sync. It keeps what it already has, but changes it made that had not reached the
+  PC you remove it from are lost. Any PC of the vault can remove another, except the one that
+  upgraded, created or last re-keyed the vault. PCs with Fortress 1.3.0 or earlier ignore a removal
+  made on another PC than that one: update them all.
+- **Adding a PC** is only for the PC that upgraded, created or last re-keyed the vault. If it is lost,
+  run **Re-key Vault** on another one: it takes over, and the other PCs must be added again.
+- **If a PC is stolen**, remove it at once: unlocked, it could remove your other PCs. Then run
+  **Re-key Vault** and change the password.
+- **Renaming a PC:** choose **Rename…** next to it, on any PC of the vault. PCs with Fortress 1.3.0 or
+  earlier keep showing the earlier name, unless you rename the PC on itself.
 
 ### Sharing a folder with other people
 

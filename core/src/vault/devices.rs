@@ -1,5 +1,5 @@
-//! The devices of a vault of format 2: which ones its creator approved or removed, and what each
-//! calls itself. An approval does not decide which logs in the vault folder count, as whoever has
+//! The devices of a vault of format 2: which ones its creator approved, which ones it or an
+//! approved device removed, and what each calls itself. An approval does not decide which logs in the vault folder count, as whoever has
 //! the folder and the password can change it anyway: it decides whose changes travel to the
 //! other devices.
 
@@ -17,7 +17,11 @@ use crate::crypto::MasterKey;
 use crate::oplog::{DeviceId, Log, Op, Role, Roster, Standing, read_log_file};
 
 const NO_DEVICES: &str = "Upgrade the vault before adding devices to it.";
-const NOT_THE_CREATOR: &str = "Only the device that created the vault can approve or remove devices. If that device is lost, run Re-key Vault on this one: it takes over that role.";
+const NOT_THE_CREATOR: &str = "Only the device that created the vault can approve devices. If that device is lost, run Re-key Vault on this one: it takes over that role.";
+const FOR_ONE_PERSON: &str = "The people of a shared folder are managed under People.";
+const NOT_ADDED: &str = "This device was not added to the vault, so it cannot change others.";
+const NOT_NAMED: &str = "That device is not in the vault, so it cannot be renamed.";
+const ITSELF: &str = "A device cannot remove itself. Remove it from another one.";
 const NO_DEVICE_ID: &str = "That is not the id of a device.";
 const REMOVED: &str = "That device was removed from the vault. It must join again as a new device.";
 const IS_THE_CREATOR: &str = "The device that created the vault cannot be removed.";
@@ -29,7 +33,7 @@ const BAD_NAME: &str = "Choose a name of 1 to 64 characters on one line.";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownDevice {
     pub id: DeviceId,
-    /// What the device calls itself; `None` before it said so.
+    /// What the device is called; `None` before it has a name.
     pub name: Option<String>,
     pub standing: Standing,
     /// What its user may do in a shared folder; `None` in a vault of one person.
@@ -82,6 +86,17 @@ fn rejected<T>(reason: &str) -> Result<T, VaultError> {
     Err(VaultError::Rejected(reason.to_owned()))
 }
 
+/// Refused unless this device may remove and rename others.
+fn require_added(log: &LogSession, members: &Members) -> Result<(), VaultError> {
+    if log.origin().is_shared {
+        return rejected(FOR_ONE_PERSON);
+    }
+    match members.roster.standing(&log.device_id()) {
+        Standing::Creator | Standing::Approved => Ok(()),
+        Standing::Waiting | Standing::Removed => rejected(NOT_ADDED),
+    }
+}
+
 impl Vault {
     /// Runs `action` with this device's log, the vault key and the devices of the open vault.
     fn with_members<T>(
@@ -126,8 +141,8 @@ impl Vault {
             .map_or_else(|| rejected(NO_DEVICES), action)
     }
 
-    /// Every device that wrote to the vault, or that its creator approved or removed, and this
-    /// one, in the order of their ids.
+    /// Every device that wrote to the vault, or that was approved or removed, and this one, in
+    /// the order of their ids.
     pub fn known_devices(&self) -> Result<Vec<KnownDevice>, VaultError> {
         self.with_members(|log, _, members| {
             let own: DeviceId = log.device_id();
@@ -168,21 +183,22 @@ impl Vault {
                 Standing::Removed => rejected(REMOVED),
                 Standing::Waiting => {
                     let device: DeviceId = device.clone();
-                    log.append(&log_key(key), vec![Op::DeviceAdd { device }])
+                    log.append(&log_key(key), vec![Op::DeviceAdd { device, name: None }])
                 }
             }
         })
     }
 
     /// Removes `device` for good: what it changed so far stays, nothing it changes later counts.
-    /// It keeps the files and the vault key it has: only a re-key makes that key useless.
+    /// It keeps the files and the vault key it has: only a re-key makes that key useless. The
+    /// creator and the devices it approved may do so, but never to the creator.
     pub fn remove_device(&self, device: &DeviceId) -> Result<(), VaultError> {
         self.with_members(|log, key, members| {
-            if log.device_id() != log.origin().genesis || log.origin().is_shared {
-                return rejected(NOT_THE_CREATOR);
-            }
+            require_added(log, members)?;
+            let own: DeviceId = log.device_id();
             match members.roster.standing(device) {
                 Standing::Creator => rejected(IS_THE_CREATOR),
+                _ if *device == own => rejected(ITSELF),
                 Standing::Removed => Ok(()),
                 Standing::Waiting if !members.logs.contains_key(device) => rejected(UNKNOWN),
                 Standing::Waiting | Standing::Approved => {
@@ -190,10 +206,14 @@ impl Vault {
                         device: device.clone(),
                         last_seq: last_seq(log, key, device)?,
                     };
-                    log.append(&log_key(key), vec![remove])?;
+                    log.append_after_opening(&log_key(key), vec![remove])?;
                     if key.previous().is_none() {
                         // From here, a copy of this log without the removal is told as older.
-                        self.record_generation(key, Tracked::CreatorLog, log.head_seq());
+                        if own == log.origin().genesis {
+                            self.record_generation(key, Tracked::CreatorLog, log.head_seq());
+                        } else {
+                            self.record_log(key, &own, log.head_seq());
+                        }
                     }
                     Ok(())
                 }
@@ -210,6 +230,30 @@ impl Vault {
             return rejected(BAD_NAME);
         }
         self.with_members(|log, key, _| log.append_after_opening(&log_key(key), vec![op]))
+    }
+
+    /// Changes what `device`, which takes part in the vault, is called on every device.
+    pub fn rename_device(&self, device: &DeviceId, name: &str) -> Result<(), VaultError> {
+        if self.device_id()? == *device {
+            return self.rename_this_device(name);
+        }
+        let op: Op = Op::DeviceAdd {
+            device: device.clone(),
+            name: Some(name.trim().to_owned()),
+        };
+        if !op.is_valid() {
+            return rejected(BAD_NAME);
+        }
+        self.with_members(|log, key, members| {
+            require_added(log, members)?;
+            match members.roster.standing(device) {
+                Standing::Creator | Standing::Approved => {
+                    log.append_after_opening(&log_key(key), vec![op])
+                }
+                // The creator would let it in by naming it.
+                Standing::Waiting | Standing::Removed => rejected(NOT_NAMED),
+            }
+        })
     }
 }
 
@@ -345,7 +389,41 @@ mod tests {
     }
 
     #[test]
-    fn only_the_creator_approves_and_removes_and_it_cannot_be_removed() -> TestResult {
+    fn an_approved_device_removes_another_but_neither_the_creator_nor_itself() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (first, _, second_id): (Vault, Vault, DeviceId) = shared(&scratch)?;
+        let third: Vault = as_device(&scratch, "third");
+        third.unlock(PASSWORD)?;
+        third.rename_this_device("third")?;
+        let third_id: DeviceId = this_one(&third)?.id;
+        third.lock()?;
+        first.unlock(PASSWORD)?;
+        let first_id: DeviceId = this_one(&first)?.id;
+        first.approve_device(&second_id)?;
+        first.approve_device(&third_id)?;
+        first.lock()?;
+        third.unlock(PASSWORD)?;
+        let refused: [String; 2] = [&first_id, &third_id].map(|id| reason(third.remove_device(id)));
+        third.remove_device(&second_id)?;
+        third.lock()?;
+        first.unlock(PASSWORD)?;
+        assert_eq!(refused, [IS_THE_CREATOR, ITSELF]);
+        assert_eq!(
+            listed(&first)?,
+            [
+                ("first".to_owned(), Standing::Creator),
+                ("second".to_owned(), Standing::Removed),
+                ("third".to_owned(), Standing::Approved)
+            ]
+        );
+        // What it did before stays.
+        assert_eq!(names(&first)?, ["By the second"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_device_approves_and_removes_none_and_the_creator_cannot_be_removed() -> TestResult
+    {
         let scratch: ScratchDir = ScratchDir::new()?;
         let (first, second, second_id): (Vault, Vault, DeviceId) = shared(&scratch)?;
         first.unlock(PASSWORD)?;
@@ -358,7 +436,7 @@ mod tests {
             reason(second.remove_device(&first_id)),
         ];
         assert_eq!(itself, IS_THE_CREATOR);
-        assert_eq!(refusals, [NOT_THE_CREATOR, NOT_THE_CREATOR]);
+        assert_eq!(refusals, [NOT_THE_CREATOR, NOT_ADDED]);
         Ok(())
     }
 
@@ -544,6 +622,30 @@ mod tests {
         assert_eq!(nameless, None);
         assert_eq!(refused, [BAD_NAME, BAD_NAME, BAD_NAME]);
         assert_eq!(seen, ["Desk PC", "first", "second"]);
+        Ok(())
+    }
+
+    #[test]
+    fn devices_of_the_vault_rename_each_other_but_not_one_that_waits() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let (first, second, second_id): (Vault, Vault, DeviceId) = shared(&scratch)?;
+        first.unlock(PASSWORD)?;
+        let first_id: DeviceId = this_one(&first)?.id;
+        let waiting: String = reason(first.rename_device(&second_id, "Laptop"));
+        let still_waits: Standing = listed(&first)?[1].1;
+        first.approve_device(&second_id)?;
+        first.rename_device(&second_id, " Laptop ")?;
+        let bad: String = reason(first.rename_device(&second_id, ""));
+        first.lock()?;
+        second.unlock(PASSWORD)?;
+        let told: Option<String> = this_one(&second)?.name;
+        second.rename_device(&first_id, "Tower")?;
+        second.rename_device(&second_id, "Zen")?;
+        let seen: Vec<String> = listed(&second)?.into_iter().map(|(name, _)| name).collect();
+        assert_eq!((waiting.as_str(), bad.as_str()), (NOT_NAMED, BAD_NAME));
+        assert_eq!(still_waits, Standing::Waiting);
+        assert_eq!(told.as_deref(), Some("Laptop"));
+        assert_eq!(seen, ["Tower", "Zen"]);
         Ok(())
     }
 

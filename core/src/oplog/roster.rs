@@ -1,16 +1,16 @@
 //! Which devices' entries count. A log counts when its first entry opens it as a log must:
 //! `Genesis` of the vault in the log of the device the header names as its creator, or
 //! `DeviceJoin` in any other. An op that opens a log found later in it makes the log damaged,
-//! so none of it counts. Only the creator removes a device: its
+//! so none of it counts. The creator and the devices it approved remove a device: their
 //! `DeviceRemove` cuts the entries of the device it names after the number it gives. A
 //! removal from any other log is ignored, and the creator is never removed. Only the creator
-//! approves a device too (`DeviceAdd`): that changes nothing in the merge, and tells whose log
-//! may travel to the other devices (`Roster`).
+//! approves a device (`DeviceAdd`): that changes nothing in the merge but whose removals count,
+//! and tells whose log may travel to the other devices (`Roster`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::members::{Members, Role};
-use super::{DeviceId, Entry, Op, Origin};
+use super::{DeviceId, Entry, Op, Origin, Stamp};
 use crate::index::name_key;
 
 /// Digits of an id that tell two people of the same name apart.
@@ -28,7 +28,7 @@ pub enum Standing {
     Approved,
     /// The creator did not approve it yet.
     Waiting,
-    /// The creator removed it, for good.
+    /// The creator, or a device it approved, removed it for good.
     Removed,
 }
 
@@ -86,18 +86,15 @@ impl Roster {
         let members: BTreeSet<&DeviceId> = members(origin, &ordered);
         let removed: BTreeMap<&DeviceId, u64> = cuts(origin, &ordered, &members);
         let mut approved: BTreeSet<DeviceId> = BTreeSet::new();
-        let mut names: BTreeMap<DeviceId, String> = BTreeMap::new();
-        for entry in counted(origin, &ordered) {
-            match &entry.op {
-                Op::DeviceAdd { device } if entry.device == origin.genesis => {
-                    approved.insert(device.clone());
-                }
-                Op::DeviceName { name } => {
-                    names.insert(entry.device.clone(), name.clone());
-                }
-                _ => {}
+        let counted: Vec<&Entry> = counted(origin, &ordered);
+        for entry in &counted {
+            if let Op::DeviceAdd { device, .. } = &entry.op
+                && entry.device == origin.genesis
+            {
+                approved.insert(device.clone());
             }
         }
+        let names: BTreeMap<DeviceId, String> = names_of(origin, &counted, &approved);
         Self {
             creator: origin.genesis.clone(),
             approved,
@@ -274,7 +271,7 @@ impl Roster {
         }
     }
 
-    /// What `device` last called itself.
+    /// What `device` is called.
     #[must_use]
     pub fn name(&self, device: &DeviceId) -> Option<&str> {
         self.names.get(device).map(String::as_str)
@@ -302,6 +299,35 @@ impl Roster {
             .chain(&self.approved)
             .chain(self.removed.keys())
     }
+}
+
+/// What each device is called: the last name that it, the creator or one of the `approved` devices
+/// gave it.
+fn names_of(
+    origin: &Origin,
+    counted: &[&Entry],
+    approved: &BTreeSet<DeviceId>,
+) -> BTreeMap<DeviceId, String> {
+    let mut last: BTreeMap<&DeviceId, (Stamp<'_>, &String)> = BTreeMap::new();
+    for entry in counted {
+        let (device, name): (&DeviceId, &String) = match &entry.op {
+            Op::DeviceName { name } => (&entry.device, name),
+            Op::DeviceAdd {
+                device,
+                name: Some(name),
+            } if entry.device == origin.genesis || approved.contains(&entry.device) => {
+                (device, name)
+            }
+            _ => continue,
+        };
+        let stamp: Stamp<'_> = entry.stamp();
+        if last.get(device).is_none_or(|(before, _)| *before <= stamp) {
+            last.insert(device, (stamp, name));
+        }
+    }
+    last.into_iter()
+        .map(|(device, (_, name))| (device.clone(), name.clone()))
+        .collect()
 }
 
 /// The entries of `ordered`, sorted as `merge` sorts them, that count in the vault `origin`
@@ -357,9 +383,11 @@ pub(super) fn members<'a>(origin: &Origin, ordered: &[&'a Entry]) -> BTreeSet<&'
         .collect()
 }
 
-/// The last entry each removed device keeps. Only the creator, when its log counts, removes a device: a
-/// `DeviceRemove` from any other log is ignored, and the creator is never removed. Two removals
-/// of one device keep the lower number.
+/// The last entry each removed device keeps. The creator, when its log counts, removes a device,
+/// and so does one it approved: a `DeviceRemove` from any other log is ignored, and the creator is
+/// never removed. Two removals of one device keep the lower number. Only a cut by the creator
+/// voids the removals past it: two devices that remove each other are then both out, whatever the
+/// order the logs arrive in.
 fn cuts<'a>(
     origin: &Origin,
     ordered: &[&'a Entry],
@@ -369,19 +397,37 @@ fn cuts<'a>(
     if !members.contains(&origin.genesis) {
         return cuts;
     }
+    let mut approved: BTreeSet<&DeviceId> = BTreeSet::new();
     for entry in ordered
         .iter()
         .filter(|entry| entry.device == origin.genesis)
     {
-        if let Op::DeviceRemove { device, last_seq } = &entry.op
-            && *device != origin.genesis
-        {
-            cuts.entry(device)
-                .and_modify(|last| *last = (*last).min(*last_seq))
-                .or_insert(*last_seq);
+        if let Op::DeviceAdd { device, .. } = &entry.op {
+            approved.insert(device);
         }
+        note_removal(&mut cuts, origin, entry);
+    }
+    let by_creator: BTreeMap<&DeviceId, u64> = cuts.clone();
+    for entry in ordered.iter().filter(|entry| {
+        entry.device != origin.genesis
+            && approved.contains(&entry.device)
+            && members.contains(&entry.device)
+            && within(&by_creator, &entry.device, entry.seq)
+    }) {
+        note_removal(&mut cuts, origin, entry);
     }
     cuts
+}
+
+/// Adds the cut `entry` makes to `cuts`, when it is a removal of a device other than the creator.
+fn note_removal<'a>(cuts: &mut BTreeMap<&'a DeviceId, u64>, origin: &Origin, entry: &'a Entry) {
+    if let Op::DeviceRemove { device, last_seq } = &entry.op
+        && *device != origin.genesis
+    {
+        cuts.entry(device)
+            .and_modify(|last| *last = (*last).min(*last_seq))
+            .or_insert(*last_seq);
+    }
 }
 
 #[cfg(test)]
@@ -430,6 +476,14 @@ mod tests {
     fn add(letter: &str) -> Fallible<Op> {
         Ok(Op::DeviceAdd {
             device: device(letter)?,
+            name: None,
+        })
+    }
+
+    fn call(letter: &str, name: &str) -> Fallible<Op> {
+        Ok(Op::DeviceAdd {
+            device: device(letter)?,
+            name: Some(name.to_owned()),
         })
     }
 
@@ -468,9 +522,80 @@ mod tests {
     }
 
     #[test]
+    fn a_removal_counts_from_an_approved_device_and_never_against_the_creator() -> TestResult {
+        let approved: Roster = roster(vec![
+            entry("a", 2, add("b")?)?,
+            entry("b", 2, remove("c", 1)?)?,
+            entry("b", 3, remove("a", 1)?)?,
+        ])?;
+        let waiting: Roster = roster(vec![entry("b", 2, remove("c", 1)?)?])?;
+        assert_eq!(approved.standing(&device("c")?), Standing::Removed);
+        assert_eq!(approved.standing(&device("a")?), Standing::Creator);
+        assert_eq!(waiting.standing(&device("c")?), Standing::Waiting);
+        Ok(())
+    }
+
+    #[test]
+    fn a_removal_past_the_cut_of_the_creator_is_void_and_one_at_the_cut_counts() -> TestResult {
+        let standing = |last_seq: u64| -> Fallible<Standing> {
+            let roster: Roster = roster(vec![
+                entry("a", 2, add("b")?)?,
+                entry("a", 3, add("c")?)?,
+                entry("a", 4, remove("b", last_seq)?)?,
+                entry("b", 2, remove("c", 1)?)?,
+            ])?;
+            Ok(roster.standing(&device("c")?))
+        };
+        assert_eq!(standing(1)?, Standing::Approved);
+        assert_eq!(standing(2)?, Standing::Removed);
+        Ok(())
+    }
+
+    #[test]
+    fn two_devices_that_remove_each_other_are_both_out() -> TestResult {
+        let roster: Roster = roster(vec![
+            entry("a", 2, add("b")?)?,
+            entry("a", 3, add("c")?)?,
+            entry("b", 2, remove("c", 1)?)?,
+            entry("c", 2, remove("b", 1)?)?,
+        ])?;
+        let standings: [Standing; 2] = [device("b")?, device("c")?].map(|id| roster.standing(&id));
+        assert_eq!(standings, [Standing::Removed, Standing::Removed]);
+        Ok(())
+    }
+
+    #[test]
     fn no_device_is_approved_while_the_log_of_the_creator_is_not_whole() -> TestResult {
         let roster: Roster = roster_when(vec![entry("a", 2, add("b")?)?], false)?;
         assert_eq!(roster.standing(&device("b")?), Standing::Waiting);
+        Ok(())
+    }
+
+    #[test]
+    fn the_last_name_wins_whoever_gave_it_and_one_from_a_waiting_device_is_ignored() -> TestResult {
+        let own = |name: &str| Op::DeviceName {
+            name: name.to_owned(),
+        };
+        let roster: Roster = roster(vec![
+            entry("a", 2, add("b")?)?,
+            entry("b", 2, own("PC"))?,
+            entry("a", 3, call("b", "Laptop")?)?,
+            entry("a", 4, own("Tower"))?,
+            entry("b", 5, call("a", "Desk")?)?,
+            entry("c", 9, call("a", "Fooled")?)?,
+        ])?;
+        assert_eq!(roster.name(&device("b")?), Some("Laptop"));
+        assert_eq!(roster.name(&device("a")?), Some("Desk"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_from_an_approved_device_approves_no_one() -> TestResult {
+        let roster: Roster = roster(vec![
+            entry("a", 2, add("b")?)?,
+            entry("b", 2, call("c", "Mine")?)?,
+        ])?;
+        assert_eq!(roster.standing(&device("c")?), Standing::Waiting);
         Ok(())
     }
 

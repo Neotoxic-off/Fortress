@@ -169,16 +169,20 @@ pub enum Op {
     },
     /// The first op of the log of every other device that writes to the vault.
     DeviceJoin,
-    /// The creator lets `device` take part: its changes may travel to the other devices.
+    /// The creator lets `device` take part: its changes may travel to the other devices. A `name`
+    /// is what the author calls it, which counts from an approved device too. It is here, and not in
+    /// an op of its own, as an older Fortress refuses a log with an op it does not know.
     DeviceAdd {
         device: DeviceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// What the device whose log holds it calls itself.
     DeviceName {
         name: String,
     },
-    /// `device` left the vault: its entries numbered past `last_seq` no longer count. Only the
-    /// creator's log may hold one that counts.
+    /// `device` left the vault: its entries numbered past `last_seq` no longer count. It
+    /// counts in the log of the creator, or of a device the creator approved.
     DeviceRemove {
         device: DeviceId,
         last_seq: u64,
@@ -261,7 +265,10 @@ impl Op {
             Self::Rename { name, .. } | Self::FolderName { name } => validate_name(name).is_ok(),
             Self::KeyChange { name, .. } => name.len() == KEY_NAME_LENGTH,
             Self::Purge { ids } => ids.len() <= MAX_PURGE_IDS,
-            Self::DeviceName { name } => is_device_name(name),
+            Self::DeviceName { name }
+            | Self::DeviceAdd {
+                name: Some(name), ..
+            } => is_device_name(name),
             Self::Place { .. }
             | Self::Genesis { .. }
             | Self::DeviceJoin
@@ -396,6 +403,7 @@ mod tests {
             },
             Op::DeviceAdd {
                 device: DeviceId::try_from("c".repeat(64))?,
+                name: None,
             },
             Op::DeviceName {
                 name: "Desk PC".to_owned(),

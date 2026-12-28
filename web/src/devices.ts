@@ -52,9 +52,24 @@ export function deviceDetail(device: Device, status: SyncStatus, now: number): s
   return device.standing === "creator" ? `Created the vault. ${synced}` : synced;
 }
 
-/** The creator may remove the devices it added; never itself. */
-export function isRemovable(device: Device, canManage: boolean): boolean {
-  return canManage && device.standing === "approved" && !device.isThisOne;
+/** The creator and the PCs it added may remove and rename the others. */
+export function canChangeOthers(devices: readonly Device[]): boolean {
+  return devices.some(
+    ({ isThisOne, standing }: Device) =>
+      isThisOne && (standing === "creator" || standing === "approved"),
+  );
+}
+
+/** Any PC but the creator and this one, unless it is out already. */
+export function isRemovable(device: Device, mayChange: boolean): boolean {
+  const isIn: boolean = device.standing === "approved" || device.standing === "waiting";
+  return mayChange && isIn && !device.isThisOne;
+}
+
+/** This PC, and any other in the vault. */
+export function isRenamable(device: Device, mayChange: boolean): boolean {
+  const isMember: boolean = device.standing === "creator" || device.standing === "approved";
+  return device.isThisOne || (mayChange && isMember);
 }
 
 /** The parts of the Add a PC dialog, one for each step. */

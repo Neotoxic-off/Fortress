@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "fortress"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "fortress-core"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "fortress-sync"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "fortress-win"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "windows",
  "windows-future",

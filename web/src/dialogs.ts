@@ -169,7 +169,7 @@ export function dismissImportDuplicates(): void {
 
 /** Closes everything asked over the vault, unanswered: it is locking. */
 export function dismissQuestions(): void {
-  for (const name of [...ALERTS, "move", "tags", "login"]) {
+  for (const name of [...ALERTS, "move", "tags", "login", "rename-device"]) {
     const dialog: HTMLDialogElement = required(`${name}-dialog`, HTMLDialogElement);
     if (dialog.open) dialog.close(DISMISSED);
   }
