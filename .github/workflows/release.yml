@@ -76,7 +76,8 @@ jobs:
         run: bash android/build.sh io.github.neotoxicoff.fortress.trial
 
       - name: Check and test
-        run: bash android/check.sh
+        # google-java-format needs Java 21; the runner starts with 17.
+        run: PATH="$JAVA_HOME_21_X64/bin:$PATH" bash android/check.sh
 
   # The same scan as on every push, so a tag on a commit whose scan failed, or an advisory
   # published since, stops the release.

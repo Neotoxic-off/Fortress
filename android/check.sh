@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the Android code after android/build.sh: format and lints, then the bridge between Java
-# and Rust, run on the Java of this computer.
+# and Rust, run on the Java of this computer, 21 or later.
 set -euo pipefail
 
 readonly FORMATTER_VERSION=2.0.0
