@@ -119,6 +119,10 @@ encryption works is in the [user guide](docs/GUIDE.md#how-it-works) and, byte by
   announces this PC on the local network: its name, its device id, its addresses, its relay and the
   one-time code. Someone on that network can use the code first, which only makes you start again: they
   do not have the digits you type. On a network you do not trust, add the PC later.
+- **A phone is not a PC.** On Android, the deleted originals are not overwritten, and the photo app or a cloud
+  copy may keep them. The vault is in the private folder of the app, so uninstalling deletes it. The
+  Android app was built and tested on a computer only: locking when the screen turns off, the fingerprint
+  prompt and the hidden screen have not been checked on a real phone yet.
 - **What could not be tested without real hardware.** The automated tests check the server side
   of each protection with simulated events. Locking on Win+L, on sleep (including Modern Standby),
   the Windows Hello prompt and the refusal of a real memory dumper have not been checked on real

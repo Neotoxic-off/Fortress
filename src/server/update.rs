@@ -8,10 +8,12 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 
-use super::{ApiError, AppState, internal};
+use super::{ApiError, AppState, Platform, internal};
 use crate::update::{self, Release, Source, Version};
 use fortress_core::journal;
 use fortress_core::vault::VaultError;
+
+const BY_HAND: &str = "On Android, an update is installed from the page of its release.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
@@ -60,6 +62,7 @@ pub struct Updater {
 }
 
 impl Updater {
+    #[must_use]
     pub fn new(
         source: Box<dyn Source>,
         keys: Vec<[u8; 32]>,
@@ -232,6 +235,9 @@ pub(super) async fn check_update(
 pub(super) async fn install_update(
     State(state): State<AppState>,
 ) -> Result<Json<UpdateStatus>, ApiError> {
+    if state.0.platform == Platform::Android {
+        return Err(ApiError(VaultError::Rejected(BY_HAND.to_owned())));
+    }
     let updater: Arc<Updater> = Arc::clone(&state.0.updater);
     let Some(release) = updater.begin_install()? else {
         return Err(ApiError(VaultError::Rejected(

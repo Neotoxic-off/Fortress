@@ -77,6 +77,7 @@ pub struct Item {
 }
 
 impl Item {
+    #[must_use]
     pub fn resolve(path: String) -> Self {
         let target: Result<Target, String> = find_target(Path::new(&path));
         Self { path, target }
@@ -417,7 +418,7 @@ impl Watcher {
 }
 
 #[cfg(test)]
-pub mod tests {
+pub(crate) mod tests {
     use std::process::Output;
 
     use super::*;

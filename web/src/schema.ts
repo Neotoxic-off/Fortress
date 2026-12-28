@@ -650,8 +650,8 @@ export interface NearbyPc {
 }
 
 export function parseNearby(value: unknown): NearbyPc[] {
-  return parseList(value, "The PCs nearby", (item: unknown): NearbyPc => {
-    const read: FieldReader = fields(item, "A PC nearby");
+  return parseList(value, "The devices nearby", (item: unknown): NearbyPc => {
+    const read: FieldReader = fields(item, "A device nearby");
     return { name: read("name", isString), code: read("code", isString) };
   });
 }

@@ -43,7 +43,7 @@ const KEY_NOT_HERE: &str =
 const TOO_MANY_KEYS: &str =
     "Too many people were removed from this folder. Make a new one and move the files there.";
 const BAD_NAME: &str = "Choose another name for the folder.";
-const NOT_A_FOLDER: &str = "The other PC sent a folder this Fortress cannot open.";
+const NOT_A_FOLDER: &str = "The other device sent a folder this Fortress cannot open.";
 const KEYS_SPENT: &str = "You have removed as many people as one person can. Ask the person who made the folder to remove this one.";
 const FULL: &str =
     "You have made as many changes as this folder can hold. Make a new one for what comes next.";

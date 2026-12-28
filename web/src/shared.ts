@@ -93,14 +93,14 @@ export function invitationView(pairing: PairingState, folder: string): PairingVi
       return {
         step: "sending",
         title: "Waiting for them",
-        message: "The code is right. They now choose “Join” on their PC.",
+        message: "The code is right. They now choose “Join” on their device.",
         name: null,
       };
     case "added":
       return {
         step: "added",
         title: "They joined",
-        message: "The files arrive while Fortress is open and unlocked on both PCs.",
+        message: "The files arrive while Fortress is open and unlocked on both devices.",
         name: pairing.name,
       };
     case "declined":

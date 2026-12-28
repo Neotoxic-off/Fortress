@@ -7,14 +7,14 @@ import type { JoinState, NearbyPc, Status } from "./schema.js";
 import { errorMessage, reportError } from "./toast.js";
 
 const POLL_MILLISECONDS: number = 1000;
-const OTHER_PC: string = "the other PC";
+const OTHER_PC: string = "the other device";
 /** Searches, of a few seconds each, before the page says what to check. */
 const PATIENT_SEARCHES: number = 5;
 
 type Part = "choose" | "number" | "arrived";
 
 const TITLES: Readonly<Record<Part, string>> = {
-  choose: "Use a vault from another PC",
+  choose: "Use a vault from another device",
   number: "Type this code on",
   arrived: "Use the vault from",
 };
@@ -156,7 +156,7 @@ export class JoinStep {
     this.submit.hidden = !shown;
     this.search.hidden = shown;
     this.useCode.textContent = shown
-      ? "Search for the PC instead"
+      ? "Search for the device instead"
       : "Not on the same network? Use an invitation";
     showMessage(this.error, "");
     if (shown) this.code.focus();

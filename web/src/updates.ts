@@ -2,12 +2,14 @@ import { checkForUpdate, fetchUpdate, installUpdate } from "./api.js";
 import { required, showProgress } from "./dom.js";
 import { parseMarkdown, renderMarkdown } from "./markdown.js";
 import { leavePane, showPane } from "./panes.js";
+import { onPhone, tellApp } from "./phone.js";
 import { RemainingTime, remainingText } from "./remaining.js";
 import type { UpdateStatus } from "./schema.js";
 import { sendToWindow } from "./titlebar.js";
 import { reportError, showToast } from "./toast.js";
 
 const POLL_MILLISECONDS: number = 500;
+const GET_ON_PHONE: string = "Get It on GitHub";
 const NO_NOTES: string = "This release has no notes.";
 const BUSY: string = "Fortress is still working on your files. Restart once it is done.";
 
@@ -89,7 +91,9 @@ class UpdateView {
     this.bar.hidden = ratio === null;
     showProgress(this.fill, ratio ?? 0);
     this.button.hidden = action === null;
-    if (action !== null) this.button.textContent = ACTION_LABELS[action];
+    if (action === null) return;
+    this.button.textContent =
+      action === "install" && onPhone() ? GET_ON_PHONE : ACTION_LABELS[action];
   }
 }
 
@@ -135,7 +139,9 @@ export class UpdateMonitor {
         void this.run(checkForUpdate);
         return;
       case "install":
-        void this.run(installUpdate);
+        // Android installs an update itself, from the file of the release.
+        if (onPhone()) tellApp("releases", "");
+        else void this.run(installUpdate);
         return;
       case "restart":
         if (this.isBusy()) showToast(BUSY);

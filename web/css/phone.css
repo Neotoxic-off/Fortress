@@ -1,0 +1,512 @@
+/* ==========================================================================
+   Phone. The window of Windows is never this narrow (src/window.rs), so only the Android app is.
+   ========================================================================== */
+
+.phone-only,
+:root[data-platform="android"] :is([data-desktop], .titlebar, .resize-edges, #viewer-download) {
+  display: none;
+}
+
+:root[data-platform="android"] {
+  --titlebar-height: 0px;
+
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-platform="android"] .sidebar {
+  margin-top: 10px;
+}
+
+/* A long press selects the item, not its name. */
+:root[data-platform="android"] :is(.grid, .sidebar, .tabbar, .toolbar) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:root[data-platform="android"]
+  .settings-card:not(:has(> .settings-row:not([hidden], [data-desktop]))):has(
+    > .settings-row[data-desktop]
+  ) {
+  display: none;
+}
+
+/* Fingers move sideways through the files, and up and down in a text. */
+:root[data-platform="android"] .viewer-stage {
+  touch-action: pan-y;
+}
+
+@media (max-width: 700px) {
+  :root {
+    --tabbar-height: 60px;
+    --control-height: 42px;
+    --control-height-small: 38px;
+    --nav-row-height: 48px;
+    --grid-column: 104px;
+    --grid-gap: 4px;
+    --row-padding: 8px;
+    --text-caption: 12px;
+    --text-small: 13px;
+    --text-body: 15px;
+    --text-large: 16px;
+    --text-title: 17px;
+  }
+
+  /* Tabs */
+
+  .app {
+    flex-direction: column;
+  }
+
+  .window {
+    min-height: 0;
+  }
+
+  .tabbar {
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(4, 1fr);
+    height: var(--tabbar-height);
+    border-top: var(--line) solid var(--hairline);
+    background: var(--surface-window);
+  }
+
+  .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-tertiary);
+    font: 500 var(--text-caption) / 1.2 var(--font-text);
+  }
+
+  .tab .icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  .tab[aria-current="true"] {
+    color: var(--color-accent-light);
+  }
+
+  .tab:focus-visible {
+    outline-offset: -4px;
+  }
+
+  /* The sidebar is the page behind Browse. */
+
+  .sidebar,
+  :root[data-drawer] .window > :not(.sidebar) {
+    display: none;
+  }
+
+  :root[data-drawer] .sidebar {
+    display: flex;
+    flex: 1;
+    gap: 26px;
+    width: auto;
+    margin: 0;
+    padding: 20px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* Settings hides it, and the drawer still opens over them. */
+  :root[data-drawer] .sidebar[hidden] {
+    display: flex;
+  }
+
+  .nav-row {
+    gap: 14px;
+    padding: 0 12px;
+  }
+
+  .folder-row {
+    padding-left: calc(12px + var(--depth, 0) * 20px);
+  }
+
+  .nav-row .icon,
+  .settings-tab .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .section-add {
+    width: var(--control-height);
+    height: var(--control-height);
+  }
+
+  /* Files */
+
+  .toolbar {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  #nav-forward,
+  #nav-back:disabled,
+  .toolbar
+    .segmented:has(> [aria-pressed="true"])
+    > .segment[aria-pressed="true"]:not(.text-segment) {
+    display: none;
+  }
+
+  .nav-arrows:has(#nav-back:disabled) {
+    display: none;
+  }
+
+  .location-name {
+    font-size: 22px;
+    line-height: 28px;
+  }
+
+  :is(
+    .nav-label,
+    .location-detail,
+    .tile-name,
+    .tile-meta,
+    .viewer-title,
+    .login-item-title,
+    .login-item-detail
+  ) {
+    line-height: 1.4;
+  }
+
+  #photo-grouping {
+    flex: 1 0 100%;
+  }
+
+  #photo-grouping .segment {
+    flex: 1;
+  }
+
+  .grid {
+    padding: 4px 8px 96px;
+    scrollbar-gutter: auto;
+  }
+
+  .tile {
+    padding: 6px;
+  }
+
+  .list-header {
+    display: none;
+  }
+
+  .browser {
+    --list-columns: 44px minmax(0, 1fr) auto;
+  }
+
+  .is-list .art {
+    width: 44px;
+    height: 44px;
+  }
+
+  .is-list :is(.tile-kind, .tile-date) {
+    display: none;
+  }
+
+  /* Under the thumb, over the files. */
+  #import-button {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    z-index: 2;
+    width: 60px;
+    height: 60px;
+    padding: 0;
+    border-radius: 20px;
+    box-shadow: var(--shadow-dialog);
+  }
+
+  #import-button .icon {
+    width: 26px;
+    height: 26px;
+  }
+
+  body:has(#action-bar:not([hidden])) #import-button {
+    display: none;
+  }
+
+  /* The bar of a selection takes the place of the tabs. */
+
+  .action-bar {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: calc(var(--tabbar-height) + 10px);
+    padding: 0 6px;
+    border-width: var(--line) 0 0;
+    border-radius: 0;
+    translate: none;
+  }
+
+  .selection-count {
+    flex: none;
+    width: min-content;
+    white-space: normal;
+    margin: 0;
+    padding: 0 8px;
+  }
+
+  .selection-actions {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .action-button {
+    flex: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    width: auto;
+    min-width: 60px;
+    height: 58px;
+    padding: 0 8px;
+    border-radius: var(--radius-row);
+    font-size: var(--text-caption);
+  }
+
+  .action-button span {
+    display: block;
+  }
+
+  .action-button .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* Menus and questions rise from the bottom, where the thumb is. */
+
+  .menu {
+    top: auto !important;
+    right: 0;
+    bottom: 0;
+    left: 0 !important;
+    max-height: 75vh;
+    padding: 10px 10px 14px;
+    border-width: var(--line) 0 0;
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 0 0 100vmax var(--backdrop);
+    overflow-y: auto;
+  }
+
+  .menu-item {
+    flex: none;
+    gap: 16px;
+    min-height: 50px;
+    font-size: var(--text-large);
+  }
+
+  .menu-item .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .alert,
+  .panel-dialog {
+    width: 100%;
+    max-width: 100%;
+    max-height: 92vh;
+    margin: auto 0 0;
+    padding: 24px 20px;
+    border-width: var(--line) 0 0;
+    border-radius: 20px 20px 0 0;
+    overflow-y: auto;
+  }
+
+  .alert-actions .button,
+  .dialog-actions .button {
+    min-height: 46px;
+  }
+
+  .dialog-actions {
+    flex-wrap: wrap;
+  }
+
+  .tree-row {
+    min-height: 48px;
+  }
+
+  /* Settings and Passwords show their list, then one page of it. */
+
+  .settings-menu {
+    flex: 1;
+    width: auto;
+    margin: 0;
+    padding: 16px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow-y: auto;
+  }
+
+  .settings-title {
+    font-size: 26px;
+  }
+
+  .settings-tab {
+    gap: 16px;
+    min-height: 54px;
+    padding: 0 12px;
+    font-size: var(--text-large);
+  }
+
+  /* No section is open while the list shows. */
+  .settings-tab[aria-selected="true"] {
+    background: transparent;
+    color: inherit;
+    font-weight: inherit;
+  }
+
+  .settings-content,
+  .settings-view[data-detail] .settings-menu {
+    display: none;
+  }
+
+  .settings-view[data-detail] .settings-content {
+    display: block;
+    padding: 12px 14px 40px;
+  }
+
+  .phone-up {
+    display: inline-flex;
+    margin-bottom: 16px;
+  }
+
+  .settings-row {
+    gap: 14px;
+  }
+
+  .theme-options {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+
+  .passwords-columns {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    padding: 0 12px 12px;
+  }
+
+  .login-detail,
+  #passwords-view[data-detail] :is(.logins-side, .search, #logins-import, #login-new) {
+    display: none;
+  }
+
+  #passwords-view[data-detail] :is(.login-detail, .login-back) {
+    display: flex;
+  }
+
+  .logins-filters {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .chip {
+    flex: none;
+    min-height: 36px;
+  }
+
+  .login-item {
+    gap: 14px;
+    min-height: 60px;
+  }
+
+  .login-item[aria-current="true"] {
+    background: transparent;
+  }
+
+  .login-monogram {
+    width: 40px;
+    height: 40px;
+  }
+
+  .update-view {
+    padding: 16px;
+  }
+
+  .update-header {
+    flex-wrap: wrap;
+  }
+
+  /* Setup */
+
+  .sheet {
+    margin: auto 0;
+    padding: 24px 20px;
+  }
+
+  .sheet .display {
+    font-size: 28px;
+  }
+
+  .sheet .title {
+    font-size: 23px;
+  }
+
+  /* Viewer: swipes take the place of the arrows. */
+
+  .viewer-bar {
+    padding: 8px 10px;
+  }
+
+  .viewer-nav {
+    display: none;
+  }
+
+  .viewer-stage {
+    padding: 0;
+  }
+
+  .viewer-photo,
+  .viewer-video,
+  .viewer-text {
+    border-radius: 0;
+  }
+
+  .viewer-text {
+    height: 100%;
+    padding: 20px 18px;
+    border-width: 0;
+  }
+
+  .viewer-strip {
+    max-width: 100%;
+    margin: 8px 0;
+  }
+
+  /* What floats keeps clear of the tabs. */
+
+  .job-panels,
+  body:has(#action-bar:not([hidden])) .job-panels {
+    right: 10px;
+    bottom: calc(var(--tabbar-height) + 10px);
+    left: 10px;
+    max-width: none;
+  }
+
+  .import-panel {
+    width: 100%;
+  }
+
+  .toasts,
+  body:has(#app:not([hidden])) .toasts {
+    bottom: calc(var(--tabbar-height) + 20px);
+    left: 50%;
+    width: calc(100vw - 24px);
+  }
+
+  .toast {
+    max-width: 100%;
+  }
+}

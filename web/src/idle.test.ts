@@ -48,8 +48,8 @@ describe("shouldLock", () => {
     ["after a night asleep", idleFor(8 * HOUR), true],
     ["past the limit while media plays", { ...idleFor(LIMIT), mediaPlaying: true }, false],
     ["past the limit while a re-key runs", { ...idleFor(LIMIT), jobRunning: true }, false],
-    ["past the limit while a PC is added", { ...idleFor(LIMIT), addingPc: true }, false],
-    ["a late check while a PC is added", checkedAfter(HOUR, { addingPc: true }), true],
+    ["past the limit while a device is added", { ...idleFor(LIMIT), addingPc: true }, false],
+    ["a late check while a device is added", checkedAfter(HOUR, { addingPc: true }), true],
     ["at a one-minute limit", { ...idleFor(60_000), limit: 60_000 }, true],
     ["under a thirty-minute limit", { ...idleFor(29 * 60_000), limit: 30 * 60_000 }, false],
     ["a check exactly at the latest allowed", checkedAfter(LATEST_CHECK), false],
@@ -182,7 +182,7 @@ describe("IdleLock", () => {
     },
   );
 
-  it("adding a PC does not count as activity: once it ends, a limit already past locks", () => {
+  it("adding a device does not count as activity: once it ends, a limit already past locks", () => {
     const { world, lock }: { world: World; lock: IdleLock } = idleLock(locks);
     lock.start();
     Object.assign(world, { addingPc: true, time: world.time + LIMIT });

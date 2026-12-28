@@ -4,6 +4,7 @@ import { element, required } from "./dom.js";
 import { installExplorerSetting } from "./explorer.js";
 import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "./idle.js";
 import { isPaneShown, leavePane, showPane } from "./panes.js";
+import { showDetail } from "./phone.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import type { Preferences } from "./schema.js";
 import { parseSection, sectionForKey, type SettingsSection } from "./sections.js";
@@ -61,6 +62,7 @@ export class SettingsPage {
       opener.addEventListener("click", () => {
         this.openedBy = opener;
         if (opener === this.devicesOpener) this.select("devices");
+        showDetail("settings-view", opener === this.devicesOpener);
         this.open();
       });
     }
@@ -69,6 +71,9 @@ export class SettingsPage {
     });
     required("settings-back", HTMLButtonElement).addEventListener("click", () => {
       this.close();
+    });
+    required("settings-up", HTMLButtonElement).addEventListener("click", () => {
+      showDetail("settings-view", false);
     });
     this.installMenu();
   }
@@ -103,6 +108,7 @@ export class SettingsPage {
     for (const [section, tab] of this.tabs) {
       tab.addEventListener("click", () => {
         this.select(section);
+        showDetail("settings-view", true);
       });
       tab.addEventListener("keydown", (event: KeyboardEvent) => {
         const next: SettingsSection | null = sectionForKey(this.section, event.key);

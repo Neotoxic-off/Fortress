@@ -1,8 +1,6 @@
 //! The native window: a system webview showing the local UI, plus file drops.
 
 use std::ffi::OsString;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -19,12 +17,12 @@ use tao::window::{
 use wry::{DragDropEvent, NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 use crate::grants::{GrantKind, Grants};
+use crate::server::{PickMode, Picker, remove_crash_reports};
 use fortress_core::journal;
+use fortress_core::share;
 
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 const SAVE_TITLE: &str = "Save an unencrypted copy";
-/// Where `WebView2` keeps crash dumps inside its user data folder.
-const CRASH_REPORTS: [&str; 3] = ["EBWebView", "Crashpad", "reports"];
 const WEBVIEW_VARIABLE_PREFIX: &str = "WEBVIEW2_";
 
 /// What the page is told while files are dragged over the window.
@@ -217,6 +215,54 @@ fn ask_where_to_save(path: &mut PathBuf) -> bool {
     accept_choice(dialog.save_file(), path)
 }
 
+/// The file dialogs of Windows.
+pub struct NativeDialogs;
+
+impl Picker for NativeDialogs {
+    fn pick(&self, mode: PickMode) -> Result<Vec<PathBuf>> {
+        Ok(show_picker(mode))
+    }
+}
+
+fn show_picker(mode: PickMode) -> Vec<PathBuf> {
+    let dialog: rfd::FileDialog = rfd::FileDialog::new();
+    match mode {
+        PickMode::Files => dialog.set_title("Import Files").pick_files(),
+        PickMode::Version => dialog
+            .set_title("Choose the New Version")
+            .pick_file()
+            .map(|file| vec![file]),
+        PickMode::Folders => dialog.set_title("Import Folders").pick_folders(),
+        PickMode::Location => dialog
+            .set_title("Choose a Folder")
+            .pick_folder()
+            .map(|folder| vec![folder]),
+        PickMode::Export => dialog
+            .set_title("Export To")
+            .pick_folder()
+            .map(|folder| vec![folder]),
+        PickMode::Backup => dialog
+            .set_title("Back Up To")
+            .pick_folder()
+            .map(|folder| vec![folder]),
+        PickMode::Repair => dialog
+            .set_title("Repair From")
+            .pick_folder()
+            .map(|folder| vec![folder]),
+        PickMode::Package => dialog
+            .set_title("Open Share Package")
+            .add_filter("Fortress share package", &[share::EXTENSION])
+            .pick_file()
+            .map(|file| vec![file]),
+        PickMode::Logins => dialog
+            .set_title("Import Passwords")
+            .add_filter("Exported passwords", &["csv", "json"])
+            .pick_file()
+            .map(|file| vec![file]),
+    }
+    .unwrap_or_default()
+}
+
 /// A chosen path replaces the default; no choice cancels the download.
 fn accept_choice(choice: Option<PathBuf>, path: &mut PathBuf) -> bool {
     match choice {
@@ -287,18 +333,6 @@ pub struct Launch {
     pub may_save: Box<dyn Fn() -> bool>,
 }
 
-/// A crash dump of the page can hold decrypted files, so none is kept past a run.
-pub fn remove_crash_reports(webview_folder: &Path) {
-    let reports: PathBuf = CRASH_REPORTS
-        .iter()
-        .fold(webview_folder.to_path_buf(), |path, part| path.join(part));
-    match fs::remove_dir_all(&reports) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => journal::error(&format!("could not remove {}: {error}", reports.display())),
-    }
-}
-
 fn start_again(program: &Path) {
     if let Err(error) = Command::new(program).spawn() {
         journal::error(&format!("could not start {}: {error}", program.display()));
@@ -311,16 +345,19 @@ pub struct NativeWindow {
 }
 
 impl NativeWindow {
+    #[must_use]
     pub fn create() -> Self {
         Self {
             event_loop: EventLoopBuilder::<NativeEvent>::with_user_event().build(),
         }
     }
 
+    #[must_use]
     pub fn capture_switch(&self) -> CaptureSwitch {
         CaptureSwitch(Mutex::new(self.event_loop.create_proxy()))
     }
 
+    #[must_use]
     pub fn lock_signal(&self) -> LockSignal {
         LockSignal(Mutex::new(self.event_loop.create_proxy()))
     }
@@ -604,19 +641,6 @@ mod tests {
             attention,
             [Some(UserAttentionType::Informational), None, None]
         );
-    }
-
-    #[test]
-    fn remove_crash_reports_deletes_the_dumps_and_keeps_the_rest() -> TestResult {
-        let scratch: ScratchDir = ScratchDir::new()?;
-        let crashpad: PathBuf = scratch.0.join("EBWebView").join("Crashpad");
-        fs::create_dir_all(crashpad.join("reports"))?;
-        fs::write(crashpad.join("reports").join("dump.dmp"), b"page memory")?;
-        fs::write(crashpad.join("settings.dat"), b"kept")?;
-        remove_crash_reports(&scratch.0);
-        assert!(!crashpad.join("reports").exists());
-        assert!(crashpad.join("settings.dat").exists());
-        Ok(())
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Call, Fallible, Reply, Server, VaultState};
+use super::{Call, Fallible, Platform, Reply, Server, VaultState};
 use crate::handoff::Item;
 use fortress_core::index::{Node, NodeId};
 use fortress_core::path_text::plain_path;
@@ -359,7 +359,8 @@ async fn handoff_through_a_link_imports_the_real_item() -> TestResult {
 #[tokio::test]
 async fn page_opened_by_an_entry_that_is_off_says_so() -> TestResult {
     let normal: Server = Server::start(VaultState::Missing).await?;
-    let opened_by_entry: Server = Server::start_with(VaultState::Missing, true).await?;
+    let opened_by_entry: Server =
+        Server::start_with(VaultState::Missing, true, Platform::Windows).await?;
     let mut marks: Vec<bool> = Vec::new();
     for server in [&normal, &opened_by_entry] {
         let page: String = String::from_utf8(server.get("/").await?.body)?;

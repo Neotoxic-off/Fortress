@@ -613,7 +613,7 @@ mod tests {
         let third: Vault = as_device(&scratch, "third");
         third.unlock(PASSWORD)?;
         let nameless: Option<String> = this_one(&third)?.name;
-        third.rename_this_device("  Desk PC ")?;
+        third.rename_this_device("  Desk device ")?;
         let refused: [String; 3] =
             ["", "two\nlines", &"x".repeat(65)].map(|name| reason(third.rename_this_device(name)));
         third.lock()?;
@@ -621,7 +621,7 @@ mod tests {
         let seen: Vec<String> = listed(&first)?.into_iter().map(|(name, _)| name).collect();
         assert_eq!(nameless, None);
         assert_eq!(refused, [BAD_NAME, BAD_NAME, BAD_NAME]);
-        assert_eq!(seen, ["Desk PC", "first", "second"]);
+        assert_eq!(seen, ["Desk device", "first", "second"]);
         Ok(())
     }
 

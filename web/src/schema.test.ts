@@ -682,7 +682,7 @@ describe("parseDevices", () => {
 });
 
 describe("parseNearby", () => {
-  it("reads the PCs", () => {
+  it("reads the devices", () => {
     const found: unknown[] = [{ name: "STUDIO-PC", code: "fortress1-00" }];
     expect(parseNearby(found)).toEqual(found);
   });

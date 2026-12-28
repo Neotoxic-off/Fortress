@@ -10,7 +10,8 @@ import { extname, join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
-const SIZE = { width: 1416, height: 808 };
+const SIZE = { width: 1416, height: 808, deviceScaleFactor: 1, mobile: false };
+const PHONE = { width: 393, height: 800, deviceScaleFactor: 2, mobile: true };
 const DAY = 86_400;
 const NOW = Date.UTC(2026, 11, 20, 12) / 1000;
 const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
@@ -225,7 +226,7 @@ function answers(shot) {
 async function page(shot) {
   const html = await readFile(join(ROOT, "web/index.html"), "utf8");
   const look = Object.keys(LOOK).map((key) => `data-look-${key}="theme"`);
-  const tag = `<html lang="en" data-theme="${shot.theme ?? "graphite"}" ${look.join(" ")} data-version="1.4.0">`;
+  const tag = `<html lang="en" data-theme="${shot.theme ?? "graphite"}" ${look.join(" ")} data-version="1.5.0"${shot.phone === true ? ' data-platform="android"' : ""}>`;
   return html.replace(/<html[^>]*>/u, tag);
 }
 
@@ -254,6 +255,12 @@ const ICELAND = [
   `${named(".folder-row", "Travel")}.click()`,
   `${named(".folder-row", "Iceland")}.click()`,
 ];
+const touch = (target, type, init) =>
+  `${target}.dispatchEvent(new PointerEvent("${type}", { bubbles: true, pointerType: "touch", ${init ?? ""} }))`;
+const phoneTab = (name) => click(`[data-tab="${name}"]`);
+const PHONE_ICELAND = ["Travel", "Iceland"].map((name) =>
+  touch(named("#grid .tile", name), "click"),
+);
 const IN_FAMILY = `${named("#shared-nav .nav-row", "Family")}.click()`;
 const type = (selector, text) =>
   `(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event("input", { bubbles: true })); })()`;
@@ -310,6 +317,36 @@ const SHOTS = {
   settings: { steps: [click("#settings-button")] },
   paper: { theme: "paper", steps: ICELAND },
   lock: { locked: true, steps: [] },
+  "phone-lock": { phone: true, locked: true, steps: [] },
+  "phone-files": { phone: true, steps: [] },
+  "phone-folder": { phone: true, steps: PHONE_ICELAND },
+  "phone-list": { phone: true, view: "list", steps: PHONE_ICELAND },
+  "phone-photos": { phone: true, steps: [phoneTab("photos")] },
+  "phone-selection": {
+    phone: true,
+    steps: [
+      ...PHONE_ICELAND,
+      touch(named("#grid .tile", "geysir"), "contextmenu"),
+      touch(named("#grid .tile", "sunset"), "click"),
+    ],
+  },
+  "phone-viewer": {
+    phone: true,
+    steps: [...PHONE_ICELAND, touch(named("#grid .tile", "kirkjufell"), "click")],
+  },
+  "phone-import": { phone: true, steps: [click("#import-button")] },
+  "phone-browse": { phone: true, steps: [phoneTab("browse")] },
+  "phone-passwords": { phone: true, steps: [phoneTab("passwords")] },
+  "phone-login": {
+    phone: true,
+    steps: [phoneTab("passwords"), `${named("#logins-list button", "Bank")}.click()`],
+  },
+  "phone-settings": { phone: true, steps: [phoneTab("browse"), click("#settings-button")] },
+  "phone-appearance": {
+    phone: true,
+    steps: [phoneTab("browse"), click("#settings-button"), click("#settings-tab-appearance")],
+  },
+  "phone-people": { phone: true, steps: [IN_FAMILY, click("#people-button")] },
 };
 
 const wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds));
@@ -343,11 +380,6 @@ class Tab {
     });
     await this.send("Page.enable");
     await this.send("Runtime.enable");
-    await this.send("Emulation.setDeviceMetricsOverride", {
-      ...SIZE,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
     return this;
   }
 
@@ -421,6 +453,7 @@ const tab = await Tab.open(debugPort);
 for (const [name, shot] of Object.entries(SHOTS)) {
   if (wanted.length > 0 && !wanted.includes(name)) continue;
   current = shot;
+  await tab.send("Emulation.setDeviceMetricsOverride", shot.phone === true ? PHONE : SIZE);
   await tab.send("Page.navigate", { url: address });
   await tab.loaded();
   for (const step of shot.steps) {

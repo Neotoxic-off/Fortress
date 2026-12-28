@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Fallible, ONE_DRIVE, Reply, Server, VaultState};
+use super::{Fallible, ONE_DRIVE, Platform, Reply, Server, VaultState};
 use crate::grants::GrantKind;
 use fortress_core::config::{Preferences, vault_root};
 use fortress_core::testing::{FAST_KDF, PASSWORD, TestResult};
@@ -411,5 +411,37 @@ async fn another_vault_starts_with_the_default_protection() -> TestResult {
     for key in ["contentProtection", "autoLockMinutes", "checkUpdates"] {
         assert_eq!(shown[key], default[key], "{key}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_lays_itself_out_for_a_phone_on_android_only() -> TestResult {
+    let mut marks: Vec<bool> = Vec::new();
+    for platform in [Platform::Windows, Platform::Android] {
+        let server: Server = Server::start_with(VaultState::Missing, false, platform).await?;
+        let page: String = String::from_utf8(server.get("/").await?.body)?;
+        marks.push(page.contains("<html data-platform=\"android\" "));
+    }
+    assert_eq!(marks, [false, true]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn android_never_replaces_its_own_program() -> TestResult {
+    let server: Server = Server::start_with(VaultState::Unlocked, false, Platform::Android).await?;
+    let reply: Reply = server.post("/api/update/install", json!({})).await?;
+    assert_eq!(reply.status, 400);
+    assert!(String::from_utf8(reply.body)?.contains("On Android"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn vault_is_open_only_while_unlocked() -> TestResult {
+    let locked: Server = Server::start(VaultState::Locked).await?;
+    let unlocked: Server = Server::start(VaultState::Unlocked).await?;
+    assert_eq!(
+        [locked.state.is_open(), unlocked.state.is_open()],
+        [false, true]
+    );
     Ok(())
 }

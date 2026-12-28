@@ -175,8 +175,8 @@ describe("importedMessage", () => {
 
 describe("sharedImportMessage", () => {
   it.each<[number, string]>([
-    [2, "2 items were added. Originals put in a shared folder stay on this PC, unencrypted."],
-    [1, "1 item was added. Originals put in a shared folder stay on this PC, unencrypted."],
+    [2, "2 items were added. Originals put in a shared folder stay on this device, unencrypted."],
+    [1, "1 item was added. Originals put in a shared folder stay on this device, unencrypted."],
     [0, "Nothing was imported."],
   ])("tells what became of %i files", (doneFiles: number, expected: string) => {
     expect(sharedImportMessage({ ...FINISHED, doneFiles, skipped: 0 })).toBe(expected);

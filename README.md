@@ -5,16 +5,16 @@
 <h1 align="center">Fortress</h1>
 
 <p align="center">
-  A private file vault for the desktop. Files and folders you import are encrypted on your
-  computer, verified, then removed from their original place. You browse them, with thumbnails
+  A private file vault for Windows and Android. Files you import are encrypted on your
+  device, verified, then removed from their original place. You browse them, with thumbnails
   and previews, only inside Fortress, behind one master password.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Neotoxic-off/Fortress/releases/latest"><img alt="Release v1.4.0" src="https://img.shields.io/badge/release-v1.4.0-2EA043" /></a>
+  <a href="https://github.com/Neotoxic-off/Fortress/releases/latest"><img alt="Release v1.5.0" src="https://img.shields.io/badge/release-v1.5.0-2EA043" /></a>
   <img alt="Rust 1.99+" src="https://img.shields.io/badge/Rust-1.99%2B-B7410E?logo=rust&logoColor=white" />
   <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" />
-  <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white" />
+  <img alt="Platform: Windows, Android" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%7C%20Android%2011%2B-0078D4" />
   <img alt="Encryption: XChaCha20-Poly1305" src="https://img.shields.io/badge/encryption-XChaCha20--Poly1305-F4A6C6" />
   <img alt="Key derivation: Argon2id" src="https://img.shields.io/badge/KDF-Argon2id-B8577F" />
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2E1623" />
@@ -25,6 +25,8 @@
 </p>
 
 ## Download
+
+### Windows
 
 Get `fortress.exe` from the [latest release](https://github.com/Neotoxic-off/Fortress/releases/latest).
 It is one file with nothing to install: put it where you want to keep it and start it. It needs
@@ -50,6 +52,19 @@ gh attestation verify fortress.exe -R Neotoxic-off/Fortress
 
 Updates install from inside the app, only when their Ed25519-signed manifest matches the download.
 See the [user guide](docs/GUIDE.md#updates).
+
+### Android
+
+Open the [latest release](https://github.com/Neotoxic-off/Fortress/releases/latest) on the phone,
+download `fortress.apk` and open it. Android asks once whether your browser may install apps. It needs a
+64-bit phone with Android 11 or later. The app is signed with this certificate (SHA-256), which
+`apksigner verify --print-certs fortress.apk` prints without the colons:
+
+```text
+47:68:88:DA:85:C4:64:10:A8:42:D6:B1:E7:2E:F3:79:6B:FF:3A:F5:E0:4C:BC:D3:19:90:2A:27:F4:C1:8D:6C
+```
+
+[What differs on a phone](docs/GUIDE.md#on-an-android-phone), and how to put the vault of your PC on it.
 
 <details>
 <summary><b>Screenshots</b></summary>
@@ -89,8 +104,9 @@ makes them again.</sub>
 - **Send a Copy:** one encrypted file opened with a passphrase.
 - **Trash**, then delete for good: the only way to destroy an item.
 - **Back Up, Check and Repair** the vault; **Re-key** so old passwords and copies stop working.
-- **Sync between your PCs**, encrypted and with no account: pick your other PC in a
-  list, type the 6 digits it shows, and it is added.
+- **Automatic sync between your PCs and phones**, encrypted and with no account: pick your other device
+  in a list, type the 6 digits it shows, and it is added. It runs while the vault is unlocked on both.
+- **A phone app** with the same vault: tabs under the thumb, swipes, pinch to zoom.
 - **Auto-lock**, also when Windows locks or sleeps, hidden from screen capture, and **Show Only
   These** to hand the PC to someone.
 - **Confirm it's you** (Windows Hello or password) before files leave the vault or protection drops.
@@ -175,6 +191,10 @@ npm run build        # compiles web/src to web/dist, which the binary embeds
 cargo run --release
 ```
 
+The Android app is built on Linux, with the Android SDK and the Rust target `aarch64-linux-android`:
+`android/build.sh` leaves an unsigned package in `target/android`. CI builds one on every push, signed with
+a key of that run and named apart, to try on a phone: the artifact `fortress-trial-apk`.
+
 ## Checks
 
 ```sh
@@ -199,6 +219,10 @@ Its `sign` job signs `fortress.manifest.json` (version, size, SHA-256) with Ed25
 `release-signing` environment, which only `v*` tags may use and which alone holds the
 `UPDATE_SIGNING_KEY` secret. The app trusts that key and an offline backup key (`SIGNING_KEYS` in
 `src/update.rs`); a fork that publishes releases puts its own keys there.
+
+The same job signs `fortress.apk`, with the secrets `ANDROID_KEYSTORE` (the PKCS #12 file, in Base64) and
+`ANDROID_KEYSTORE_PASSWORD`. Android installs an update only with the key of the installed app, so a lost
+key means every phone must uninstall Fortress, vault included.
 
 ## Icons
 

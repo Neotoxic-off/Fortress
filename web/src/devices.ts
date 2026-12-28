@@ -4,8 +4,8 @@ import type { Device, PairingState, SyncStatus } from "./schema.js";
 const MINUTE_SECONDS: number = 60;
 const HOUR_SECONDS: number = 60 * MINUTE_SECONDS;
 
-const OFF: string = "This vault is on this PC only. Nothing goes over the network.";
-const LOOKING: string = "Looking for your other PCs…";
+const OFF: string = "This vault is on this device only. Nothing goes over the network.";
+const LOOKING: string = "Looking for your other devices…";
 const UP_TO_DATE: string = "Up to date.";
 const RELAYED: string = "Going through a relay, which is slow for large files.";
 
@@ -32,16 +32,16 @@ export function syncLine(status: SyncStatus): string {
 }
 
 export function deviceName(device: Pick<Device, "name">): string {
-  return device.name ?? "New PC";
+  return device.name ?? "New device";
 }
 
 /** What the list says under the name of a device. */
 export function deviceDetail(device: Device, status: SyncStatus, now: number): string {
   if (device.isThisOne) {
-    return device.standing === "creator" ? "This PC. It created the vault." : "This PC.";
+    return device.standing === "creator" ? "This device. It created the vault." : "This device.";
   }
   if (device.standing === "removed") {
-    return "Removed. It keeps what it had, and gets nothing new once your other PCs know.";
+    return "Removed. It keeps what it had, and gets nothing new once your other devices know.";
   }
   if (device.standing === "waiting") return "Not added: nothing is sent to it.";
   const last: { at: number } | undefined = status.lastSyncs.find(
@@ -89,30 +89,30 @@ export function pairingView(pairing: PairingState): PairingView {
     case "waiting":
       return {
         step: "waiting",
-        title: "Add a PC",
-        message: "On the PC to add, with both on the same network:",
+        title: "Add a Device",
+        message: "On the device to add, with both on the same network:",
         name: null,
       };
     case "asking":
       return {
         step: "asking",
         title: "Type the code",
-        message: "This PC wants to join. Type the 6 digits it shows under “Type this code on”.",
+        message: "This device wants to join. Type the 6 digits it shows under “Type this code on”.",
         name: pairing.name,
       };
     case "sending":
       return {
         step: "sending",
-        title: "Confirm on the other PC",
-        message: "The code is right. Choose “Use This Vault” on the other PC to finish.",
+        title: "Confirm on the other device",
+        message: "The code is right. Choose “Use This Vault” on the other device to finish.",
         name: null,
       };
     case "added":
       return {
         step: "added",
-        title: "PC added",
+        title: "Device added",
         message:
-          "Now type the vault’s password on it. Keep Fortress unlocked on both PCs while the files arrive.",
+          "Now type the vault’s password on it. Keep Fortress unlocked on both devices while the files arrive.",
         name: pairing.name,
       };
     case "declined":
@@ -125,5 +125,5 @@ export function pairingView(pairing: PairingState): PairingView {
 }
 
 function failed(message: string): PairingView {
-  return { step: "failed", title: "The PC was not added", message, name: null };
+  return { step: "failed", title: "The device was not added", message, name: null };
 }

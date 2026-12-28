@@ -27,6 +27,7 @@ import {
 import { parseMarkdown, renderMarkdown } from "./markdown.js";
 import { guardCopy } from "./clipboard.js";
 import { guardDownload } from "./reauth.js";
+import { onPhone, type Point, swipeStep } from "./phone.js";
 import { thumbnailUrl } from "./thumbs.js";
 import { reportError } from "./toast.js";
 import { KEY_ZOOM_FACTOR, PhotoZoom } from "./zoom.js";
@@ -156,6 +157,8 @@ function audioStage(file: FileNode, hooks: StageHooks): HTMLElement {
 }
 
 function pdfStage(file: FileNode): HTMLElement {
+  // The web view of Android draws no PDF.
+  if (onPhone()) return unavailable();
   const frame: HTMLIFrameElement = element("iframe", "viewer-pdf");
   frame.title = `PDF preview of ${visibleText(file.name)}`;
   frame.src = pdfUrl(file.id);
@@ -227,7 +230,9 @@ function unavailable(): HTMLElement {
     element(
       "p",
       "",
-      "Fortress can’t show this format. Download an unencrypted copy to open it in another app.",
+      onPhone()
+        ? "Fortress can’t show this format on a phone. Hold the file in its folder, then choose Export… to open it in another app."
+        : "Fortress can’t show this format. Download an unencrypted copy to open it in another app.",
     ),
   );
   return fallback;
@@ -307,6 +312,8 @@ export class Viewer implements ViewerControl {
       this.zoom?.reset();
     },
   };
+  /** Where a finger went down on the stage; null while no swipe can start. */
+  private swipeFrom: Point | null = null;
   /** First lines of the text files in the filmstrip, kept while the viewer is open. */
   private readonly snippets: Map<NodeId, Promise<string>> = new Map<NodeId, Promise<string>>();
   private readonly hooks: StageHooks = {
@@ -333,6 +340,7 @@ export class Viewer implements ViewerControl {
     this.play.addEventListener("click", () => {
       this.startSlideshow();
     });
+    this.wireSwipe();
     // Any click stops a slideshow, and does nothing else.
     this.root.addEventListener(
       "click",
@@ -344,6 +352,36 @@ export class Viewer implements ViewerControl {
       },
       true,
     );
+  }
+
+  /** A finger across the stage shows the file beside, unless it moves or zooms a photo. */
+  private wireSwipe(): void {
+    this.stage.addEventListener("pointerdown", (event: PointerEvent) => {
+      const single: boolean = event.pointerType === "touch" && event.isPrimary;
+      this.swipeFrom = single && !this.isZoomed() ? { x: event.clientX, y: event.clientY } : null;
+    });
+    this.stage.addEventListener("pointercancel", () => {
+      this.swipeFrom = null;
+    });
+    this.stage.addEventListener("pointerup", (event: PointerEvent) => {
+      const from: Point | null = this.swipeFrom;
+      this.swipeFrom = null;
+      if (from === null || this.isZoomed()) return;
+      const step: -1 | 0 | 1 = swipeStep(from, { x: event.clientX, y: event.clientY });
+      if (step !== 0) this.step(step);
+    });
+  }
+
+  private isZoomed(): boolean {
+    return this.stage.querySelector(".is-zoomed") !== null;
+  }
+
+  /** Back on a phone. */
+  public goBack(): boolean {
+    if (!this.isOpen) return false;
+    if (this.slideTimer === null) this.leave();
+    else this.stopSlideshow();
+    return true;
   }
 
   public get isOpen(): boolean {

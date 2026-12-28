@@ -26,14 +26,24 @@ import {
   startHeartbeat,
 } from "./idle.js";
 import { ExportMonitor, firstImportAgreed, ImportMonitor } from "./imports.js";
-import { installMenu } from "./menu.js";
+import { closeMenu, installMenu } from "./menu.js";
 import { type FileNode, isFile, shortcutName, startScreen } from "./model.js";
 import { Onboarding } from "./onboarding.js";
 import { PairingDialog } from "./pairing.js";
 import { warnOneDriveVault } from "./onedrive.js";
 import { CommandPalette, PALETTE_SHORTCUT } from "./palette.js";
 import { PasswordsPage } from "./passwords.js";
-import { installPanes, leavePane } from "./panes.js";
+import { installPanes, isPaneShown, leavePane, showPane } from "./panes.js";
+import {
+  closeTopDialog,
+  firstToClose,
+  keepAwake,
+  PhoneTabs,
+  pressBackOfStep,
+  showDetail,
+  showGround,
+  useWordsOfPhone,
+} from "./phone.js";
 import { loadPreferences, preferences } from "./preferences.js";
 import { dismissReauth, installReauth } from "./reauth.js";
 import {
@@ -78,8 +88,10 @@ interface NativeBridge {
   drop(paths: unknown): void;
   handoff(): void;
   maximized(on: unknown): void;
-  /** The server locked the vault on its own: the user left the PC or stopped using it. */
+  /** The server locked the vault on its own: the user left the device or stopped using it. */
   locked(): void;
+  /** Back on a phone: false when the page has nothing left to close. */
+  back(): boolean;
 }
 
 declare global {
@@ -133,6 +145,19 @@ class Shell {
   private readonly security: SecuritySettings;
   private readonly passwords: PasswordsPage = new PasswordsPage();
   private readonly sync: SyncWatch;
+  private readonly tabs: PhoneTabs = new PhoneTabs({
+    files: (): void => {
+      showPane("browser");
+      this.browser.runCommand("files");
+    },
+    photos: (): void => {
+      showPane("browser");
+      this.browser.runCommand("photos");
+    },
+    passwords: (): void => {
+      required("passwords-button", HTMLButtonElement).click();
+    },
+  });
 
   public constructor(settings: SettingsPage, pairing: PairingDialog) {
     this.settings = settings;
@@ -162,6 +187,7 @@ class Shell {
       fetch: fetchSync,
       onStatus: (status: SyncStatus): void => {
         this.settings.devices.show(status);
+        keepAwake("sync", status.receiving.active || status.sending.active);
       },
       onArrival: async (): Promise<void> => {
         await Promise.all([this.browser.reloadArrivals(null), this.passwords.reload()]);
@@ -225,6 +251,10 @@ class Shell {
     // The app's own menus open first; Edge's would offer Save as, Print and Inspect.
     document.addEventListener("contextmenu", (event: MouseEvent) => {
       event.preventDefault();
+    });
+    this.tabs.install();
+    required("login-back", HTMLButtonElement).addEventListener("click", () => {
+      showDetail("passwords-view", false);
     });
     installReauth();
     window.fortressNative = this.nativeBridge();
@@ -322,6 +352,7 @@ class Shell {
     } else {
       this.sync.stop();
       this.folders.stop();
+      keepAwake("sync", false);
     }
     if (screen === "app" || screen === ONLY) {
       this.idle.start();
@@ -441,7 +472,30 @@ class Shell {
       handoff: (): void => {
         void this.handoffs.ask().catch(reportError);
       },
+      back: (): boolean => this.goBack(),
     };
+  }
+
+  /** Closes what is on top, one thing at a time. */
+  private goBack(): boolean {
+    return firstToClose([
+      closeMenu,
+      closeTopDialog,
+      (): boolean => this.viewer.goBack(),
+      pressBackOfStep,
+      (): boolean => this.onApp() && this.goBackInApp(),
+    ]);
+  }
+
+  private goBackInApp(): boolean {
+    if (this.tabs.closeDrawer()) return true;
+    if (isPaneShown("browser")) return this.browser.goBack();
+    const detail: HTMLButtonElement | undefined = ["settings-up", "login-back"]
+      .map((id: string) => required(id, HTMLButtonElement))
+      .find((back: HTMLButtonElement) => back.offsetParent !== null);
+    if (detail === undefined) showPane("browser");
+    else detail.click();
+    return true;
   }
 
   private importDropped(paths: unknown): void {
@@ -480,6 +534,7 @@ function showLook(stage: SceneStage): void {
   applyLook(look);
   applyBackgroundMotion(animatedBackground);
   stage.show(sceneOf(look.scene, theme), animatedBackground);
+  showGround();
 }
 
 function boot(): void {
@@ -490,6 +545,7 @@ function boot(): void {
   installDialogs();
   showVersion();
   showMenuOff();
+  useWordsOfPhone();
   const viewer: HTMLElement = required("viewer", HTMLElement);
   const stage: SceneStage = new SceneStage(() => !viewer.hidden);
   onLookChange(() => {

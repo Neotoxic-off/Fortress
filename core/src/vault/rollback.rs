@@ -42,7 +42,7 @@ impl Tracked {
             Self::Index => super::INDEX_FILE,
             Self::Settings => super::settings::SETTINGS_FILE,
             Self::Header => super::HEADER_FILE,
-            Self::CreatorLog => "the log of the PC that created the vault",
+            Self::CreatorLog => "the log of the device that created the vault",
         }
     }
 }
@@ -286,8 +286,8 @@ impl RollbackRecords {
 
 const INDEX_DAMAGED: &str = "The vault's list of files (index.bin) was damaged, and its previous copy was used: the latest changes may be missing.";
 
-const CREATOR_LOG_DAMAGED: &str = "The log of the PC that created the vault is damaged: changes made there may be missing, such as the removal of a PC. Open the vault only if you know why, then sync with your other PCs.";
-const LOGS_OLDER: &str = "Changes this PC already had from your PCs are missing: a log in the vault folder is damaged or was put back to an earlier copy. That happens when a backup was put back, or when someone replaced files in the vault folder to undo your changes. Open the vault only if you know why, then sync with your other PCs.";
+const CREATOR_LOG_DAMAGED: &str = "The log of the device that created the vault is damaged: changes made there may be missing, such as the removal of a device. Open the vault only if you know why, then sync with your other devices.";
+const LOGS_OLDER: &str = "Changes this device already had from your devices are missing: a log in the vault folder is damaged or was put back to an earlier copy. That happens when a backup was put back, or when someone replaced files in the vault folder to undo your changes. Open the vault only if you know why, then sync with your other devices.";
 
 /// Said plainly of a file that is older because it is damaged, as no one undid it.
 fn damaged_message(file: Tracked) -> String {
@@ -305,7 +305,7 @@ fn older_copy_message(stale: &[Tracked], is_damaged: impl Fn(Tracked) -> bool) -
         stale.iter().partition(|file| is_damaged(**file));
     let names: Vec<&str> = older.iter().map(|file| file.file_name()).collect();
     let undone: Option<String> = (!names.is_empty()).then(|| format!(
-        "This vault is older than the one this PC last opened: {} {} an earlier copy. That happens when a backup was put back, or when someone replaced files in the vault folder to undo your changes. Open it only if you know why.",
+        "This vault is older than the one this device last opened: {} {} an earlier copy. That happens when a backup was put back, or when someone replaced files in the vault folder to undo your changes. Open it only if you know why.",
         names.join(", "),
         if names.len() == 1 { "is" } else { "are" },
     ));
@@ -663,7 +663,7 @@ mod tests {
         let older: Result<(), VaultError> = on_this_pc().unlock(PASSWORD);
         fs::write(&log, after)?;
         let whole: Result<(), VaultError> = on_this_pc().unlock(PASSWORD);
-        assert!(older_copy_of(&older, "the log of the PC that created"));
+        assert!(older_copy_of(&older, "the log of the device that created"));
         assert!(whole.is_ok());
         Ok(())
     }

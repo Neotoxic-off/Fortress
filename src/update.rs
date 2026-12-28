@@ -10,6 +10,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+#[cfg(windows)]
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -23,6 +24,7 @@ use fortress_core::crypto::to_hex;
 const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/Neotoxic-off/Fortress/releases/latest";
 /// Generic, so the request tells GitHub nothing about this PC.
+#[cfg(windows)]
 const USER_AGENT: &str = "Fortress-updater";
 const PRODUCT: &str = "fortress";
 const MANIFEST_ASSET: &str = "fortress.manifest.json";
@@ -30,9 +32,12 @@ const SIGNATURE_ASSET: &str = "fortress.manifest.sig";
 const EXECUTABLE_ASSET: &str = "fortress.exe";
 const MAX_METADATA_BYTES: u64 = 1 << 20;
 const MAX_EXECUTABLE_BYTES: u64 = 256 << 20;
+#[cfg(windows)]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(windows)]
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// The longest one request may take, the executable included.
+#[cfg(windows)]
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(10);
 const NEW_SUFFIX: &str = "new";
 const OLD_SUFFIX: &str = "old";
@@ -202,10 +207,13 @@ pub trait Source: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<u8>>>;
 }
 
-/// Fetches over HTTPS. The client is made at each request, so a failure to set it up only fails
+/// Fetches over HTTPS. Android has its own source: `reqwest` cannot check certificates there
+/// without a Java library. The client is made at each request, so a failure to set it up only fails
 /// that check and never the app start.
+#[cfg(windows)]
 pub struct GitHub;
 
+#[cfg(windows)]
 impl GitHub {
     fn client() -> Result<reqwest::Client> {
         Ok(reqwest::Client::builder()
@@ -218,6 +226,7 @@ impl GitHub {
     }
 }
 
+#[cfg(windows)]
 impl Source for GitHub {
     fn get<'a>(
         &'a self,
@@ -239,6 +248,7 @@ impl Source for GitHub {
     }
 }
 
+#[cfg(windows)]
 fn check_announced_length(length: Option<u64>, limit: u64) -> Result<()> {
     ensure!(
         length.is_none_or(|length| length <= limit),
@@ -247,6 +257,7 @@ fn check_announced_length(length: Option<u64>, limit: u64) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(windows, test))]
 fn append_within(body: &mut Vec<u8>, chunk: &[u8], limit: u64) -> Result<()> {
     ensure!(
         u64::try_from(body.len() + chunk.len())? <= limit,
@@ -346,7 +357,7 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-pub mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 

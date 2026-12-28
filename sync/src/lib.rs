@@ -75,7 +75,7 @@ const TOO_MANY: VarInt = VarInt::from_u32(2);
 const ONLY_THE_LEADER: &str = "Only the device that connected may ask that.";
 const NOT_A_RELAY: &str = "A relay address looks like https://relay.example.org.";
 const NO_PART: &str = "that device does not take part in the vault";
-const UNREACHABLE: &str = "The other PC cannot be reached.";
+const UNREACHABLE: &str = "The other device cannot be reached.";
 const TOO_SLOW: &str = "The other device took too long to answer.";
 const UNAVAILABLE: &str = "The other device could not answer.";
 

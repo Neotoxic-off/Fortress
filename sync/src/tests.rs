@@ -327,7 +327,7 @@ fn a_name_tells_the_user_no_sentence_and_no_code() {
         "①②③④⑤⑥",
         "48_21_93",
     ] {
-        assert_eq!(pc_name(code), "PC");
+        assert_eq!(pc_name(code), "Device");
     }
 }
 
@@ -584,7 +584,7 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
     let scratch: ScratchDir = ScratchDir::new()?;
     let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
     let waiting: bool = matches!(on_a.pairing(), Pairing::Waiting { .. });
-    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New device").await?;
     let asked: Pairing = on_a.pairing();
     let number: Number = joining.number.clone();
     let devices_before: usize = a.known_devices()?.len();
@@ -612,7 +612,7 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
     assert_eq!(
         ended,
         Pairing::Added {
-            name: "NewPC".to_owned()
+            name: "Newdevice".to_owned()
         }
     );
     assert!(theirs.arrivals > 0);
@@ -623,7 +623,7 @@ async fn a_device_joins_once_the_user_confirmed_the_number_then_syncs() -> TestR
     assert_eq!(
         asked,
         Pairing::Asking {
-            name: "NewPC".to_owned()
+            name: "Newdevice".to_owned()
         }
     );
     assert_eq!(received.files, 1);
@@ -637,7 +637,7 @@ async fn a_device_the_user_declines_gets_nothing() -> TestResult {
         let scratch: ScratchDir = ScratchDir::new()?;
         let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
         let before: usize = a.known_devices()?.len();
-        let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+        let joining: Joining = Joining::start(&code, &Relays::Loopback, "New device").await?;
         if cancelled {
             on_a.cancel_pairing();
         } else {
@@ -659,7 +659,7 @@ async fn a_device_that_leaves_before_the_answer_can_no_longer_be_let_in() -> Tes
     let scratch: ScratchDir = ScratchDir::new()?;
     let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
     let before: usize = a.known_devices()?.len();
-    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New device").await?;
     let number: Number = joining.number.clone();
     let leaving = tokio::spawn(async move {
         finish(
@@ -735,7 +735,7 @@ async fn a_device_that_could_not_write_its_vault_is_taken_out_again() -> TestRes
     let scratch: ScratchDir = ScratchDir::new()?;
     let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
     let peers: usize = a.sync_peers()?.len();
-    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New device").await?;
     on_a.enter_number(&joining.number)?;
     let arrived: Arrived = joining.receive().await?;
     let approved: usize = a.sync_peers()?.len();
@@ -764,7 +764,7 @@ async fn silent_guests_are_sent_away_and_the_code_still_works() -> TestResult {
     for connection in &silent {
         tokio::time::timeout(Duration::from_secs(10), connection.closed()).await?;
     }
-    let joining: Result<Joining> = Joining::start(&code, &Relays::Loopback, "New PC").await;
+    let joining: Result<Joining> = Joining::start(&code, &Relays::Loopback, "New device").await;
     on_a.close().await;
     assert!(joining.is_ok(), "{}", said(joining));
     Ok(())
@@ -890,7 +890,7 @@ async fn a_code_is_announced_until_a_device_used_it() -> TestResult {
     let announced: Arc<()> = Arc::default();
     on_a.keep_announced(Box::new(Arc::clone(&announced)));
     let waiting: usize = Arc::strong_count(&announced);
-    let _joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let _joining: Joining = Joining::start(&code, &Relays::Loopback, "New device").await?;
     let used: usize = Arc::strong_count(&announced);
     on_a.keep_announced(Box::new(Arc::clone(&announced)));
     let late: usize = Arc::strong_count(&announced);
@@ -903,7 +903,7 @@ async fn a_code_is_announced_until_a_device_used_it() -> TestResult {
 async fn a_cancel_before_the_new_pc_confirmed_removes_it_again() -> TestResult {
     let scratch: ScratchDir = ScratchDir::new()?;
     let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
-    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New device").await?;
     on_a.enter_number(&joining.number.clone())?;
     let arrived: Arrived = joining.receive().await?;
     on_a.cancel_pairing();
@@ -932,7 +932,7 @@ async fn three_wrong_numbers_turn_the_device_away() -> TestResult {
     let scratch: ScratchDir = ScratchDir::new()?;
     let (a, on_a, code): (Arc<Vault>, SyncNode, String) = inviting(&scratch).await?;
     let before: usize = a.known_devices()?.len();
-    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New PC").await?;
+    let joining: Joining = Joining::start(&code, &Relays::Loopback, "New device").await?;
     let number: Number = joining.number.clone();
     for _ in 0..3 {
         assert!(on_a.enter_number("12345").is_err());

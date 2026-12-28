@@ -21,6 +21,7 @@ import {
   visibleText,
 } from "./model.js";
 import { isInOneDrive, ONEDRIVE_IMPORT_WARNING } from "./onedrive.js";
+import { keepAwake, onPhone, tellApp } from "./phone.js";
 import { preferences, updatePreferences } from "./preferences.js";
 import { offerRecentCleanup } from "./recent.js";
 import { RemainingTime, remainingText } from "./remaining.js";
@@ -77,12 +78,15 @@ export function baseName(path: string): string {
 }
 
 /** What became of the originals: erased once in Fortress, kept when skipped as already there. */
-export function importedMessage(progress: ImportProgress): string {
+export function importedMessage(progress: ImportProgress, phone: boolean = false): string {
   const imported: number = progress.doneFiles - progress.skipped;
-  const moved: string =
+  const erased: string = imported === 1 ? "The original was erased." : "The originals were erased.";
+  const stored: string =
     imported === 1
-      ? "1 item is now in Fortress. The original was erased."
-      : `${formatCount(imported, "item")} are now in Fortress. The originals were erased.`;
+      ? "1 item is now in Fortress."
+      : `${formatCount(imported, "item")} are now in Fortress.`;
+  // On a phone the app asks about the originals next.
+  const moved: string = phone ? stored : `${stored} ${erased}`;
   const skipped: string = `${formatCount(progress.skipped, "file")} already in the vault, skipped.`;
   if (imported === 0) return progress.skipped === 0 ? "Nothing was imported." : skipped;
   return progress.skipped === 0 ? moved : `${moved} ${skipped}`;
@@ -94,7 +98,7 @@ export function sharedImportMessage(progress: ImportProgress): string {
   if (imported === 0) return "Nothing was imported.";
   const added: string =
     imported === 1 ? "1 item was added." : `${formatCount(imported, "item")} were added.`;
-  return `${added} Originals put in a shared folder stay on this PC, unencrypted.`;
+  return `${added} Originals put in a shared folder stay on this device, unencrypted.`;
 }
 
 /**
@@ -273,10 +277,12 @@ export class ProgressPanel {
 
   private async track(fetchProgress: () => Promise<ImportProgress>): Promise<void> {
     this.polling = true;
+    keepAwake(this.panel.id, true);
     try {
       await this.poll(fetchProgress);
     } finally {
       this.polling = false;
+      keepAwake(this.panel.id, false);
     }
   }
 
@@ -352,13 +358,16 @@ export class ImportMonitor implements ImportControl {
   private fromOneDrive: boolean = false;
   /** True when the run puts files into a shared folder. */
   private intoShared: boolean = false;
+  /** What the run was given. */
+  private readonly picked: string[] = [];
 
   public constructor(refresh: () => Promise<void>) {
     const copy: PanelCopy = {
       ...IMPORT_COPY,
       done: (progress: ImportProgress): string =>
-        this.intoShared ? sharedImportMessage(progress) : importedMessage(progress),
+        this.intoShared ? sharedImportMessage(progress) : importedMessage(progress, onPhone()),
       finished: (): void => {
+        this.releasePicked(this.picked.splice(0));
         this.warnAboutOneDrive();
         void offerRecentCleanup().catch(reportError);
       },
@@ -384,11 +393,24 @@ export class ImportMonitor implements ImportControl {
     paths: readonly string[],
     request: () => Promise<ImportProgress>,
   ): Promise<void> {
-    if (space !== null) {
-      this.show(await request(), true);
+    if (space === null && !(await firstImportAgreed())) {
+      this.releasePicked(paths);
       return;
     }
-    if (await firstImportAgreed()) this.follow(await request(), paths);
+    try {
+      const started: ImportProgress = await request();
+      this.picked.push(...paths);
+      if (space === null) this.follow(started, paths);
+      else this.show(started, true);
+    } catch (error: unknown) {
+      this.releasePicked(paths);
+      throw error;
+    }
+  }
+
+  /** The app holds copies of the files picked on a phone, and offers to delete the originals. */
+  private releasePicked(paths: readonly string[]): void {
+    tellApp("picked", JSON.stringify(paths));
   }
 
   /** Shows the import of `paths` the server just started. */
@@ -426,8 +448,16 @@ export class ImportMonitor implements ImportControl {
 }
 
 export class ExportMonitor implements ExportControl {
-  private readonly panel: ProgressPanel = new ProgressPanel("export", EXPORT_COPY, () =>
-    Promise.resolve(),
+  private destination: string = "";
+  private readonly panel: ProgressPanel = new ProgressPanel(
+    "export",
+    {
+      ...EXPORT_COPY,
+      finished: (): void => {
+        tellApp("exported", this.destination);
+      },
+    },
+    () => Promise.resolve(),
   );
 
   public async start(
@@ -437,7 +467,9 @@ export class ExportMonitor implements ExportControl {
     cleanPhotos: boolean,
   ): Promise<void> {
     if (ids.length === 0) return;
-    this.panel.follow(await startExport(space, ids, destination, cleanPhotos), fetchExportProgress);
+    const started: ImportProgress = await startExport(space, ids, destination, cleanPhotos);
+    this.destination = destination;
+    this.panel.follow(started, fetchExportProgress);
   }
 
   /** True while an export is being followed to its end. */

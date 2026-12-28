@@ -79,13 +79,15 @@ export function openMenu(items: readonly MenuItem[], x: number, y: number): void
   menu.querySelector("button")?.focus();
 }
 
-export function closeMenu(): void {
+/** False when no menu was open. */
+export function closeMenu(): boolean {
   const menu: HTMLElement = menuElement();
-  if (menu.hidden) return;
+  if (menu.hidden) return false;
   // Its items stay while it fades out; the next opening replaces them.
   menu.hidden = true;
   if (restoreFocus?.isConnected === true) restoreFocus.focus();
   restoreFocus = null;
+  return true;
 }
 
 function menuElement(): HTMLElement {

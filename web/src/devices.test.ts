@@ -42,9 +42,9 @@ describe("ago", () => {
 
 describe("syncLine", () => {
   it.each<[string, Partial<SyncStatus>, string]>([
-    ["off", { on: false }, "This vault is on this PC only. Nothing goes over the network."],
+    ["off", { on: false }, "This vault is on this device only. Nothing goes over the network."],
     ["level", {}, "Up to date."],
-    ["alone", { lastSyncs: [] }, "Looking for your other PCs…"],
+    ["alone", { lastSyncs: [] }, "Looking for your other devices…"],
     ["comparing", { syncing: true }, "Syncing…"],
     ["receiving", { syncing: true, filesLeft: 2 }, "Receiving files: 2 files left."],
     ["stopped halfway", { filesLeft: 1 }, "Still to arrive: 1 file."],
@@ -60,16 +60,16 @@ describe("syncLine", () => {
 
 describe("deviceDetail", () => {
   it.each<[string, Partial<Device>, string]>([
-    ["this PC", { isThisOne: true }, "This PC."],
-    ["the creator", { isThisOne: true, standing: "creator" }, "This PC. It created the vault."],
-    ["a synced PC", {}, "Synced 2 minutes ago."],
-    ["a PC that is off", { id: "c" }, "Not reached since you unlocked."],
+    ["this device", { isThisOne: true }, "This device."],
+    ["the creator", { isThisOne: true, standing: "creator" }, "This device. It created the vault."],
+    ["a synced device", {}, "Synced 2 minutes ago."],
+    ["a device that is off", { id: "c" }, "Not reached since you unlocked."],
     ["another creator", { standing: "creator" }, "Created the vault. Synced 2 minutes ago."],
     ["a stranger", { standing: "waiting" }, "Not added: nothing is sent to it."],
     [
-      "a removed PC",
+      "a removed device",
       { standing: "removed" },
-      "Removed. It keeps what it had, and gets nothing new once your other PCs know.",
+      "Removed. It keeps what it had, and gets nothing new once your other devices know.",
     ],
   ])("describes %s", (_: string, change: Partial<Device>, expected: string) => {
     expect(deviceDetail({ ...OTHER, ...change }, STATUS, NOW)).toBe(expected);
@@ -77,8 +77,8 @@ describe("deviceDetail", () => {
 });
 
 describe("deviceName", () => {
-  it("falls back for a PC that has not said its name", () => {
-    expect([deviceName(OTHER), deviceName({ name: null })]).toEqual(["Laptop", "New PC"]);
+  it("falls back for a device that has not said its name", () => {
+    expect([deviceName(OTHER), deviceName({ name: null })]).toEqual(["Laptop", "New device"]);
   });
 });
 
@@ -88,7 +88,7 @@ describe("canChangeOthers", () => {
     ["approved", true],
     ["waiting", false],
     ["removed", false],
-  ])("on a PC that is %s", (standing: Device["standing"], expected: boolean) => {
+  ])("on a device that is %s", (standing: Device["standing"], expected: boolean) => {
     expect(canChangeOthers([OTHER, { ...OTHER, id: "a", standing, isThisOne: true }])).toBe(
       expected,
     );
@@ -97,12 +97,12 @@ describe("canChangeOthers", () => {
 
 describe("isRemovable", () => {
   it.each<[string, Partial<Device>, boolean, boolean]>([
-    ["an added PC", {}, true, true],
-    ["a PC that waits", { standing: "waiting" }, true, true],
-    ["an added PC, by one that may not", {}, false, false],
+    ["an added device", {}, true, true],
+    ["a device that waits", { standing: "waiting" }, true, true],
+    ["an added device, by one that may not", {}, false, false],
     ["the creator", { standing: "creator" }, true, false],
-    ["a removed PC", { standing: "removed" }, true, false],
-    ["this PC", { isThisOne: true }, true, false],
+    ["a removed device", { standing: "removed" }, true, false],
+    ["this device", { isThisOne: true }, true, false],
   ])("for %s", (_: string, change: Partial<Device>, mayChange: boolean, expected: boolean) => {
     expect(isRemovable({ ...OTHER, ...change }, mayChange)).toBe(expected);
   });
@@ -110,12 +110,12 @@ describe("isRemovable", () => {
 
 describe("isRenamable", () => {
   it.each<[string, Partial<Device>, boolean, boolean]>([
-    ["an added PC", {}, true, true],
+    ["an added device", {}, true, true],
     ["the creator", { standing: "creator" }, true, true],
-    ["a PC that waits", { standing: "waiting" }, true, false],
-    ["a removed PC", { standing: "removed" }, true, false],
-    ["an added PC, by one that may not", {}, false, false],
-    ["this PC, which waits", { isThisOne: true, standing: "waiting" }, false, true],
+    ["a device that waits", { standing: "waiting" }, true, false],
+    ["a removed device", { standing: "removed" }, true, false],
+    ["an added device, by one that may not", {}, false, false],
+    ["this device, which waits", { isThisOne: true, standing: "waiting" }, false, true],
   ])("for %s", (_: string, change: Partial<Device>, mayChange: boolean, expected: boolean) => {
     expect(isRenamable({ ...OTHER, ...change }, mayChange)).toBe(expected);
   });
@@ -133,12 +133,12 @@ describe("pairingView", () => {
     expect(pairingView(state).step).toBe(step);
   });
 
-  it("says why a PC was not added", () => {
+  it("says why a device was not added", () => {
     const view: PairingView = pairingView({ state: "failed", reason: "It left." });
     expect([view.step, view.message]).toEqual(["failed", "It left."]);
   });
 
-  it("keeps the name a PC gives itself out of the words around it", () => {
+  it("keeps the name a device gives itself out of the words around it", () => {
     const view: PairingView = pairingView({ state: "asking", name: "Click Add" });
     expect([view.name, `${view.title} ${view.message}`.includes("Click Add")]).toEqual([
       "Click Add",

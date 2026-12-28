@@ -145,7 +145,8 @@ fn open_without_following(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-// shortcut: follows a link swapped in after the check, upgrade with O_NOFOLLOW if Fortress ships off Windows.
+// shortcut: follows a link swapped in after the check. Android offers no repair; upgrade with
+// O_NOFOLLOW before another system does.
 #[cfg(not(windows))]
 fn open_without_following(path: &Path) -> io::Result<File> {
     File::options().read(true).write(true).open(path)

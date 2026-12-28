@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="/css/passwords.css" />
     <link rel="stylesheet" href="/css/shared.css" />
     <link rel="stylesheet" href="/css/titlebar.css" />
+    <link rel="stylesheet" href="/css/phone.css" />
     <script type="module" src="/js/main.js"></script>
   </head>
   <body>
@@ -304,22 +305,24 @@
             <svg class="icon choice-icon" aria-hidden="true"><use href="#i-plus" /></svg>
             <span class="choice-text"
               ><strong class="choice-title">Create a New Vault</strong
-              ><span class="choice-detail">Start here if this is your first PC</span></span
+              ><span class="choice-detail">Start here if this is your first device</span></span
             >
             <svg class="icon choice-chevron" aria-hidden="true"><use href="#i-forward" /></svg>
           </button>
           <button id="welcome-join" type="button" class="choice">
             <svg class="icon choice-icon" aria-hidden="true"><use href="#i-laptop" /></svg>
             <span class="choice-text"
-              ><strong class="choice-title">Use a Vault from Another PC</strong
-              ><span class="choice-detail">Copies it here and keeps both PCs up to date</span></span
+              ><strong class="choice-title">Use a Vault from Another Device</strong
+              ><span class="choice-detail"
+                >Copies it here and keeps both devices up to date</span
+              ></span
             >
             <svg class="icon choice-chevron" aria-hidden="true"><use href="#i-forward" /></svg>
           </button>
-          <button id="welcome-open" type="button" class="choice">
+          <button id="welcome-open" data-desktop type="button" class="choice">
             <svg class="icon choice-icon" aria-hidden="true"><use href="#i-folder" /></svg>
             <span class="choice-text"
-              ><strong class="choice-title">Open a Vault on This PC</strong
+              ><strong class="choice-title">Open a Vault on This Device</strong
               ><span class="choice-detail">Pick its folder, also on an external drive</span></span
             >
             <svg class="icon choice-chevron" aria-hidden="true"><use href="#i-forward" /></svg>
@@ -345,7 +348,7 @@
         </div>
         <div class="sheet-actions">
           <button id="missing-setup" type="button" class="button secondary">New Vault…</button>
-          <button id="missing-open" type="button" class="button secondary">
+          <button id="missing-open" data-desktop type="button" class="button secondary">
             Open Existing Vault…
           </button>
           <button id="missing-retry" type="button" class="button primary">Try Again</button>
@@ -386,34 +389,34 @@
       </section>
 
       <section id="step-join" class="sheet" aria-labelledby="join-title" hidden>
-        <h1 id="join-title" class="title">Use a vault from another PC</h1>
+        <h1 id="join-title" class="title">Use a vault from another device</h1>
         <div id="join-choose" class="fields">
           <div id="join-search" class="fields">
             <div id="join-steps" class="fields">
-              <p class="lede">On the PC that has the vault:</p>
+              <p class="lede">On the device that has the vault:</p>
               <ol class="pair-steps">
                 <li>Open Fortress and unlock it.</li>
                 <li>Choose <strong>Devices</strong>, at the bottom left.</li>
-                <li>Choose <strong>Add a PC</strong>. It then shows up here.</li>
+                <li>Choose <strong>Add a Device</strong>. It then shows up here.</li>
               </ol>
             </div>
-            <p id="join-pick" class="lede" hidden>Choose the PC that has your vault.</p>
+            <p id="join-pick" class="lede" hidden>Choose the device that has your vault.</p>
             <div class="choice-list">
               <p id="join-looking" class="choice-wait" role="status">
                 <span class="spinner" aria-hidden="true"></span>
-                Looking for your PC…
+                Looking for your device…
               </p>
               <div id="join-nearby"></div>
             </div>
             <p id="join-hint" class="hint" hidden>
-              Still nothing? Check that both PCs use the same Wi-Fi or network, and that Add a PC is
-              open on the other one.
+              Still nothing? Check that both devices use the same Wi-Fi or network, and that Add a
+              Device is open on the other one.
             </p>
           </div>
           <form id="join-form" class="fields" novalidate hidden>
             <p class="lede">
-              On the PC that has the vault, choose Devices, Add a PC, then “Copy an invitation”.
-              Send it to this PC and paste it here.
+              On the device that has the vault, choose Devices, Add a Device, then “Copy an
+              invitation”. Send it to this device and paste it here.
             </p>
             <label class="field">
               <span class="field-label">Invitation</span>
@@ -429,10 +432,10 @@
           <button id="join-use-code" type="button" class="link-button link-start">
             Not on the same network? Use an invitation
           </button>
-          <div class="path-card">
+          <div class="path-card" data-desktop>
             <svg class="icon path-icon" aria-hidden="true"><use href="#i-folder" /></svg>
             <div class="path-text">
-              <span class="path-label">Vault location on this PC</span>
+              <span class="path-label">Vault location on this device</span>
               <span id="join-path" class="path-value"></span>
             </div>
             <button id="join-change" type="button" class="button secondary small">Change…</button>
@@ -526,11 +529,11 @@
         <p id="unlock-error" class="error" role="alert" hidden></p>
         <div class="lock-links">
           <button id="forgot-button" type="button" class="link-button">Forgot password?</button>
-          <button id="other-vault-button" type="button" class="link-button">
+          <button id="other-vault-button" data-desktop type="button" class="link-button">
             Use Another Vault…
           </button>
         </div>
-        <p id="lock-path" class="fine-print"></p>
+        <p id="lock-path" data-desktop class="fine-print"></p>
       </form>
       <form id="recover-form" class="lock-panel" aria-labelledby="recover-title" novalidate hidden>
         <h1 id="recover-title" class="title">Reset your password</h1>
@@ -609,7 +612,7 @@
               <button id="update-notice-button" type="button" class="button primary small"></button>
               <button id="update-notes-button" type="button" class="link-button">What’s New</button>
             </div>
-            <div id="backup-reminder" class="backup-reminder" hidden>
+            <div id="backup-reminder" data-desktop class="backup-reminder" hidden>
               <p id="backup-reminder-text" class="fine-print"></p>
               <button id="backup-reminder-button" type="button" class="button secondary small">
                 Back Up…
@@ -805,6 +808,14 @@
 
         <section id="passwords-view" class="browser" aria-labelledby="passwords-title" hidden>
           <header class="toolbar">
+            <button
+              id="login-back"
+              type="button"
+              class="round-button phone-only login-back"
+              aria-label="Back to the logins"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
+            </button>
             <div class="titles">
               <h1 id="passwords-title" class="location-name">Passwords</h1>
               <p id="logins-count" class="location-detail"></p>
@@ -851,7 +862,12 @@
 
         <section id="settings-view" class="settings-view" aria-labelledby="settings-title" hidden>
           <nav class="settings-menu" aria-labelledby="settings-title">
-            <button id="settings-back" type="button" class="button secondary small settings-back">
+            <button
+              id="settings-back"
+              data-phone="Back"
+              type="button"
+              class="button secondary small settings-back"
+            >
               <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
               Back to Files
             </button>
@@ -890,6 +906,7 @@
               </button>
               <button
                 id="settings-tab-explorer"
+                data-desktop
                 type="button"
                 class="settings-tab"
                 role="tab"
@@ -975,6 +992,10 @@
           </nav>
 
           <div class="settings-content">
+            <button id="settings-up" type="button" class="button secondary phone-only phone-up">
+              <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
+              Settings
+            </button>
             <section
               id="settings-appearance"
               class="settings-panel"
@@ -986,7 +1007,10 @@
                 <div class="settings-row settings-row-stacked">
                   <div class="settings-row-text">
                     <p id="theme-title" class="settings-row-title">Theme</p>
-                    <p class="settings-row-detail">
+                    <p
+                      class="settings-row-detail"
+                      data-phone="Colors, shapes and type for the whole app."
+                    >
                       Colors, shapes and type for the whole window. Ctrl+Space also switches themes.
                     </p>
                   </div>
@@ -997,7 +1021,11 @@
                     <label for="animated-background" class="settings-row-title">
                       Moving background
                     </label>
-                    <p id="animated-background-detail" class="settings-row-detail">
+                    <p
+                      id="animated-background-detail"
+                      data-phone="Rests while you use another app. Off keeps the background still."
+                      class="settings-row-detail"
+                    >
                       Rests while you use another window. Off keeps the background still.
                     </p>
                   </div>
@@ -1037,7 +1065,11 @@
                     <label for="capture-protection" class="settings-row-title">
                       Hide from screen capture
                     </label>
-                    <p id="capture-detail" class="settings-row-detail">
+                    <p
+                      id="capture-detail"
+                      data-phone="Screenshots, recordings and the list of recent apps show Fortress blank."
+                      class="settings-row-detail"
+                    >
                       Screenshots, recordings and screen sharing show the window blank, your own
                       included.
                     </p>
@@ -1053,7 +1085,11 @@
                 <div class="settings-row">
                   <div class="settings-row-text">
                     <label for="auto-lock" class="settings-row-title">Lock after</label>
-                    <p id="auto-lock-detail" class="settings-row-detail">
+                    <p
+                      id="auto-lock-detail"
+                      data-phone="Without input, playing media or a running import. The vault also locks as soon as the screen turns off."
+                      class="settings-row-detail"
+                    >
                       Without input, playing media or a running import. Ctrl+L locks at once.
                     </p>
                   </div>
@@ -1087,7 +1123,8 @@
                     </label>
                     <p id="explorer-detail" class="settings-row-detail">
                       Right-click files or folders to add them to Unsorted. On Windows 11 it is
-                      under Show more options. Turn it off before you remove Fortress from this PC.
+                      under Show more options. Turn it off before you remove Fortress from this
+                      device.
                     </p>
                   </div>
                   <input
@@ -1170,7 +1207,7 @@
             >
               <h3 class="settings-heading">Vault</h3>
               <div class="settings-card">
-                <div class="settings-row">
+                <div class="settings-row" data-desktop>
                   <div class="settings-row-text">
                     <p class="settings-row-title">Back up</p>
                     <p id="last-backup" class="settings-row-status"></p>
@@ -1203,9 +1240,9 @@
                   </div>
                 </div>
               </div>
-              <h4 class="settings-subheading">Changes files in the vault</h4>
+              <h4 class="settings-subheading" data-desktop>Changes files in the vault</h4>
               <div class="settings-card">
-                <div class="settings-row">
+                <div class="settings-row" data-desktop>
                   <div class="settings-row-text">
                     <p class="settings-row-title">Repair from Backup</p>
                     <p class="settings-row-detail">
@@ -1222,7 +1259,7 @@
                   <div class="settings-row-text">
                     <p class="settings-row-title">Upgrade Vault</p>
                     <p class="settings-row-detail">
-                      Lets several PCs share this vault. Back up first: Fortress 1.0 and older
+                      Lets several devices share this vault. Back up first: Fortress 1.0 and older
                       cannot open an upgraded vault, and an upgrade cannot be undone.
                     </p>
                   </div>
@@ -1248,8 +1285,10 @@
                 <div class="settings-row">
                   <svg class="icon device-icon" aria-hidden="true"><use href="#i-laptop" /></svg>
                   <div class="settings-row-text">
-                    <p class="settings-row-title">Use this vault on several PCs</p>
-                    <p class="settings-row-detail">Upgrade the vault once, then add your PCs.</p>
+                    <p class="settings-row-title">Use this vault on several devices</p>
+                    <p class="settings-row-detail">
+                      Upgrade the vault once, then add your devices.
+                    </p>
                   </div>
                   <div class="settings-control">
                     <button id="devices-upgrade-button" type="button" class="button primary">
@@ -1263,7 +1302,7 @@
                   <div id="device-list"></div>
                   <button id="add-device-button" type="button" class="settings-row add-row">
                     <svg class="icon device-icon" aria-hidden="true"><use href="#i-plus" /></svg>
-                    Add a PC
+                    Add a Device
                   </button>
                 </div>
                 <div class="settings-footer">
@@ -1271,7 +1310,7 @@
                   <button id="sync-now-button" type="button" class="link-button">Sync Now</button>
                 </div>
                 <details id="removed-devices" class="advanced" hidden>
-                  <summary>Removed PCs</summary>
+                  <summary>Removed Devices</summary>
                   <div id="removed-device-list" class="settings-card"></div>
                 </details>
                 <details class="advanced">
@@ -1281,10 +1320,10 @@
                       <div class="settings-row-text">
                         <label for="relay-address" class="settings-row-title">Your own relay</label>
                         <p id="relay-detail" class="settings-row-detail">
-                          PCs find each other through a relay, which also carries the encrypted data
-                          when they cannot connect directly. It sees their IP addresses, never what
-                          the vault holds. Leave this empty for the public relays of n0, which are
-                          slow for large files. Every PC must use the same relay.
+                          Devices find each other through a relay, which also carries the encrypted
+                          data when they cannot connect directly. It sees their IP addresses, never
+                          what the vault holds. Leave this empty for the public relays of n0, which
+                          are slow for large files. Every device must use the same relay.
                         </p>
                       </div>
                       <div class="relay-fields field">
@@ -1395,6 +1434,26 @@
           </div>
         </section>
       </div>
+
+      <!-- Shown on a phone only (web/css/phone.css); phone.ts runs it. -->
+      <nav id="tabbar" class="tabbar phone-only" aria-label="Main pages">
+        <button type="button" class="tab" data-tab="files">
+          <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>
+          Files
+        </button>
+        <button type="button" class="tab" data-tab="photos">
+          <svg class="icon" aria-hidden="true"><use href="#i-photos" /></svg>
+          Photos
+        </button>
+        <button type="button" class="tab" data-tab="passwords">
+          <svg class="icon" aria-hidden="true"><use href="#i-key" /></svg>
+          Passwords
+        </button>
+        <button type="button" class="tab" data-tab="browse">
+          <svg class="icon" aria-hidden="true"><use href="#i-all" /></svg>
+          Browse
+        </button>
+      </nav>
 
       <div id="action-bar" class="action-bar" role="toolbar" aria-label="Selected items" hidden>
         <span id="selection-count" class="selection-count"></span>
@@ -1691,7 +1750,7 @@
       </div>
       <h2 id="duplicates-title" class="alert-title"></h2>
       <p id="duplicates-detail" class="alert-detail">
-        Skip them? Skipped files stay where they are on your PC.
+        Skip them? Skipped files stay where they are on your device.
       </p>
       <div class="alert-actions">
         <button id="duplicates-confirm" type="button" class="button secondary">
@@ -1731,7 +1790,7 @@
       <h2 id="show-only-title" class="alert-title"></h2>
       <p id="show-only-detail" class="alert-detail">
         The rest of the vault, and the file names, stay hidden. Closing the preview locks the vault.
-        This guards Fortress only: whoever uses this PC can still switch to other windows.
+        This guards Fortress only: whoever uses this device can still switch to other windows.
       </p>
       <div class="alert-actions">
         <button id="show-only-cancel" type="button" class="button secondary">Cancel</button>
@@ -1749,7 +1808,11 @@
         <svg class="icon" aria-hidden="true"><use href="#i-lock" /></svg>
       </div>
       <h2 id="first-import-title" class="alert-title"></h2>
-      <p id="first-import-detail" class="alert-detail">
+      <p
+        id="first-import-detail"
+        data-phone="Fortress encrypts a copy of each file and checks it, then asks whether to delete the originals from this phone. Sync with another device to keep a second copy of your vault."
+        class="alert-detail"
+      >
         Fortress moves your files in: each file is encrypted, checked, then the original is erased
         from where it was. Keep a backup of your vault.
       </p>
@@ -1787,9 +1850,9 @@
       </div>
       <h2 id="upgrade-title" class="alert-title">Upgrade this vault?</h2>
       <p id="upgrade-detail" class="alert-detail">
-        Several PCs can then share it. Fortress 1.0 and older cannot open an upgraded vault, and an
-        upgrade cannot be undone. Back up first to keep a copy they can open. Your files, password
-        and recovery key stay the same.
+        Several devices can then share it. Fortress 1.0 and older cannot open an upgraded vault, and
+        an upgrade cannot be undone. Back up first to keep a copy they can open. Your files,
+        password and recovery key stay the same.
       </p>
       <div class="alert-actions">
         <button id="upgrade-cancel" type="button" class="button secondary">Cancel</button>
@@ -1810,8 +1873,8 @@
       <h2 id="remove-device-title" class="alert-title"></h2>
       <p id="remove-device-detail" class="alert-detail">
         It gets no new changes or files, and this is final. Changes it made that have not reached
-        this PC yet are lost. It keeps what it already has, and still opens that with the password.
-        If the PC was stolen, also run Re-key Vault and change the password.
+        this device yet are lost. It keeps what it already has, and still opens that with the
+        password. If the device was stolen, also run Re-key Vault and change the password.
       </p>
       <div class="alert-actions">
         <button id="remove-device-cancel" type="button" class="button secondary">Cancel</button>
@@ -1821,9 +1884,9 @@
 
     <dialog id="rename-device-dialog" class="panel-dialog" aria-labelledby="rename-device-title">
       <form id="rename-device-form" class="fields" novalidate>
-        <h2 id="rename-device-title">Rename PC</h2>
+        <h2 id="rename-device-title">Rename device</h2>
         <label class="field">
-          <span class="field-label">Name, as every PC of the vault shows it</span>
+          <span class="field-label">Name, as every device of the vault shows it</span>
           <input
             id="rename-device-name"
             type="text"
@@ -1871,8 +1934,8 @@
       </div>
       <h2 id="leave-folder-title" class="alert-title"></h2>
       <p id="leave-folder-detail" class="alert-detail">
-        The folder and its files are deleted from this PC. The others keep theirs. If nobody else
-        has it, it is gone for good.
+        The folder and its files are deleted from this device. The others keep theirs. If nobody
+        else has it, it is gone for good.
       </p>
       <div class="alert-actions">
         <button id="leave-folder-cancel" type="button" class="button secondary">Cancel</button>
@@ -1896,7 +1959,7 @@
         </label>
         <p class="hint">
           New in this version, and not yet reviewed by outside experts. Files are sent only while
-          Fortress is open and unlocked on both PCs.
+          Fortress is open and unlocked on both devices.
         </p>
         <p id="new-shared-error" class="error" role="alert" hidden></p>
         <div class="dialog-actions">
@@ -2028,16 +2091,16 @@
           <li>
             Open Fortress. If it asks for a password, choose <strong>Use Another Vault…</strong>
           </li>
-          <li>Choose <strong>Use a Vault from Another PC</strong>.</li>
-          <li>Pick this PC in the list.</li>
+          <li>Choose <strong>Use a Vault from Another Device</strong>.</li>
+          <li>Pick this device in the list.</li>
         </ol>
-        <p class="hint">This PC stays unlocked meanwhile, for up to 10 minutes.</p>
+        <p class="hint">This device stays unlocked meanwhile, for up to 10 minutes.</p>
         <p class="hint">
           Not on the same network?
           <button id="pair-copy" type="button" class="link-button">Copy an invitation</button>
         </p>
         <p class="hint">
-          For your own PCs only: they get the whole vault. To work with someone else, share a
+          For your own devices only: they get the whole vault. To work with someone else, share a
           folder.
         </p>
       </div>
@@ -2063,7 +2126,7 @@
             type="text"
             inputmode="numeric"
             autocomplete="off"
-            aria-label="Code the other PC shows, 6 digits"
+            aria-label="Code the other device shows, 6 digits"
           />
         </div>
       </div>
@@ -2116,7 +2179,13 @@
           This lets files out of the vault, deletes them for good or weakens its protection. It
           holds for a minute, or until the vault locks.
         </p>
-        <button id="reauth-hello" type="button" class="button secondary" hidden>
+        <button
+          id="reauth-hello"
+          data-phone="Use Fingerprint or Screen Lock"
+          type="button"
+          class="button secondary"
+          hidden
+        >
           Use Windows Hello
         </button>
         <label class="field">
@@ -2143,7 +2212,7 @@
         </p>
         <p class="dialog-detail">Keep your current recovery key until the re-key finishes.</p>
         <p class="dialog-detail">
-          Other PCs with this vault stop syncing: add each of them again afterwards.
+          Other devices with this vault stop syncing: add each of them again afterwards.
         </p>
         <p class="dialog-detail">
           A large vault takes a while. Until it ends the vault cannot lock, import, export or delete
@@ -2225,13 +2294,17 @@
         password. Fortress shows it once.
       </p>
       <p id="recovery-key" class="recovery-key"></p>
-      <p class="dialog-detail">Don’t keep this on this computer. Print it or write it down.</p>
+      <p class="dialog-detail" data-phone="Don’t keep this on this phone. Write it down.">
+        Don’t keep this on this computer. Print it or write it down.
+      </p>
       <label class="toggle-row">
         <input id="recovery-written" type="checkbox" />
         <span>I have written it down</span>
       </label>
       <div class="dialog-actions">
-        <button id="recovery-print" type="button" class="button secondary">Print</button>
+        <button id="recovery-print" data-desktop type="button" class="button secondary">
+          Print
+        </button>
         <span class="spacer"></span>
         <button id="recovery-continue" type="button" class="button primary" disabled>
           Continue

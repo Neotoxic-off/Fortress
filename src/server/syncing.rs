@@ -160,11 +160,12 @@ impl AppState {
     /// Lets the PCs of the local network find `code`. It still works typed when they cannot.
     async fn announce(&self, node: &SyncNode, code: String) -> Result<(), ApiError> {
         let network: Arc<dyn LocalNetwork> = Arc::clone(&self.0.network);
+        let name: String = computer_name(self);
         let announced: anyhow::Result<Announced> =
-            blocking(move || Ok(network.announce(&computer_name(), &code))).await?;
+            blocking(move || Ok(network.announce(&name, &code))).await?;
         match announced {
             Ok(announced) => node.keep_announced(announced),
-            Err(error) => journal::error(&format!("this PC cannot be found nearby: {error:#}")),
+            Err(error) => journal::error(&format!("this device cannot be found nearby: {error:#}")),
         }
         Ok(())
     }

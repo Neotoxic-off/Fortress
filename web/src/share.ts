@@ -4,6 +4,7 @@ import { required } from "./dom.js";
 import { type PanelCopy, ProgressPanel } from "./imports.js";
 import { formatCount, type ImportSummary, type NodeId, progressRatio } from "./model.js";
 import type { ImportProgress, SealStarted } from "./schema.js";
+import { tellApp } from "./phone.js";
 import { errorMessage, reportError } from "./toast.js";
 
 /** "Shared – 2026-12-21", in the user's own date: the folder an opened package goes into. */
@@ -70,12 +71,17 @@ export class ShareMonitor implements ShareControl {
   private readonly panel: ProgressPanel;
   private sealing: boolean = true;
   private packagePath: string = "";
+  private destination: string = "";
 
   public constructor(refresh: () => Promise<void>) {
     const copy: PanelCopy = {
       describe: (progress: ImportProgress): ImportSummary => describeShare(this.sealing, progress),
       done: (progress: ImportProgress): string => sharedMessage(this.sealing, progress),
       failedTitle: "Some items weren’t shared",
+      finished: (): void => {
+        if (this.sealing) tellApp("exported", this.destination);
+        else tellApp("picked", JSON.stringify([this.packagePath]));
+      },
     };
     this.panel = new ProgressPanel("share", copy, () =>
       this.sealing ? Promise.resolve() : refresh(),
@@ -114,6 +120,7 @@ export class ShareMonitor implements ShareControl {
     if (destination === undefined) return;
     const started: SealStarted = await startSeal(ids, destination);
     this.sealing = true;
+    this.destination = destination;
     this.panel.follow(started.progress, fetchShareProgress);
     this.key.textContent = started.passphrase;
     this.keyDialog.showModal();

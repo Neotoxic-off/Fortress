@@ -70,6 +70,7 @@ impl KeyMemory for RamKeyMemory {
 }
 
 /// The time since the user's last input anywhere in the Windows session.
+#[must_use]
 pub fn input_idle() -> Option<Duration> {
     input::idle_time()
         .inspect_err(|error| journal::error(&format!("could not read the input time: {error}")))
@@ -112,9 +113,9 @@ pub fn lock_when_the_user_leaves(state: AppState, signal: Arc<LockSignal>) {
 fn leaving(event: SessionEvent) -> &'static str {
     match event {
         SessionEvent::Locked => "Windows locked",
-        SessionEvent::SwitchedAway => "another user took the PC",
+        SessionEvent::SwitchedAway => "another user took the device",
         SessionEvent::LoggingOff => "the user is logging off",
-        SessionEvent::Suspending => "the PC is going to sleep",
+        SessionEvent::Suspending => "the device is going to sleep",
     }
 }
 
@@ -150,9 +151,9 @@ mod tests {
             .map(leaving),
             [
                 "Windows locked",
-                "another user took the PC",
+                "another user took the device",
                 "the user is logging off",
-                "the PC is going to sleep"
+                "the device is going to sleep"
             ]
         );
     }

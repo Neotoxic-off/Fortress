@@ -1,8 +1,10 @@
 //! The "Add to Fortress" entry of Explorer's right-click menu: two per-user registry keys, one for
 //! files and one for folders, written with the system's own `reg.exe`.
 
+#[cfg(windows)]
 use std::ffi::OsString;
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::process::Output;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,6 +73,7 @@ fn entry_commands(key: &str, exe: &str) -> [Vec<String>; 4] {
 }
 
 impl ExplorerMenu {
+    #[must_use]
     pub fn new(exe: PathBuf, run_reg: RunReg, enabled: bool) -> Self {
         Self {
             exe,
@@ -79,6 +82,7 @@ impl ExplorerMenu {
         }
     }
 
+    #[must_use]
     pub fn switch(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.enabled)
     }
@@ -181,7 +185,7 @@ pub fn run_reg(_arguments: &[String]) -> Result<RegRun> {
 }
 
 #[cfg(test)]
-pub mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex, MutexGuard};
 

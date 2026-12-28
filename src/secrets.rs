@@ -1,10 +1,12 @@
-//! What a password needs of Windows: a clipboard that keeps no trace of it, and the keyed hash
+//! What a password needs of the system: a clipboard that keeps no trace of it, and the keyed hash
 //! one-time codes are made with.
 
 use anyhow::Result;
 
 use fortress_core::otp::HashKind;
+#[cfg(windows)]
 use fortress_win::clipboard;
+#[cfg(windows)]
 use fortress_win::keyed_hash::{Algorithm, hmac};
 
 /// Where a password is copied to, so tests copy nowhere.
@@ -15,8 +17,10 @@ pub trait SecretClipboard: Send + Sync {
     fn clear(&self, copied: u32) -> Result<()>;
 }
 
+#[cfg(windows)]
 pub struct WindowsClipboard;
 
+#[cfg(windows)]
 impl SecretClipboard for WindowsClipboard {
     fn copy(&self, text: &str) -> Result<u32> {
         Ok(clipboard::copy_secret(text)?)
@@ -27,6 +31,18 @@ impl SecretClipboard for WindowsClipboard {
     }
 }
 
+#[cfg(not(windows))]
+pub fn keyed_hash(kind: HashKind, key: &[u8], message: &[u8]) -> Result<Vec<u8>> {
+    let algorithm: ring::hmac::Algorithm = match kind {
+        HashKind::Sha1 => ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
+        HashKind::Sha256 => ring::hmac::HMAC_SHA256,
+        HashKind::Sha512 => ring::hmac::HMAC_SHA512,
+    };
+    let key: ring::hmac::Key = ring::hmac::Key::new(algorithm, key);
+    Ok(ring::hmac::sign(&key, message).as_ref().to_vec())
+}
+
+#[cfg(windows)]
 pub fn keyed_hash(kind: HashKind, key: &[u8], message: &[u8]) -> Result<Vec<u8>> {
     let algorithm: Algorithm = match kind {
         HashKind::Sha1 => Algorithm::Sha1,

@@ -55,11 +55,12 @@ use folders::{Folders, OpenFolder};
 pub use fortress_sync::Announced;
 use fortress_sync::Relays;
 pub use reauth::Hello;
+pub use session::{PickMode, Picker};
 use syncing::SyncState;
 pub use update::Updater;
 
-/// The variable in which Windows gives the name of this PC.
-const COMPUTER_NAME: &str = "COMPUTERNAME";
+/// Where `WebView2` keeps crash dumps inside its user data folder.
+const CRASH_REPORTS: [&str; 3] = ["EBWebView", "Crashpad", "reports"];
 const SESSION_COOKIE: &str = "fortress_session";
 const LAUNCH_PATH: &str = "/launch";
 const MAX_THUMBNAIL_UPLOAD: usize = 4 * 1024 * 1024;
@@ -134,6 +135,7 @@ const SCRIPTS: &[(&str, &str)] = assets!(
     "password.js",
     "passwords.js",
     "people.js",
+    "phone.js",
     "photos.js",
     "preferences.js",
     "reauth.js",
@@ -198,6 +200,7 @@ const STYLES: &[(&str, &str)] = assets!(
     "passwords.css",
     "shared.css",
     "titlebar.css",
+    "phone.css",
 );
 
 /// Applies screen-capture protection to the window, from any thread.
@@ -218,6 +221,15 @@ pub struct VaultGuards {
     /// Where this machine records the generations it saw of each vault's files, sealed with
     /// `device_protector` when there is one, to tell when a vault was put back to an older copy.
     pub generations_folder: Option<PathBuf>,
+    /// What this device is called on the screens of the others.
+    pub device_name: Option<String>,
+}
+
+/// The system the app runs on: the page lays itself out for a phone on Android.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Android,
 }
 
 pub struct Settings {
@@ -230,6 +242,8 @@ pub struct Settings {
     pub devices_folder: PathBuf,
     pub vault_guards: VaultGuards,
     pub vault_path: Option<PathBuf>,
+    pub platform: Platform,
+    pub picker: Arc<dyn Picker>,
     pub preferences: Preferences,
     pub grants: Grants,
     pub handoffs: Handoffs,
@@ -263,6 +277,8 @@ struct Shared {
     devices_folder: PathBuf,
     vault_guards: VaultGuards,
     vault: RwLock<Option<Arc<Vault>>>,
+    platform: Platform,
+    picker: Arc<dyn Picker>,
     preferences: RwLock<Preferences>,
     grants: Grants,
     handoffs: Handoffs,
@@ -325,8 +341,8 @@ fn new_vault(
     guards: &VaultGuards,
 ) -> Vault {
     let mut vault: Vault = Vault::new(root, kdf).with_devices(devices_folder.to_path_buf());
-    if let Ok(name) = std::env::var(COMPUTER_NAME) {
-        vault = vault.with_device_name(name);
+    if let Some(name) = &guards.device_name {
+        vault = vault.with_device_name(name.clone());
     }
     if let Some(protector) = &guards.device_protector {
         vault = vault.with_device_protector(Arc::clone(protector));
@@ -367,6 +383,8 @@ impl AppState {
             devices_folder: settings.devices_folder,
             vault_guards: settings.vault_guards,
             vault: RwLock::new(vault),
+            platform: settings.platform,
+            picker: settings.picker,
             preferences: RwLock::new(settings.preferences),
             grants: settings.grants,
             handoffs: settings.handoffs,
@@ -492,7 +510,8 @@ impl AppState {
     /// Why the vault should lock on its own now, checked in this order; `None` while it should not.
     fn unattended_reason(&self, now: Instant) -> Result<Option<&'static str>, ApiError> {
         Ok(if self.0.leave_pending.load(Ordering::SeqCst) {
-            self.lock_unattended()?.then_some("the user left the PC")
+            self.lock_unattended()?
+                .then_some("the user left the device")
         } else if self.lock_if_abandoned(now)? {
             Some("the window stopped calling")
         } else if self.lock_if_idle(now)? {
@@ -547,11 +566,34 @@ impl AppState {
 
     /// The native download of a page, such as a PDF saved from its viewer, writes a decrypted
     /// copy: only while all files may be saved and the user confirmed it is them.
+    #[must_use]
     pub fn may_download(&self) -> bool {
         self.may_save() && self.reauthenticated().is_ok_and(|fresh| fresh)
     }
 
+    /// The vault is open: its key is in memory and it may sync.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.vault()
+            .is_ok_and(|vault| vault.is_unlocked().is_ok_and(|unlocked| unlocked))
+    }
+
+    /// Syncs the vault and its shared folders with every device at once: the app was away and may
+    /// have missed rounds.
+    pub fn catch_up(&self) {
+        let caught_up: Result<(), ApiError> = self.each_folder().and_then(|folders| {
+            folders
+                .iter()
+                .chain([self])
+                .try_for_each(AppState::sync_now)
+        });
+        if let Err(error) = caught_up {
+            journal::error(&format!("sync did not catch up: {}", error.0));
+        }
+    }
+
     /// False while only chosen files are shown, or when that cannot be told.
+    #[must_use]
     pub fn may_save(&self) -> bool {
         self.shown().is_ok_and(|shown| shown.is_empty())
     }
@@ -732,7 +774,7 @@ impl AppState {
             self.stop_sync()?;
             self.close_folders()?;
             self.forget_copied_secret();
-            crate::window::remove_crash_reports(&self.0.webview_folder);
+            remove_crash_reports(&self.0.webview_folder);
             Ok(self.forget_session()?)
         })
     }
@@ -776,6 +818,18 @@ impl AppState {
     }
 }
 
+/// A crash dump of the page can hold decrypted files, so none is kept past a run.
+pub fn remove_crash_reports(webview_folder: &std::path::Path) {
+    let reports: PathBuf = CRASH_REPORTS
+        .iter()
+        .fold(webview_folder.to_path_buf(), |path, part| path.join(part));
+    match std::fs::remove_dir_all(&reports) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => journal::error(&format!("could not remove {}: {error}", reports.display())),
+    }
+}
+
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len()
         && left
@@ -810,6 +864,7 @@ pub fn watch_unattended(state: &AppState, on_locked: &dyn Fn()) {
 }
 
 /// Locks the vault because the user left the PC (`why`); true when it locked now.
+#[must_use]
 pub fn lock_on_leave(state: &AppState, why: &str) -> bool {
     match state.lock_on_leave() {
         Ok(locked) => {
@@ -1164,12 +1219,31 @@ async fn index(State(state): State<AppState>) -> Result<Response, ApiError> {
     if state.0.menu_is_off {
         page = page.replacen("<html ", "<html data-menu-off ", 1);
     }
+    if state.0.platform == Platform::Android {
+        page = page.replacen("<html ", "<html data-platform=\"android\" ", 1);
+    }
     Ok(static_asset("text/html; charset=utf-8", page))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+    use fortress_core::testing::{ScratchDir, TestResult};
+
+    #[test]
+    fn remove_crash_reports_deletes_the_dumps_and_keeps_the_rest() -> TestResult {
+        let scratch: ScratchDir = ScratchDir::new()?;
+        let crashpad: PathBuf = scratch.0.join("EBWebView").join("Crashpad");
+        fs::create_dir_all(crashpad.join("reports"))?;
+        fs::write(crashpad.join("reports").join("dump.dmp"), b"page memory")?;
+        fs::write(crashpad.join("settings.dat"), b"kept")?;
+        remove_crash_reports(&scratch.0);
+        assert!(!crashpad.join("reports").exists());
+        assert!(crashpad.join("settings.dat").exists());
+        Ok(())
+    }
 
     #[test]
     fn session_cookie_is_found_among_other_cookies() {

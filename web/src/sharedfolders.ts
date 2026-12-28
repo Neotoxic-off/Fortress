@@ -26,7 +26,7 @@ import { reportError, showToast } from "./toast.js";
 
 const POLL_MILLISECONDS: number = 3000;
 const GONE: string =
-  "The files of this folder are gone from this PC. Leave it, then ask for a new invitation.";
+  "The files of this folder are gone from this device. Leave it, then ask for a new invitation.";
 
 /** What the folders need from the page. */
 export interface FolderHost {
@@ -206,7 +206,7 @@ export class SharedFolders implements FolderControl {
       (folder: SharedFolder) => !before.has(folder.id),
     );
     if (joined !== undefined) this.host.enter(joined.id);
-    showToast("You joined. The files arrive while Fortress is open on their PC too.");
+    showToast("You joined. The files arrive while Fortress is open on their device too.");
   }
 
   /** Asks once more when an answer is on its way: it may be older than what just changed. */

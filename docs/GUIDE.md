@@ -343,55 +343,77 @@ one it last opened: choose **Open It**. Files
 imported after the upgrade stay in the folder and show up under **Recovered**; other changes made
 since are lost.
 
-### One vault on several PCs
+### One vault on several devices
 
-A vault can live on several PCs, which sync with each other directly: there is no account
+A vault can live on several devices, which sync with each other directly: there is no account
 and no server holding your files.
 
-Put both PCs on the same network, then:
+Put both devices on the same network, then:
 
-1. On the PC that created the vault, or upgraded it, choose **Devices** at the bottom left, then
-   **Add a PC**. It waits ten minutes, and auto-lock waits with it.
-2. On the other PC, start Fortress, choose **Use a Vault from Another PC** and pick the first PC in the
-   list. If that PC already has a vault, lock it and choose **Use Another Vault…** first.
-3. The new PC shows 6 digits. Type them on the first PC. If you did not start this, choose **Don’t
+1. On the device that created the vault, or upgraded it, choose **Devices** at the bottom left, then
+   **Add a Device**. It waits ten minutes, and auto-lock waits with it.
+2. On the other device, start Fortress, choose **Use a Vault from Another Device** and pick the first device in the
+   list. If that device already has a vault, lock it and choose **Use Another Vault…** first.
+3. The new device shows 6 digits. Type them on the first device. If you did not start this, choose **Don’t
    Add**.
-4. On the new PC, choose **Use This Vault**, then type the vault's password. Its files start to arrive.
+4. On the new device, choose **Use This Vault**, then type the vault's password. Its files start to arrive.
 
-If the PCs are not on the same network, or the list stays empty, as on some guest networks, choose
-**Copy an invitation** on the first PC, send it to the other one, and there choose **Use an invitation**. The 6 digits
+If the devices are not on the same network, or the list stays empty, as on some guest networks, choose
+**Copy an invitation** on the first device, send it to the other one, and there choose **Use an invitation**. The 6 digits
 are asked for all the same.
 
-- **Several vaults on one PC:** Fortress opens one at a time, and only that one syncs. To change,
-  lock it, choose **Use Another Vault…**, then **Open a Vault on This PC**. The other stays where it is.
-- **When it syncs:** while the vault is unlocked on both PCs, usually within half a minute of a change.
+- **Several vaults on one device:** Fortress opens one at a time, and only that one syncs. To change,
+  lock it, choose **Use Another Vault…**, then **Open a Vault on This Device**. The other stays where it is.
+- **When it syncs:** by itself, with all your devices, while the vault is unlocked on both ends. Fortress
+  looks for changes every 30 seconds, at unlock, and when you come back to the app on a phone.
   Locking stops it, and the next sync goes on from there. **Sync Now** does it at once.
 - **How far it is:** the sidebar and the menu of Settings show what is still to arrive and to send,
   shared folders included, with a progress bar and about how long it takes.
 - **A file that has not arrived yet** is listed, but does not open: Fortress says so. Check Vault
-  and Back Up Vault name such files too, so back up a new PC only once it is up to date.
-- **Speed:** PCs on the same network, or that find a direct way to each other, sync fast. When they
+  and Back Up Vault name such files too, so back up a new device only once it is up to date.
+- **Speed:** devices on the same network, or that find a direct way to each other, sync fast. When they
   cannot, the data goes through a relay, which is slow for large files; Settings says so. For a
-  large vault, make the first sync with both PCs on the same network.
-- **Relay:** PCs find each other through a relay, so sync needs the Internet even at home, except
+  large vault, make the first sync with both devices on the same network.
+- **Relay:** devices find each other through a relay, so sync needs the Internet even at home, except
   the first time. Fortress uses the public relays of n0, or your own (iroh-relay) once you enter its
-  address in Settings, under Devices, **Advanced**, on every PC. Each vault has its own choice, tied to its folder:
+  address in Settings, under Devices, **Advanced**, on every device. Each vault has its own choice, tied to its folder:
   enter it again if you move the vault. [How to run one](RELAY.md).
-- **Windows may ask** whether Fortress may use the network the first time. Allowing it helps PCs
+- **Windows may ask** whether Fortress may use the network the first time. Allowing it helps devices
   connect directly.
-- **A PC named “New PC” that never syncs** did not get the vault, say because the first PC was locked
+- **A device named “New device” that never syncs** did not get the vault, say because the first device was locked
   while it was being added. Remove it, then add it again.
-- **Removing a PC** is final and stops new changes from reaching it, once your other PCs learned of
+- **Removing a device** is final and stops new changes from reaching it, once your other devices learned of
   it at their next sync. It keeps what it already has, but changes it made that had not reached the
-  PC you remove it from are lost. Any PC of the vault can remove another, except the one that
-  upgraded, created or last re-keyed the vault. PCs with Fortress 1.3.0 or earlier ignore a removal
-  made on another PC than that one: update them all.
-- **Adding a PC** is only for the PC that upgraded, created or last re-keyed the vault. If it is lost,
-  run **Re-key Vault** on another one: it takes over, and the other PCs must be added again.
-- **If a PC is stolen**, remove it at once: unlocked, it could remove your other PCs. Then run
+  device you remove it from are lost. Any device of the vault can remove another, except the one that
+  upgraded, created or last re-keyed the vault. devices with Fortress 1.3.0 or earlier ignore a removal
+  made on another device than that one: update them all.
+- **Adding a device** is only for the device that upgraded, created or last re-keyed the vault. If it is lost,
+  run **Re-key Vault** on another one: it takes over, and the other devices must be added again.
+- **If a device is stolen**, remove it at once: unlocked, it could remove your other devices. Then run
   **Re-key Vault** and change the password.
-- **Renaming a PC:** choose **Rename…** next to it, on any PC of the vault. PCs with Fortress 1.3.0 or
-  earlier keep showing the earlier name, unless you rename the PC on itself.
+- **Renaming a device:** choose **Rename…** next to it, on any device of the vault. devices with Fortress 1.3.0 or
+  earlier keep showing the earlier name, unless you rename the device on itself.
+
+### On an Android phone
+
+The Android app holds a whole vault, like a PC. To put the vault of your PC on the phone, follow
+[One vault on several devices](#one-vault-on-several-devices): choose **Use a Vault from Another Device**
+on the phone. Fortress for Android needs a 64-bit phone with Android 11 or later.
+
+- **Getting around:** Files, Photos, Passwords and Browse are at the bottom. Browse holds the library, the
+  folders, the shared folders, Devices, Settings and Lock.
+- **Gestures:** tap to open, hold to select, then use the bar at the bottom. In the viewer, swipe for the
+  next file and pinch to zoom.
+- **Importing:** Android hands Fortress copies of the files you pick. Once they are encrypted and
+  checked, Fortress asks once whether to delete the originals. They are deleted, not overwritten, and a
+  photo app may keep them in its own trash.
+- **Syncing:** the vault syncs by itself while it is unlocked, also behind another app: Android shows a
+  notification meanwhile. **A locked vault cannot sync**, and turning the screen off locks it. The
+  screen stays on during an import, an export or a transfer.
+- **Locking:** when the screen turns off, when you swipe the app away, and after the auto-lock time.
+- **Uninstalling the app deletes its vault.** Keep it on a second device: the app has no Back Up Vault.
+- **Not on the phone:** importing whole folders, Back Up and Repair from Backup, PDF previews, printing
+  the recovery key, choosing where the vault is, and opening several vaults.
 
 ### Sharing a folder with other people
 
@@ -514,3 +536,6 @@ that version, its size and its SHA-256, so a file changed on the way, or an olde
 refused. **Restart Now** opens the new version at once, locked; otherwise it opens at the next start. Your
 vault and settings stay. To update by hand, lock the
 vault, close Fortress and replace the file.
+
+On Android, **Get It on GitHub** opens the page of the release: download `fortress.apk` there and open
+it. Android installs it over the app only when it carries the same signature, and the vault stays.

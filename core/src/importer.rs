@@ -855,7 +855,8 @@ fn wipe(original: &File, size: u64) -> Result<Removal, String> {
     if link_count(original).map_err(|error| not_deleted(&error))? > 1 {
         return Ok(Removal::NamedElsewhere);
     }
-    match storage_of(original).map_err(|error| not_deleted(&error))? {
+    let metadata: Metadata = original.metadata().map_err(|error| not_deleted(&error))?;
+    match storage(attributes_of(&metadata)) {
         Storage::InPlace => {}
         Storage::Elsewhere => return Ok(Removal::DeletedNotWiped),
         Storage::Cloud => return Ok(Removal::DeletedFromCloud),
@@ -878,17 +879,17 @@ enum Storage {
 }
 
 #[cfg(windows)]
-fn storage_of(file: &File) -> io::Result<Storage> {
+fn attributes_of(metadata: &Metadata) -> u32 {
     use std::os::windows::fs::MetadataExt;
-    Ok(storage(file.metadata()?.file_attributes()))
+    metadata.file_attributes()
 }
 
+/// Only Windows has them.
 #[cfg(not(windows))]
-fn storage_of(_file: &File) -> io::Result<Storage> {
-    Ok(Storage::InPlace)
+fn attributes_of(_metadata: &Metadata) -> u32 {
+    0
 }
 
-#[cfg(windows)]
 fn storage(attributes: u32) -> Storage {
     const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x200;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -968,10 +969,14 @@ fn hold_folder(path: &Path) -> io::Result<File> {
         .open(folder)
 }
 
-// shortcut: no guard off Windows, add one (openat and unlinkat) if Fortress ships elsewhere.
+// shortcut: this handle guards nothing off Windows. Android only imports copies from the app's own
+// folder, which no other app can reach; add a guard (openat and unlinkat) before importing others.
 #[cfg(not(windows))]
-fn hold_folder(_path: &Path) -> io::Result<()> {
-    Ok(())
+fn hold_folder(path: &Path) -> io::Result<File> {
+    let folder: &Path = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the file has no folder"))?;
+    File::open(folder)
 }
 
 /// Deletes the file at `path` only while it is still `original`; false when another file took

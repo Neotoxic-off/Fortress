@@ -28,6 +28,7 @@ const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -
 
 /** Browser actions the palette runs through the browser's own handlers. */
 export type BrowserCommand =
+  | "files"
   | "new-folder"
   | "import-files"
   | "import-folders"

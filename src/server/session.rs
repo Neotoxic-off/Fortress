@@ -17,7 +17,6 @@ use crate::grants::GrantKind;
 use fortress_core::config::{Protection, vault_root};
 use fortress_core::importer::{ImportProgress, Importer};
 use fortress_core::journal;
-use fortress_core::share;
 use fortress_core::vault::{MIN_PASSWORD_CHARS, OlderCopy, Vault, VaultError};
 
 #[derive(Deserialize)]
@@ -151,7 +150,7 @@ pub(super) async fn status(State(state): State<AppState>) -> Result<Json<Status>
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum PickMode {
+pub enum PickMode {
     Files,
     Version,
     Folders,
@@ -163,48 +162,15 @@ enum PickMode {
     Logins,
 }
 
+/// Lets the user choose files or a folder, in a dialog the page cannot fill in.
+pub trait Picker: Send + Sync {
+    /// The paths chosen; none when the user cancels.
+    fn pick(&self, mode: PickMode) -> anyhow::Result<Vec<PathBuf>>;
+}
+
 #[derive(Deserialize)]
 pub(super) struct PickRequest {
     mode: PickMode,
-}
-
-fn show_picker(mode: PickMode) -> Vec<PathBuf> {
-    let dialog: rfd::FileDialog = rfd::FileDialog::new();
-    match mode {
-        PickMode::Files => dialog.set_title("Import Files").pick_files(),
-        PickMode::Version => dialog
-            .set_title("Choose the New Version")
-            .pick_file()
-            .map(|file| vec![file]),
-        PickMode::Folders => dialog.set_title("Import Folders").pick_folders(),
-        PickMode::Location => dialog
-            .set_title("Choose a Folder")
-            .pick_folder()
-            .map(|folder| vec![folder]),
-        PickMode::Export => dialog
-            .set_title("Export To")
-            .pick_folder()
-            .map(|folder| vec![folder]),
-        PickMode::Backup => dialog
-            .set_title("Back Up To")
-            .pick_folder()
-            .map(|folder| vec![folder]),
-        PickMode::Repair => dialog
-            .set_title("Repair From")
-            .pick_folder()
-            .map(|folder| vec![folder]),
-        PickMode::Package => dialog
-            .set_title("Open Share Package")
-            .add_filter("Fortress share package", &[share::EXTENSION])
-            .pick_file()
-            .map(|file| vec![file]),
-        PickMode::Logins => dialog
-            .set_title("Import Passwords")
-            .add_filter("Exported passwords", &["csv", "json"])
-            .pick_file()
-            .map(|file| vec![file]),
-    }
-    .unwrap_or_default()
 }
 
 /// Shows a native dialog; whatever the user picks may then be imported, used as a location,
@@ -223,7 +189,14 @@ pub(super) async fn pick(
         PickMode::Logins => GrantKind::Logins,
         PickMode::Files | PickMode::Version | PickMode::Folders => GrantKind::Import,
     };
-    let picked: Vec<PathBuf> = blocking(move || Ok(show_picker(mode))).await?;
+    let dialogs: Arc<dyn Picker> = Arc::clone(&state.0.picker);
+    // Its errors are worded for the user: a file that another app did not hand over, say.
+    let picked: Vec<PathBuf> = blocking(move || {
+        dialogs
+            .pick(mode)
+            .map_err(|error| VaultError::Rejected(error.to_string()))
+    })
+    .await?;
     let usable: Vec<PathBuf> = picked
         .into_iter()
         .filter(|path| path.to_str().is_some())

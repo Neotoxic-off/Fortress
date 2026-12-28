@@ -15,7 +15,7 @@ use tokio::task::AbortHandle;
 
 use super::folders::{Newcomer, Scoped};
 use super::syncing::Alone;
-use super::{ApiError, AppState, COMPUTER_NAME, blocking, internal};
+use super::{ApiError, AppState, blocking, internal};
 use fortress_core::config::vault_root;
 use fortress_core::journal;
 use fortress_core::oplog::{DeviceId, Role, Standing, VaultId};
@@ -32,15 +32,16 @@ const NOT_ADDING: &str = "No device is being added.";
 const NOT_READY: &str = "This vault cannot add devices now.";
 const FOLDER_IN_USE: &str =
     "That folder holds a \u{201c}Fortress Vault\u{201d} folder already. Choose another one.";
-const UNNAMED: &str = "Unnamed PC";
+const UNNAMED: &str = "Unnamed device";
 const JOIN_CANCELLED: &str = "Joining the vault was cancelled.";
 const NOTHING_ARRIVED: &str = "No vault waits for your answer.";
 const FOR_A_FOLDER: &str = "That is an invitation to a shared folder. Open your vault first, then choose Join a Shared Folder.";
-const FOR_A_VAULT: &str = "That code adds a PC to someone\u{2019}s own vault. Ask for an invitation to the folder instead.";
-const ALREADY_IN: &str = "This PC has that folder already. To join it again, leave it here first.";
+const FOR_A_VAULT: &str = "That code adds a device to someone\u{2019}s own vault. Ask for an invitation to the folder instead.";
+const ALREADY_IN: &str =
+    "This device has that folder already. To join it again, leave it here first.";
 /// Shown for a folder joined here that does not open, as only its content tells its name.
 const JOINED_FOLDER: &str = "Shared folder";
-const VAULT_OPEN: &str = "A vault is open on this PC now. Lock it, then start again.";
+const VAULT_OPEN: &str = "A vault is open on this device now. Lock it, then start again.";
 
 /// Joining the vault of another device, on the device that joins.
 #[derive(Default)]
@@ -263,7 +264,7 @@ pub(super) async fn invite(State(state): State<AppState>) -> Result<Json<Invitat
     // Before the vault goes on the network for nothing. The role is for shared folders only.
     if !blocking(move || vault.is_creator()).await? {
         return Err(rejected(
-            "Only the PC that created the vault can add others.",
+            "Only the device that created the vault can add others.",
         ));
     }
     match state.invite(Role::Viewer).await? {
@@ -359,9 +360,10 @@ pub(super) async fn choose_relay(
 
 /// Uses `relays` for the vault at `root` from now on.
 fn keep_relays(state: &AppState, root: &Path, relays: &Relays) -> Result<(), ApiError> {
-    let own: Option<String> = match relays {
-        Relays::Own(address) => Some(address.clone()),
-        _ => None,
+    let own: Option<String> = if let Relays::Own(address) = relays {
+        Some(address.clone())
+    } else {
+        None
     };
     Ok(state.0.config.choose_sync_relay(root, own)?)
 }
@@ -392,9 +394,10 @@ pub(super) async fn nearby(State(state): State<AppState>) -> Result<Json<Vec<Nea
     ))
 }
 
-/// What this PC is called on the screens of the others.
-pub(super) fn computer_name() -> String {
-    std::env::var(COMPUTER_NAME).unwrap_or_else(|_| UNNAMED.to_owned())
+/// What this device is called on the screens of the others.
+pub(super) fn computer_name(state: &AppState) -> String {
+    let name: &Option<String> = &state.0.vault_guards.device_name;
+    name.clone().unwrap_or_else(|| UNNAMED.to_owned())
 }
 
 #[derive(Deserialize)]
@@ -514,7 +517,7 @@ fn begin_join(
 /// cancel stops it anywhere.
 async fn join(state: AppState, attempt: u64, plan: JoinPlan, tell: NumberSender) {
     let name: String = match &plan.target {
-        Target::Vault { .. } => computer_name(),
+        Target::Vault { .. } => computer_name(&state),
         Target::Folder { me } => me.clone(),
     };
     let started: Joining = match Joining::start(&plan.code, &plan.relays, &name).await {

@@ -309,7 +309,7 @@ async fn leaving_the_pc_locks_the_vault_at_once() -> TestResult {
 async fn leaving_during_a_check_locks_the_vault_once_it_ends() -> TestResult {
     let server: Server = Server::start(VaultState::Unlocked).await?;
     server.state.0.checker.mark_running()?;
-    let during: bool = crate::server::lock_on_leave(&server.state, "the PC is going to sleep");
+    let during: bool = crate::server::lock_on_leave(&server.state, "the device is going to sleep");
     let still_running: Option<&str> = server
         .state
         .unattended_reason(Instant::now())
@@ -321,7 +321,7 @@ async fn leaving_during_a_check_locks_the_vault_once_it_ends() -> TestResult {
         .map_err(|error| error.0)?;
     assert_eq!(
         (during, still_running, after),
-        (false, None, Some("the user left the PC"))
+        (false, None, Some("the user left the device"))
     );
     assert!(!server.unlocked().await?);
     Ok(())

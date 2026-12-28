@@ -29,6 +29,7 @@ import {
 } from "./logins.js";
 import { formatCount, type NodeId, paletteIndex, visibleText } from "./model.js";
 import { isPaneShown, leavePane, showPane } from "./panes.js";
+import { showDetail, tellApp } from "./phone.js";
 import { reportError, showToast } from "./toast.js";
 
 /** A secret on screen hides again after this long, or as soon as the window loses focus. */
@@ -156,6 +157,7 @@ export class PasswordsPage {
     this.session = new AbortController();
     this.logins = [];
     this.chosen = null;
+    showDetail("passwords-view", false);
     this.filter = "all";
     this.search.value = "";
     this.hideSecrets();
@@ -214,6 +216,7 @@ export class PasswordsPage {
   private row(login: Login): HTMLButtonElement {
     const row: HTMLButtonElement = button("login-item", "", () => {
       this.chosen = login.id;
+      showDetail("passwords-view", true);
       this.renderList();
       this.renderDetail();
     });
@@ -422,6 +425,7 @@ export class PasswordsPage {
     if (!(await confirmDelete(`Delete “${visibleText(login.title)}”?`))) return;
     await deleteLogin(login.id);
     this.chosen = null;
+    showDetail("passwords-view", false);
     await this.reload();
   }
 
@@ -430,10 +434,14 @@ export class PasswordsPage {
     const { signal }: AbortController = this.session;
     const [path]: string[] = await pickPaths("logins");
     if (path === undefined || signal.aborted) return;
-    const imported: LoginImport = await importLogins(path);
-    await this.reload();
-    showToast(describeLoginImport(imported));
-    await this.offerErase(path, imported);
+    try {
+      const imported: LoginImport = await importLogins(path);
+      await this.reload();
+      showToast(describeLoginImport(imported));
+      await this.offerErase(path, imported);
+    } finally {
+      tellApp("picked", JSON.stringify([path]));
+    }
   }
 
   private async offerErase(path: string, imported: LoginImport): Promise<void> {

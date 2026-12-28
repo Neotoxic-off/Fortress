@@ -75,6 +75,34 @@ export function wheelFactor(deltaY: number): number {
   return Math.exp(-deltaY * WHEEL_RATE);
 }
 
+/** Where a mouse or a finger is in the window. */
+type ScreenPoint = Pick<MouseEvent, "clientX" | "clientY">;
+
+export interface Fingers {
+  /** Pixels between them. */
+  readonly apart: number;
+  readonly middle: ScreenPoint;
+}
+
+interface Pinch {
+  /** Pixels between the fingers when it began, and the zoom then. */
+  readonly from: number;
+  readonly scale: number;
+}
+
+/** The first two of `points`; null when there are fewer. */
+export function fingersOf(points: readonly ScreenPoint[]): Fingers | null {
+  const [one, two]: readonly ScreenPoint[] = points;
+  if (one === undefined || two === undefined) return null;
+  return {
+    apart: Math.hypot(two.clientX - one.clientX, two.clientY - one.clientY),
+    middle: {
+      clientX: (one.clientX + two.clientX) / 2,
+      clientY: (one.clientY + two.clientY) / 2,
+    },
+  };
+}
+
 /** Zoom and pan of the photo on the viewer stage. */
 export class PhotoZoom {
   private readonly photo: HTMLImageElement;
@@ -83,6 +111,9 @@ export class PhotoZoom {
   /** Where + and - zoom around: the pointer over the photo, else its center. */
   private pointer: Point = CENTER;
   private pan: Pan | null = null;
+  /** The fingers on the photo, by pointer. */
+  private readonly touches: Map<number, ScreenPoint> = new Map<number, ScreenPoint>();
+  private pinch: Pinch | null = null;
 
   public constructor(photo: HTMLImageElement, view: HTMLElement) {
     this.photo = photo;
@@ -116,21 +147,45 @@ export class PhotoZoom {
 
   private wirePan(): void {
     this.photo.addEventListener("pointerdown", (event: PointerEvent) => {
+      if (event.pointerType === "touch") this.touches.set(event.pointerId, event);
+      if (this.touches.size > 1) {
+        this.startPinch();
+        return;
+      }
       if (event.button !== 0 || this.zoom.scale <= 1) return;
       this.photo.setPointerCapture(event.pointerId);
       this.pan = { from: { x: event.clientX, y: event.clientY }, start: this.zoom };
       this.photo.classList.add("is-panning");
     });
     this.photo.addEventListener("pointermove", (event: PointerEvent) => {
+      if (this.touches.has(event.pointerId)) this.touches.set(event.pointerId, event);
+      if (this.pinch !== null) {
+        this.pinchTo(this.pinch);
+        return;
+      }
       this.pointer = this.pointAt(event);
       this.panTo(event);
     });
     for (const type of ["pointerup", "pointercancel"] as const) {
-      this.photo.addEventListener(type, () => {
+      this.photo.addEventListener(type, (event: PointerEvent) => {
+        this.touches.delete(event.pointerId);
+        this.pinch = null;
         this.pan = null;
         this.photo.classList.remove("is-panning");
       });
     }
+  }
+
+  private startPinch(): void {
+    const fingers: Fingers | null = fingersOf([...this.touches.values()]);
+    this.pan = null;
+    this.pinch = fingers === null ? null : { from: fingers.apart, scale: this.zoom.scale };
+  }
+
+  private pinchTo({ from, scale }: Pinch): void {
+    const fingers: Fingers | null = fingersOf([...this.touches.values()]);
+    if (fingers === null || from === 0) return;
+    this.zoomTo((scale * fingers.apart) / from, this.pointAt(fingers.middle));
   }
 
   private panTo(event: PointerEvent): void {
@@ -176,7 +231,7 @@ export class PhotoZoom {
   }
 
   /** The event's position from the center of the fitted photo, before the current move. */
-  private pointAt(event: MouseEvent): Point {
+  private pointAt(event: ScreenPoint): Point {
     const box: DOMRect = this.photo.getBoundingClientRect();
     return {
       x: event.clientX - (box.left + box.width / 2) + this.zoom.x,

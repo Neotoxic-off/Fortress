@@ -578,7 +578,7 @@ mod tests {
         };
         let roster: Roster = roster(vec![
             entry("a", 2, add("b")?)?,
-            entry("b", 2, own("PC"))?,
+            entry("b", 2, own("Device"))?,
             entry("a", 3, call("b", "Laptop")?)?,
             entry("a", 4, own("Tower"))?,
             entry("b", 5, call("a", "Desk")?)?,
@@ -607,7 +607,7 @@ mod tests {
         let roster: Roster = roster(vec![
             entry("b", 4, name("Too late"))?,
             entry("b", 3, name("Laptop"))?,
-            entry("b", 2, name("PC"))?,
+            entry("b", 2, name("Device"))?,
             entry("a", 2, remove("b", 3)?)?,
         ])?;
         assert_eq!(roster.name(&device("b")?), Some("Laptop"));

@@ -15,8 +15,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{
-    Announced, AppState, Hello, LocalNetwork, NearbyPc, SESSION_COOKIE, Settings, Updater,
-    VaultGuards, router,
+    Announced, AppState, Hello, LocalNetwork, NearbyPc, PickMode, Picker, Platform, SESSION_COOKIE,
+    Settings, Updater, VaultGuards, router,
 };
 use crate::explorer::tests::{EXE, FakeRegistry};
 use crate::grants::{GrantKind, Grants};
@@ -55,6 +55,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_POLLS: u32 = 250;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
+const DEVICE_NAME: &str = "STUDIO-PC";
 const ONE_DRIVE: &str = r"C:\Users\me\OneDrive";
 /// The program an update replaces, and the newer release the fake GitHub offers.
 const PROGRAM: &str = "fortress.exe";
@@ -132,6 +133,15 @@ impl Hello for FakeHello {
 
     fn verify(&self, _: &str) -> anyhow::Result<bool> {
         Ok(self.verifies.load(Ordering::SeqCst))
+    }
+}
+
+/// Picks nothing: tests grant paths themselves.
+struct FakePicker;
+
+impl Picker for FakePicker {
+    fn pick(&self, _: PickMode) -> anyhow::Result<Vec<PathBuf>> {
+        Ok(Vec::new())
     }
 }
 
@@ -257,10 +267,14 @@ struct Server {
 
 impl Server {
     async fn start(vault: VaultState) -> Fallible<Self> {
-        Self::start_with(vault, false).await
+        Self::start_with(vault, false, Platform::Windows).await
     }
 
-    async fn start_with(vault: VaultState, menu_is_off: bool) -> Fallible<Self> {
+    async fn start_with(
+        vault: VaultState,
+        menu_is_off: bool,
+        platform: Platform,
+    ) -> Fallible<Self> {
         let scratch: ScratchDir = ScratchDir::new()?;
         let default_location: PathBuf = scratch.0.join("Documents");
         fs::create_dir_all(&default_location)?;
@@ -296,7 +310,10 @@ impl Server {
                 device_protector: None,
                 key_memory: Some(Arc::clone(&key_memory) as Arc<dyn KeyMemory>),
                 generations_folder: Some(scratch.0.join("generations")),
+                device_name: Some(DEVICE_NAME.to_owned()),
             },
+            platform,
+            picker: Arc::new(FakePicker),
             vault_path,
             preferences: Preferences::default(),
             grants: grants.clone(),

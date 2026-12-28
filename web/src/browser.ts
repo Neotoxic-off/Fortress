@@ -87,6 +87,7 @@ import {
   verticalNeighbor,
 } from "./navigation.js";
 import type { BrowserCommand, PaletteHost, PaletteView } from "./palette.js";
+import { onPhone } from "./phone.js";
 import {
   DEFAULT_GROUPING,
   isPhoto,
@@ -141,6 +142,8 @@ import { UndoSlot } from "./undo.js";
 export interface EmptyCopy {
   readonly title: string;
   readonly detail: string;
+  /** In place of `detail` where there is no mouse. */
+  readonly phoneDetail?: string;
 }
 
 export interface Heading {
@@ -165,6 +168,15 @@ export interface HeadingView {
 }
 
 /** A page of the vault or of a shared folder. */
+const ADDS: { readonly toggle: boolean; readonly range: boolean } = { toggle: true, range: false };
+const NO_PREVIEW_ON_PHONE: string =
+  "Fortress has no preview for this file. Hold it, then choose Export… to open it in another app.";
+
+/** Chromium sends clicks and context menus as pointer events, which tell a finger from a mouse. */
+function isTouch(event: MouseEvent): boolean {
+  return event instanceof PointerEvent && event.pointerType === "touch";
+}
+
 interface Place {
   readonly space: Space;
   readonly location: Location;
@@ -220,11 +232,13 @@ const MENU_GAP: number = 6;
 const FOLDER_EMPTY: EmptyCopy = {
   title: "This folder is empty",
   detail: "Drop files and folders here, or use Import. Originals are moved into the vault.",
+  phoneDetail: "Use + to import files.",
 };
 
 export const SHARED_EMPTY: EmptyCopy = {
   title: "This folder is empty",
-  detail: "Drop files and folders here, or use Import. Originals stay on this PC.",
+  detail: "Drop files and folders here, or use Import. Originals stay on this device.",
+  phoneDetail: "Use + to add files.",
 };
 
 export const VIEWED_EMPTY: EmptyCopy = {
@@ -245,6 +259,7 @@ const PHOTOS_EMPTY: EmptyCopy = {
 const MARKS_EMPTY: EmptyCopy = {
   title: "Nothing here yet",
   detail: "Right-click an item to star it or give it a tag.",
+  phoneDetail: "Hold an item to star it or give it a tag.",
 };
 
 /** Vertical arrows in Photos: rows there are cut short by the section headers. */
@@ -459,6 +474,8 @@ export class Browser implements BrowserControl, PaletteHost {
   private readonly elements: BrowserElements;
   private readonly tiles: Map<NodeId, HTMLElement> = new Map<NodeId, HTMLElement>();
   private readonly undoSlot: UndoSlot<Undo> = new UndoSlot<Undo>(() => Date.now());
+  /** The last tap or click on an item came from a finger. */
+  private touched: boolean = false;
   private readonly backStack: Place[] = [];
   private readonly forwardStack: Place[] = [];
   private folders: readonly SharedFolder[] = [];
@@ -548,8 +565,11 @@ export class Browser implements BrowserControl, PaletteHost {
     "view-list": (): void => {
       this.setViewMode("list");
     },
+    files: (): void => {
+      this.goToPlace({ space: null, location: null });
+    },
     photos: (): void => {
-      this.goTo(PHOTOS);
+      this.goToPlace({ space: null, location: PHOTOS });
     },
     "new-shared": (): void => {
       this.services.folders.create(null);
@@ -679,6 +699,17 @@ export class Browser implements BrowserControl, PaletteHost {
       root: this.rootName(),
       viewMode: this.elements.grid.classList.contains("is-list") ? "list" : "grid",
     };
+  }
+
+  /** Back on a phone: the selection, the search, then the page before; false at the first page. */
+  public goBack(): boolean {
+    if (this.selection.ids.size > 0 || this.query !== "") {
+      this.escape();
+      return true;
+    }
+    if (this.backStack.length === 0) return false;
+    this.travel(this.backStack, this.forwardStack);
+    return true;
   }
 
   public runCommand(command: BrowserCommand): void {
@@ -1126,7 +1157,7 @@ export class Browser implements BrowserControl, PaletteHost {
     const copy: EmptyCopy = emptyCopy(this.query, this.location, this.folderCopy());
     emptyState.hidden = this.items.length > 0;
     emptyTitle.textContent = copy.title;
-    emptyDetail.textContent = copy.detail;
+    emptyDetail.textContent = onPhone() ? (copy.phoneDetail ?? copy.detail) : copy.detail;
   }
 
   /** What an empty folder says, which depends on what the user may do there. */
@@ -1380,8 +1411,14 @@ export class Browser implements BrowserControl, PaletteHost {
       this.select(EMPTY_SELECTION);
       return;
     }
+    this.touched = isTouch(event);
+    const node: VaultNode | undefined = this.byId.get(id);
+    if (this.touched && this.selection.ids.size === 0 && node !== undefined) {
+      this.open(node);
+      return;
+    }
     const modifiers: { toggle: boolean; range: boolean } = {
-      toggle: event.ctrlKey || event.metaKey,
+      toggle: this.touched || event.ctrlKey || event.metaKey,
       range: event.shiftKey,
     };
     this.select(clickSelection(this.selection, this.order(), id, modifiers));
@@ -1389,7 +1426,8 @@ export class Browser implements BrowserControl, PaletteHost {
   }
 
   private onGridOpen(event: MouseEvent): void {
-    if (isTyping(event.target)) return;
+    // The first tap of the two already opened the item.
+    if (this.touched || isTyping(event.target)) return;
     const id: NodeId | null = tileIdAt(event.target);
     const node: VaultNode | undefined = id === null ? undefined : this.byId.get(id);
     if (node !== undefined) this.open(node);
@@ -1399,6 +1437,11 @@ export class Browser implements BrowserControl, PaletteHost {
     if (isTyping(event.target)) return;
     event.preventDefault();
     const id: NodeId | null = tileIdAt(event.target);
+    if (isTouch(event)) {
+      // A long press starts a selection, whose bar holds the actions of the menu.
+      if (id !== null) this.select(clickSelection(this.selection, this.order(), id, ADDS));
+      return;
+    }
     if (id === null) {
       openMenu(this.backgroundMenu(), event.clientX, event.clientY);
       return;
@@ -1642,15 +1685,17 @@ export class Browser implements BrowserControl, PaletteHost {
     const { edit }: Permissions = this.permissions();
     const rename: MenuItem[] = edit ? [this.renameItem(node)] : [];
     if (node.kind === "folder") return rename;
-    return [
-      {
-        label: "Download…",
-        icon: "download",
-        hint: "Save an unencrypted copy outside the vault",
-        run: (): void => {
-          download(node);
-        },
+    const save: MenuItem = {
+      label: "Download…",
+      icon: "download",
+      hint: "Save an unencrypted copy outside the vault",
+      run: (): void => {
+        download(node);
       },
+    };
+    return [
+      // The web view of Android saves nothing: Export… does it there.
+      ...(onPhone() ? [] : [save]),
       ...rename,
       ...(edit ? [this.versionItem(node)] : []),
     ];
@@ -1715,13 +1760,8 @@ export class Browser implements BrowserControl, PaletteHost {
           this.pickAndImport("files");
         },
       },
-      {
-        label: "Import Folders…",
-        icon: "folder",
-        run: (): void => {
-          this.pickAndImport("folders");
-        },
-      },
+      // Android hands over files one by one, never a folder.
+      ...(onPhone() ? [] : [this.importFoldersItem()]),
     ];
     if (!this.inVault()) return local;
     const received: MenuItem = {
@@ -1732,6 +1772,16 @@ export class Browser implements BrowserControl, PaletteHost {
       },
     };
     return [...local, received, this.joinItem()];
+  }
+
+  private importFoldersItem(): MenuItem {
+    return {
+      label: "Import Folders…",
+      icon: "folder",
+      run: (): void => {
+        this.pickAndImport("folders");
+      },
+    };
   }
 
   private newSharedItem(): MenuItem {
@@ -1777,7 +1827,8 @@ export class Browser implements BrowserControl, PaletteHost {
     }
     const kind: FileKind = fileKind(node);
     if (!isPreviewable(kind)) {
-      download(node);
+      if (onPhone()) showToast(NO_PREVIEW_ON_PHONE);
+      else download(node);
       return;
     }
     const siblings: FileNode[] = this.items

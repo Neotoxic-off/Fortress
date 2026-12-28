@@ -406,7 +406,7 @@ mod tests {
                 name: None,
             },
             Op::DeviceName {
-                name: "Desk PC".to_owned(),
+                name: "Desk device".to_owned(),
             },
         ];
         let json: Vec<String> = ops
@@ -423,7 +423,7 @@ mod tests {
                     "b".repeat(64)
                 ),
                 format!(r#"{{"op":"deviceAdd","device":"{}"}}"#, "c".repeat(64)),
-                r#"{"op":"deviceName","name":"Desk PC"}"#.to_owned(),
+                r#"{"op":"deviceName","name":"Desk device"}"#.to_owned(),
             ]
         );
         for (op, text) in ops.iter().zip(&json) {

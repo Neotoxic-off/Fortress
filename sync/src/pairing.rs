@@ -85,29 +85,29 @@ const MOST_CODE_CHARS: usize = 2048;
 /// What Windows allows in the name of a PC.
 const MOST_NAME_CHARS: usize = 15;
 /// Shown for a PC whose name could pass for the code the user must type.
-const NAMELESS: &str = "PC";
+const NAMELESS: &str = "Device";
 /// Digits of the number both devices show.
 const NUMBER_DIGITS: usize = 6;
 const NUMBER_CONTEXT: &str = "fortress pairing number v1";
 const COMMITMENT_CONTEXT: &str = "fortress pairing commitment v1";
 
 const NOT_A_CODE: &str = "That is not a Fortress invitation. Copy the whole invitation again.";
-const CODE_USED: &str = "That invitation is no longer valid. Make a new one on the other PC.";
-const DECLINED: &str = "The other PC did not let this one in.";
-const NOT_THE_CREATOR: &str = "Only the PC that created the vault can add others.";
+const CODE_USED: &str = "That invitation is no longer valid. Make a new one on the other device.";
+const DECLINED: &str = "The other device did not let this one in.";
+const NOT_THE_CREATOR: &str = "Only the device that created the vault can add others.";
 const NOT_AN_OWNER: &str = "Only an owner of the folder can invite people.";
-const NO_FILES: &str = "The other PC sent nothing this Fortress can open.";
-const GUEST_LEFT: &str = "The other PC left before it got the vault.";
-const NOT_CONFIRMED: &str = "The other PC did not confirm in time.";
-const CANCELLED: &str = "You cancelled before the other PC confirmed.";
-const UNSURE: &str = "The connection was lost at the very end. If the other PC did not get the vault, remove it from the list and add it again.";
-const CODE_REFUSED: &str = "That invitation is no longer valid, or the connection was lost. Make a new one on the other PC.";
+const NO_FILES: &str = "The other device sent nothing this Fortress can open.";
+const GUEST_LEFT: &str = "The other device left before it got the vault.";
+const NOT_CONFIRMED: &str = "The other device did not confirm in time.";
+const CANCELLED: &str = "You cancelled before the other device confirmed.";
+const UNSURE: &str = "The connection was lost at the very end. If the other device did not get the vault, remove it from the list and add it again.";
+const CODE_REFUSED: &str = "That invitation is no longer valid, or the connection was lost. Make a new one on the other device.";
 const HOST_LEFT: &str =
-    "The connection to the other PC was lost. Make a new invitation on that PC.";
-const HOST_REFUSED: &str = "The other PC could not add this one. Make a new invitation there.";
-const NO_ONE_ASKS: &str = "No PC is asking to join.";
-const WRONG_NUMBER: &str = "That is not the code the other PC shows.";
-const TOO_MANY_MISSES: &str = "The code was wrong three times, so the PC was not added.";
+    "The connection to the other device was lost. Make a new invitation on that device.";
+const HOST_REFUSED: &str = "The other device could not add this one. Make a new invitation there.";
+const NO_ONE_ASKS: &str = "No device is asking to join.";
+const WRONG_NUMBER: &str = "That is not the code the other device shows.";
+const TOO_MANY_MISSES: &str = "The code was wrong three times, so the device was not added.";
 
 /// The name of a PC as the network gives it, safe to show: letters, digits, `-` and `_` only, so it
 /// holds no sentence that tells the user what to do, and never as many digits as the code the user

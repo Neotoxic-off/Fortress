@@ -33,6 +33,7 @@ const MAX_LINK_BYTES: u64 = 64 * 1024;
 const LINK_EXTENSION: &str = "lnk";
 
 /// `%APPDATA%\Microsoft\Windows\Recent`, when `APPDATA` is set.
+#[must_use]
 pub fn recent_folder() -> Option<PathBuf> {
     let app_data: OsString = env::var_os("APPDATA")?;
     Some(
@@ -90,6 +91,7 @@ fn local_path(info: &[u8]) -> Option<String> {
 }
 
 /// The local path a shortcut points to; `None` when it names none or is malformed.
+#[must_use]
 pub fn link_target(bytes: &[u8]) -> Option<String> {
     let is_link: bool = u32_at(bytes, 0)? == LINK_HEADER_SIZE && bytes.get(4..20)? == LINK_CLSID;
     let flags: usize = u32_at(bytes, LINK_FLAGS_OFFSET)?;
@@ -163,7 +165,7 @@ pub fn remove_stale_shortcuts(recent: &Path, sources: &[PathBuf]) -> io::Result<
 }
 
 #[cfg(test)]
-pub mod tests {
+pub(crate) mod tests {
     use std::fs::File;
     use std::os::windows::fs::OpenOptionsExt;
 

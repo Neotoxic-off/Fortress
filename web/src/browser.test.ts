@@ -126,6 +126,7 @@ describe("emptyCopy", () => {
       {
         title: "This folder is empty",
         detail: "Drop files and folders here, or use Import. Originals are moved into the vault.",
+        phoneDetail: "Use + to import files.",
       },
     ],
     [

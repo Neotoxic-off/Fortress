@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   clampPan,
   clampScale,
+  fingersOf,
   FIT,
   toggledScale,
   wheelFactor,
@@ -14,6 +15,20 @@ import {
 
 /** An 800 x 600 photo fitted in a 1000 x 600 stage. */
 const frame: Frame = { photo: { width: 800, height: 600 }, view: { width: 1000, height: 600 } };
+
+describe("fingersOf", () => {
+  it("tells how far apart two fingers are, and what is between them", () => {
+    const fingers: readonly { clientX: number; clientY: number }[] = [
+      { clientX: 10, clientY: 20 },
+      { clientX: 40, clientY: 60 },
+    ];
+    expect(fingersOf(fingers)).toEqual({ apart: 50, middle: { clientX: 25, clientY: 40 } });
+  });
+
+  it("is null for a single finger", () => {
+    expect(fingersOf([{ clientX: 10, clientY: 20 }])).toBeNull();
+  });
+});
 
 describe("zoomAt", () => {
   it.each<[string, Zoom, number, Point, Zoom]>([

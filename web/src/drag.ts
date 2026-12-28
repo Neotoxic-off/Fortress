@@ -109,8 +109,9 @@ export class PointerDrag {
 
   private onDown(event: PointerEvent): void {
     this.swallowClick = false;
-    const id: NodeId | null =
-      event.button === 0 && !isTyping(event.target) ? tileIdAt(event.target) : null;
+    // A finger that moves scrolls the page.
+    const grabs: boolean = event.button === 0 && event.pointerType !== "touch";
+    const id: NodeId | null = grabs && !isTyping(event.target) ? tileIdAt(event.target) : null;
     this.press = id === null ? null : { id, x: event.clientX, y: event.clientY };
   }
 

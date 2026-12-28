@@ -1,18 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod explorer;
-mod grants;
-mod handoff;
-mod nearby;
-mod onedrive;
-mod protection;
-mod range;
-mod recent;
-mod secrets;
-mod server;
-mod update;
-mod window;
-
 use std::env;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -25,13 +12,14 @@ use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::runtime::{EnterGuard, Runtime};
 
-use crate::explorer::ExplorerMenu;
-use crate::grants::Grants;
-use crate::handoff::{Handoffs, Spool, Watcher};
-use crate::protection::{Dpapi, RamKeyMemory, WindowsHello};
-use crate::secrets::WindowsClipboard;
-use crate::server::{AppState, Settings, Updater, VaultGuards};
-use crate::window::{CaptureSwitch, Launch, LockSignal, NativeWindow};
+use fortress::explorer::{self, ExplorerMenu};
+use fortress::grants::Grants;
+use fortress::handoff::{self, Handoffs, Spool, Watcher};
+use fortress::protection::{self, Dpapi, RamKeyMemory, WindowsHello};
+use fortress::secrets::WindowsClipboard;
+use fortress::server::{self, AppState, Platform, Settings, Updater, VaultGuards};
+use fortress::window::{self, CaptureSwitch, Launch, LockSignal, NativeDialogs, NativeWindow};
+use fortress::{nearby, onedrive, recent, update};
 use fortress_core::config::{self, Config, ConfigStore, Preferences};
 use fortress_core::crypto::{KdfParams, random_bytes, to_hex};
 use fortress_core::journal;
@@ -39,6 +27,8 @@ use fortress_core::journal;
 /// How long the previous version is given to close after an update: 10 seconds in all.
 const CLEANUP_PAUSE: Duration = Duration::from_millis(500);
 const CLEANUP_TRIES: u32 = 20;
+/// The variable in which Windows gives the name of this PC.
+const COMPUTER_NAME: &str = "COMPUTERNAME";
 
 fn main() -> Result<()> {
     // Before anything else, as any call may load a library.
@@ -152,7 +142,10 @@ fn start(config: ConfigStore, opening: Opening) -> Result<()> {
             device_protector: Some(Arc::new(Dpapi)),
             key_memory: Some(Arc::new(RamKeyMemory)),
             generations_folder: Some(config::generations_folder()?),
+            device_name: env::var(COMPUTER_NAME).ok(),
         },
+        platform: Platform::Windows,
+        picker: Arc::new(NativeDialogs),
         vault_path: saved.vault_path,
         preferences,
         grants: grants.clone(),

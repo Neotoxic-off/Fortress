@@ -32,7 +32,7 @@ const MOST_FOLDERS: usize = 20;
 
 const TOO_MANY: &str = "This vault takes part in 20 shared folders, the most it can.";
 const NOT_OPEN: &str = "That shared folder is not open.";
-const NOT_HERE: &str = "That shared folder is not on this PC.";
+const NOT_HERE: &str = "That shared folder is not on this device.";
 const NOT_READY: &str = "This folder cannot let people in now.";
 const LAST_OWNER: &str =
     "Remove the other people first: without you, nobody could manage this folder.";

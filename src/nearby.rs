@@ -2,65 +2,87 @@
 //! the other. Whoever is on the network may read the code, or announce one of their own: what
 //! tells the PCs apart is the number the user types from one screen on the other.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::Result;
 use fortress_core::crypto::{random_bytes, to_hex};
-use fortress_core::journal;
 use fortress_sync::{Kind, kind_of, pc_name};
-use fortress_win::nearby::{self, Announcement, Properties};
 
-use crate::server::{Announced, LocalNetwork, NearbyPc};
+use crate::server::NearbyPc;
 
-const SERVICE: &str = "_fortress._udp.local";
+/// What an announcement carries, by name.
+pub type Properties = BTreeMap<String, String>;
+
 /// An announcement must have a port. The addresses that count are in the code.
-const PORT: u16 = 47_811;
+pub const PORT: u16 = 47_811;
 const NAME: &str = "name";
 /// A property holds 254 bytes at most, so the code goes in parts: `code0`, `code1`...
 const CODE: &str = "code";
 const PART_CHARS: usize = 200;
 const MOST_PARTS: usize = 10;
 /// How long a search waits for a first answer.
-const PATIENCE: Duration = Duration::from_secs(3);
+pub const PATIENCE: Duration = Duration::from_secs(3);
 
-/// The local network, through Windows.
-pub struct WindowsNetwork;
+#[cfg(windows)]
+pub use windows::WindowsNetwork;
 
-impl LocalNetwork for WindowsNetwork {
-    fn announce(&self, name: &str, code: &str) -> Result<Announced> {
-        // Two PCs may have the same name; their announcements may not.
-        let label: String = format!("fortress-{}", to_hex(&random_bytes::<4>()?));
-        let announcement: Announcement =
-            nearby::announce(SERVICE, &label, PORT, &properties_of(name, code))?;
-        Ok(Box::new(Ending(Some(announcement))))
+#[cfg(windows)]
+mod windows {
+    use anyhow::Result;
+    use fortress_core::journal;
+    use fortress_win::nearby::{self, Announcement};
+
+    use super::{PATIENCE, PORT, new_label, pcs_of, properties_of};
+    use crate::server::{Announced, LocalNetwork, NearbyPc};
+
+    const SERVICE: &str = "_fortress._udp.local";
+
+    /// The local network, through Windows.
+    pub struct WindowsNetwork;
+
+    impl LocalNetwork for WindowsNetwork {
+        fn announce(&self, name: &str, code: &str) -> Result<Announced> {
+            let announcement: Announcement =
+                nearby::announce(SERVICE, &new_label()?, PORT, &properties_of(name, code))?;
+            Ok(Box::new(Ending(Some(announcement))))
+        }
+
+        fn find(&self) -> Result<Vec<NearbyPc>> {
+            Ok(pcs_of(&nearby::find(SERVICE, PATIENCE)?))
+        }
     }
 
-    fn find(&self) -> Result<Vec<NearbyPc>> {
-        let mut found: Vec<NearbyPc> = nearby::find(SERVICE, PATIENCE)?
-            .iter()
-            .filter_map(pc_of)
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        Ok(found)
-    }
-}
+    /// Ends its announcement on a thread of its own: Windows may take seconds to answer.
+    struct Ending(Option<Announcement>);
 
-/// Ends its announcement on a thread of its own: Windows may take seconds to answer.
-struct Ending(Option<Announcement>);
-
-impl Drop for Ending {
-    fn drop(&mut self) {
-        let announcement: Option<Announcement> = self.0.take();
-        let ending = std::thread::Builder::new().spawn(move || drop(announcement));
-        if let Err(error) = ending {
-            journal::error(&format!("this PC may still be announced: {error}"));
+    impl Drop for Ending {
+        fn drop(&mut self) {
+            let announcement: Option<Announcement> = self.0.take();
+            let ending = std::thread::Builder::new().spawn(move || drop(announcement));
+            if let Err(error) = ending {
+                journal::error(&format!("this device may still be announced: {error}"));
+            }
         }
     }
 }
 
+/// Two devices may have the same name; their announcements may not.
+pub fn new_label() -> Result<String> {
+    Ok(format!("fortress-{}", to_hex(&random_bytes::<4>()?)))
+}
+
+/// The devices behind `announcements`, each once.
+pub fn pcs_of(announcements: &[Properties]) -> Vec<NearbyPc> {
+    let mut found: Vec<NearbyPc> = announcements.iter().filter_map(pc_of).collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 /// `code` is ASCII, so its parts are whole characters.
-fn properties_of(name: &str, code: &str) -> Properties {
+#[must_use]
+pub fn properties_of(name: &str, code: &str) -> Properties {
     let parts = code
         .as_bytes()
         .chunks(PART_CHARS)
@@ -122,6 +144,9 @@ mod tests {
     fn a_name_that_could_pass_for_the_code_is_not_shown() {
         let mut announced: Properties = properties_of("STUDIO-PC", &code());
         announced.insert(NAME.to_owned(), "Code482193".to_owned());
-        assert_eq!(pc_of(&announced).map(|pc| pc.name), Some("PC".to_owned()));
+        assert_eq!(
+            pc_of(&announced).map(|pc| pc.name),
+            Some("Device".to_owned())
+        );
     }
 }

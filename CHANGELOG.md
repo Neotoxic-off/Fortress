@@ -3,6 +3,22 @@
 What changed in each version of Fortress, newest first. Versions are `Major.Minor.Build`.
 Fortress shows the section of a new version in its What’s New tab before you install it.
 
+## [1.5.0] - 2026-12-28
+
+Fortress is now on Android too, and your phone and PCs keep the same vault up to date by themselves.
+
+### Added
+
+- An Android app, `fortress.apk`, for 64-bit phones with Android 11 or later.
+- An interface made for a phone: tabs at the bottom, tap to open, hold to select, swipe and pinch in the
+  viewer, menus that rise from the bottom.
+- The phone joins the vault of your PC under **Devices**, then syncs by itself while the vault is unlocked
+  on both, also behind another app.
+
+### Changed
+
+- Fortress says “device” where it said “PC”, as a phone can now hold the vault.
+
 ## [1.4.0] - 2026-12-28
 
 You now manage the PCs of your vault from any of them.

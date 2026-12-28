@@ -36,7 +36,7 @@ import { errorMessage, reportError, showToast } from "./toast.js";
 import { nowInSeconds } from "./vaultcare.js";
 
 const NOT_THE_CREATOR: string =
-  "Only the PC that created the vault can add PCs. If it is lost, run Re-key Vault here: this PC then takes over.";
+  "Only the device that created the vault can add devices. If it is lost, run Re-key Vault here: this device then takes over.";
 
 /** The Devices section of Settings: the PCs that share this vault, and adding one. */
 export class DevicesPanel {
@@ -63,7 +63,7 @@ export class DevicesPanel {
     space: null,
     invite: inviteDevice,
     view: (pairing: PairingState) => pairingView(pairing),
-    copied: "Invitation copied. Paste it on the other PC.",
+    copied: "Invitation copied. Paste it on the other device.",
     onEnd: (): void => {
       this.reload();
     },

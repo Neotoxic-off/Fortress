@@ -49,6 +49,56 @@ jobs:
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           cargo test --locked --workspace
 
+  # The Android app, built as for a release, then its checks.
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --target aarch64-linux-android
+          rustup default 1.99.1
+
+      - name: Build the page
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Build the app
+        run: bash android/build.sh io.github.neotoxicoff.fortress.trial
+
+      - name: Check and test
+        run: bash android/check.sh
+
+      # Named apart from the released app, so both can be on one phone. Its key lasts one run.
+      - name: Sign an app to try
+        env:
+          KEY_PASSWORD: only-for-this-run
+        run: |
+          keytool -genkeypair -keystore trial.p12 -storetype PKCS12 -storepass:env KEY_PASSWORD \
+            -alias trial -keyalg RSA -keysize 4096 -validity 30 -dname CN=Trial
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks trial.p12 \
+            --ks-pass env:KEY_PASSWORD --out fortress-trial.apk \
+            target/android/fortress-unsigned.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fortress-trial-apk
+          path: fortress-trial.apk
+          if-no-files-found: error
+          retention-days: 7
+
   # Known advisories, yanked crates, licenses and sources (deny.toml), and advisories of the npm
   # packages the shipped page would load. cargo-deny is built from crates.io at a pinned version
   # with its own lockfile: cargo-deny-action builds a Docker image that downloads a cargo-deny
@@ -77,6 +127,7 @@ jobs:
         run: |
           cargo install cargo-deny --locked --version 0.22.3
           cargo deny --locked check
+          cargo deny --locked --target aarch64-linux-android check
 
       - name: Check the npm dependencies
         run: npm audit --omit=dev --audit-level=high

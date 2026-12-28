@@ -11,6 +11,7 @@ import {
   type PasswordCheck,
 } from "./model.js";
 import { JoinStep } from "./joining.js";
+import { onPhone } from "./phone.js";
 import { isInOneDrive } from "./onedrive.js";
 import type { Status } from "./schema.js";
 import { RecoverPanel, showRecoveryKey } from "./security.js";
@@ -114,7 +115,9 @@ export class Onboarding {
   private installWelcome(): void {
     this.welcomeBack.addEventListener("click", this.onReady);
     onClick("welcome-start", () => {
-      this.showStep("location");
+      // The vault of the Android app has a single place, which no other app can open.
+      if (onPhone()) this.askPassword();
+      else this.showStep("location");
     });
     onClick("welcome-join", () => {
       this.joinStep.open();
@@ -145,10 +148,14 @@ export class Onboarding {
       this.showStep("welcome");
     });
     onClick("location-next", () => {
-      this.clearPasswords();
-      showMessage(this.passwordError, "");
-      this.showStep("password");
+      this.askPassword();
     });
+  }
+
+  private askPassword(): void {
+    this.clearPasswords();
+    showMessage(this.passwordError, "");
+    this.showStep("password");
   }
 
   private installPassword(): void {
@@ -158,7 +165,7 @@ export class Onboarding {
       });
     }
     onClick("password-back", () => {
-      this.showStep("location");
+      this.showStep(onPhone() ? "welcome" : "location");
     });
     onSubmit(required("password-form", HTMLFormElement), () => {
       void this.create().catch((error: unknown) => {

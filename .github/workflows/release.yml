@@ -1,5 +1,5 @@
-# A tag such as v0.1.0 builds fortress.exe from that commit, runs every check, and leaves a draft
-# release with the executable and its SHA-256. Publishing the draft stays a manual step.
+# A tag such as v0.1.0 builds fortress.exe and fortress.apk from that commit, runs every check, and
+# leaves a draft release with both and their SHA-256. Publishing the draft stays a manual step.
 # The checks run third-party code (dev dependencies, test-only crates, build scripts), so they run
 # in their own job and the executable is built on a fresh runner that runs only what the build
 # needs. Neither gets write access: only the small job that drafts the release does.
@@ -47,6 +47,37 @@ jobs:
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           cargo test --locked --workspace
 
+  check-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --target aarch64-linux-android
+          rustup default 1.99.1
+
+      - name: Build the page
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Build the app
+        run: bash android/build.sh io.github.neotoxicoff.fortress.trial
+
+      - name: Check and test
+        run: bash android/check.sh
+
   # The same scan as on every push, so a tag on a commit whose scan failed, or an advisory
   # published since, stops the release.
   dependencies:
@@ -73,6 +104,7 @@ jobs:
         run: |
           cargo install cargo-deny --locked --version 0.22.3
           cargo deny --locked check
+          cargo deny --locked --target aarch64-linux-android check
 
       - name: Check the npm dependencies
         run: npm audit --omit=dev --audit-level=high
@@ -80,7 +112,7 @@ jobs:
   # Builds the executable that is hashed, signed and published. It runs no test or lint, so no
   # dev-only crate runs on this runner.
   build:
-    needs: [check, dependencies]
+    needs: [check, check-android, dependencies]
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
@@ -147,10 +179,47 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Signs the update manifest the app checks before it installs an update. It runs apart from the
+  # Builds the Android app that is signed and published, on a runner of its own like the executable.
+  build-android:
+    needs: [check, check-android, dependencies]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target aarch64-linux-android
+          rustup default 1.99.1
+
+      - name: Build the page
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Build
+        run: bash android/build.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: target/android/fortress-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Signs the Android app, and the update manifest the app checks before it installs an update. It runs apart from the
   # build, which runs third-party code, in an environment only `v*` tags may use.
   sign:
-    needs: build
+    needs: [build, build-android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release-signing
@@ -182,12 +251,39 @@ jobs:
             -in release/fortress.manifest.json -out release/fortress.manifest.sig
           test "$(stat -c %s release/fortress.manifest.sig)" -eq 64
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android
+          path: android
+
+      # Android installs an update only when it carries the key of the installed app.
+      - name: Sign the Android app
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "The release-signing environment lacks ANDROID_KEYSTORE or ANDROID_KEYSTORE_PASSWORD." >&2
+            exit 1
+          fi
+          keystore="$(mktemp)"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$keystore"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
+            --out release/fortress.apk android/fortress-unsigned.apk
+          "$apksigner" verify --print-certs release/fortress.apk
+          cd release
+          sha256sum fortress.apk | tee fortress.apk.sha256
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed
           path: |
             release/fortress.manifest.json
             release/fortress.manifest.sig
+            release/fortress.apk
+            release/fortress.apk.sha256
           if-no-files-found: error
           retention-days: 1
 
@@ -197,7 +293,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      # Signs a statement that this workflow built fortress.exe, checked with gh attestation verify.
+      # Signs a statement that this workflow built both files, checked with gh attestation verify.
       id-token: write
       attestations: write
     env:
@@ -214,11 +310,13 @@ jobs:
           path: release
 
       - name: Check the hash
-        run: cd release && sha256sum --check fortress.exe.sha256
+        run: cd release && sha256sum --check fortress.exe.sha256 fortress.apk.sha256
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release/fortress.exe
+          subject-path: |
+            release/fortress.exe
+            release/fortress.apk
 
       - name: Draft the release
         env:
@@ -227,4 +325,5 @@ jobs:
         run: |
           gh release create "$TAG" --draft --verify-tag --notes-file release/notes.md \
             --title "Fortress $TAG" release/fortress.exe release/fortress.exe.sha256 \
-            release/fortress.manifest.json release/fortress.manifest.sig
+            release/fortress.manifest.json release/fortress.manifest.sig \
+            release/fortress.apk release/fortress.apk.sha256

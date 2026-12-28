@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// Far past any mark Windows writes (a few hundred bytes): a longer stream is not read.
+#[cfg(windows)]
 const MAX_STREAM_BYTES: u64 = 4096;
 /// Longest address kept; a longer one is dropped, and the zone kept without it.
 const MAX_URL_CHARS: usize = 2048;
@@ -58,6 +59,7 @@ impl Zone {
     }
 
     /// The stream's text, as Windows writes it.
+    #[cfg(any(windows, test))]
     fn text(&self) -> String {
         let lines: [Option<String>; 4] = [
             Some(SECTION.to_owned()),
@@ -140,6 +142,7 @@ pub fn parse(bytes: &[u8]) -> Option<Zone> {
 /// The mark a file keeps given what reading its stream gave: none without a stream, else the
 /// stream's zone, or Internet without addresses when the stream could not be read or understood.
 /// A mark that cannot be read still says the file came from elsewhere.
+#[cfg(any(windows, test))]
 fn mark_of(stream: io::Result<Vec<u8>>) -> Option<Zone> {
     let unread: Zone = Zone {
         zone_id: INTERNET,
