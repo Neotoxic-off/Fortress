@@ -33,7 +33,7 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "sy
 winapi-util = "0.1.11"
 # The versions wry and tao already bring in, so no second copy is built.
 windows = "=0.62.2"
-windows-future = "=0.3.2"
+windows-future = "=0.101.0"
 wry = "0.58.2"
 zeroize = "1.9.2"
 
